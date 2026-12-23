@@ -94,6 +94,7 @@ def test_short_position_open():
         quantity=0.1,
         entry_price=100,
         stop_loss=105,
+        short_approved=True,
     )
 
     assert position.side == "short"
@@ -108,6 +109,7 @@ def test_short_stop_loss_trigger():
         quantity=0.1,
         entry_price=100,
         stop_loss=105,
+        short_approved=True,
     )
 
     result = trader.update_price(
@@ -139,6 +141,7 @@ def test_invalid_stop_loss_direction(side, stop_loss):
             quantity=0.1,
             entry_price=100,
             stop_loss=stop_loss,
+            short_approved=True,
         )
 
 
