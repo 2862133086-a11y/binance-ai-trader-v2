@@ -1,12 +1,11 @@
 
+import math
 import pytest
 
 from backend.risk.position_sizer import calculate_position_size
 
 
 def test_normal_position_size():
-    """测试普通币种仓位计算。"""
-
     result = calculate_position_size(
         account_balance=200,
         entry_price=100,
@@ -17,11 +16,10 @@ def test_normal_position_size():
     assert result["quantity"] == 0.2
     assert result["position_value"] == 20
     assert result["risk_amount"] == 1
+    assert result["risk_percent"] == 0.005
 
 
 def test_altcoin_position_limit():
-    """测试山寨币仓位限制。"""
-
     result = calculate_position_size(
         account_balance=200,
         entry_price=100,
@@ -32,11 +30,10 @@ def test_altcoin_position_limit():
 
     assert result["position_value"] <= 10
     assert result["risk_amount"] <= 0.5
+    assert result["is_altcoin"] is True
 
 
 def test_short_position_size():
-    """测试做空仓位计算。"""
-
     result = calculate_position_size(
         account_balance=200,
         entry_price=100,
@@ -48,8 +45,6 @@ def test_short_position_size():
 
 
 def test_invalid_stop_loss():
-    """测试错误止损方向必须被拒绝。"""
-
     with pytest.raises(ValueError):
         calculate_position_size(
             account_balance=200,
@@ -57,3 +52,272 @@ def test_invalid_stop_loss():
             stop_loss=105,
             direction="long",
         )
+
+
+def test_short_invalid_stop_loss():
+    with pytest.raises(ValueError):
+        calculate_position_size(
+            account_balance=200,
+            entry_price=100,
+            stop_loss=95,
+            direction="short",
+        )
+
+
+def test_stop_loss_equal_entry_is_rejected():
+    with pytest.raises(ValueError):
+        calculate_position_size(
+            account_balance=200,
+            entry_price=100,
+            stop_loss=100,
+            direction="long",
+        )
+
+
+def test_normal_position_limit():
+    result = calculate_position_size(
+        account_balance=200,
+        entry_price=100,
+        stop_loss=99,
+        direction="long",
+    )
+
+    assert result["position_value"] <= 40
+
+
+def test_altcoin_position_limit_is_stricter():
+    result = calculate_position_size(
+        account_balance=200,
+        entry_price=100,
+        stop_loss=99,
+        is_altcoin=True,
+        direction="long",
+    )
+
+    assert result["position_value"] <= 10
+
+
+@pytest.mark.parametrize(
+    "direction",
+    ["LONG", "SHORT", "buy", "sell", ""],
+)
+def test_invalid_direction(direction):
+    with pytest.raises(ValueError):
+        calculate_position_size(
+            account_balance=200,
+            entry_price=100,
+            stop_loss=95,
+            direction=direction,
+        )
+
+
+@pytest.mark.parametrize(
+    "balance,entry,stop",
+    [
+        (0, 100, 95),
+        (-1, 100, 95),
+        (200, 0, 95),
+        (200, -1, 95),
+        (200, 100, 0),
+        (200, 100, -1),
+        (200, 100, 100),
+    ],
+)
+def test_rejects_non_positive_inputs(balance, entry, stop):
+    with pytest.raises(ValueError):
+        calculate_position_size(
+            account_balance=balance,
+            entry_price=entry,
+            stop_loss=stop,
+        )
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "account_balance",
+        "entry_price",
+        "stop_loss",
+        "risk_percent",
+        "max_position_percent",
+        "altcoin_position_limit",
+    ],
+)
+def test_rejects_boolean_numeric_inputs(field):
+    kwargs = {
+        "account_balance": 200,
+        "entry_price": 100,
+        "stop_loss": 95,
+        "risk_percent": 0.005,
+        "max_position_percent": 0.20,
+        "altcoin_position_limit": 0.05,
+    }
+
+    kwargs[field] = True
+
+    with pytest.raises((TypeError, ValueError)):
+        calculate_position_size(**kwargs)
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "account_balance",
+        "entry_price",
+        "stop_loss",
+        "risk_percent",
+        "max_position_percent",
+        "altcoin_position_limit",
+    ],
+)
+@pytest.mark.parametrize(
+    "value",
+    [
+        float("nan"),
+        float("inf"),
+        float("-inf"),
+    ],
+)
+def test_rejects_non_finite_values(field, value):
+    kwargs = {
+        "account_balance": 200,
+        "entry_price": 100,
+        "stop_loss": 95,
+        "risk_percent": 0.005,
+        "max_position_percent": 0.20,
+        "altcoin_position_limit": 0.05,
+    }
+
+    kwargs[field] = value
+
+    with pytest.raises((TypeError, ValueError)):
+        calculate_position_size(**kwargs)
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "account_balance",
+        "entry_price",
+        "stop_loss",
+        "risk_percent",
+        "max_position_percent",
+        "altcoin_position_limit",
+    ],
+)
+def test_rejects_extremely_large_integer(field):
+    kwargs = {
+        "account_balance": 200,
+        "entry_price": 100,
+        "stop_loss": 95,
+        "risk_percent": 0.005,
+        "max_position_percent": 0.20,
+        "altcoin_position_limit": 0.05,
+    }
+
+    kwargs[field] = 10**10000
+
+    with pytest.raises((TypeError, ValueError)):
+        calculate_position_size(**kwargs)
+
+
+@pytest.mark.parametrize(
+    "risk_percent",
+    [0, -0.001, 0.006],
+)
+def test_rejects_invalid_risk_percent(risk_percent):
+    with pytest.raises(ValueError):
+        calculate_position_size(
+            account_balance=200,
+            entry_price=100,
+            stop_loss=95,
+            risk_percent=risk_percent,
+        )
+
+
+@pytest.mark.parametrize(
+    "max_position_percent",
+    [0, -0.1, 0.21],
+)
+def test_rejects_invalid_position_percent(max_position_percent):
+    with pytest.raises(ValueError):
+        calculate_position_size(
+            account_balance=200,
+            entry_price=100,
+            stop_loss=95,
+            max_position_percent=max_position_percent,
+        )
+
+
+@pytest.mark.parametrize(
+    "altcoin_position_limit",
+    [0, -0.01, 0.06],
+)
+def test_rejects_invalid_altcoin_limit(altcoin_position_limit):
+    with pytest.raises(ValueError):
+        calculate_position_size(
+            account_balance=200,
+            entry_price=100,
+            stop_loss=95,
+            is_altcoin=True,
+            altcoin_position_limit=altcoin_position_limit,
+        )
+
+
+@pytest.mark.parametrize(
+    "is_altcoin",
+    [1, 0, "true", None],
+)
+def test_rejects_invalid_altcoin_flag(is_altcoin):
+    with pytest.raises(ValueError):
+        calculate_position_size(
+            account_balance=200,
+            entry_price=100,
+            stop_loss=95,
+            is_altcoin=is_altcoin,
+        )
+
+
+def test_direction_can_be_omitted_for_compatibility():
+    result = calculate_position_size(
+        account_balance=200,
+        entry_price=100,
+        stop_loss=95,
+    )
+
+    assert result["quantity"] > 0
+
+
+def test_result_values_are_finite():
+    result = calculate_position_size(
+        account_balance=200,
+        entry_price=100,
+        stop_loss=95,
+        direction="long",
+    )
+
+    for key in (
+        "quantity",
+        "position_value",
+        "risk_amount",
+        "risk_percent",
+        "stop_distance",
+    ):
+        assert math.isfinite(result[key])
+
+
+def test_result_contains_expected_fields():
+    result = calculate_position_size(
+        account_balance=200,
+        entry_price=100,
+        stop_loss=95,
+    )
+
+    assert set(result.keys()) == {
+        "quantity",
+        "position_value",
+        "risk_amount",
+        "risk_percent",
+        "stop_distance",
+        "is_altcoin",
+    }
