@@ -13,12 +13,22 @@ MAX_ALTCOIN_RISK_PERCENT = 0.0025
 
 
 def _valid_number(value):
-    """检查是否为有限数字，拒绝 bool。"""
-    return (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and math.isfinite(value)
-    )
+    """检查是否为有限数字，拒绝 bool 和无法转换的极大数字。"""
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+
+    try:
+        return math.isfinite(float(value))
+    except (OverflowError, TypeError, ValueError):
+        return False
+
+
+def _deny(reason):
+    """统一生成拒绝结果。"""
+    return {
+        "allowed": False,
+        "reason": reason,
+    }
 
 
 def check_trade_permission(
@@ -47,85 +57,75 @@ def check_trade_permission(
     """
 
     # 1. 检查交易信号
+    if not isinstance(decision, str):
+        return _deny("交易信号无效")
+
     if decision not in ("LONG", "SHORT", "HOLD"):
-        return {
-            "allowed": False,
-            "reason": "交易信号无效",
-        }
+        return _deny("交易信号无效")
 
     if decision == "HOLD":
-        return {
-            "allowed": False,
-            "reason": "当前信号为观望",
-        }
+        return _deny("当前信号为观望")
 
     # 2. 检查持仓状态
     if not isinstance(current_position, bool):
-        return {
-            "allowed": False,
-            "reason": "当前持仓状态无效",
-        }
+        return _deny("当前持仓状态无效")
 
     if current_position:
-        return {
-            "allowed": False,
-            "reason": "已有持仓，不允许同时开设新仓位",
-        }
+        return _deny("已有持仓，不允许同时开设新仓位")
 
     # 3. 检查标记参数
     if not isinstance(is_altcoin, bool):
-        return {
-            "allowed": False,
-            "reason": "山寨币标记无效",
-        }
+        return _deny("山寨币标记无效")
 
     if not isinstance(short_approved, bool):
-        return {
-            "allowed": False,
-            "reason": "做空审核状态无效",
-        }
+        return _deny("做空审核状态无效")
 
-    # 4. 检查价格、风险金额和账户余额
-    values = [
+    # 4. 检查数值参数
+    values = (
         entry_price,
         stop_loss,
         risk_amount,
         account_balance,
-    ]
+    )
 
     if not all(_valid_number(value) for value in values):
-        return {
-            "allowed": False,
-            "reason": "交易参数缺失或包含无效数字",
-        }
+        return _deny("交易参数缺失或包含无效数字")
 
-    if not all(value > 0 for value in values):
-        return {
-            "allowed": False,
-            "reason": "交易参数必须大于零",
-        }
+    # 统一转换为浮点数，避免后续计算受到异常数值类型影响
+    try:
+        entry_price = float(entry_price)
+        stop_loss = float(stop_loss)
+        risk_amount = float(risk_amount)
+        account_balance = float(account_balance)
+    except (OverflowError, TypeError, ValueError):
+        return _deny("交易参数无法安全转换")
+
+    if not all(
+        math.isfinite(value) and value > 0
+        for value in (
+            entry_price,
+            stop_loss,
+            risk_amount,
+            account_balance,
+        )
+    ):
+        return _deny("交易参数必须是大于零的有限数字")
 
     # 5. 检查止损方向
     if decision == "LONG" and stop_loss >= entry_price:
-        return {
-            "allowed": False,
-            "reason": "做多止损必须低于入场价格",
-        }
+        return _deny("做多止损必须低于入场价格")
 
     if decision == "SHORT" and stop_loss <= entry_price:
-        return {
-            "allowed": False,
-            "reason": "做空止损必须高于入场价格",
-        }
+        return _deny("做空止损必须高于入场价格")
 
     # 6. 检查单笔风险
     max_risk = account_balance * MAX_RISK_PERCENT
 
+    if not math.isfinite(max_risk) or max_risk <= 0:
+        return _deny("账户风险额度计算异常")
+
     if risk_amount > max_risk:
-        return {
-            "allowed": False,
-            "reason": "单笔风险超过账户资金的0.5%",
-        }
+        return _deny("单笔风险超过账户资金的0.5%")
 
     # 7. 山寨币额外风险限制
     if is_altcoin:
@@ -133,28 +133,31 @@ def check_trade_permission(
             account_balance * MAX_ALTCOIN_RISK_PERCENT
         )
 
+        if (
+            not math.isfinite(altcoin_max_risk)
+            or altcoin_max_risk <= 0
+        ):
+            return _deny("山寨币风险额度计算异常")
+
         if risk_amount > altcoin_max_risk:
-            return {
-                "allowed": False,
-                "reason": "山寨币单笔风险超过账户资金的0.25%",
-            }
+            return _deny("山寨币单笔风险超过账户资金的0.25%")
 
     # 8. 做空专项审核
     if decision == "SHORT" and not short_approved:
-        return {
-            "allowed": False,
-            "reason": "做空尚未通过专项审核",
-        }
+        return _deny("做空尚未通过专项审核")
 
-    # 9. 审核通过
+    # 9. 计算实际风险比例
+    actual_risk_percent = risk_amount / account_balance
+
+    if not math.isfinite(actual_risk_percent):
+        return _deny("风险比例计算异常")
+
+    # 10. 审核通过
     return {
         "allowed": True,
         "reason": "通过基础风险审核，可以进入模拟交易流程",
         "decision": decision,
         "max_risk": max_risk,
         "risk_amount": risk_amount,
-        "risk_percent": round(
-            risk_amount / account_balance,
-            6,
-        ),
+        "risk_percent": round(actual_risk_percent, 6),
     }
