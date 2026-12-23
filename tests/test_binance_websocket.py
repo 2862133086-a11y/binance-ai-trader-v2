@@ -141,6 +141,19 @@ def test_non_dict_payload_is_ignored():
     callback.assert_not_called()
 
 
+def test_non_dict_data_is_ignored():
+    client = BinanceFuturesWebSocket()
+    callback = Mock()
+    client.on_price = callback
+
+    client.on_message(
+        None,
+        json.dumps({"data": []}),
+    )
+
+    callback.assert_not_called()
+
+
 def test_subscription_url_contains_all_symbols(monkeypatch):
     client = BinanceFuturesWebSocket(
         symbols=["BTCUSDT", "ETHUSDT"]
@@ -151,6 +164,10 @@ def test_subscription_url_contains_all_symbols(monkeypatch):
     def fake_websocket_app(url, **kwargs):
         assert "btcusdt@ticker" in url
         assert "ethusdt@ticker" in url
+
+        # 模拟一次连接结束，并主动停止循环
+        client.running = False
+
         return fake_ws
 
     monkeypatch.setattr(
@@ -158,8 +175,9 @@ def test_subscription_url_contains_all_symbols(monkeypatch):
         fake_websocket_app,
     )
 
-    fake_ws.run_forever.side_effect = [None]
+    fake_ws.run_forever.return_value = None
 
     client.start()
 
-    assert client.running is True
+    fake_ws.run_forever.assert_called_once()
+    assert client.running is False
