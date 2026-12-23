@@ -4,10 +4,12 @@
 import json
 import math
 import threading
+
 import websocket
 
 from .data_validator import validate_price, validate_timestamp
 from .market_data_monitor import MarketDataMonitor
+from .market_data_cache import MarketDataCache
 from .price_anomaly import is_price_jump
 
 
@@ -25,6 +27,7 @@ class BinanceFuturesWebSocket:
         symbols=None,
         on_price=None,
         anomaly_threshold_pct=None,
+        market_data_cache=None,
     ):
         selected_symbols = SYMBOLS if symbols is None else symbols
 
@@ -55,10 +58,25 @@ class BinanceFuturesWebSocket:
                 or not math.isfinite(anomaly_threshold_pct)
                 or not 0 < anomaly_threshold_pct < 1
             ):
-                raise ValueError("异常价格阈值必须是 0 和 1 之间的有限数字")
+                raise ValueError(
+                    "异常价格阈值必须是 0 和 1 之间的有限数字"
+                )
+
+        if market_data_cache is not None:
+            if not isinstance(market_data_cache, MarketDataCache):
+                raise ValueError(
+                    "market_data_cache 必须是 MarketDataCache 实例"
+                )
 
         self.on_price = on_price
         self.anomaly_threshold_pct = anomaly_threshold_pct
+
+        # 使用外部缓存，或创建自己的缓存
+        self.market_data_cache = (
+            market_data_cache
+            if market_data_cache is not None
+            else MarketDataCache()
+        )
 
         self.running = False
         self.connected = False
@@ -141,6 +159,12 @@ class BinanceFuturesWebSocket:
 
                 self.last_timestamps[symbol] = timestamp
                 self.last_prices[symbol] = price
+
+                # 将有效最新价格写入统一缓存
+                self.market_data_cache.update_price(
+                    symbol,
+                    price,
+                )
 
             result = {
                 "symbol": symbol,
