@@ -1,7 +1,6 @@
-
 """模拟交易绩效统计模块。
 
-统计胜率、盈亏、盈亏比、平均盈亏和最大回撤。
+统计胜率、盈亏、盈亏比和最大回撤。
 所有盈亏均使用扣除手续费后的 net_pnl。
 """
 
@@ -9,12 +8,29 @@ import math
 
 
 def _valid_number(value):
-    """检查是否为有限数字，拒绝 bool。"""
-    return (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and math.isfinite(value)
-    )
+    """检查是否为有限数字，拒绝 bool 和无法转换的极大整数。"""
+
+    if isinstance(value, bool):
+        return False
+
+    if not isinstance(value, (int, float)):
+        return False
+
+    try:
+        return math.isfinite(float(value))
+    except (OverflowError, TypeError, ValueError):
+        return False
+
+
+def _safe_sum(values, description):
+    """安全求和，拒绝溢出结果。"""
+
+    result = math.fsum(values)
+
+    if not math.isfinite(result):
+        raise ValueError(f"{description}计算结果无效")
+
+    return result
 
 
 def calculate_performance(trades):
@@ -42,7 +58,11 @@ def calculate_performance(trades):
 
     profits = []
     losses = []
+    pnl_values = []
+    balances = []
+
     breakeven_trades = 0
+    balance_presence = []
 
     for index, trade in enumerate(trades):
         if not isinstance(trade, dict):
@@ -57,20 +77,46 @@ def calculate_performance(trades):
                 f"第 {index + 1} 笔交易的净盈亏无效"
             )
 
+        pnl = float(pnl)
+        pnl_values.append(pnl)
+
         if pnl > 0:
-            profits.append(float(pnl))
+            profits.append(pnl)
         elif pnl < 0:
-            losses.append(float(pnl))
+            losses.append(pnl)
         else:
             breakeven_trades += 1
+
+        balance = trade.get("balance")
+        balance_presence.append(balance is not None)
+
+        if balance is not None:
+            if not _valid_number(balance) or balance < 0:
+                raise ValueError("交易记录中的账户余额无效")
+
+            balances.append(float(balance))
+
+    # 余额必须全部提供，或者全部不提供。
+    if any(balance_presence) and not all(balance_presence):
+        raise ValueError("交易记录中的账户余额必须完整")
 
     total_trades = len(trades)
     winning_trades = len(profits)
     losing_trades = len(losses)
 
-    total_profit = sum(profits)
-    total_loss = abs(sum(losses))
+    total_profit = _safe_sum(
+        profits,
+        "总盈利",
+    )
+
+    total_loss = abs(
+        _safe_sum(losses, "总亏损")
+    )
+
     net_profit = total_profit - total_loss
+
+    if not math.isfinite(net_profit):
+        raise ValueError("净利润计算结果无效")
 
     win_rate = winning_trades / total_trades * 100
 
@@ -80,7 +126,7 @@ def calculate_performance(trades):
     )
 
     average_loss = (
-        sum(losses) / losing_trades
+        -total_loss / losing_trades
         if losing_trades else 0
     )
 
@@ -91,18 +137,13 @@ def calculate_performance(trades):
     else:
         profit_factor = 0
 
-    balances = []
+    if isinstance(profit_factor, float) and not math.isfinite(
+        profit_factor
+    ):
+        raise ValueError("盈亏比计算结果无效")
 
-    for trade in trades:
-        balance = trade.get("balance")
-
-        if balance is not None:
-            if not _valid_number(balance) or balance < 0:
-                raise ValueError("交易记录中的账户余额无效")
-
-            balances.append(float(balance))
-
-    if len(balances) == total_trades:
+    # 只有完整账户余额记录才能计算真实账户回撤。
+    if balances:
         peak_balance = balances[0]
         max_drawdown = 0
         max_drawdown_percent = 0
@@ -124,20 +165,30 @@ def calculate_performance(trades):
             )
 
     else:
+        # 没有账户余额时，只统计累计盈亏的回撤金额，
+        # 不伪造账户权益百分比回撤。
         cumulative_profit = 0
         peak_profit = 0
         max_drawdown = 0
 
-        for trade in trades:
-            cumulative_profit += float(trade["net_pnl"])
+        for pnl in pnl_values:
+            cumulative_profit += pnl
+
+            if not math.isfinite(cumulative_profit):
+                raise ValueError("累计盈亏计算结果无效")
+
             peak_profit = max(peak_profit, cumulative_profit)
 
             drawdown = peak_profit - cumulative_profit
+
+            if not math.isfinite(drawdown):
+                raise ValueError("最大回撤计算结果无效")
+
             max_drawdown = max(max_drawdown, drawdown)
 
         max_drawdown_percent = None
 
-    return {
+    results = {
         "total_trades": total_trades,
         "winning_trades": winning_trades,
         "losing_trades": losing_trades,
@@ -160,3 +211,10 @@ def calculate_performance(trades):
             else None
         ),
     }
+
+    # 最后再检查输出数值，防止计算或舍入产生非有限结果。
+    for key, value in results.items():
+        if isinstance(value, float) and not math.isfinite(value):
+            raise ValueError(f"{key}计算结果无效")
+
+    return results
