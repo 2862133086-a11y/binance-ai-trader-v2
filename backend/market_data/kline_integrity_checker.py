@@ -1,7 +1,6 @@
 
 """K线完整性检查模块。"""
 
-import math
 from collections import Counter
 
 from .data_validator import validate_kline
@@ -40,16 +39,7 @@ class KlineIntegrityChecker:
         self.interval_ms = INTERVAL_MS[interval]
 
     def check(self, klines):
-        """
-        检查K线数据。
-
-        返回：
-        status：success 或 error
-        valid：是否完整
-        count：有效K线数量
-        errors：发现的问题
-        missing_timestamps：缺失的开盘时间
-        """
+        """检查K线数据的完整性。"""
 
         if not isinstance(klines, (list, tuple)):
             raise ValueError("klines必须是列表或元组")
@@ -64,6 +54,7 @@ class KlineIntegrityChecker:
                 "count": 0,
                 "errors": ["K线数据为空"],
                 "missing_timestamps": [],
+                "duplicate_timestamps": [],
             }
 
         # 第一阶段：检查每根K线
@@ -115,35 +106,33 @@ class KlineIntegrityChecker:
 
         # 第三阶段：检查原始输入顺序是否倒退
         for position in range(1, len(valid_items)):
-            previous_index, previous_time = valid_items[
-                position - 1
-            ]
-
-            current_index, current_time = valid_items[
-                position
-            ]
+            _, previous_time = valid_items[position - 1]
+            current_index, current_time = valid_items[position]
 
             if current_time < previous_time:
                 errors.append(
                     f"第{current_index}根K线时间戳倒退"
                 )
 
-        # 第四阶段：检查缺失周期
+        # 第四阶段：检查缺失周期和不规则间隔
         unique_timestamps = sorted(set(timestamps))
 
         missing_timestamps = []
 
         for position in range(1, len(unique_timestamps)):
-            previous_time = unique_timestamps[
-                position - 1
-            ]
-
-            current_time = unique_timestamps[
-                position
-            ]
+            previous_time = unique_timestamps[position - 1]
+            current_time = unique_timestamps[position]
 
             difference = current_time - previous_time
 
+            # 时间间隔不是周期整数倍，属于不规则间隔
+            if difference % self.interval_ms != 0:
+                errors.append(
+                    f"发现不符合周期的时间间隔："
+                    f"{previous_time} -> {current_time}"
+                )
+
+            # 时间间隔超过一个周期，检查缺失K线
             if difference > self.interval_ms:
                 missing_count = (
                     difference // self.interval_ms
@@ -155,13 +144,6 @@ class KlineIntegrityChecker:
                         + offset * self.interval_ms
                     )
 
-            elif difference % self.interval_ms != 0:
-                errors.append(
-                    f"发现不符合周期的时间间隔："
-                    f"{previous_time} -> {current_time}"
-                )
-
-        # 发现缺失周期也视为完整性问题
         if missing_timestamps:
             errors.append(
                 f"发现{len(missing_timestamps)}个缺失K线周期"
