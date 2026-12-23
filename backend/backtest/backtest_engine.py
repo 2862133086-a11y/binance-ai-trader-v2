@@ -11,6 +11,8 @@
 7. 逐K线账户净值记录
 8. 回测状态自动重置
 9. 数值安全检查
+10. 止损后观察一个完整K线
+11. 保留交易记录的原始计算精度
 
 注意：
 这是简化的现货式盈亏回测模型，
@@ -378,29 +380,25 @@ class BacktestEngine:
         if new_balance < 0:
             raise ValueError("平仓后账户余额不能为负数")
 
-        # 所有计算验证通过后才更新账户状态。
+        # 保留原始计算精度，避免多笔交易累计舍入误差。
         self.balance = new_balance
 
         self.trades.append({
             "index": index,
             "side": position["side"],
-            "entry_price": round(position["entry_price"], 8),
-            "reference_entry_price": round(
-                position["reference_entry_price"], 8
-            ),
-            "exit_price": round(exit_price, 8),
-            "reference_exit_price": round(
-                reference_exit_price, 8
-            ),
-            "stop_loss": round(position["stop_loss"], 8),
-            "quantity": round(position["quantity"], 8),
-            "risk_amount": round(position["risk_amount"], 8),
-            "gross_pnl": round(gross_pnl, 8),
-            "entry_fee": round(position["entry_fee"], 8),
-            "exit_fee": round(exit_fee, 8),
-            "fees": round(total_fees, 8),
-            "net_pnl": round(net_pnl, 8),
-            "balance": round(self.balance, 8),
+            "entry_price": position["entry_price"],
+            "reference_entry_price": position["reference_entry_price"],
+            "exit_price": exit_price,
+            "reference_exit_price": reference_exit_price,
+            "stop_loss": position["stop_loss"],
+            "quantity": position["quantity"],
+            "risk_amount": position["risk_amount"],
+            "gross_pnl": gross_pnl,
+            "entry_fee": position["entry_fee"],
+            "exit_fee": exit_fee,
+            "fees": total_fees,
+            "net_pnl": net_pnl,
+            "balance": self.balance,
             "reason": reason,
         })
 
@@ -452,6 +450,9 @@ class BacktestEngine:
         策略在当前K线收盘后产生信号，
         下一根K线开盘时尝试成交。
 
+        止损发生后，跳过下一根完整K线的信号生成，
+        观察结束后才允许产生新的交易信号。
+
         strategy接收截至当前的收盘价列表。
 
         做空需要：
@@ -478,6 +479,9 @@ class BacktestEngine:
         pending_signal = None
         total_candles = len(candles)
 
+        # 止损后允许重新产生信号的最早K线索引。
+        cooldown_until_index = -1
+
         for index, candle in enumerate(candles):
 
             # 使用上一根K线收盘后产生的信号，
@@ -489,6 +493,8 @@ class BacktestEngine:
                 )
 
             pending_signal = None
+
+            stopped_out = False
 
             # 检查当前K线是否触发止损。
             if position is not None:
@@ -512,6 +518,7 @@ class BacktestEngine:
                         )
 
                         position = None
+                        stopped_out = True
 
                 else:
                     triggered = candle["high"] >= stop_loss
@@ -530,6 +537,11 @@ class BacktestEngine:
                         )
 
                         position = None
+                        stopped_out = True
+
+            # 止损后观察下一根完整K线。
+            if stopped_out:
+                cooldown_until_index = index + 1
 
             # 最后一根K线收盘时，仍持有仓位则平仓。
             if index == total_candles - 1 and position is not None:
@@ -552,8 +564,12 @@ class BacktestEngine:
             self.equity_curve.append(round(equity, 8))
 
             # 当前K线收盘后产生下一根K线的交易信号。
-            # 不在最后一根K线上产生无法执行的信号。
-            if index < total_candles - 1 and position is None:
+            # 止损后的观察K线不允许产生新信号。
+            if (
+                index < total_candles - 1
+                and position is None
+                and index >= cooldown_until_index
+            ):
 
                 history = closes[:index + 1]
 
