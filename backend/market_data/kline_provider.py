@@ -4,11 +4,13 @@
 import json
 import math
 import time
+from datetime import datetime, timezone
 from urllib.error import URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from .data_validator import validate_kline
+from .kline_integrity_checker import KlineIntegrityChecker
 from .market_data_cache import MarketDataCache
 
 
@@ -136,13 +138,178 @@ class BinanceKlineProvider:
 
         return kline
 
+    @staticmethod
+    def _check_monthly_klines(klines, current_time):
+        """按照 UTC 自然月检查月线完整性。"""
+
+        errors = []
+        valid_items = []
+
+        for index, kline in enumerate(klines):
+            open_time = kline["open_time"]
+            close_time = kline["close_time"]
+
+            try:
+                open_date = datetime.fromtimestamp(
+                    open_time / 1000,
+                    tz=timezone.utc,
+                )
+            except (ValueError, OverflowError, OSError):
+                errors.append(
+                    f"第{index}根月线的开盘时间无效"
+                )
+                continue
+
+            if (
+                open_date.day != 1
+                or open_date.hour != 0
+                or open_date.minute != 0
+                or open_date.second != 0
+                or open_date.microsecond != 0
+            ):
+                errors.append(
+                    f"第{index}根月线没有对齐UTC自然月边界"
+                )
+                continue
+
+            if open_date.month == 12:
+                next_month = datetime(
+                    open_date.year + 1,
+                    1,
+                    1,
+                    tzinfo=timezone.utc,
+                )
+            else:
+                next_month = datetime(
+                    open_date.year,
+                    open_date.month + 1,
+                    1,
+                    tzinfo=timezone.utc,
+                )
+
+            expected_close_time = (
+                int(next_month.timestamp() * 1000) - 1
+            )
+
+            if close_time != expected_close_time:
+                errors.append(
+                    f"第{index}根月线的时间跨度与自然月不匹配"
+                )
+                continue
+
+            if open_time > current_time:
+                errors.append(
+                    f"第{index}根月线的开盘时间位于未来"
+                )
+                continue
+
+            if close_time > current_time:
+                errors.append(
+                    f"第{index}根月线尚未收盘"
+                )
+                continue
+
+            valid_items.append((index, open_time))
+
+        timestamps = [
+            timestamp
+            for _, timestamp in valid_items
+        ]
+
+        if len(timestamps) != len(set(timestamps)):
+            errors.append("发现重复月线开盘时间")
+
+        for position in range(1, len(valid_items)):
+            _, previous_time = valid_items[position - 1]
+            current_index, current_time_value = valid_items[position]
+
+            if current_time_value < previous_time:
+                errors.append(
+                    f"第{current_index}根月线时间戳倒退"
+                )
+
+        unique_timestamps = sorted(set(timestamps))
+
+        missing_timestamps = []
+
+        for position in range(1, len(unique_timestamps)):
+            previous_time = unique_timestamps[position - 1]
+            current_time_value = unique_timestamps[position]
+
+            previous_date = datetime.fromtimestamp(
+                previous_time / 1000,
+                tz=timezone.utc,
+            )
+
+            current_date = datetime.fromtimestamp(
+                current_time_value / 1000,
+                tz=timezone.utc,
+            )
+
+            month_difference = (
+                (current_date.year - previous_date.year) * 12
+                + current_date.month
+                - previous_date.month
+            )
+
+            if month_difference > 1:
+                year = previous_date.year
+                month = previous_date.month
+
+                for _ in range(month_difference - 1):
+                    month += 1
+
+                    if month > 12:
+                        month = 1
+                        year += 1
+
+                    missing_date = datetime(
+                        year,
+                        month,
+                        1,
+                        tzinfo=timezone.utc,
+                    )
+
+                    missing_timestamps.append(
+                        int(missing_date.timestamp() * 1000)
+                    )
+
+        if missing_timestamps:
+            errors.append(
+                f"发现{len(missing_timestamps)}个缺失月线周期"
+            )
+
+        return errors
+
+    @staticmethod
+    def _validate_integrity(klines, interval, current_time):
+        """检查整批 K 线数据的完整性。"""
+
+        if interval == "1M":
+            errors = BinanceKlineProvider._check_monthly_klines(
+                klines,
+                current_time,
+            )
+
+            return {
+                "valid": len(errors) == 0,
+                "errors": errors,
+            }
+
+        checker = KlineIntegrityChecker(interval)
+
+        return checker.check(
+            klines,
+            current_time=current_time,
+        )
+
     def fetch_klines(
         self,
         symbol,
         interval="5m",
         limit=500,
     ):
-        """从币安获取已经收盘的历史 K 线。"""
+        """从币安获取并检查已经收盘的历史 K 线。"""
 
         symbol = self._validate_symbol(symbol)
         interval = self._validate_interval(interval)
@@ -193,36 +360,56 @@ class BinanceKlineProvider:
 
         parsed = []
 
-        for raw in payload:
+        for index, raw in enumerate(payload):
             kline = self._parse_kline(raw)
 
             if kline is None:
-                continue
+                return {
+                    "status": "error",
+                    "message": (
+                        f"第{index}条币安 K 线数据格式或数值无效"
+                    ),
+                    "data": [],
+                }
 
-            # 未收盘的 K 线不能进入策略缓存
+            # 未收盘的 K 线不进入后续检查和缓存
             if kline["close_time"] >= now_ms:
                 continue
 
             parsed.append(kline)
 
-        # 按开盘时间去重，重复数据以最后一条为准
-        unique = {}
+        # 先检查原始顺序、重复数据、缺失周期和时间边界
+        # 不提前排序，也不自动去重，避免掩盖异常
+        try:
+            integrity = self._validate_integrity(
+                parsed,
+                interval,
+                now_ms,
+            )
+        except (ValueError, TypeError) as error:
+            return {
+                "status": "error",
+                "message": f"K 线完整性检查失败：{error}",
+                "data": [],
+            }
 
-        for kline in parsed:
-            unique[kline["open_time"]] = kline
-
-        result = [
-            unique[timestamp]
-            for timestamp in sorted(unique)
-        ]
+        if not integrity["valid"]:
+            return {
+                "status": "error",
+                "message": (
+                    "K 线完整性检查失败："
+                    + "；".join(integrity["errors"])
+                ),
+                "data": [],
+            }
 
         return {
             "status": "success",
-            "message": "获取 K 线成功",
+            "message": "获取并检查 K 线成功",
             "symbol": symbol,
             "interval": interval,
-            "count": len(result),
-            "data": result,
+            "count": len(parsed),
+            "data": parsed,
         }
 
     def fetch_and_cache(
@@ -231,7 +418,7 @@ class BinanceKlineProvider:
         interval="5m",
         limit=500,
     ):
-        """获取历史 K 线并原子性写入统一缓存。"""
+        """获取、检查历史 K 线并整批写入统一缓存。"""
 
         result = self.fetch_klines(
             symbol=symbol,
@@ -250,7 +437,7 @@ class BinanceKlineProvider:
                 cached_kline["interval"] = result["interval"]
                 cached_klines.append(cached_kline)
 
-            # 整批校验并提交，避免逐根写入产生部分更新
+            # 完整性检查通过后，才整批写入缓存
             self.cache.add_klines(
                 result["symbol"],
                 cached_klines,
@@ -265,7 +452,7 @@ class BinanceKlineProvider:
 
         return {
             "status": "success",
-            "message": "历史 K 线已写入缓存",
+            "message": "历史 K 线已检查并写入缓存",
             "symbol": result["symbol"],
             "interval": result["interval"],
             "count": result["count"],
