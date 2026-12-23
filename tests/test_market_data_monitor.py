@@ -31,7 +31,6 @@ def test_valid_market_data_is_accepted():
 
 def test_duplicate_timestamp_is_rejected():
     monitor = MarketDataMonitor()
-
     timestamp = time.time()
 
     assert monitor.check(
@@ -45,7 +44,6 @@ def test_duplicate_timestamp_is_rejected():
 
 def test_older_timestamp_is_rejected():
     monitor = MarketDataMonitor()
-
     timestamp = time.time()
 
     assert monitor.check(
@@ -59,7 +57,6 @@ def test_older_timestamp_is_rejected():
 
 def test_different_symbols_are_tracked_separately():
     monitor = MarketDataMonitor()
-
     timestamp = time.time()
 
     assert monitor.check(
@@ -81,7 +78,6 @@ def test_invalid_price_is_rejected():
 
 def test_missing_symbol_is_rejected():
     monitor = MarketDataMonitor()
-
     data = make_data()
     del data["symbol"]
 
@@ -110,7 +106,6 @@ def test_future_timestamp_is_rejected():
 
 def test_reset_symbol():
     monitor = MarketDataMonitor()
-
     timestamp = time.time()
 
     assert monitor.check(
@@ -126,7 +121,6 @@ def test_reset_symbol():
 
 def test_reset_all_symbols():
     monitor = MarketDataMonitor()
-
     timestamp = time.time()
 
     monitor.check(
@@ -148,12 +142,25 @@ def test_reset_all_symbols():
     ) is True
 
 
-def test_invalid_max_delay():
+@pytest.mark.parametrize(
+    "value",
+    [
+        -1,
+        True,
+        float("nan"),
+        float("inf"),
+        float("-inf"),
+    ],
+)
+def test_invalid_max_delay(value):
     with pytest.raises(ValueError):
-        MarketDataMonitor(max_delay=-1)
+        MarketDataMonitor(max_delay=value)
 
-    with pytest.raises(ValueError):
-        MarketDataMonitor(max_delay=True)
+
+def test_zero_max_delay_is_allowed():
+    monitor = MarketDataMonitor(max_delay=0)
+
+    assert monitor.max_delay == 0
 
 
 def test_invalid_reset_symbol():
@@ -161,3 +168,32 @@ def test_invalid_reset_symbol():
 
     with pytest.raises(ValueError):
         monitor.reset(123)
+
+
+def test_empty_reset_symbol_is_rejected():
+    monitor = MarketDataMonitor()
+
+    with pytest.raises(ValueError):
+        monitor.reset("")
+
+
+def test_whitespace_reset_symbol_is_rejected():
+    monitor = MarketDataMonitor()
+
+    with pytest.raises(ValueError):
+        monitor.reset("   ")
+
+
+def test_reset_symbol_is_case_insensitive():
+    monitor = MarketDataMonitor()
+    timestamp = time.time()
+
+    assert monitor.check(
+        make_data("BTCUSDT", timestamp=timestamp)
+    ) is True
+
+    monitor.reset("btcusdt")
+
+    assert monitor.check(
+        make_data("BTCUSDT", timestamp=timestamp)
+    ) is True
