@@ -1,3 +1,4 @@
+
 import pytest
 
 from backend.strategy.decision_engine import make_decision
@@ -5,9 +6,7 @@ from backend.strategy.decision_engine import make_decision
 
 def make_inputs():
     trend = {"direction": "bullish"}
-
     atr = {"atr_ratio": 0.01}
-
     structure = {"direction": "bullish"}
 
     liquidity = {
@@ -22,6 +21,10 @@ def make_inputs():
     volume = {"status": "normal"}
 
     return trend, atr, structure, liquidity, volume
+
+
+def run_decision(inputs):
+    return make_decision(*inputs)
 
 
 def test_make_decision_long():
@@ -44,43 +47,31 @@ def test_make_decision_short():
 
     assert result["decision"] == "SHORT"
     assert result["liquidity_target"] == 95
-    assert any("做空专项风险审核" in reason for reason in result["reasons"])
+    assert any(
+        "做空专项风险审核" in reason
+        for reason in result["reasons"]
+    )
 
 
 def test_make_decision_hold_when_trend_neutral():
-    trend, atr, structure, liquidity, volume = make_inputs()
+    inputs = make_inputs()
+    inputs[0]["direction"] = "neutral"
 
-    trend["direction"] = "neutral"
-
-    result = make_decision(
-        trend, atr, structure, liquidity, volume
-    )
-
-    assert result["decision"] == "HOLD"
+    assert run_decision(inputs)["decision"] == "HOLD"
 
 
 def test_make_decision_hold_when_structure_conflicts():
-    trend, atr, structure, liquidity, volume = make_inputs()
+    inputs = make_inputs()
+    inputs[2]["direction"] = "bearish"
 
-    structure["direction"] = "bearish"
-
-    result = make_decision(
-        trend, atr, structure, liquidity, volume
-    )
-
-    assert result["decision"] == "HOLD"
+    assert run_decision(inputs)["decision"] == "HOLD"
 
 
 def test_make_decision_hold_when_atr_too_high():
-    trend, atr, structure, liquidity, volume = make_inputs()
+    inputs = make_inputs()
+    inputs[1]["atr_ratio"] = 0.06
 
-    atr["atr_ratio"] = 0.06
-
-    result = make_decision(
-        trend, atr, structure, liquidity, volume
-    )
-
-    assert result["decision"] == "HOLD"
+    assert run_decision(inputs)["decision"] == "HOLD"
 
 
 @pytest.mark.parametrize(
@@ -93,154 +84,178 @@ def test_make_decision_hold_when_atr_too_high():
         float("nan"),
         float("inf"),
         float("-inf"),
+        10**10000,
     ],
 )
 def test_make_decision_invalid_atr(invalid_atr):
-    trend, atr, structure, liquidity, volume = make_inputs()
+    inputs = make_inputs()
+    inputs[1]["atr_ratio"] = invalid_atr
 
-    atr["atr_ratio"] = invalid_atr
-
-    result = make_decision(
-        trend, atr, structure, liquidity, volume
-    )
-
-    assert result["decision"] == "HOLD"
+    assert run_decision(inputs)["decision"] == "HOLD"
 
 
 def test_make_decision_hold_when_atr_zero():
-    trend, atr, structure, liquidity, volume = make_inputs()
+    inputs = make_inputs()
+    inputs[1]["atr_ratio"] = 0
 
-    atr["atr_ratio"] = 0
-
-    result = make_decision(
-        trend, atr, structure, liquidity, volume
-    )
-
-    assert result["decision"] == "HOLD"
+    assert run_decision(inputs)["decision"] == "HOLD"
 
 
 def test_make_decision_hold_when_volume_low():
-    trend, atr, structure, liquidity, volume = make_inputs()
+    inputs = make_inputs()
+    inputs[4]["status"] = "low"
 
-    volume["status"] = "low"
-
-    result = make_decision(
-        trend, atr, structure, liquidity, volume
-    )
-
-    assert result["decision"] == "HOLD"
+    assert run_decision(inputs)["decision"] == "HOLD"
 
 
 def test_make_decision_hold_when_volume_unknown():
-    trend, atr, structure, liquidity, volume = make_inputs()
+    inputs = make_inputs()
+    inputs[4]["status"] = "unknown"
 
-    volume["status"] = "unknown"
-
-    result = make_decision(
-        trend, atr, structure, liquidity, volume
-    )
-
-    assert result["decision"] == "HOLD"
+    assert run_decision(inputs)["decision"] == "HOLD"
 
 
 def test_make_decision_hold_when_liquidity_failed():
-    trend, atr, structure, liquidity, volume = make_inputs()
+    inputs = make_inputs()
+    inputs[3]["status"] = "insufficient_data"
 
-    liquidity["status"] = "insufficient_data"
-
-    result = make_decision(
-        trend, atr, structure, liquidity, volume
-    )
-
-    assert result["decision"] == "HOLD"
+    assert run_decision(inputs)["decision"] == "HOLD"
 
 
 def test_make_decision_hold_when_price_invalid():
-    trend, atr, structure, liquidity, volume = make_inputs()
+    inputs = make_inputs()
+    inputs[3]["latest_close"] = True
 
-    liquidity["latest_close"] = True
+    assert run_decision(inputs)["decision"] == "HOLD"
 
-    result = make_decision(
-        trend, atr, structure, liquidity, volume
-    )
 
-    assert result["decision"] == "HOLD"
+@pytest.mark.parametrize(
+    "invalid_price",
+    [
+        None,
+        0,
+        -1,
+        float("nan"),
+        float("inf"),
+        float("-inf"),
+        10**10000,
+    ],
+)
+def test_make_decision_hold_when_price_is_invalid(invalid_price):
+    inputs = make_inputs()
+    inputs[3]["latest_close"] = invalid_price
+
+    assert run_decision(inputs)["decision"] == "HOLD"
 
 
 def test_make_decision_hold_when_liquidity_lists_invalid():
-    trend, atr, structure, liquidity, volume = make_inputs()
+    inputs = make_inputs()
+    inputs[3]["buy_side_liquidity"] = "invalid"
 
-    liquidity["buy_side_liquidity"] = "invalid"
-
-    result = make_decision(
-        trend, atr, structure, liquidity, volume
-    )
-
-    assert result["decision"] == "HOLD"
+    assert run_decision(inputs)["decision"] == "HOLD"
 
 
-def test_make_decision_hold_when_liquidity_level_invalid():
-    trend, atr, structure, liquidity, volume = make_inputs()
+@pytest.mark.parametrize(
+    "field",
+    ["buy_side_liquidity", "sell_side_liquidity"],
+)
+def test_make_decision_hold_when_liquidity_list_empty(field):
+    inputs = make_inputs()
+    inputs[3][field] = []
 
-    liquidity["buy_side_liquidity"] = [105, True]
+    assert run_decision(inputs)["decision"] == "HOLD"
 
-    result = make_decision(
-        trend, atr, structure, liquidity, volume
-    )
 
-    assert result["decision"] == "HOLD"
+@pytest.mark.parametrize(
+    "invalid_level",
+    [
+        None,
+        True,
+        False,
+        0,
+        -1,
+        float("nan"),
+        float("inf"),
+        float("-inf"),
+        10**10000,
+    ],
+)
+def test_make_decision_hold_when_buy_liquidity_level_invalid(
+    invalid_level,
+):
+    inputs = make_inputs()
+    inputs[3]["buy_side_liquidity"] = [105, invalid_level]
+
+    assert run_decision(inputs)["decision"] == "HOLD"
+
+
+def test_make_decision_hold_when_sell_liquidity_level_invalid():
+    inputs = make_inputs()
+    inputs[3]["sell_side_liquidity"] = [95, True]
+
+    assert run_decision(inputs)["decision"] == "HOLD"
 
 
 def test_make_decision_hold_when_buy_liquidity_too_close():
-    trend, atr, structure, liquidity, volume = make_inputs()
+    inputs = make_inputs()
+    inputs[3]["buy_side_liquidity"] = [100.2, 105, 110]
+    inputs[3]["nearest_buy_side"] = 100.2
 
-    liquidity["nearest_buy_side"] = 100.2
-
-    result = make_decision(
-        trend, atr, structure, liquidity, volume
-    )
-
-    assert result["decision"] == "HOLD"
+    assert run_decision(inputs)["decision"] == "HOLD"
 
 
 def test_make_decision_hold_when_sell_liquidity_too_close():
-    trend, atr, structure, liquidity, volume = make_inputs()
+    inputs = make_inputs()
+    inputs[0]["direction"] = "bearish"
+    inputs[2]["direction"] = "bearish"
+    inputs[3]["sell_side_liquidity"] = [99.8, 95, 90]
+    inputs[3]["nearest_sell_side"] = 99.8
 
-    trend["direction"] = "bearish"
-    structure["direction"] = "bearish"
-    liquidity["nearest_sell_side"] = 99.8
-
-    result = make_decision(
-        trend, atr, structure, liquidity, volume
-    )
-
-    assert result["decision"] == "HOLD"
+    assert run_decision(inputs)["decision"] == "HOLD"
 
 
 def test_make_decision_hold_when_buy_liquidity_missing():
-    trend, atr, structure, liquidity, volume = make_inputs()
+    inputs = make_inputs()
+    inputs[3]["nearest_buy_side"] = None
 
-    liquidity["nearest_buy_side"] = None
-
-    result = make_decision(
-        trend, atr, structure, liquidity, volume
-    )
-
-    assert result["decision"] == "HOLD"
+    assert run_decision(inputs)["decision"] == "HOLD"
 
 
 def test_make_decision_hold_when_sell_liquidity_missing():
-    trend, atr, structure, liquidity, volume = make_inputs()
+    inputs = make_inputs()
+    inputs[0]["direction"] = "bearish"
+    inputs[2]["direction"] = "bearish"
+    inputs[3]["nearest_sell_side"] = None
 
-    trend["direction"] = "bearish"
-    structure["direction"] = "bearish"
-    liquidity["nearest_sell_side"] = None
+    assert run_decision(inputs)["decision"] == "HOLD"
 
-    result = make_decision(
-        trend, atr, structure, liquidity, volume
-    )
 
-    assert result["decision"] == "HOLD"
+def test_make_decision_hold_when_nearest_buy_not_in_list():
+    inputs = make_inputs()
+    inputs[3]["nearest_buy_side"] = 106
+
+    assert run_decision(inputs)["decision"] == "HOLD"
+
+
+def test_make_decision_hold_when_nearest_sell_not_in_list():
+    inputs = make_inputs()
+    inputs[3]["nearest_sell_side"] = 94
+
+    assert run_decision(inputs)["decision"] == "HOLD"
+
+
+def test_make_decision_hold_when_buy_level_wrong_direction():
+    inputs = make_inputs()
+    inputs[3]["buy_side_liquidity"] = [95, 105]
+
+    assert run_decision(inputs)["decision"] == "HOLD"
+
+
+def test_make_decision_hold_when_sell_level_wrong_direction():
+    inputs = make_inputs()
+    inputs[3]["sell_side_liquidity"] = [105, 95]
+
+    assert run_decision(inputs)["decision"] == "HOLD"
 
 
 @pytest.mark.parametrize(
@@ -256,8 +271,44 @@ def test_make_decision_invalid_input(invalid_input):
     assert result["decision"] == "HOLD"
 
 
+@pytest.mark.parametrize(
+    "field",
+    [
+        "trend",
+        "atr",
+        "structure",
+        "liquidity",
+        "volume",
+    ],
+)
+def test_make_decision_hold_when_any_input_is_not_dict(field):
+    inputs = list(make_inputs())
+    positions = {
+        "trend": 0,
+        "atr": 1,
+        "structure": 2,
+        "liquidity": 3,
+        "volume": 4,
+    }
+
+    inputs[positions[field]] = None
+
+    assert run_decision(inputs)["decision"] == "HOLD"
+
+
 def test_make_decision_does_not_execute_orders():
     result = make_decision(*make_inputs())
 
     assert "order_id" not in result
     assert "executed" not in result
+
+
+def test_make_decision_extreme_small_price_returns_hold():
+    inputs = make_inputs()
+    inputs[3]["latest_close"] = 5e-324
+    inputs[3]["buy_side_liquidity"] = [1e-323, 2e-323]
+    inputs[3]["sell_side_liquidity"] = [1e-324] if 1e-324 > 0 else [5e-324]
+
+    result = run_decision(inputs)
+
+    assert result["decision"] == "HOLD"
