@@ -24,9 +24,14 @@ def make_result(trades=None, initial_balance=200, final_balance=None):
     }
 
 
-def make_trade(pnl, balance):
+def make_trade(pnl, balance, gross_pnl=None, fees=0):
+    if gross_pnl is None:
+        gross_pnl = pnl
+
     return {
         "net_pnl": pnl,
+        "gross_pnl": gross_pnl,
+        "fees": fees,
         "balance": balance,
     }
 
@@ -39,6 +44,10 @@ def test_empty_trades():
     assert result["total_trades"] == 0
     assert result["net_profit"] == 0
     assert result["max_drawdown"] == 0
+    assert result["total_return"] == 0
+    assert result["total_fees"] == 0
+    assert result["max_consecutive_losses"] == 0
+    assert result["current_consecutive_losses"] == 0
 
 
 def test_profit_and_loss_statistics():
@@ -154,6 +163,133 @@ def test_extremely_large_integer_is_rejected():
     result = make_result(
         trades=[
             make_trade(10**10000, 200),
+        ]
+    )
+
+    with pytest.raises(ValueError):
+        calculate_backtest_metrics(result)
+
+
+def test_total_return():
+    result = make_result(
+        trades=[
+            make_trade(20, 220),
+            make_trade(-10, 210),
+        ]
+    )
+
+    metrics = calculate_backtest_metrics(result)
+
+    assert metrics["net_profit"] == 10
+    assert metrics["total_return"] == 5
+
+
+def test_gross_profit_and_total_fees():
+    result = make_result(
+        trades=[
+            make_trade(8, 208, gross_pnl=10, fees=2),
+            make_trade(-7, 201, gross_pnl=-5, fees=2),
+            make_trade(16, 217, gross_pnl=20, fees=4),
+        ]
+    )
+
+    metrics = calculate_backtest_metrics(result)
+
+    assert metrics["total_gross_profit"] == 30
+    assert metrics["total_gross_loss"] == 5
+    assert metrics["total_fees"] == 8
+
+
+def test_fee_to_gross_profit_ratio():
+    result = make_result(
+        trades=[
+            make_trade(8, 208, gross_pnl=10, fees=2),
+            make_trade(16, 224, gross_pnl=20, fees=4),
+        ]
+    )
+
+    metrics = calculate_backtest_metrics(result)
+
+    assert metrics["fee_to_gross_profit_ratio"] == pytest.approx(
+        20.0
+    )
+
+
+def test_fee_ratio_without_gross_profit():
+    result = make_result(
+        trades=[
+            make_trade(-5, 195, gross_pnl=-4, fees=1),
+        ]
+    )
+
+    metrics = calculate_backtest_metrics(result)
+
+    assert metrics["fee_to_gross_profit_ratio"] == 0
+
+
+def test_max_consecutive_losses():
+    result = make_result(
+        trades=[
+            make_trade(-5, 195),
+            make_trade(-3, 192),
+            make_trade(10, 202),
+            make_trade(-2, 200),
+            make_trade(-4, 196),
+            make_trade(-1, 195),
+        ]
+    )
+
+    metrics = calculate_backtest_metrics(result)
+
+    assert metrics["max_consecutive_losses"] == 3
+    assert metrics["current_consecutive_losses"] == 3
+
+
+def test_breakeven_resets_consecutive_losses():
+    result = make_result(
+        trades=[
+            make_trade(-5, 195),
+            make_trade(0, 195),
+            make_trade(-3, 192),
+        ]
+    )
+
+    metrics = calculate_backtest_metrics(result)
+
+    assert metrics["max_consecutive_losses"] == 1
+    assert metrics["current_consecutive_losses"] == 1
+
+
+def test_current_consecutive_losses_resets_after_profit():
+    result = make_result(
+        trades=[
+            make_trade(-5, 195),
+            make_trade(-3, 192),
+            make_trade(10, 202),
+        ]
+    )
+
+    metrics = calculate_backtest_metrics(result)
+
+    assert metrics["max_consecutive_losses"] == 2
+    assert metrics["current_consecutive_losses"] == 0
+
+
+def test_invalid_trade_fee_is_rejected():
+    result = make_result(
+        trades=[
+            make_trade(10, 210, gross_pnl=12, fees=float("nan")),
+        ]
+    )
+
+    with pytest.raises(ValueError):
+        calculate_backtest_metrics(result)
+
+
+def test_negative_trade_fee_is_rejected():
+    result = make_result(
+        trades=[
+            make_trade(10, 210, gross_pnl=12, fees=-2),
         ]
     )
 
