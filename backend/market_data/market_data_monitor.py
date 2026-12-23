@@ -4,7 +4,7 @@
 import math
 import threading
 
-from .data_validator import validate_market_data
+from .data_validator import validate_market_data, validate_price
 
 
 class MarketDataMonitor:
@@ -26,13 +26,19 @@ class MarketDataMonitor:
 
         self._lock = threading.Lock()
 
-    def check(self, data):
+    def check(self, data, update_price=True):
         """
         检查行情数据。
 
+        update_price=True：
+            检查通过后，同时更新价格和时间戳。
+
+        update_price=False：
+            检查通过后，只更新时间戳。
+
         返回：
-        True：行情有效且时间戳递增。
-        False：无效、重复或时间戳倒退。
+            True：行情有效且时间戳递增。
+            False：行情无效、重复或时间戳倒退。
         """
 
         if not isinstance(data, dict):
@@ -48,14 +54,20 @@ class MarketDataMonitor:
         if not symbol:
             return False
 
+        if not isinstance(update_price, bool):
+            return False
+
         if not validate_market_data(
             data,
             max_delay=self.max_delay,
         ):
             return False
 
-        timestamp = float(data["timestamp"])
-        price = float(data["price"])
+        try:
+            timestamp = float(data["timestamp"])
+            price = float(data["price"])
+        except (TypeError, ValueError, OverflowError):
+            return False
 
         with self._lock:
             previous_timestamp = self.last_timestamps.get(symbol)
@@ -67,6 +79,32 @@ class MarketDataMonitor:
                 return False
 
             self.last_timestamps[symbol] = timestamp
+
+            if update_price:
+                self.last_prices[symbol] = price
+
+        return True
+
+    def record_price(self, symbol, price):
+        """记录已经通过异常检测的正常价格。"""
+
+        if not isinstance(symbol, str):
+            return False
+
+        symbol = symbol.strip().upper()
+
+        if not symbol:
+            return False
+
+        if isinstance(price, bool) or not validate_price(price):
+            return False
+
+        try:
+            price = float(price)
+        except (TypeError, ValueError, OverflowError):
+            return False
+
+        with self._lock:
             self.last_prices[symbol] = price
 
         return True
