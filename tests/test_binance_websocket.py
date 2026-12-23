@@ -640,3 +640,52 @@ def test_anomaly_threshold_none_keeps_existing_behavior(monkeypatch):
         client.market_data_cache.get_latest_price("BTCUSDT")
         == 100000
     )
+def test_anomaly_candidate_is_not_replaced_by_later_jumps(monkeypatch):
+    """连续异常跳变不应不断覆盖最初的候选价格。"""
+
+    client = BinanceFuturesWebSocket(
+        anomaly_threshold_pct=0.05
+    )
+
+    callback = Mock()
+    client.on_price = callback
+
+    allow_timestamp(monkeypatch)
+
+    timestamp = 1760000000000
+
+    # 建立正常价格基准
+    client.on_message(
+        None,
+        make_message(
+            price="90000",
+            timestamp=timestamp,
+        ),
+    )
+
+    # 第一次异常跳变
+    client.on_message(
+        None,
+        make_message(
+            price="100000",
+            timestamp=timestamp + 1000,
+        ),
+    )
+
+    # 第二次继续异常跳变
+    client.on_message(
+        None,
+        make_message(
+            price="110000",
+            timestamp=timestamp + 2000,
+        ),
+    )
+
+    # 最初的异常候选价格应该仍然是 100000
+    assert client.anomaly_candidates["btcusdt"] == 100000
+
+    # 正常缓存不能被异常价格污染
+    assert (
+        client.market_data_cache.get_latest_price("BTCUSDT")
+        == 90000
+    )
