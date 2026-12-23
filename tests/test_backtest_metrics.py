@@ -295,3 +295,52 @@ def test_negative_trade_fee_is_rejected():
 
     with pytest.raises(ValueError):
         calculate_backtest_metrics(result)
+
+def test_expectancy():
+    """交易期望值等于平均每笔净盈亏。"""
+    result = make_result([
+        make_trade(20, 220),
+        make_trade(-10, 210),
+        make_trade(10, 220),
+    ])
+
+    metrics = calculate_backtest_metrics(result)
+
+    assert metrics["expectancy"] == pytest.approx(20 / 3)
+
+
+def test_max_single_profit():
+    """统计单笔最大盈利。"""
+    result = make_result([
+        make_trade(10, 210),
+        make_trade(30, 240),
+        make_trade(-5, 235),
+    ])
+
+    metrics = calculate_backtest_metrics(result)
+
+    assert metrics["max_single_profit"] == 30
+
+
+def test_max_single_loss():
+    """统计单笔最大亏损，返回正数金额。"""
+    result = make_result([
+        make_trade(10, 210),
+        make_trade(-25, 185),
+        make_trade(-5, 180),
+    ])
+
+    metrics = calculate_backtest_metrics(result)
+
+    assert metrics["max_single_loss"] == 25
+
+
+def test_single_profit_and_loss_with_empty_trades():
+    """没有交易时，单笔最大盈亏和期望值均为0。"""
+    result = make_result([])
+
+    metrics = calculate_backtest_metrics(result)
+
+    assert metrics["expectancy"] == 0
+    assert metrics["max_single_profit"] == 0
+    assert metrics["max_single_loss"] == 0
