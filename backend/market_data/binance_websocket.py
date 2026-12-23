@@ -13,13 +13,17 @@ BASE_URL = "wss://fstream.binance.com/stream"
 
 SYMBOLS = ["btcusdt", "ethusdt"]
 
+MAX_RETRY_DELAY = 30
+
 
 class BinanceFuturesWebSocket:
 
     def __init__(self, symbols=None, on_price=None):
         self.symbols = [
-            symbol.lower() for symbol in (symbols or SYMBOLS)
+            symbol.lower()
+            for symbol in (symbols or SYMBOLS)
         ]
+
         self.on_price = on_price
         self.running = False
         self.ws = None
@@ -27,12 +31,17 @@ class BinanceFuturesWebSocket:
 
     def on_open(self, ws):
         print("币安 WebSocket 连接成功")
-        self.retry_delay = 1
 
     def on_message(self, ws, message):
+        """接收并校验实时行情。"""
+
         try:
             payload = json.loads(message)
-            data = payload.get("data", {})
+
+            if not isinstance(payload, dict):
+                return
+
+            data = payload.get("data")
 
             if not isinstance(data, dict):
                 return
@@ -41,10 +50,16 @@ class BinanceFuturesWebSocket:
             price = data.get("c")
             timestamp = data.get("E")
 
-            if not symbol or not validate_price(price):
+            if not isinstance(symbol, str) or not symbol:
                 return
 
-            if not validate_timestamp(timestamp, max_delay=30):
+            if not validate_price(price):
+                return
+
+            if not validate_timestamp(
+                timestamp,
+                max_delay=30,
+            ):
                 print(f"{symbol} 行情时间戳无效，已忽略")
                 return
 
@@ -58,12 +73,19 @@ class BinanceFuturesWebSocket:
             if self.on_price:
                 try:
                     self.on_price(result)
+
                 except Exception as error:
                     print("行情回调处理失败：", error)
+
             else:
                 print(result)
 
-        except (ValueError, TypeError, KeyError) as error:
+        except (
+            ValueError,
+            TypeError,
+            KeyError,
+            OverflowError,
+        ) as error:
             print("行情解析失败：", error)
 
     def on_error(self, ws, error):
@@ -73,6 +95,8 @@ class BinanceFuturesWebSocket:
         print("WebSocket 连接已关闭")
 
     def start(self):
+        """启动行情连接，断线后自动重连。"""
+
         if self.running:
             print("WebSocket 已经在运行")
             return
@@ -88,6 +112,7 @@ class BinanceFuturesWebSocket:
         url = f"{BASE_URL}?streams={streams}"
 
         while self.running:
+
             try:
                 print("正在连接币安实时行情...")
 
@@ -112,11 +137,21 @@ class BinanceFuturesWebSocket:
 
             if self.running:
                 delay = self.retry_delay
-                print(f"{delay} 秒后尝试重新连接...")
+
+                print(
+                    f"{delay} 秒后尝试重新连接..."
+                )
+
                 time.sleep(delay)
-                self.retry_delay = min(delay * 2, 30)
+
+                self.retry_delay = min(
+                    delay * 2,
+                    MAX_RETRY_DELAY,
+                )
 
     def stop(self):
+        """停止行情连接。"""
+
         self.running = False
 
         if self.ws:
@@ -128,6 +163,7 @@ if __name__ == "__main__":
 
     try:
         client.start()
+
     except KeyboardInterrupt:
         client.stop()
         print("行情监控已停止")
