@@ -59,21 +59,17 @@ def calculate_performance(trades):
 
         if pnl > 0:
             profits.append(float(pnl))
-
         elif pnl < 0:
-            losses.append(abs(float(pnl)))
-
+            losses.append(float(pnl))
         else:
             breakeven_trades += 1
 
     total_trades = len(trades)
-
     winning_trades = len(profits)
     losing_trades = len(losses)
 
     total_profit = sum(profits)
-    total_loss = sum(losses)
-
+    total_loss = abs(sum(losses))
     net_profit = total_profit - total_loss
 
     win_rate = winning_trades / total_trades * 100
@@ -84,28 +80,17 @@ def calculate_performance(trades):
     )
 
     average_loss = (
-        total_loss / losing_trades
+        sum(losses) / losing_trades
         if losing_trades else 0
     )
 
-    # 盈亏因子
     if total_loss > 0:
         profit_factor = total_profit / total_loss
-
     elif total_profit > 0:
         profit_factor = "infinity"
-
     else:
         profit_factor = 0
 
-    # 根据每笔净盈亏重建资金曲线
-    # 使用累计盈亏计算回撤，不依赖外部账户余额
-    cumulative_profit = 0
-    peak_profit = 0
-    max_drawdown = 0
-
-    # 资金比例回撤需要初始资金。
-    # 如果交易记录包含 balance，则优先使用实际余额。
     balances = []
 
     for trade in trades:
@@ -119,7 +104,7 @@ def calculate_performance(trades):
 
     if len(balances) == total_trades:
         peak_balance = balances[0]
-        max_drawdown_amount = 0
+        max_drawdown = 0
         max_drawdown_percent = 0
 
         for balance in balances:
@@ -127,36 +112,28 @@ def calculate_performance(trades):
 
             drawdown = peak_balance - balance
 
-            if peak_balance > 0:
-                drawdown_percent = (
-                    drawdown / peak_balance * 100
-                )
-            else:
-                drawdown_percent = 0
-
-            max_drawdown_amount = max(
-                max_drawdown_amount,
-                drawdown,
+            drawdown_percent = (
+                drawdown / peak_balance * 100
+                if peak_balance > 0 else 0
             )
 
+            max_drawdown = max(max_drawdown, drawdown)
             max_drawdown_percent = max(
                 max_drawdown_percent,
                 drawdown_percent,
             )
 
-        max_drawdown = max_drawdown_amount
-
     else:
-        for pnl in [float(t["net_pnl"]) for t in trades]:
-            cumulative_profit += pnl
+        cumulative_profit = 0
+        peak_profit = 0
+        max_drawdown = 0
+
+        for trade in trades:
+            cumulative_profit += float(trade["net_pnl"])
             peak_profit = max(peak_profit, cumulative_profit)
 
             drawdown = peak_profit - cumulative_profit
-
-            max_drawdown = max(
-                max_drawdown,
-                drawdown,
-            )
+            max_drawdown = max(max_drawdown, drawdown)
 
         max_drawdown_percent = None
 
@@ -178,7 +155,7 @@ def calculate_performance(trades):
         ),
         "max_drawdown": round(max_drawdown, 4),
         "max_drawdown_percent": (
-            round(max_drawdown_percent, 4)
+            round(max_drawdown_percent, 8)
             if max_drawdown_percent is not None
             else None
         ),
