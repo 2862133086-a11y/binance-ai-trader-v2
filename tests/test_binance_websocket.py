@@ -5,6 +5,9 @@ from unittest.mock import Mock
 from backend.market_data.binance_websocket import (
     BinanceFuturesWebSocket,
 )
+from backend.market_data.market_data_cache import (
+    MarketDataCache,
+)
 
 
 def allow_timestamp(monkeypatch):
@@ -31,6 +34,17 @@ def reject_timestamp(monkeypatch):
         "backend.market_data.data_validator.validate_timestamp",
         lambda timestamp, max_delay=30: False,
     )
+
+
+def make_message(symbol="BTCUSDT", price="90000", timestamp=1760000000000):
+    return json.dumps({
+        "stream": f"{symbol.lower()}@ticker",
+        "data": {
+            "s": symbol,
+            "c": price,
+            "E": timestamp,
+        },
+    })
 
 
 def test_default_symbols():
@@ -76,23 +90,17 @@ def test_valid_message_calls_callback(monkeypatch):
 
     allow_timestamp(monkeypatch)
 
-    message = json.dumps({
-        "stream": "btcusdt@ticker",
-        "data": {
-            "s": "BTCUSDT",
-            "c": "90000.5",
-            "E": 1760000000000,
-        },
-    })
-
-    client.on_message(None, message)
+    client.on_message(
+        None,
+        make_message(),
+    )
 
     callback.assert_called_once()
 
     result = callback.call_args[0][0]
 
     assert result["symbol"] == "btcusdt"
-    assert result["price"] == 90000.5
+    assert result["price"] == 90000
     assert result["status"] == "success"
     assert result["price_anomaly"] is False
 
@@ -104,15 +112,10 @@ def test_invalid_price_is_ignored(monkeypatch):
 
     allow_timestamp(monkeypatch)
 
-    message = json.dumps({
-        "data": {
-            "s": "BTCUSDT",
-            "c": "-1",
-            "E": 1760000000000,
-        },
-    })
-
-    client.on_message(None, message)
+    client.on_message(
+        None,
+        make_message(price="-1"),
+    )
 
     callback.assert_not_called()
 
@@ -124,15 +127,10 @@ def test_invalid_timestamp_is_ignored(monkeypatch):
 
     reject_timestamp(monkeypatch)
 
-    message = json.dumps({
-        "data": {
-            "s": "BTCUSDT",
-            "c": "90000",
-            "E": 1,
-        },
-    })
-
-    client.on_message(None, message)
+    client.on_message(
+        None,
+        make_message(timestamp=1),
+    )
 
     callback.assert_not_called()
 
@@ -157,15 +155,10 @@ def test_callback_error_does_not_crash(monkeypatch):
 
     allow_timestamp(monkeypatch)
 
-    message = json.dumps({
-        "data": {
-            "s": "BTCUSDT",
-            "c": "90000",
-            "E": 1760000000000,
-        },
-    })
-
-    client.on_message(None, message)
+    client.on_message(
+        None,
+        make_message(),
+    )
 
 
 def test_non_dict_payload_is_ignored():
@@ -201,15 +194,10 @@ def test_unsubscribed_symbol_is_ignored(monkeypatch):
 
     allow_timestamp(monkeypatch)
 
-    message = json.dumps({
-        "data": {
-            "s": "ETHUSDT",
-            "c": "3000",
-            "E": 1760000000000,
-        },
-    })
-
-    client.on_message(None, message)
+    client.on_message(
+        None,
+        make_message(symbol="ETHUSDT"),
+    )
 
     callback.assert_not_called()
 
@@ -221,13 +209,7 @@ def test_duplicate_timestamp_is_ignored(monkeypatch):
 
     allow_timestamp(monkeypatch)
 
-    message = json.dumps({
-        "data": {
-            "s": "BTCUSDT",
-            "c": "90000",
-            "E": 1760000000000,
-        },
-    })
+    message = make_message()
 
     client.on_message(None, message)
     client.on_message(None, message)
@@ -242,23 +224,17 @@ def test_older_timestamp_is_ignored(monkeypatch):
 
     allow_timestamp(monkeypatch)
 
-    def make_message(timestamp, price):
-        return json.dumps({
-            "data": {
-                "s": "BTCUSDT",
-                "c": str(price),
-                "E": timestamp,
-            },
-        })
-
     client.on_message(
         None,
-        make_message(1760000000000, 90000),
+        make_message(timestamp=1760000000000),
     )
 
     client.on_message(
         None,
-        make_message(1759999999000, 89900),
+        make_message(
+            price="89900",
+            timestamp=1759999999000,
+        ),
     )
 
     assert callback.call_count == 1
@@ -284,9 +260,118 @@ def test_subscription_url_contains_all_symbols(monkeypatch):
         fake_websocket_app,
     )
 
-    fake_ws.run_forever.return_value = None
-
     client.start()
 
     fake_ws.run_forever.assert_called_once()
     assert client.running is False
+
+
+def test_websocket_creates_default_cache():
+    client = BinanceFuturesWebSocket()
+
+    assert isinstance(
+        client.market_data_cache,
+        MarketDataCache,
+    )
+
+
+def test_websocket_accepts_external_cache():
+    cache = MarketDataCache()
+
+    client = BinanceFuturesWebSocket(
+        market_data_cache=cache
+    )
+
+    assert client.market_data_cache is cache
+
+
+def test_websocket_rejects_invalid_cache():
+    try:
+        BinanceFuturesWebSocket(
+            market_data_cache={}
+        )
+        assert False, "应该拒绝无效缓存对象"
+    except ValueError:
+        pass
+
+
+def test_valid_message_updates_cache(monkeypatch):
+    client = BinanceFuturesWebSocket()
+
+    allow_timestamp(monkeypatch)
+
+    client.on_message(
+        None,
+        make_message(price="90000"),
+    )
+
+    assert (
+        client.market_data_cache.get_latest_price("BTCUSDT")
+        == 90000
+    )
+
+
+def test_multiple_symbols_update_independent_cache(monkeypatch):
+    client = BinanceFuturesWebSocket()
+
+    allow_timestamp(monkeypatch)
+
+    client.on_message(
+        None,
+        make_message(
+            symbol="BTCUSDT",
+            price="90000",
+        ),
+    )
+
+    client.on_message(
+        None,
+        make_message(
+            symbol="ETHUSDT",
+            price="3000",
+            timestamp=1760000001000,
+        ),
+    )
+
+    assert (
+        client.market_data_cache.get_latest_price("BTCUSDT")
+        == 90000
+    )
+
+    assert (
+        client.market_data_cache.get_latest_price("ETHUSDT")
+        == 3000
+    )
+
+
+def test_invalid_message_does_not_update_cache(monkeypatch):
+    client = BinanceFuturesWebSocket()
+
+    reject_timestamp(monkeypatch)
+
+    client.on_message(
+        None,
+        make_message(price="90000"),
+    )
+
+    assert (
+        client.market_data_cache.get_latest_price("BTCUSDT")
+        is None
+    )
+
+
+def test_external_cache_receives_websocket_price(monkeypatch):
+    cache = MarketDataCache()
+
+    client = BinanceFuturesWebSocket(
+        market_data_cache=cache
+    )
+
+    allow_timestamp(monkeypatch)
+
+    client.on_message(
+        None,
+        make_message(price="91000"),
+    )
+
+    assert cache.get_latest_price("BTCUSDT") == 91000
