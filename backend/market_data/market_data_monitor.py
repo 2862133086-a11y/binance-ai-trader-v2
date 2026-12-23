@@ -1,11 +1,10 @@
 
 """行情数据质量监控模块。"""
 
+import math
 import threading
 
-from .data_validator import (
-    validate_market_data,
-)
+from .data_validator import validate_market_data
 
 
 class MarketDataMonitor:
@@ -15,9 +14,10 @@ class MarketDataMonitor:
         if (
             isinstance(max_delay, bool)
             or not isinstance(max_delay, (int, float))
+            or not math.isfinite(max_delay)
             or max_delay < 0
         ):
-            raise ValueError("max_delay 必须是非负数字")
+            raise ValueError("max_delay 必须是有限的非负数字")
 
         self.max_delay = max_delay
 
@@ -55,6 +55,7 @@ class MarketDataMonitor:
             return False
 
         timestamp = float(data["timestamp"])
+        price = float(data["price"])
 
         with self._lock:
             previous_timestamp = self.last_timestamps.get(symbol)
@@ -66,7 +67,7 @@ class MarketDataMonitor:
                 return False
 
             self.last_timestamps[symbol] = timestamp
-            self.last_prices[symbol] = float(data["price"])
+            self.last_prices[symbol] = price
 
         return True
 
@@ -83,6 +84,9 @@ class MarketDataMonitor:
                 raise ValueError("symbol 必须是字符串")
 
             symbol = symbol.strip().upper()
+
+            if not symbol:
+                raise ValueError("symbol 不能为空")
 
             self.last_timestamps.pop(symbol, None)
             self.last_prices.pop(symbol, None)
