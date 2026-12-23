@@ -11,12 +11,14 @@ MAX_LEVERAGE_LIMIT = 5.0
 
 
 def _valid_number(value):
-    """检查是否为有限数字，拒绝 bool。"""
-    return (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and math.isfinite(value)
-    )
+    """检查是否为有限数字，拒绝 bool 和超大整数。"""
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+
+    try:
+        return math.isfinite(float(value))
+    except (OverflowError, TypeError, ValueError):
+        return False
 
 
 @dataclass
@@ -55,11 +57,7 @@ def calculate_position_size(
     max_position_ratio: float = 0.20,
     config=None,
 ) -> float:
-    """根据止损距离计算允许开仓数量。
-
-    返回：
-        允许开仓的数量，不是仓位金额。
-    """
+    """根据止损距离计算允许开仓数量。"""
 
     if not all(
         _valid_number(value)
@@ -99,13 +97,17 @@ def calculate_position_size(
             config.max_position_ratio,
         )
 
-    # 止损距离决定理论仓位
     risk_amount = balance * risk_ratio
     loss_per_unit = abs(entry_price - stop_loss)
 
+    if not _valid_number(risk_amount) or not _valid_number(loss_per_unit):
+        raise ValueError("风险金额或止损距离无效")
+
+    if loss_per_unit <= 0:
+        raise ValueError("止损距离必须大于零")
+
     position_by_risk = risk_amount / loss_per_unit
 
-    # 账户仓位上限
     position_by_limit = (
         balance * max_position_ratio / entry_price
     )
