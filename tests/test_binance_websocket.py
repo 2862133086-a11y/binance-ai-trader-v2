@@ -146,8 +146,6 @@ def test_invalid_timestamp_is_ignored(monkeypatch):
 
 
 def test_real_timestamp_validation_accepts_current_milliseconds():
-    """真实时间戳校验应该接受当前毫秒时间戳。"""
-
     client = BinanceFuturesWebSocket()
     callback = Mock()
     client.on_price = callback
@@ -161,8 +159,6 @@ def test_real_timestamp_validation_accepts_current_milliseconds():
 
 
 def test_real_timestamp_validation_rejects_stale_timestamp():
-    """真实时间戳校验应该拒绝过期行情。"""
-
     client = BinanceFuturesWebSocket()
     callback = Mock()
     client.on_price = callback
@@ -183,8 +179,6 @@ def test_real_timestamp_validation_rejects_stale_timestamp():
 
 
 def test_real_timestamp_validation_rejects_future_timestamp():
-    """真实时间戳校验应该拒绝未来行情。"""
-
     client = BinanceFuturesWebSocket()
     callback = Mock()
     client.on_price = callback
@@ -446,3 +440,203 @@ def test_external_cache_receives_websocket_price(monkeypatch):
     )
 
     assert cache.get_latest_price("BTCUSDT") == 91000
+
+
+# ==============================
+# 以下是新增的异常价格测试
+# ==============================
+
+
+def test_price_anomaly_is_not_written_to_cache(monkeypatch):
+    """首次出现异常跳变，不应污染正常行情缓存。"""
+
+    client = BinanceFuturesWebSocket(
+        anomaly_threshold_pct=0.05
+    )
+
+    callback = Mock()
+    client.on_price = callback
+
+    allow_timestamp(monkeypatch)
+
+    timestamp = 1760000000000
+
+    # 建立正常价格基准
+    client.on_message(
+        None,
+        make_message(
+            price="90000",
+            timestamp=timestamp,
+        ),
+    )
+
+    assert (
+        client.market_data_cache.get_latest_price("BTCUSDT")
+        == 90000
+    )
+
+    # 价格突然上涨超过 5%
+    client.on_message(
+        None,
+        make_message(
+            price="100000",
+            timestamp=timestamp + 1000,
+        ),
+    )
+
+    # 正常缓存仍然保留原价格
+    assert (
+        client.market_data_cache.get_latest_price("BTCUSDT")
+        == 90000
+    )
+
+    # 异常行情应通过回调报告
+    result = callback.call_args_list[-1][0][0]
+
+    assert result["price"] == 100000
+    assert result["price_anomaly"] is True
+    assert result["status"] == "anomaly"
+
+
+def test_confirmed_price_change_updates_cache(monkeypatch):
+    """连续两次接近的新价格应确认真实价格变化。"""
+
+    client = BinanceFuturesWebSocket(
+        anomaly_threshold_pct=0.05
+    )
+
+    callback = Mock()
+    client.on_price = callback
+
+    allow_timestamp(monkeypatch)
+
+    timestamp = 1760000000000
+
+    client.on_message(
+        None,
+        make_message(
+            price="90000",
+            timestamp=timestamp,
+        ),
+    )
+
+    # 第一次异常跳变，暂不写入缓存
+    client.on_message(
+        None,
+        make_message(
+            price="100000",
+            timestamp=timestamp + 1000,
+        ),
+    )
+
+    assert (
+        client.market_data_cache.get_latest_price("BTCUSDT")
+        == 90000
+    )
+
+    # 第二次价格与异常候选价格接近，确认新价格区间
+    client.on_message(
+        None,
+        make_message(
+            price="100500",
+            timestamp=timestamp + 2000,
+        ),
+    )
+
+    assert (
+        client.market_data_cache.get_latest_price("BTCUSDT")
+        == 100500
+    )
+
+    result = callback.call_args_list[-1][0][0]
+
+    assert result["price"] == 100500
+    assert result["price_anomaly"] is False
+    assert result["status"] == "success"
+
+
+def test_price_recovery_clears_anomaly_candidate(monkeypatch):
+    """异常候选之后价格恢复，应取消异常候选。"""
+
+    client = BinanceFuturesWebSocket(
+        anomaly_threshold_pct=0.05
+    )
+
+    callback = Mock()
+    client.on_price = callback
+
+    allow_timestamp(monkeypatch)
+
+    timestamp = 1760000000000
+
+    client.on_message(
+        None,
+        make_message(
+            price="90000",
+            timestamp=timestamp,
+        ),
+    )
+
+    # 出现异常跳变
+    client.on_message(
+        None,
+        make_message(
+            price="100000",
+            timestamp=timestamp + 1000,
+        ),
+    )
+
+    assert (
+        client.market_data_cache.get_latest_price("BTCUSDT")
+        == 90000
+    )
+
+    # 价格恢复到原有区间
+    client.on_message(
+        None,
+        make_message(
+            price="90500",
+            timestamp=timestamp + 2000,
+        ),
+    )
+
+    assert (
+        client.market_data_cache.get_latest_price("BTCUSDT")
+        == 90500
+    )
+
+    result = callback.call_args_list[-1][0][0]
+
+    assert result["price_anomaly"] is False
+    assert result["status"] == "success"
+
+
+def test_anomaly_threshold_none_keeps_existing_behavior(monkeypatch):
+    """未配置异常阈值时，不启用价格跳变过滤。"""
+
+    client = BinanceFuturesWebSocket()
+
+    allow_timestamp(monkeypatch)
+
+    timestamp = 1760000000000
+
+    client.on_message(
+        None,
+        make_message(
+            price="90000",
+            timestamp=timestamp,
+        ),
+    )
+
+    client.on_message(
+        None,
+        make_message(
+            price="100000",
+            timestamp=timestamp + 1000,
+        ),
+    )
+
+    assert (
+        client.market_data_cache.get_latest_price("BTCUSDT")
+        == 100000
+    )
