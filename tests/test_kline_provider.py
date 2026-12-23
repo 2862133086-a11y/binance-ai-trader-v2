@@ -327,3 +327,99 @@ def test_fetch_and_cache_multiple_klines(monkeypatch):
 
     assert result["status"] == "success"
     assert len(cache.get_klines("BTCUSDT")) == 2
+
+def test_repeated_fetch_does_not_duplicate_cached_klines(monkeypatch):
+    """重复获取同一批 K 线，不应增加重复记录。"""
+    cache = MarketDataCache()
+    provider = BinanceKlineProvider(cache=cache)
+
+    raw = make_raw_kline(
+        open_time=1000,
+        close_time=2000,
+    )
+
+    monkeypatch.setattr(
+        "backend.market_data.kline_provider.urlopen",
+        lambda *args, **kwargs: fake_response([raw]),
+    )
+
+    first = provider.fetch_and_cache(
+        "BTCUSDT",
+        interval="5m",
+    )
+
+    second = provider.fetch_and_cache(
+        "BTCUSDT",
+        interval="5m",
+    )
+
+    result = cache.get_klines(
+        "BTCUSDT",
+        interval="5m",
+    )
+
+    assert first["status"] == "success"
+    assert second["status"] == "success"
+    assert len(result) == 1
+    assert result[0]["open_time"] == 1000
+
+
+def test_provider_keeps_different_intervals_separate(monkeypatch):
+    """Provider 获取不同周期时，缓存不能混合数据。"""
+    cache = MarketDataCache()
+    provider = BinanceKlineProvider(cache=cache)
+
+    raw_1m = make_raw_kline(
+        open_time=1000,
+        close_time=2000,
+        close="105",
+    )
+
+    raw_5m = make_raw_kline(
+        open_time=1000,
+        close_time=2000,
+        close="110",
+    )
+
+    def fake_urlopen(request, **kwargs):
+        if "interval=1m" in request.full_url:
+            return fake_response([raw_1m])
+
+        if "interval=5m" in request.full_url:
+            return fake_response([raw_5m])
+
+        raise AssertionError("请求了未预期的 K 线周期")
+
+    monkeypatch.setattr(
+        "backend.market_data.kline_provider.urlopen",
+        fake_urlopen,
+    )
+
+    result_1m = provider.fetch_and_cache(
+        "BTCUSDT",
+        interval="1m",
+    )
+
+    result_5m = provider.fetch_and_cache(
+        "BTCUSDT",
+        interval="5m",
+    )
+
+    cached_1m = cache.get_klines(
+        "BTCUSDT",
+        interval="1m",
+    )
+
+    cached_5m = cache.get_klines(
+        "BTCUSDT",
+        interval="5m",
+    )
+
+    assert result_1m["status"] == "success"
+    assert result_5m["status"] == "success"
+
+    assert len(cached_1m) == 1
+    assert len(cached_5m) == 1
+
+    assert cached_1m[0]["close"] == 105
+    assert cached_5m[0]["close"] == 110
