@@ -1,4 +1,34 @@
-"""历史行情回测引擎。"""
+
+"""历史行情回测引擎。
+
+支持：
+1. 单仓位管理
+2. 下一根K线开盘成交
+3. 根据止损距离计算仓位
+4. 手续费和滑点
+5. 自动止损和跳空处理
+6. 做空专项开关
+7. 回测状态自动重置
+
+注意：
+这是简化的现货式盈亏回测模型，
+不模拟永续合约保证金、强平和资金费率。
+"""
+
+import math
+
+
+MAX_RISK_PERCENT = 0.005
+MAX_POSITION_PERCENT = 0.20
+
+
+def _valid_number(value):
+    """检查是否为有限数字，拒绝 bool。"""
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    )
 
 
 class BacktestEngine:
@@ -7,75 +37,445 @@ class BacktestEngine:
         self,
         initial_balance=200.0,
         fee_rate=0.001,
+        slippage_rate=0.0005,
+        risk_percent=0.005,
+        max_position_percent=0.20,
+        stop_loss_percent=0.02,
+        allow_short=False,
     ):
+        values = [
+            initial_balance,
+            fee_rate,
+            slippage_rate,
+            risk_percent,
+            max_position_percent,
+            stop_loss_percent,
+        ]
+
+        if not all(_valid_number(v) for v in values):
+            raise ValueError("回测参数必须是有效数字")
+
         if initial_balance <= 0:
             raise ValueError("初始资金必须大于零")
 
-        if not 0 <= fee_rate < 1:
-            raise ValueError("手续费率无效")
+        if not 0 <= fee_rate <= 0.01:
+            raise ValueError("手续费率必须在0到1%之间")
 
-        self.initial_balance = initial_balance
-        self.balance = initial_balance
-        self.fee_rate = fee_rate
+        if not 0 <= slippage_rate <= 0.02:
+            raise ValueError("滑点比例必须在0到2%之间")
+
+        if not 0 < risk_percent <= MAX_RISK_PERCENT:
+            raise ValueError("单笔风险不能超过账户资金的0.5%")
+
+        if not 0 < max_position_percent <= MAX_POSITION_PERCENT:
+            raise ValueError("最大仓位不能超过账户资金的20%")
+
+        if not 0 < stop_loss_percent < 1:
+            raise ValueError("止损比例必须大于0且小于100%")
+
+        if not isinstance(allow_short, bool):
+            raise ValueError("allow_short必须是布尔值")
+
+        self.initial_balance = float(initial_balance)
+        self.fee_rate = float(fee_rate)
+        self.slippage_rate = float(slippage_rate)
+        self.risk_percent = float(risk_percent)
+        self.max_position_percent = float(max_position_percent)
+        self.stop_loss_percent = float(stop_loss_percent)
+        self.allow_short = allow_short
+
+        self.balance = self.initial_balance
         self.trades = []
 
-    def run(self, prices, strategy):
-        """根据策略信号执行历史回测。"""
+    def _reset(self):
+        """重置回测状态。"""
+        self.balance = self.initial_balance
+        self.trades = []
+
+    def _normalize_prices(self, prices):
+        """统一处理收盘价列表或OHLC K线列表。"""
 
         if not isinstance(prices, list):
-            raise ValueError("历史价格必须是列表")
+            raise ValueError("历史行情必须是列表")
 
-        for index, price in enumerate(prices):
-            price = float(price)
+        if len(prices) < 2:
+            raise ValueError("至少需要两条历史行情")
 
-            if price <= 0:
-                continue
+        candles = []
 
-            signal = strategy(prices[:index + 1])
+        for index, item in enumerate(prices):
 
-            if signal not in ("long", "short", "hold"):
-                continue
+            if isinstance(item, dict):
+                try:
+                    open_price = float(item["open"])
+                    high = float(item["high"])
+                    low = float(item["low"])
+                    close = float(item["close"])
+                except (KeyError, TypeError, ValueError, OverflowError):
+                    raise ValueError(
+                        f"第{index + 1}根K线格式错误"
+                    )
 
-            if signal == "hold":
-                continue
-
-            if index + 1 >= len(prices):
-                break
-
-            exit_price = float(prices[index + 1])
-
-            if exit_price <= 0:
-                continue
-
-            quantity = self.balance * 0.1 / price
-
-            entry_fee = price * quantity * self.fee_rate
-            exit_fee = exit_price * quantity * self.fee_rate
-
-            if signal == "long":
-                pnl = (exit_price - price) * quantity
             else:
-                pnl = (price - exit_price) * quantity
+                try:
+                    close = float(item)
+                except (TypeError, ValueError, OverflowError):
+                    raise ValueError(
+                        f"第{index + 1}条价格格式错误"
+                    )
 
-            net_pnl = pnl - entry_fee - exit_fee
+                open_price = close
+                high = close
+                low = close
 
-            self.balance += net_pnl
+            values = [
+                open_price,
+                high,
+                low,
+                close,
+            ]
 
-            self.trades.append({
-                "index": index,
-                "side": signal,
-                "entry_price": price,
-                "exit_price": exit_price,
-                "quantity": quantity,
-                "net_pnl": net_pnl,
-                "balance": self.balance,
+            if not all(_valid_number(v) and v > 0 for v in values):
+                raise ValueError(
+                    f"第{index + 1}条行情包含无效价格"
+                )
+
+            if high < max(open_price, close, low):
+                raise ValueError(
+                    f"第{index + 1}根K线最高价无效"
+                )
+
+            if low > min(open_price, close, high):
+                raise ValueError(
+                    f"第{index + 1}根K线最低价无效"
+                )
+
+            candles.append({
+                "open": open_price,
+                "high": high,
+                "low": low,
+                "close": close,
             })
 
+        return candles
+
+    def _get_signal(self, strategy, history):
+        """获取策略信号，只传递当前及之前的收盘价。"""
+
+        try:
+            signal = strategy(history)
+        except Exception as error:
+            raise ValueError(
+                f"策略执行失败：{error}"
+            ) from error
+
+        if isinstance(signal, str):
+            signal = {
+                "signal": signal,
+            }
+
+        if not isinstance(signal, dict):
+            return None
+
+        direction = signal.get("signal")
+
+        if direction not in ("long", "short", "hold"):
+            return None
+
+        return signal
+
+    def _open_position(self, signal, candle):
+        """计算入场价格、止损和仓位。"""
+
+        side = signal["signal"]
+
+        reference_price = candle["open"]
+
+        if side == "long":
+            entry_price = reference_price * (
+                1 + self.slippage_rate
+            )
+        else:
+            entry_price = reference_price * (
+                1 - self.slippage_rate
+            )
+
+        if entry_price <= 0:
+            return None
+
+        stop_loss = signal.get("stop_loss")
+
+        if stop_loss is None:
+            if side == "long":
+                stop_loss = entry_price * (
+                    1 - self.stop_loss_percent
+                )
+            else:
+                stop_loss = entry_price * (
+                    1 + self.stop_loss_percent
+                )
+
+        if not _valid_number(stop_loss) or stop_loss <= 0:
+            return None
+
+        if side == "long" and stop_loss >= entry_price:
+            return None
+
+        if side == "short" and stop_loss <= entry_price:
+            return None
+
+        # 做空默认关闭，且必须有明确批准
+        if side == "short":
+            if not self.allow_short:
+                return None
+
+            if signal.get("short_approved") is not True:
+                return None
+
+        stop_distance = abs(entry_price - stop_loss)
+
+        if stop_distance <= 0:
+            return None
+
+        # 单笔风险金额
+        risk_amount = self.balance * self.risk_percent
+
+        # 根据止损距离计算理论数量
+        quantity_by_risk = risk_amount / stop_distance
+
+        # 名义仓位上限
+        position_limit = (
+            self.balance * self.max_position_percent
+        )
+
+        quantity_by_limit = position_limit / entry_price
+
+        quantity = min(
+            quantity_by_risk,
+            quantity_by_limit,
+        )
+
+        if not _valid_number(quantity) or quantity <= 0:
+            return None
+
+        notional = quantity * entry_price
+        entry_fee = notional * self.fee_rate
+
+        if entry_fee >= self.balance:
+            return None
+
         return {
-            "initial_balance": self.initial_balance,
+            "side": side,
+            "entry_price": entry_price,
+            "reference_entry_price": reference_price,
+            "stop_loss": stop_loss,
+            "quantity": quantity,
+            "entry_fee": entry_fee,
+            "risk_amount": quantity * stop_distance,
+        }
+
+    def _close_position(
+        self,
+        position,
+        reference_exit_price,
+        index,
+        reason,
+    ):
+        """平仓并计算手续费、滑点和净盈亏。"""
+
+        if position["side"] == "long":
+            exit_price = reference_exit_price * (
+                1 - self.slippage_rate
+            )
+
+            gross_pnl = (
+                exit_price - position["entry_price"]
+            ) * position["quantity"]
+
+        else:
+            exit_price = reference_exit_price * (
+                1 + self.slippage_rate
+            )
+
+            gross_pnl = (
+                position["entry_price"] - exit_price
+            ) * position["quantity"]
+
+        exit_fee = (
+            exit_price
+            * position["quantity"]
+            * self.fee_rate
+        )
+
+        total_fees = position["entry_fee"] + exit_fee
+
+        net_pnl = gross_pnl - total_fees
+
+        self.balance += net_pnl
+
+        if not _valid_number(self.balance):
+            raise ValueError("回测账户余额出现无效数值")
+
+        self.trades.append({
+            "index": index,
+            "side": position["side"],
+            "entry_price": round(position["entry_price"], 8),
+            "reference_entry_price": round(
+                position["reference_entry_price"], 8
+            ),
+            "exit_price": round(exit_price, 8),
+            "reference_exit_price": round(
+                reference_exit_price, 8
+            ),
+            "stop_loss": round(position["stop_loss"], 8),
+            "quantity": round(position["quantity"], 8),
+            "risk_amount": round(position["risk_amount"], 8),
+            "gross_pnl": round(gross_pnl, 8),
+            "entry_fee": round(position["entry_fee"], 8),
+            "exit_fee": round(exit_fee, 8),
+            "fees": round(total_fees, 8),
+            "net_pnl": round(net_pnl, 8),
+            "balance": round(self.balance, 8),
+            "reason": reason,
+        })
+
+    def run(self, prices, strategy):
+        """执行历史回测。
+
+        策略在当前K线收盘后产生信号，
+        下一根K线开盘时尝试成交。
+
+        strategy接收截至当前的收盘价列表。
+        可以返回：
+            "long"
+            "short"
+            "hold"
+
+        也可以返回：
+            {
+                "signal": "long",
+                "stop_loss": 价格
+            }
+
+        做空需要：
+            {
+                "signal": "short",
+                "stop_loss": 价格,
+                "short_approved": True
+            }
+        """
+
+        if not callable(strategy):
+            raise ValueError("strategy必须是可调用函数")
+
+        self._reset()
+
+        candles = self._normalize_prices(prices)
+
+        closes = [
+            candle["close"]
+            for candle in candles
+        ]
+
+        index = 0
+        total_candles = len(candles)
+
+        while index < total_candles - 1:
+
+            history = closes[:index + 1]
+
+            signal = self._get_signal(
+                strategy,
+                history,
+            )
+
+            if signal is None or signal["signal"] == "hold":
+                index += 1
+                continue
+
+            # 下一根K线开盘成交
+            entry_index = index + 1
+
+            position = self._open_position(
+                signal,
+                candles[entry_index],
+            )
+
+            if position is None:
+                index += 1
+                continue
+
+            closed = False
+
+            # 从入场K线开始检查止损
+            for exit_index in range(
+                entry_index,
+                total_candles,
+            ):
+                candle = candles[exit_index]
+                stop_loss = position["stop_loss"]
+
+                if position["side"] == "long":
+                    triggered = candle["low"] <= stop_loss
+
+                    if triggered:
+                        # 跳空低开时按开盘价处理
+                        reference_exit = min(
+                            candle["open"],
+                            stop_loss,
+                        )
+
+                        self._close_position(
+                            position,
+                            reference_exit,
+                            exit_index,
+                            "stop_loss",
+                        )
+
+                        closed = True
+                        break
+
+                else:
+                    triggered = candle["high"] >= stop_loss
+
+                    if triggered:
+                        # 跳空高开时按开盘价处理
+                        reference_exit = max(
+                            candle["open"],
+                            stop_loss,
+                        )
+
+                        self._close_position(
+                            position,
+                            reference_exit,
+                            exit_index,
+                            "stop_loss",
+                        )
+
+                        closed = True
+                        break
+
+            if closed:
+                # 平仓后从下一根K线继续寻找新信号
+                index = exit_index + 1
+                continue
+
+            # 到达历史数据末尾仍未止损，按最后收盘价平仓
+            self._close_position(
+                position,
+                candles[-1]["close"],
+                total_candles - 1,
+                "end_of_data",
+            )
+
+            break
+
+        return {
+            "initial_balance": round(self.initial_balance, 4),
             "final_balance": round(self.balance, 4),
             "net_profit": round(
-                self.balance - self.initial_balance, 4
+                self.balance - self.initial_balance,
+                4,
             ),
             "total_trades": len(self.trades),
             "trades": self.trades,
