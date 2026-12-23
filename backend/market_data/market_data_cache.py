@@ -3,7 +3,7 @@
 
 import math
 import threading
-from collections import deque
+from collections import OrderedDict
 
 from .data_validator import validate_kline
 
@@ -22,9 +22,12 @@ class MarketDataCache:
         self.max_klines = max_klines
 
         self.latest_prices = {}
+
+        # 每个交易对分别保存不同周期的 K 线
         self.klines = {}
 
         self._lock = threading.RLock()
+        self._sequence = 0
 
     def update_price(self, symbol, price):
         """更新指定币种的最新价格。"""
@@ -57,7 +60,7 @@ class MarketDataCache:
             return self.latest_prices.get(symbol)
 
     def add_kline(self, symbol, kline):
-        """添加经过校验的 K 线，并限制历史数据长度。"""
+        """添加 K 线，相同周期和开盘时间的数据自动更新。"""
 
         if not isinstance(symbol, str) or not symbol.strip():
             raise ValueError("symbol 必须是非空字符串")
@@ -69,16 +72,47 @@ class MarketDataCache:
             raise ValueError("K 线数据无效")
 
         symbol = symbol.strip().upper()
+        item = dict(kline)
+
+        interval = item.get("interval", "default")
+
+        if not isinstance(interval, str) or not interval.strip():
+            raise ValueError("K 线周期必须是非空字符串")
+
+        interval = interval.strip()
+
+        open_time = item.get("open_time")
+
+        if open_time is not None:
+            if (
+                isinstance(open_time, bool)
+                or not isinstance(open_time, int)
+                or open_time < 0
+            ):
+                raise ValueError("open_time 必须是非负整数")
+
+            key = (interval, open_time)
+
+        else:
+            # 兼容没有开盘时间的旧测试数据
+            with self._lock:
+                self._sequence += 1
+                key = (interval, "sequence", self._sequence)
 
         with self._lock:
             if symbol not in self.klines:
-                self.klines[symbol] = deque(
-                    maxlen=self.max_klines
-                )
+                self.klines[symbol] = OrderedDict()
 
-            self.klines[symbol].append(dict(kline))
+            history = self.klines[symbol]
 
-    def get_klines(self, symbol, limit=None):
+            # 同一根 K 线直接覆盖，不重复追加
+            history[key] = item
+
+            # 超出容量时，删除最早写入的记录
+            while len(history) > self.max_klines:
+                history.popitem(last=False)
+
+    def get_klines(self, symbol, limit=None, interval=None):
         """获取指定币种的历史 K 线。"""
 
         if not isinstance(symbol, str):
@@ -92,6 +126,15 @@ class MarketDataCache:
             ):
                 raise ValueError("limit 必须是正整数")
 
+        if interval is not None:
+            if (
+                not isinstance(interval, str)
+                or not interval.strip()
+            ):
+                raise ValueError("interval 必须是非空字符串")
+
+            interval = interval.strip()
+
         symbol = symbol.strip().upper()
 
         with self._lock:
@@ -100,12 +143,31 @@ class MarketDataCache:
             if history is None:
                 return []
 
-            result = list(history)
+            result = []
+
+            for item in history.values():
+                if (
+                    interval is not None
+                    and item.get("interval", "default") != interval
+                ):
+                    continue
+
+                result.append(dict(item))
+
+            # 有开盘时间的 K 线按时间排序
+            result.sort(
+                key=lambda item: (
+                    item.get("open_time") is None,
+                    item.get("open_time")
+                    if item.get("open_time") is not None
+                    else 0,
+                )
+            )
 
             if limit is not None:
                 result = result[-limit:]
 
-            return [dict(item) for item in result]
+            return result
 
     def clear(self, symbol=None):
         """清除指定币种或全部行情缓存。"""
