@@ -1,12 +1,12 @@
 import json
 import pytest
 
+from datetime import datetime, timezone
+
 from backend.trading.trade_logger import TradeLogger
 
 
 def test_save_and_load_trade(tmp_path):
-    """测试保存和读取交易记录。"""
-
     file_path = tmp_path / "trade_history.json"
     logger = TradeLogger(file_path)
 
@@ -30,8 +30,6 @@ def test_save_and_load_trade(tmp_path):
 
 
 def test_load_missing_file(tmp_path):
-    """测试文件不存在时返回空列表。"""
-
     file_path = tmp_path / "missing.json"
     logger = TradeLogger(file_path)
 
@@ -39,8 +37,6 @@ def test_load_missing_file(tmp_path):
 
 
 def test_save_multiple_trades(tmp_path):
-    """测试连续保存多笔交易。"""
-
     file_path = tmp_path / "trade_history.json"
     logger = TradeLogger(file_path)
 
@@ -62,8 +58,6 @@ def test_save_multiple_trades(tmp_path):
 
 
 def test_corrupted_json_raises_error(tmp_path):
-    """测试 JSON 文件损坏时明确报错。"""
-
     file_path = tmp_path / "trade_history.json"
     file_path.write_text(
         "{invalid json",
@@ -77,8 +71,6 @@ def test_corrupted_json_raises_error(tmp_path):
 
 
 def test_invalid_trade_raises_error(tmp_path):
-    """测试无效交易记录不能保存。"""
-
     file_path = tmp_path / "trade_history.json"
     logger = TradeLogger(file_path)
 
@@ -87,8 +79,6 @@ def test_invalid_trade_raises_error(tmp_path):
 
 
 def test_nan_trade_raises_error(tmp_path):
-    """测试禁止保存 NaN。"""
-
     file_path = tmp_path / "trade_history.json"
     logger = TradeLogger(file_path)
 
@@ -100,8 +90,6 @@ def test_nan_trade_raises_error(tmp_path):
 
 
 def test_history_must_be_list(tmp_path):
-    """测试历史文件顶层必须是列表。"""
-
     file_path = tmp_path / "trade_history.json"
     file_path.write_text(
         json.dumps({"symbol": "BTCUSDT"}),
@@ -112,3 +100,71 @@ def test_history_must_be_list(tmp_path):
 
     with pytest.raises(ValueError):
         logger.load_history()
+
+
+def test_load_nan_raises_error(tmp_path):
+    """读取历史文件时禁止 NaN。"""
+
+    file_path = tmp_path / "trade_history.json"
+    file_path.write_text(
+        '[{"symbol":"BTCUSDT","net_pnl":NaN}]',
+        encoding="utf-8",
+    )
+
+    logger = TradeLogger(file_path)
+
+    with pytest.raises(ValueError):
+        logger.load_history()
+
+
+def test_load_infinity_raises_error(tmp_path):
+    """读取历史文件时禁止 Infinity。"""
+
+    file_path = tmp_path / "trade_history.json"
+    file_path.write_text(
+        '[{"symbol":"BTCUSDT","net_pnl":Infinity}]',
+        encoding="utf-8",
+    )
+
+    logger = TradeLogger(file_path)
+
+    with pytest.raises(ValueError):
+        logger.load_history()
+
+
+def test_recorded_at_cannot_be_overridden(tmp_path):
+    """外部传入的记录时间不能覆盖系统时间。"""
+
+    file_path = tmp_path / "trade_history.json"
+    logger = TradeLogger(file_path)
+
+    result = logger.save_trade({
+        "symbol": "BTCUSDT",
+        "net_pnl": 2,
+        "recorded_at": "2000-01-01T00:00:00+00:00",
+    })
+
+    recorded_at = datetime.fromisoformat(
+        result["recorded_at"]
+    )
+
+    assert recorded_at.tzinfo is not None
+    assert recorded_at.utcoffset() == timezone.utc.utcoffset(
+        recorded_at
+    )
+    assert result["recorded_at"] != "2000-01-01T00:00:00+00:00"
+
+
+def test_nested_nan_trade_raises_error(tmp_path):
+    """嵌套数据中也不能保存 NaN。"""
+
+    file_path = tmp_path / "trade_history.json"
+    logger = TradeLogger(file_path)
+
+    with pytest.raises(ValueError):
+        logger.save_trade({
+            "symbol": "BTCUSDT",
+            "metadata": {
+                "price": float("nan"),
+            },
+        })
