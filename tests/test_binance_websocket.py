@@ -689,3 +689,66 @@ def test_anomaly_candidate_is_not_replaced_by_later_jumps(monkeypatch):
         client.market_data_cache.get_latest_price("BTCUSDT")
         == 90000
     )
+
+def test_anomaly_candidate_expires_after_timeout(monkeypatch):
+    """异常候选超过10秒未确认，应当失效并重新建立候选。"""
+
+    client = BinanceFuturesWebSocket(
+        anomaly_threshold_pct=0.05
+    )
+
+    callback = Mock()
+    client.on_price = callback
+
+    allow_timestamp(monkeypatch)
+
+    # 模拟单调时钟
+    current_time = [100.0]
+
+    monkeypatch.setattr(
+        time,
+        "monotonic",
+        lambda: current_time[0],
+    )
+
+    timestamp = 1760000000000
+
+    # 建立正常价格基准
+    client.on_message(
+        None,
+        make_message(
+            price="90000",
+            timestamp=timestamp,
+        ),
+    )
+
+    # 第一次异常价格
+    client.on_message(
+        None,
+        make_message(
+            price="100000",
+            timestamp=timestamp + 1000,
+        ),
+    )
+
+    assert client.anomaly_candidates["btcusdt"] == 100000
+
+    # 时间经过11秒，超过10秒有效期
+    current_time[0] = 111.0
+
+    # 新的异常价格应重新建立候选
+    client.on_message(
+        None,
+        make_message(
+            price="110000",
+            timestamp=timestamp + 2000,
+        ),
+    )
+
+    assert client.anomaly_candidates["btcusdt"] == 110000
+
+    # 缓存仍然不能被异常价格污染
+    assert (
+        client.market_data_cache.get_latest_price("BTCUSDT")
+        == 90000
+    )
