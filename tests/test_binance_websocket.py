@@ -752,3 +752,31 @@ def test_anomaly_candidate_expires_after_timeout(monkeypatch):
         client.market_data_cache.get_latest_price("BTCUSDT")
         == 90000
     )
+def test_anomaly_price_does_not_pollute_market_monitor():
+    client = BinanceFuturesWebSocket(
+        symbols=["BTCUSDT"],
+        anomaly_threshold_pct=0.05,
+    )
+
+    client.on_message(
+        None,
+        make_message(
+            symbol="BTCUSDT",
+            price="90000",
+        ),
+    )
+
+    client.on_message(
+        None,
+        make_message(
+            symbol="BTCUSDT",
+            price="100000",
+        ),
+    )
+
+    assert client.last_prices["BTCUSDT"] == 90000.0
+
+    assert (
+        client.market_monitor.last_prices["BTCUSDT"]
+        == 90000.0
+    )
