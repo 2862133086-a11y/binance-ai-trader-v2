@@ -1,65 +1,71 @@
-"""
-行情数据校验模块
-负责检查市场数据的完整性、有效性和时间延迟。
-"""
+"""行情数据校验模块。"""
 
+import math
 import time
 
 
 def validate_price(price):
-    """检查价格是否有效。"""
+    """检查价格是否为有效正数。"""
     try:
-        return float(price) > 0
+        value = float(price)
+        return math.isfinite(value) and value > 0
     except (TypeError, ValueError):
         return False
 
 
 def validate_kline(kline):
     """检查K线数据是否有效。"""
+
     required_fields = [
-        "open",
-        "high",
-        "low",
-        "close",
-        "volume",
+        "open", "high", "low", "close", "volume"
     ]
 
     if not isinstance(kline, dict):
         return False
 
-    for field in required_fields:
-        if field not in kline:
-            return False
+    values = {}
 
+    for field in required_fields:
         try:
             value = float(kline[field])
-        except (TypeError, ValueError):
+        except (KeyError, TypeError, ValueError):
             return False
 
-        if value < 0:
+        if not math.isfinite(value) or value < 0:
             return False
 
-    open_price = float(kline["open"])
-    high_price = float(kline["high"])
-    low_price = float(kline["low"])
-    close_price = float(kline["close"])
+        values[field] = value
 
-    if min(open_price, high_price, low_price, close_price) <= 0:
+    o = values["open"]
+    h = values["high"]
+    l = values["low"]
+    c = values["close"]
+    v = values["volume"]
+
+    if min(o, h, l, c) <= 0:
         return False
 
-    if high_price < max(open_price, close_price, low_price):
+    if h < max(o, c, l):
         return False
 
-    if low_price > min(open_price, close_price, high_price):
+    if l > min(o, c, h):
         return False
 
     return True
 
 
 def validate_timestamp(timestamp, max_delay=10):
-    """检查行情数据是否过期，默认允许延迟10秒。"""
+    """检查实时行情时间戳是否有效。"""
+
     try:
         timestamp = float(timestamp)
+        max_delay = float(max_delay)
+
+        if not math.isfinite(timestamp):
+            return False
+
+        if not math.isfinite(max_delay) or max_delay < 0:
+            return False
 
         if timestamp > 100000000000:
             timestamp /= 1000
@@ -72,15 +78,19 @@ def validate_timestamp(timestamp, max_delay=10):
         return False
 
 
-def validate_market_data(data):
-    """综合检查行情数据。"""
+def validate_market_data(data, max_delay=10):
+    """综合检查实时行情数据。"""
+
     if not isinstance(data, dict):
         return False
 
     if not validate_price(data.get("price")):
         return False
 
-    if not validate_timestamp(data.get("timestamp")):
+    if not validate_timestamp(
+        data.get("timestamp"),
+        max_delay=max_delay,
+    ):
         return False
 
     return True
