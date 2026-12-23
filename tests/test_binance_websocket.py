@@ -21,6 +21,28 @@ def test_custom_symbols_are_lowercase():
     assert client.symbols == ["btcusdt", "ethusdt"]
 
 
+def test_duplicate_symbols_are_removed():
+    client = BinanceFuturesWebSocket(
+        symbols=["BTCUSDT", "btcusdt"]
+    )
+
+    assert client.symbols == ["btcusdt"]
+
+
+def test_invalid_symbols_are_rejected():
+    for symbols in [
+        [],
+        ["BTC-USDT"],
+        [123],
+        "BTCUSDT",
+    ]:
+        try:
+            BinanceFuturesWebSocket(symbols=symbols)
+            assert False, f"应该拒绝无效币种：{symbols}"
+        except ValueError:
+            pass
+
+
 def test_valid_message_calls_callback(monkeypatch):
     client = BinanceFuturesWebSocket()
     callback = Mock()
@@ -46,7 +68,7 @@ def test_valid_message_calls_callback(monkeypatch):
 
     result = callback.call_args[0][0]
 
-    assert result["symbol"] == "BTCUSDT"
+    assert result["symbol"] == "btcusdt"
     assert result["price"] == 90000.5
     assert result["status"] == "success"
 
@@ -154,6 +176,88 @@ def test_non_dict_data_is_ignored():
     callback.assert_not_called()
 
 
+def test_unsubscribed_symbol_is_ignored(monkeypatch):
+    client = BinanceFuturesWebSocket(
+        symbols=["BTCUSDT"]
+    )
+
+    callback = Mock()
+    client.on_price = callback
+
+    monkeypatch.setattr(
+        "backend.market_data.binance_websocket.validate_timestamp",
+        lambda timestamp, max_delay=30: True,
+    )
+
+    message = json.dumps({
+        "data": {
+            "s": "ETHUSDT",
+            "c": "3000",
+            "E": 1760000000000,
+        },
+    })
+
+    client.on_message(None, message)
+
+    callback.assert_not_called()
+
+
+def test_duplicate_timestamp_is_ignored(monkeypatch):
+    client = BinanceFuturesWebSocket()
+    callback = Mock()
+    client.on_price = callback
+
+    monkeypatch.setattr(
+        "backend.market_data.binance_websocket.validate_timestamp",
+        lambda timestamp, max_delay=30: True,
+    )
+
+    message = json.dumps({
+        "data": {
+            "s": "BTCUSDT",
+            "c": "90000",
+            "E": 1760000000000,
+        },
+    })
+
+    client.on_message(None, message)
+    client.on_message(None, message)
+
+    assert callback.call_count == 1
+
+
+def test_older_timestamp_is_ignored(monkeypatch):
+    client = BinanceFuturesWebSocket()
+    callback = Mock()
+    client.on_price = callback
+
+    monkeypatch.setattr(
+        "backend.market_data.binance_websocket.validate_timestamp",
+        lambda timestamp, max_delay=30: True,
+    )
+
+    def make_message(timestamp, price):
+        return json.dumps({
+            "data": {
+                "s": "BTCUSDT",
+                "c": str(price),
+                "E": timestamp,
+            },
+        })
+
+    client.on_message(
+        None,
+        make_message(1760000000000, 90000),
+    )
+
+    client.on_message(
+        None,
+        make_message(1759999999000, 89900),
+    )
+
+    assert callback.call_count == 1
+
+
 def test_subscription_url_contains_all_symbols(monkeypatch):
     client = BinanceFuturesWebSocket(
         symbols=["BTCUSDT", "ETHUSDT"]
@@ -165,7 +269,6 @@ def test_subscription_url_contains_all_symbols(monkeypatch):
         assert "btcusdt@ticker" in url
         assert "ethusdt@ticker" in url
 
-        # 模拟一次连接结束，并主动停止循环
         client.running = False
 
         return fake_ws
