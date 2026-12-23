@@ -5,8 +5,7 @@ import math
 
 
 def _valid_number(value):
-    """检查是否为有限数字，拒绝 bool 和溢出数值。"""
-
+    """检查是否为有限数字，拒绝 bool。"""
     if isinstance(value, bool):
         return False
 
@@ -21,14 +20,13 @@ def _valid_number(value):
 
 def _safe_sum(values):
     """安全累计数字，防止累计结果溢出。"""
-
     total = 0.0
 
     for value in values:
         total += value
 
         if not math.isfinite(total):
-            raise ValueError("累计盈亏出现无效数值")
+            raise ValueError("累计数值出现无效结果")
 
     return total
 
@@ -45,7 +43,6 @@ def calculate_max_drawdown(equity_curve):
     values = []
 
     for value in equity_curve:
-
         if not _valid_number(value):
             raise ValueError("资金曲线包含无效数字")
 
@@ -60,7 +57,6 @@ def calculate_max_drawdown(equity_curve):
     max_drawdown = 0.0
 
     for value in values:
-
         peak = max(peak, value)
 
         if peak > 0:
@@ -93,7 +89,13 @@ def calculate_backtest_metrics(result):
 
     profits = []
     losses = []
+    gross_profits = []
+    gross_losses = []
+    fees_list = []
+
     breakeven_trades = 0
+    max_consecutive_losses = 0
+    current_consecutive_losses = 0
 
     previous_balance = initial_balance
     trade_equity_curve = [initial_balance]
@@ -121,10 +123,32 @@ def calculate_backtest_metrics(result):
                 f"第{index + 1}笔交易账户余额无效"
             )
 
+        # 兼容旧交易记录：缺失毛盈亏时使用净盈亏。
+        gross_pnl = trade.get("gross_pnl", pnl)
+
+        # 兼容旧交易记录：缺失手续费时按0处理。
+        fees = trade.get("fees", 0)
+
+        if not _valid_number(gross_pnl):
+            raise ValueError(
+                f"第{index + 1}笔交易毛盈亏无效"
+            )
+
+        if not _valid_number(fees):
+            raise ValueError(
+                f"第{index + 1}笔交易手续费无效"
+            )
+
         pnl = float(pnl)
         balance = float(balance)
+        gross_pnl = float(gross_pnl)
+        fees = float(fees)
 
-        # 验证每笔交易的余额连续性。
+        if fees < 0:
+            raise ValueError(
+                f"第{index + 1}笔交易手续费不能为负数"
+            )
+
         expected_balance = previous_balance + pnl
 
         if not math.isfinite(expected_balance):
@@ -142,28 +166,57 @@ def calculate_backtest_metrics(result):
 
         if pnl > 0:
             profits.append(pnl)
+            current_consecutive_losses = 0
 
         elif pnl < 0:
             losses.append(abs(pnl))
+            current_consecutive_losses += 1
+
+            max_consecutive_losses = max(
+                max_consecutive_losses,
+                current_consecutive_losses,
+            )
 
         else:
             breakeven_trades += 1
+            current_consecutive_losses = 0
+
+        if gross_pnl > 0:
+            gross_profits.append(gross_pnl)
+
+        elif gross_pnl < 0:
+            gross_losses.append(abs(gross_pnl))
+
+        fees_list.append(fees)
 
         previous_balance = balance
         trade_equity_curve.append(balance)
 
     total_trades = len(trades)
-
     winning_trades = len(profits)
     losing_trades = len(losses)
 
     total_profit = _safe_sum(profits)
     total_loss = _safe_sum(losses)
-
     net_profit = total_profit - total_loss
+
+    total_gross_profit = _safe_sum(gross_profits)
+    total_gross_loss = _safe_sum(gross_losses)
+    total_fees = _safe_sum(fees_list)
 
     if not math.isfinite(net_profit):
         raise ValueError("净利润计算出现无效数值")
+
+    total_return = net_profit / initial_balance * 100
+
+    if not math.isfinite(total_return):
+        raise ValueError("总收益率计算出现无效数值")
+
+    fee_to_gross_profit_ratio = (
+        total_fees / total_gross_profit * 100
+        if total_gross_profit > 0
+        else 0
+    )
 
     win_rate = (
         winning_trades / total_trades * 100
@@ -180,7 +233,6 @@ def calculate_backtest_metrics(result):
         if losing_trades else 0
     )
 
-    # 平均盈亏比：平均盈利 / 平均亏损。
     if average_loss > 0:
         average_win_loss_ratio = (
             average_profit / average_loss
@@ -191,17 +243,13 @@ def calculate_backtest_metrics(result):
     else:
         average_win_loss_ratio = 0
 
-    # 盈亏因子。
     if total_loss > 0:
         profit_factor = total_profit / total_loss
-
     elif total_profit > 0:
         profit_factor = "infinity"
-
     else:
         profit_factor = 0
 
-    # 优先使用逐K线净值曲线。
     equity_curve = result.get("equity_curve")
 
     if equity_curve is None:
@@ -224,11 +272,8 @@ def calculate_backtest_metrics(result):
     ):
         raise ValueError("资金曲线初始余额不一致")
 
-    max_drawdown = calculate_max_drawdown(
-        equity_curve
-    )
+    max_drawdown = calculate_max_drawdown(equity_curve)
 
-    # 检查最终余额。
     final_balance = result.get("final_balance")
 
     if final_balance is not None:
@@ -264,6 +309,15 @@ def calculate_backtest_metrics(result):
         "total_profit": round(total_profit, 4),
         "total_loss": round(total_loss, 4),
         "net_profit": round(net_profit, 4),
+        "total_return": round(total_return, 4),
+        "total_gross_profit": round(total_gross_profit, 4),
+        "total_gross_loss": round(total_gross_loss, 4),
+        "total_fees": round(total_fees, 4),
+        "fee_to_gross_profit_ratio": round(
+            fee_to_gross_profit_ratio, 4
+        ),
+        "max_consecutive_losses": max_consecutive_losses,
+        "current_consecutive_losses": current_consecutive_losses,
         "average_profit": round(average_profit, 4),
         "average_loss": round(average_loss, 4),
         "average_win_loss_ratio": (
