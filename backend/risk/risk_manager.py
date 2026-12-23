@@ -1,14 +1,50 @@
-"""AI 智能交易系统风险管理模块。"""
 
+"""AI 智能交易系统统一风险管理模块。"""
+
+import math
 from dataclasses import dataclass
+
+
+MAX_RISK_LIMIT = 0.005
+MAX_POSITION_LIMIT = 0.20
+MAX_LEVERAGE_LIMIT = 5.0
+
+
+def _valid_number(value):
+    """检查是否为有限数字，拒绝 bool。"""
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    )
 
 
 @dataclass
 class RiskConfig:
-    """风险控制参数。"""
+    """统一风险控制参数。"""
+
     max_risk_per_trade: float = 0.005
     max_position_ratio: float = 0.20
     max_leverage: float = 5.0
+
+    def __post_init__(self):
+        if not _valid_number(self.max_risk_per_trade):
+            raise ValueError("单笔风险比例无效")
+
+        if not _valid_number(self.max_position_ratio):
+            raise ValueError("最大仓位比例无效")
+
+        if not _valid_number(self.max_leverage):
+            raise ValueError("最大杠杆无效")
+
+        if not 0 < self.max_risk_per_trade <= MAX_RISK_LIMIT:
+            raise ValueError("单笔风险不能超过账户资金的0.5%")
+
+        if not 0 < self.max_position_ratio <= MAX_POSITION_LIMIT:
+            raise ValueError("最大仓位不能超过账户资金的20%")
+
+        if not 0 < self.max_leverage <= MAX_LEVERAGE_LIMIT:
+            raise ValueError("最大杠杆不能超过5倍")
 
 
 def calculate_position_size(
@@ -17,30 +53,72 @@ def calculate_position_size(
     stop_loss: float,
     risk_ratio: float = 0.005,
     max_position_ratio: float = 0.20,
+    config=None,
 ) -> float:
-    """根据止损距离计算允许开仓数量。"""
+    """根据止损距离计算允许开仓数量。
 
-    if balance <= 0 or entry_price <= 0:
-        raise ValueError("账户余额和入场价格必须大于零")
+    返回：
+        允许开仓的数量，不是仓位金额。
+    """
 
-    if not 0 < risk_ratio <= 1:
-        raise ValueError("风险比例必须在0到1之间")
+    if not all(
+        _valid_number(value)
+        for value in (balance, entry_price, stop_loss)
+    ):
+        raise ValueError("账户余额、入场价格和止损价格必须是有效数字")
 
-    if not 0 < max_position_ratio <= 1:
-        raise ValueError("仓位比例必须在0到1之间")
+    if balance <= 0 or entry_price <= 0 or stop_loss <= 0:
+        raise ValueError("账户余额和价格必须大于零")
 
-    if stop_loss <= 0 or stop_loss == entry_price:
-        raise ValueError("止损价格无效")
+    if stop_loss == entry_price:
+        raise ValueError("止损价格不能等于入场价格")
 
+    if not _valid_number(risk_ratio):
+        raise ValueError("风险比例无效")
+
+    if not _valid_number(max_position_ratio):
+        raise ValueError("仓位比例无效")
+
+    if not 0 < risk_ratio <= MAX_RISK_LIMIT:
+        raise ValueError("单笔风险比例不能超过0.5%")
+
+    if not 0 < max_position_ratio <= MAX_POSITION_LIMIT:
+        raise ValueError("仓位比例不能超过20%")
+
+    if config is not None:
+        if not isinstance(config, RiskConfig):
+            raise TypeError("config 必须是 RiskConfig")
+
+        risk_ratio = min(
+            risk_ratio,
+            config.max_risk_per_trade,
+        )
+
+        max_position_ratio = min(
+            max_position_ratio,
+            config.max_position_ratio,
+        )
+
+    # 止损距离决定理论仓位
     risk_amount = balance * risk_ratio
     loss_per_unit = abs(entry_price - stop_loss)
 
     position_by_risk = risk_amount / loss_per_unit
+
+    # 账户仓位上限
     position_by_limit = (
         balance * max_position_ratio / entry_price
     )
 
-    return min(position_by_risk, position_by_limit)
+    quantity = min(
+        position_by_risk,
+        position_by_limit,
+    )
+
+    if not _valid_number(quantity) or quantity <= 0:
+        raise ValueError("计算出的仓位数量无效")
+
+    return quantity
 
 
 def check_trade_risk(
@@ -48,7 +126,13 @@ def check_trade_risk(
     stop_loss: float,
     side: str,
 ) -> bool:
-    """检查止损方向是否正确。"""
+    """检查入场价格和止损方向是否正确。"""
+
+    if not _valid_number(entry_price):
+        return False
+
+    if not _valid_number(stop_loss):
+        return False
 
     if entry_price <= 0 or stop_loss <= 0:
         return False
@@ -62,7 +146,29 @@ def check_trade_risk(
     return False
 
 
-def check_leverage(leverage: float, max_leverage: float = 5.0) -> bool:
-    """检查杠杆是否超过限制。"""
+def check_leverage(
+    leverage: float,
+    max_leverage: float = 5.0,
+    config=None,
+) -> bool:
+    """检查杠杆是否在允许范围内。"""
+
+    if not _valid_number(leverage):
+        return False
+
+    if not _valid_number(max_leverage):
+        return False
+
+    if max_leverage <= 0 or max_leverage > MAX_LEVERAGE_LIMIT:
+        return False
+
+    if config is not None:
+        if not isinstance(config, RiskConfig):
+            return False
+
+        max_leverage = min(
+            max_leverage,
+            config.max_leverage,
+        )
 
     return 0 < leverage <= max_leverage
