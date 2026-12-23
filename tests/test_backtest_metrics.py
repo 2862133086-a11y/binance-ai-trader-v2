@@ -344,3 +344,58 @@ def test_single_profit_and_loss_with_empty_trades():
     assert metrics["expectancy"] == 0
     assert metrics["max_single_profit"] == 0
     assert metrics["max_single_loss"] == 0
+
+def test_max_consecutive_wins():
+    """统计最大连续盈利次数。"""
+    result = make_result([
+        make_trade(10, 210),
+        make_trade(20, 230),
+        make_trade(-5, 225),
+        make_trade(15, 240),
+        make_trade(12, 252),
+        make_trade(8, 260),
+    ])
+
+    metrics = calculate_backtest_metrics(result)
+
+    assert metrics["max_consecutive_wins"] == 3
+
+
+def test_average_consecutive_wins():
+    """统计平均连续盈利次数。"""
+    result = make_result([
+        make_trade(10, 210),
+        make_trade(20, 230),
+        make_trade(-5, 225),
+        make_trade(15, 240),
+        make_trade(-5, 235),
+        make_trade(8, 243),
+        make_trade(6, 249),
+    ])
+
+    metrics = calculate_backtest_metrics(result)
+
+    assert metrics["average_consecutive_wins"] == pytest.approx(5 / 3)
+
+
+def test_breakeven_resets_consecutive_wins():
+    """持平交易应中断连续盈利。"""
+    result = make_result([
+        make_trade(10, 210),
+        make_trade(0, 210),
+        make_trade(5, 215),
+    ])
+
+    metrics = calculate_backtest_metrics(result)
+
+    assert metrics["max_consecutive_wins"] == 1
+
+
+def test_empty_trades_have_zero_consecutive_wins():
+    """没有交易时，连续盈利指标为0。"""
+    result = make_result([])
+
+    metrics = calculate_backtest_metrics(result)
+
+    assert metrics["max_consecutive_wins"] == 0
+    assert metrics["average_consecutive_wins"] == 0
