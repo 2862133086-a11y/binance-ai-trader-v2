@@ -154,7 +154,7 @@ class BinanceFuturesWebSocket:
 
             with self._lock:
 
-                # 先检查行情时间戳，但不更新监控器价格
+                # 每条行情只检查一次时间戳，不提前更新正常价格
                 if not self.market_monitor.check(
                     monitor_data,
                     update_price=False,
@@ -165,15 +165,16 @@ class BinanceFuturesWebSocket:
 
                 price_anomaly = False
                 status = "success"
-                should_update_cache = True
-                should_update_monitor_price = True
+                should_update_price = True
 
+                # 未启用异常价格检测
                 if self.anomaly_threshold_pct is None:
 
                     self.last_prices[symbol] = price
                     self.anomaly_candidates.pop(symbol, None)
                     self.anomaly_candidate_times.pop(symbol, None)
 
+                # 首次收到该币种行情，建立价格基准
                 elif previous_price is None:
 
                     self.last_prices[symbol] = price
@@ -187,7 +188,7 @@ class BinanceFuturesWebSocket:
                     candidate_price = self.anomaly_candidates.get(symbol)
                     candidate_time = self.anomaly_candidate_times.get(symbol)
 
-                    # 异常候选超时
+                    # 异常候选超时，清除旧候选
                     if (
                         candidate_price is not None
                         and candidate_time is not None
@@ -202,13 +203,14 @@ class BinanceFuturesWebSocket:
 
                     if candidate_price is not None:
 
-                        # 确认新的价格区间
+                        # 新价格与候选价格接近，确认新区间
                         if not is_price_jump(
                             candidate_price,
                             price,
                             self.anomaly_threshold_pct,
                         ):
                             self.last_prices[symbol] = price
+
                             self.anomaly_candidates.pop(symbol, None)
                             self.anomaly_candidate_times.pop(symbol, None)
 
@@ -219,17 +221,19 @@ class BinanceFuturesWebSocket:
                             self.anomaly_threshold_pct,
                         ):
                             self.last_prices[symbol] = price
+
                             self.anomaly_candidates.pop(symbol, None)
                             self.anomaly_candidate_times.pop(symbol, None)
 
+                        # 仍然无法确认价格变化
                         else:
                             price_anomaly = True
                             status = "anomaly"
-                            should_update_cache = False
-                            should_update_monitor_price = False
+                            should_update_price = False
 
                     else:
 
+                        # 发现新的异常价格候选
                         if is_price_jump(
                             previous_price,
                             price,
@@ -240,26 +244,25 @@ class BinanceFuturesWebSocket:
 
                             price_anomaly = True
                             status = "anomaly"
-                            should_update_cache = False
-                            should_update_monitor_price = False
+                            should_update_price = False
 
                         else:
                             self.last_prices[symbol] = price
 
-                # 只有确认正常的价格才更新监控器价格
-                if should_update_monitor_price:
-                    self.market_monitor.check(
-                        monitor_data,
-                        update_price=True,
+                # 只有正常价格才能更新缓存和监控器
+                if should_update_price:
+
+                    self.market_monitor.record_price(
+                        symbol,
+                        price,
                     )
 
-                self.last_timestamps[symbol] = timestamp
-
-                if should_update_cache:
                     self.market_data_cache.update_price(
                         symbol,
                         price,
                     )
+
+                self.last_timestamps[symbol] = timestamp
 
             result = {
                 "symbol": symbol,
