@@ -774,7 +774,7 @@ def test_anomaly_price_does_not_pollute_market_monitor():
         ),
     )
 
-    assert client.last_prices["BTCUSDT"] == 90000.0
+    assert client.last_prices["btcusdt"] == 90000.0
 
     assert (
         client.market_monitor.last_prices["BTCUSDT"]
