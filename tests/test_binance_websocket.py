@@ -7,6 +7,32 @@ from backend.market_data.binance_websocket import (
 )
 
 
+def allow_timestamp(monkeypatch):
+    """让测试中的两层时间戳校验都通过。"""
+    monkeypatch.setattr(
+        "backend.market_data.binance_websocket.validate_timestamp",
+        lambda timestamp, max_delay=30: True,
+    )
+
+    monkeypatch.setattr(
+        "backend.market_data.market_data_monitor.validate_timestamp",
+        lambda timestamp, max_delay=30: True,
+    )
+
+
+def reject_timestamp(monkeypatch):
+    """让测试中的两层时间戳校验都拒绝数据。"""
+    monkeypatch.setattr(
+        "backend.market_data.binance_websocket.validate_timestamp",
+        lambda timestamp, max_delay=30: False,
+    )
+
+    monkeypatch.setattr(
+        "backend.market_data.market_data_monitor.validate_timestamp",
+        lambda timestamp, max_delay=30: False,
+    )
+
+
 def test_default_symbols():
     client = BinanceFuturesWebSocket()
 
@@ -48,10 +74,7 @@ def test_valid_message_calls_callback(monkeypatch):
     callback = Mock()
     client.on_price = callback
 
-    monkeypatch.setattr(
-        "backend.market_data.binance_websocket.validate_timestamp",
-        lambda timestamp, max_delay=30: True,
-    )
+    allow_timestamp(monkeypatch)
 
     message = json.dumps({
         "stream": "btcusdt@ticker",
@@ -71,6 +94,7 @@ def test_valid_message_calls_callback(monkeypatch):
     assert result["symbol"] == "btcusdt"
     assert result["price"] == 90000.5
     assert result["status"] == "success"
+    assert result["price_anomaly"] is False
 
 
 def test_invalid_price_is_ignored(monkeypatch):
@@ -78,10 +102,7 @@ def test_invalid_price_is_ignored(monkeypatch):
     callback = Mock()
     client.on_price = callback
 
-    monkeypatch.setattr(
-        "backend.market_data.binance_websocket.validate_timestamp",
-        lambda timestamp, max_delay=30: True,
-    )
+    allow_timestamp(monkeypatch)
 
     message = json.dumps({
         "data": {
@@ -101,10 +122,7 @@ def test_invalid_timestamp_is_ignored(monkeypatch):
     callback = Mock()
     client.on_price = callback
 
-    monkeypatch.setattr(
-        "backend.market_data.binance_websocket.validate_timestamp",
-        lambda timestamp, max_delay=30: False,
-    )
+    reject_timestamp(monkeypatch)
 
     message = json.dumps({
         "data": {
@@ -137,10 +155,7 @@ def test_callback_error_does_not_crash(monkeypatch):
 
     client.on_price = broken_callback
 
-    monkeypatch.setattr(
-        "backend.market_data.binance_websocket.validate_timestamp",
-        lambda timestamp, max_delay=30: True,
-    )
+    allow_timestamp(monkeypatch)
 
     message = json.dumps({
         "data": {
@@ -184,10 +199,7 @@ def test_unsubscribed_symbol_is_ignored(monkeypatch):
     callback = Mock()
     client.on_price = callback
 
-    monkeypatch.setattr(
-        "backend.market_data.binance_websocket.validate_timestamp",
-        lambda timestamp, max_delay=30: True,
-    )
+    allow_timestamp(monkeypatch)
 
     message = json.dumps({
         "data": {
@@ -207,10 +219,7 @@ def test_duplicate_timestamp_is_ignored(monkeypatch):
     callback = Mock()
     client.on_price = callback
 
-    monkeypatch.setattr(
-        "backend.market_data.binance_websocket.validate_timestamp",
-        lambda timestamp, max_delay=30: True,
-    )
+    allow_timestamp(monkeypatch)
 
     message = json.dumps({
         "data": {
@@ -231,10 +240,7 @@ def test_older_timestamp_is_ignored(monkeypatch):
     callback = Mock()
     client.on_price = callback
 
-    monkeypatch.setattr(
-        "backend.market_data.binance_websocket.validate_timestamp",
-        lambda timestamp, max_delay=30: True,
-    )
+    allow_timestamp(monkeypatch)
 
     def make_message(timestamp, price):
         return json.dumps({
