@@ -1,6 +1,7 @@
 
 """K线完整性检查模块。"""
 
+import time
 from collections import Counter
 
 from .data_validator import validate_kline
@@ -38,11 +39,21 @@ class KlineIntegrityChecker:
         self.interval = interval
         self.interval_ms = INTERVAL_MS[interval]
 
-    def check(self, klines):
+    def check(self, klines, current_time=None):
         """检查K线数据的完整性。"""
 
         if not isinstance(klines, (list, tuple)):
             raise ValueError("klines必须是列表或元组")
+
+        if current_time is None:
+            current_time = int(time.time() * 1000)
+
+        if (
+            isinstance(current_time, bool)
+            or not isinstance(current_time, int)
+            or current_time < 0
+        ):
+            raise ValueError("current_time必须是非负毫秒整数")
 
         errors = []
         valid_items = []
@@ -71,19 +82,59 @@ class KlineIntegrityChecker:
                 )
                 continue
 
-            timestamp = kline.get("open_time")
+            open_time = kline.get("open_time")
+            close_time = kline.get("close_time")
 
             if (
-                isinstance(timestamp, bool)
-                or not isinstance(timestamp, int)
-                or timestamp < 0
+                isinstance(open_time, bool)
+                or not isinstance(open_time, int)
+                or open_time < 0
             ):
                 errors.append(
                     f"第{index}根K线的open_time无效"
                 )
                 continue
 
-            valid_items.append((index, timestamp))
+            if (
+                isinstance(close_time, bool)
+                or not isinstance(close_time, int)
+                or close_time < 0
+            ):
+                errors.append(
+                    f"第{index}根K线的close_time无效"
+                )
+                continue
+
+            # 检查收盘时间是否晚于开盘时间
+            if close_time < open_time:
+                errors.append(
+                    f"第{index}根K线的close_time早于open_time"
+                )
+                continue
+
+            # 检查K线时间跨度
+            expected_duration = self.interval_ms - 1
+
+            if close_time - open_time != expected_duration:
+                errors.append(
+                    f"第{index}根K线的时间跨度与周期不匹配"
+                )
+                continue
+
+            # 检查未来时间
+            if open_time > current_time:
+                errors.append(
+                    f"第{index}根K线的open_time位于未来"
+                )
+                continue
+
+            if close_time > current_time:
+                errors.append(
+                    f"第{index}根K线尚未收盘"
+                )
+                continue
+
+            valid_items.append((index, open_time))
 
         timestamps = [
             timestamp
@@ -107,9 +158,9 @@ class KlineIntegrityChecker:
         # 第三阶段：检查原始输入顺序是否倒退
         for position in range(1, len(valid_items)):
             _, previous_time = valid_items[position - 1]
-            current_index, current_time = valid_items[position]
+            current_index, current_time_value = valid_items[position]
 
-            if current_time < previous_time:
+            if current_time_value < previous_time:
                 errors.append(
                     f"第{current_index}根K线时间戳倒退"
                 )
@@ -121,18 +172,16 @@ class KlineIntegrityChecker:
 
         for position in range(1, len(unique_timestamps)):
             previous_time = unique_timestamps[position - 1]
-            current_time = unique_timestamps[position]
+            current_time_value = unique_timestamps[position]
 
-            difference = current_time - previous_time
+            difference = current_time_value - previous_time
 
-            # 时间间隔不是周期整数倍，属于不规则间隔
             if difference % self.interval_ms != 0:
                 errors.append(
                     f"发现不符合周期的时间间隔："
-                    f"{previous_time} -> {current_time}"
+                    f"{previous_time} -> {current_time_value}"
                 )
 
-            # 时间间隔超过一个周期，检查缺失K线
             if difference > self.interval_ms:
                 missing_count = (
                     difference // self.interval_ms
@@ -162,9 +211,15 @@ class KlineIntegrityChecker:
 if __name__ == "__main__":
     checker = KlineIntegrityChecker("5m")
 
+    now = int(time.time() * 1000)
+    interval = 300_000
+
+    open_time = (now // interval - 2) * interval
+
     sample = [
         {
-            "open_time": 1735689600000,
+            "open_time": open_time,
+            "close_time": open_time + interval - 1,
             "open": 100,
             "high": 105,
             "low": 99,
@@ -172,7 +227,8 @@ if __name__ == "__main__":
             "volume": 1000,
         },
         {
-            "open_time": 1735689900000,
+            "open_time": open_time + interval,
+            "close_time": open_time + 2 * interval - 1,
             "open": 103,
             "high": 106,
             "low": 102,
