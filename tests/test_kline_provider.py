@@ -13,20 +13,37 @@ from backend.market_data.market_data_cache import (
 )
 
 
+INTERVAL_MS = {
+    "1m": 60_000,
+    "5m": 300_000,
+}
+
+
+def aligned_open_time(interval="5m", periods_ago=2):
+    """生成符合 UTC 周期边界的历史开盘时间。"""
+    duration = INTERVAL_MS[interval]
+    now = int(time.time() * 1000)
+
+    return (now // duration - periods_ago) * duration
+
+
 def make_raw_kline(
     open_time=None,
     close_time=None,
+    interval="5m",
     open_price="100",
     high="110",
     low="90",
     close="105",
     volume="1000",
 ):
+    duration = INTERVAL_MS[interval]
+
     if open_time is None:
-        open_time = int(time.time() * 1000) - 120000
+        open_time = aligned_open_time(interval)
 
     if close_time is None:
-        close_time = open_time + 59999
+        close_time = open_time + duration - 1
 
     return [
         open_time,
@@ -60,7 +77,6 @@ def test_default_cache_is_created():
 
 def test_external_cache_is_used():
     cache = MarketDataCache()
-
     provider = BinanceKlineProvider(cache=cache)
 
     assert provider.cache is cache
@@ -145,7 +161,6 @@ def test_parse_kline_rejects_close_before_open():
 
 def test_fetch_klines_success(monkeypatch):
     provider = BinanceKlineProvider()
-
     raw = make_raw_kline()
 
     monkeypatch.setattr(
@@ -169,15 +184,16 @@ def test_fetch_klines_excludes_unclosed_kline(monkeypatch):
     provider = BinanceKlineProvider()
 
     now = int(time.time() * 1000)
+    duration = INTERVAL_MS["5m"]
 
     closed = make_raw_kline(
-        open_time=now - 120000,
-        close_time=now - 60001,
+        open_time=(now // duration - 2) * duration,
     )
 
+    unclosed_open_time = (now // duration) * duration
+
     unclosed = make_raw_kline(
-        open_time=now - 1000,
-        close_time=now + 10000,
+        open_time=unclosed_open_time,
     )
 
     monkeypatch.setattr(
@@ -194,42 +210,109 @@ def test_fetch_klines_excludes_unclosed_kline(monkeypatch):
     assert result["count"] == 1
 
 
-def test_fetch_klines_deduplicates_and_sorts(monkeypatch):
+def test_fetch_klines_rejects_duplicate_timestamps(monkeypatch):
+    """重复开盘时间不能通过自动去重掩盖。"""
     provider = BinanceKlineProvider()
 
-    now = int(time.time() * 1000)
+    open_time = aligned_open_time("5m")
 
-    first = make_raw_kline(
-        open_time=now - 180000,
-        close_time=now - 120001,
-    )
-
-    second = make_raw_kline(
-        open_time=now - 120000,
-        close_time=now - 60001,
-        close="106",
-    )
+    first = make_raw_kline(open_time=open_time)
 
     duplicate = make_raw_kline(
-        open_time=now - 120000,
-        close_time=now - 60001,
+        open_time=open_time,
         close="107",
     )
 
     monkeypatch.setattr(
         "backend.market_data.kline_provider.urlopen",
         lambda *args, **kwargs: fake_response([
-            second,
+            first,
             duplicate,
+        ]),
+    )
+
+    result = provider.fetch_klines("BTCUSDT")
+
+    assert result["status"] == "error"
+    assert result["data"] == []
+
+
+def test_fetch_klines_rejects_out_of_order_data(monkeypatch):
+    """时间倒退的数据不能在检查前被排序掩盖。"""
+    provider = BinanceKlineProvider()
+
+    first_time = aligned_open_time("5m", periods_ago=3)
+
+    first = make_raw_kline(open_time=first_time)
+
+    second = make_raw_kline(
+        open_time=first_time + INTERVAL_MS["5m"],
+    )
+
+    monkeypatch.setattr(
+        "backend.market_data.kline_provider.urlopen",
+        lambda *args, **kwargs: fake_response([
+            second,
             first,
         ]),
     )
 
     result = provider.fetch_klines("BTCUSDT")
 
-    assert result["count"] == 2
-    assert result["data"][0]["open_time"] < result["data"][1]["open_time"]
-    assert result["data"][1]["close"] == 107
+    assert result["status"] == "error"
+    assert result["data"] == []
+
+
+def test_fetch_klines_rejects_missing_kline(monkeypatch):
+    """缺失中间周期时应拒绝整批数据。"""
+    provider = BinanceKlineProvider()
+
+    first_time = aligned_open_time("5m", periods_ago=4)
+
+    first = make_raw_kline(open_time=first_time)
+
+    third = make_raw_kline(
+        open_time=first_time + 2 * INTERVAL_MS["5m"],
+    )
+
+    monkeypatch.setattr(
+        "backend.market_data.kline_provider.urlopen",
+        lambda *args, **kwargs: fake_response([
+            first,
+            third,
+        ]),
+    )
+
+    result = provider.fetch_klines("BTCUSDT")
+
+    assert result["status"] == "error"
+    assert result["data"] == []
+
+
+def test_fetch_klines_rejects_irregular_interval(monkeypatch):
+    """不符合周期边界的 K 线应被拒绝。"""
+    provider = BinanceKlineProvider()
+
+    first_time = aligned_open_time("5m", periods_ago=3)
+
+    first = make_raw_kline(open_time=first_time)
+
+    irregular = make_raw_kline(
+        open_time=first_time + INTERVAL_MS["5m"] + 1,
+    )
+
+    monkeypatch.setattr(
+        "backend.market_data.kline_provider.urlopen",
+        lambda *args, **kwargs: fake_response([
+            first,
+            irregular,
+        ]),
+    )
+
+    result = provider.fetch_klines("BTCUSDT")
+
+    assert result["status"] == "error"
+    assert result["data"] == []
 
 
 def test_fetch_klines_handles_network_error(monkeypatch):
@@ -305,16 +388,12 @@ def test_fetch_and_cache_multiple_klines(monkeypatch):
     cache = MarketDataCache(max_klines=10)
     provider = BinanceKlineProvider(cache=cache)
 
-    now = int(time.time() * 1000)
+    first_time = aligned_open_time("5m", periods_ago=3)
 
     raw_data = [
+        make_raw_kline(open_time=first_time),
         make_raw_kline(
-            open_time=now - 180000,
-            close_time=now - 120001,
-        ),
-        make_raw_kline(
-            open_time=now - 120000,
-            close_time=now - 60001,
+            open_time=first_time + INTERVAL_MS["5m"],
         ),
     ]
 
@@ -328,15 +407,13 @@ def test_fetch_and_cache_multiple_klines(monkeypatch):
     assert result["status"] == "success"
     assert len(cache.get_klines("BTCUSDT")) == 2
 
+
 def test_repeated_fetch_does_not_duplicate_cached_klines(monkeypatch):
     """重复获取同一批 K 线，不应增加重复记录。"""
     cache = MarketDataCache()
     provider = BinanceKlineProvider(cache=cache)
 
-    raw = make_raw_kline(
-        open_time=1000,
-        close_time=2000,
-    )
+    raw = make_raw_kline()
 
     monkeypatch.setattr(
         "backend.market_data.kline_provider.urlopen",
@@ -361,7 +438,7 @@ def test_repeated_fetch_does_not_duplicate_cached_klines(monkeypatch):
     assert first["status"] == "success"
     assert second["status"] == "success"
     assert len(result) == 1
-    assert result[0]["open_time"] == 1000
+    assert result[0]["open_time"] == raw[0]
 
 
 def test_provider_keeps_different_intervals_separate(monkeypatch):
@@ -369,15 +446,17 @@ def test_provider_keeps_different_intervals_separate(monkeypatch):
     cache = MarketDataCache()
     provider = BinanceKlineProvider(cache=cache)
 
+    common_time = aligned_open_time("5m", periods_ago=3)
+
     raw_1m = make_raw_kline(
-        open_time=1000,
-        close_time=2000,
+        open_time=common_time,
+        interval="1m",
         close="105",
     )
 
     raw_5m = make_raw_kline(
-        open_time=1000,
-        close_time=2000,
+        open_time=common_time,
+        interval="5m",
         close="110",
     )
 
