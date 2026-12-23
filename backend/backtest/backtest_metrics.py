@@ -123,10 +123,7 @@ def calculate_backtest_metrics(result):
                 f"第{index + 1}笔交易账户余额无效"
             )
 
-        # 兼容旧交易记录：缺失毛盈亏时使用净盈亏。
         gross_pnl = trade.get("gross_pnl", pnl)
-
-        # 兼容旧交易记录：缺失手续费时按0处理。
         fees = trade.get("fees", 0)
 
         if not _valid_number(gross_pnl):
@@ -233,6 +230,16 @@ def calculate_backtest_metrics(result):
         if losing_trades else 0
     )
 
+    # 每笔交易的净盈亏平均值。
+    expectancy = (
+        net_profit / total_trades
+        if total_trades else 0
+    )
+
+    # 单笔最大盈利和最大亏损，均按净盈亏统计。
+    max_single_profit = max(profits, default=0)
+    max_single_loss = max(losses, default=0)
+
     if average_loss > 0:
         average_win_loss_ratio = (
             average_profit / average_loss
@@ -318,6 +325,9 @@ def calculate_backtest_metrics(result):
         ),
         "max_consecutive_losses": max_consecutive_losses,
         "current_consecutive_losses": current_consecutive_losses,
+        "expectancy": round(expectancy, 4),
+        "max_single_profit": round(max_single_profit, 4),
+        "max_single_loss": round(max_single_loss, 4),
         "average_profit": round(average_profit, 4),
         "average_loss": round(average_loss, 4),
         "average_win_loss_ratio": (
