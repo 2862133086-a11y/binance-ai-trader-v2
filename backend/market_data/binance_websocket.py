@@ -4,6 +4,7 @@
 import json
 import math
 import threading
+import time
 
 import websocket
 
@@ -19,6 +20,9 @@ SYMBOLS = ["btcusdt", "ethusdt"]
 
 MAX_RETRY_DELAY = 30
 
+# 异常候选价格默认有效期：10秒
+DEFAULT_ANOMALY_CANDIDATE_TIMEOUT = 10.0
+
 
 class BinanceFuturesWebSocket:
 
@@ -28,6 +32,7 @@ class BinanceFuturesWebSocket:
         on_price=None,
         anomaly_threshold_pct=None,
         market_data_cache=None,
+        anomaly_candidate_timeout=DEFAULT_ANOMALY_CANDIDATE_TIMEOUT,
     ):
         selected_symbols = SYMBOLS if symbols is None else symbols
 
@@ -62,6 +67,16 @@ class BinanceFuturesWebSocket:
                     "异常价格阈值必须是 0 和 1 之间的有限数字"
                 )
 
+        if (
+            isinstance(anomaly_candidate_timeout, bool)
+            or not isinstance(anomaly_candidate_timeout, (int, float))
+            or not math.isfinite(anomaly_candidate_timeout)
+            or anomaly_candidate_timeout <= 0
+        ):
+            raise ValueError(
+                "异常候选超时时间必须是有限的正数"
+            )
+
         if market_data_cache is not None:
             if not isinstance(market_data_cache, MarketDataCache):
                 raise ValueError(
@@ -70,6 +85,10 @@ class BinanceFuturesWebSocket:
 
         self.on_price = on_price
         self.anomaly_threshold_pct = anomaly_threshold_pct
+
+        self.anomaly_candidate_timeout = float(
+            anomaly_candidate_timeout
+        )
 
         self.market_data_cache = (
             market_data_cache
@@ -86,8 +105,11 @@ class BinanceFuturesWebSocket:
         self.last_timestamps = {}
         self.last_prices = {}
 
-        # 保存尚未确认的异常价格候选
+        # 保存异常候选价格
         self.anomaly_candidates = {}
+
+        # 保存异常候选价格的创建时间
+        self.anomaly_candidate_times = {}
 
         self.market_monitor = MarketDataMonitor(max_delay=30)
 
@@ -157,22 +179,40 @@ class BinanceFuturesWebSocket:
 
                     self.last_prices[symbol] = price
                     self.anomaly_candidates.pop(symbol, None)
+                    self.anomaly_candidate_times.pop(symbol, None)
 
                 # 第一次收到该币种的有效价格
                 elif previous_price is None:
 
                     self.last_prices[symbol] = price
                     self.anomaly_candidates.pop(symbol, None)
+                    self.anomaly_candidate_times.pop(symbol, None)
 
                 else:
 
-                    candidate_price = self.anomaly_candidates.get(symbol)
+                    current_time = time.monotonic()
 
-                    # 已经存在异常候选价格
+                    candidate_price = self.anomaly_candidates.get(symbol)
+                    candidate_time = self.anomaly_candidate_times.get(symbol)
+
+                    # 检查异常候选是否已经超时
+                    if (
+                        candidate_price is not None
+                        and candidate_time is not None
+                        and current_time - candidate_time
+                        >= self.anomaly_candidate_timeout
+                    ):
+                        self.anomaly_candidates.pop(symbol, None)
+                        self.anomaly_candidate_times.pop(symbol, None)
+
+                        candidate_price = None
+                        candidate_time = None
+
+                    # 已经存在有效异常候选价格
                     if candidate_price is not None:
 
                         # 情况一：当前价格接近第一次异常候选价格
-                        # 确认市场进入了新的价格区间
+                        # 确认市场进入新的价格区间
                         if not is_price_jump(
                             candidate_price,
                             price,
@@ -181,6 +221,7 @@ class BinanceFuturesWebSocket:
 
                             self.last_prices[symbol] = price
                             self.anomaly_candidates.pop(symbol, None)
+                            self.anomaly_candidate_times.pop(symbol, None)
 
                         # 情况二：当前价格回到原来的正常价格区间
                         # 清除异常候选
@@ -192,9 +233,10 @@ class BinanceFuturesWebSocket:
 
                             self.last_prices[symbol] = price
                             self.anomaly_candidates.pop(symbol, None)
+                            self.anomaly_candidate_times.pop(symbol, None)
 
                         # 情况三：仍然无法确认
-                        # 保留第一次异常候选，不允许后续异常价格覆盖
+                        # 保留第一次候选价格和创建时间
                         else:
 
                             price_anomaly = True
@@ -203,7 +245,7 @@ class BinanceFuturesWebSocket:
 
                     else:
 
-                        # 首次检测到异常价格
+                        # 首次检测到异常价格，建立候选并开始计时
                         if is_price_jump(
                             previous_price,
                             price,
@@ -211,6 +253,7 @@ class BinanceFuturesWebSocket:
                         ):
 
                             self.anomaly_candidates[symbol] = price
+                            self.anomaly_candidate_times[symbol] = current_time
 
                             price_anomaly = True
                             status = "anomaly"
