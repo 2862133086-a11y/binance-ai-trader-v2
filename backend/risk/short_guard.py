@@ -13,12 +13,22 @@ MAX_ALTCOIN_ATR_RATIO = 0.03
 
 
 def _valid_number(value):
-    """检查是否为有限数字，拒绝 bool。"""
-    return (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and math.isfinite(value)
-    )
+    """检查是否为有限数字，拒绝 bool 和无法转换的极大整数。"""
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+
+    try:
+        return math.isfinite(float(value))
+    except (OverflowError, TypeError, ValueError):
+        return False
+
+
+def _reject(reason):
+    """统一返回拒绝结果。"""
+    return {
+        "approved": False,
+        "reason": reason,
+    }
 
 
 def check_short_permission(
@@ -52,10 +62,7 @@ def check_short_permission(
 
     # 1. 检查 ATR
     if not _valid_number(atr_ratio) or atr_ratio <= 0:
-        return {
-            "approved": False,
-            "reason": "ATR 数据缺失或无效",
-        }
+        return _reject("ATR 数据缺失或无效")
 
     # 2. 检查趋势
     if trend_direction not in (
@@ -63,10 +70,7 @@ def check_short_permission(
         "bearish",
         "neutral",
     ):
-        return {
-            "approved": False,
-            "reason": "趋势数据无效",
-        }
+        return _reject("趋势数据无效")
 
     # 3. 检查市场结构
     if structure_direction not in (
@@ -74,10 +78,7 @@ def check_short_permission(
         "bearish",
         "range",
     ):
-        return {
-            "approved": False,
-            "reason": "市场结构数据无效",
-        }
+        return _reject("市场结构数据无效")
 
     # 4. 检查成交量
     if volume_status not in (
@@ -86,23 +87,14 @@ def check_short_permission(
         "normal",
         "low",
     ):
-        return {
-            "approved": False,
-            "reason": "成交量数据不足或无效",
-        }
+        return _reject("成交量数据不足或无效")
 
     # 5. 检查布尔参数
     if not isinstance(is_altcoin, bool):
-        return {
-            "approved": False,
-            "reason": "山寨币标记无效",
-        }
+        return _reject("山寨币标记无效")
 
     if not isinstance(has_nearby_support, bool):
-        return {
-            "approved": False,
-            "reason": "支撑区域标记无效",
-        }
+        return _reject("支撑区域标记无效")
 
     reasons = []
 
