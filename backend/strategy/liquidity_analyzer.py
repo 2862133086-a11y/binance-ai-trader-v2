@@ -1,4 +1,3 @@
-
 """流动性识别模块。
 
 识别摆动高低点、等高点、等低点和潜在流动性区域。
@@ -6,6 +5,20 @@
 """
 
 import math
+
+
+def _valid_number(value):
+    """检查是否为有限数字，拒绝布尔值。"""
+    if isinstance(value, bool):
+        return False
+
+    if not isinstance(value, (int, float)):
+        return False
+
+    try:
+        return math.isfinite(value)
+    except (OverflowError, TypeError, ValueError):
+        return False
 
 
 def _extract_levels(points, latest_index):
@@ -16,23 +29,31 @@ def _extract_levels(points, latest_index):
     for point in points:
         try:
             if isinstance(point, dict):
-                price = float(point["price"])
-
-                # 如果有确认位置，只使用已经确认的摆动点
+                price = point["price"]
                 confirmed_at = point.get("confirmed_at")
 
                 if confirmed_at is not None:
-                    confirmed_at = int(confirmed_at)
+                    if (
+                        isinstance(confirmed_at, bool)
+                        or not isinstance(confirmed_at, int)
+                        or confirmed_at < 0
+                    ):
+                        continue
 
                     if confirmed_at > latest_index:
                         continue
             else:
-                price = float(point)
+                price = point
 
-        except (KeyError, TypeError, ValueError, OverflowError):
+        except (KeyError, TypeError):
             continue
 
-        if math.isfinite(price) and price > 0:
+        if not _valid_number(price):
+            continue
+
+        price = float(price)
+
+        if price > 0:
             levels.append(price)
 
     return sorted(set(levels))
@@ -74,20 +95,7 @@ def analyze_liquidity(
     swing_lows=None,
     tolerance=0.002,
 ):
-    """分析潜在买方和卖方流动性。
-
-    参数：
-        klines: 历史K线列表。
-        swing_highs: 已确认摆动高点。
-        swing_lows: 已确认摆动低点。
-        tolerance: 等高点、等低点的相对价格容差。
-
-    返回：
-        buy_side_liquidity：潜在买方流动性价格。
-        sell_side_liquidity：潜在卖方流动性价格。
-        equal_highs：等高点区域。
-        equal_lows：等低点区域。
-    """
+    """分析潜在买方和卖方流动性。"""
 
     if not isinstance(klines, list):
         raise ValueError("K线数据必须是列表")
@@ -101,27 +109,35 @@ def analyze_liquidity(
             "equal_lows": [],
         }
 
-    try:
-        tolerance = float(tolerance)
-    except (TypeError, ValueError, OverflowError):
+    if not _valid_number(tolerance):
         raise ValueError("容差必须是有效数字")
 
-    if not math.isfinite(tolerance) or not 0 <= tolerance <= 0.05:
+    tolerance = float(tolerance)
+
+    if not 0 <= tolerance <= 0.05:
         raise ValueError("容差必须在0到5%之间")
 
     if not isinstance(klines[-1], dict):
         raise ValueError("最新K线格式错误")
 
-    try:
-        latest_close = float(klines[-1]["close"])
-    except (KeyError, TypeError, ValueError, OverflowError):
-        raise ValueError("最新收盘价格式错误")
+    if "close" not in klines[-1]:
+        raise ValueError("最新K线缺少收盘价")
 
-    if not math.isfinite(latest_close) or latest_close <= 0:
-        raise ValueError("最新收盘价必须是有效正数")
+    latest_close = klines[-1]["close"]
 
-    swing_highs = swing_highs or []
-    swing_lows = swing_lows or []
+    if not _valid_number(latest_close):
+        raise ValueError("最新收盘价必须是有效数字")
+
+    latest_close = float(latest_close)
+
+    if latest_close <= 0:
+        raise ValueError("最新收盘价必须大于零")
+
+    if swing_highs is None:
+        swing_highs = []
+
+    if swing_lows is None:
+        swing_lows = []
 
     if not isinstance(swing_highs, list) or not isinstance(swing_lows, list):
         raise ValueError("摆动高低点必须是列表")
@@ -134,10 +150,7 @@ def analyze_liquidity(
     equal_highs = _find_equal_levels(highs, tolerance)
     equal_lows = _find_equal_levels(lows, tolerance)
 
-    # 买方流动性：通常关注摆动高点上方
     buy_side = sorted(set(highs))
-
-    # 卖方流动性：通常关注摆动低点下方
     sell_side = sorted(set(lows))
 
     nearest_high = min(
