@@ -13,14 +13,15 @@ from .market_data_monitor import MarketDataMonitor
 from .market_data_cache import MarketDataCache
 from .price_anomaly import is_price_jump
 
+
 BASE_URL = "wss://fstream.binance.com/stream"
 
 SYMBOLS = ["btcusdt", "ethusdt"]
 
 MAX_RETRY_DELAY = 30
 
-# 异常候选价格默认有效期：10秒
 DEFAULT_ANOMALY_CANDIDATE_TIMEOUT = 10.0
+
 
 class BinanceFuturesWebSocket:
 
@@ -61,9 +62,7 @@ class BinanceFuturesWebSocket:
                 or not math.isfinite(anomaly_threshold_pct)
                 or not 0 < anomaly_threshold_pct < 1
             ):
-                raise ValueError(
-                    "异常价格阈值必须是 0 和 1 之间的有限数字"
-                )
+                raise ValueError("异常价格阈值必须是 0 和 1 之间的有限数字")
 
         if (
             isinstance(anomaly_candidate_timeout, bool)
@@ -71,15 +70,11 @@ class BinanceFuturesWebSocket:
             or not math.isfinite(anomaly_candidate_timeout)
             or anomaly_candidate_timeout <= 0
         ):
-            raise ValueError(
-                "异常候选超时时间必须是有限的正数"
-            )
+            raise ValueError("异常候选超时时间必须是有限的正数")
 
         if market_data_cache is not None:
             if not isinstance(market_data_cache, MarketDataCache):
-                raise ValueError(
-                    "market_data_cache 必须是 MarketDataCache 实例"
-                )
+                raise ValueError("market_data_cache 必须是 MarketDataCache 实例")
 
         self.on_price = on_price
         self.anomaly_threshold_pct = anomaly_threshold_pct
@@ -103,10 +98,7 @@ class BinanceFuturesWebSocket:
         self.last_timestamps = {}
         self.last_prices = {}
 
-        # 保存异常候选价格
         self.anomaly_candidates = {}
-
-        # 保存异常候选价格的创建时间
         self.anomaly_candidate_times = {}
 
         self.market_monitor = MarketDataMonitor(max_delay=30)
@@ -137,7 +129,7 @@ class BinanceFuturesWebSocket:
             if not isinstance(symbol, str):
                 return
 
-            symbol = symbol.lower()
+            symbol = symbol.strip().lower()
 
             if symbol not in self.symbols:
                 return
@@ -162,8 +154,11 @@ class BinanceFuturesWebSocket:
 
             with self._lock:
 
-                # 过滤无效、重复、倒退或过期行情
-                if not self.market_monitor.check(monitor_data):
+                # 先检查行情时间戳，但不更新监控器价格
+                if not self.market_monitor.check(
+                    monitor_data,
+                    update_price=False,
+                ):
                     return
 
                 previous_price = self.last_prices.get(symbol)
@@ -171,15 +166,14 @@ class BinanceFuturesWebSocket:
                 price_anomaly = False
                 status = "success"
                 should_update_cache = True
+                should_update_monitor_price = True
 
-                # 未启用异常检测，保持原有行为
                 if self.anomaly_threshold_pct is None:
 
                     self.last_prices[symbol] = price
                     self.anomaly_candidates.pop(symbol, None)
                     self.anomaly_candidate_times.pop(symbol, None)
 
-                # 第一次收到该币种的有效价格
                 elif previous_price is None:
 
                     self.last_prices[symbol] = price
@@ -193,7 +187,7 @@ class BinanceFuturesWebSocket:
                     candidate_price = self.anomaly_candidates.get(symbol)
                     candidate_time = self.anomaly_candidate_times.get(symbol)
 
-                    # 检查异常候选是否已经超时
+                    # 异常候选超时
                     if (
                         candidate_price is not None
                         and candidate_time is not None
@@ -206,65 +200,61 @@ class BinanceFuturesWebSocket:
                         candidate_price = None
                         candidate_time = None
 
-                    # 已经存在有效异常候选价格
                     if candidate_price is not None:
 
-                        # 情况一：当前价格接近第一次异常候选价格
-                        # 确认市场进入新的价格区间
+                        # 确认新的价格区间
                         if not is_price_jump(
                             candidate_price,
                             price,
                             self.anomaly_threshold_pct,
                         ):
-
                             self.last_prices[symbol] = price
                             self.anomaly_candidates.pop(symbol, None)
                             self.anomaly_candidate_times.pop(symbol, None)
 
-                        # 情况二：当前价格回到原来的正常价格区间
-                        # 清除异常候选
+                        # 价格回到原来的正常区间
                         elif not is_price_jump(
                             previous_price,
                             price,
                             self.anomaly_threshold_pct,
                         ):
-
                             self.last_prices[symbol] = price
                             self.anomaly_candidates.pop(symbol, None)
                             self.anomaly_candidate_times.pop(symbol, None)
 
-                        # 情况三：仍然无法确认
-                        # 保留第一次候选价格和创建时间
                         else:
-
                             price_anomaly = True
                             status = "anomaly"
                             should_update_cache = False
+                            should_update_monitor_price = False
 
                     else:
 
-                        # 首次检测到异常价格，建立候选并开始计时
                         if is_price_jump(
                             previous_price,
                             price,
                             self.anomaly_threshold_pct,
                         ):
-
                             self.anomaly_candidates[symbol] = price
                             self.anomaly_candidate_times[symbol] = current_time
 
                             price_anomaly = True
                             status = "anomaly"
                             should_update_cache = False
+                            should_update_monitor_price = False
 
                         else:
-
                             self.last_prices[symbol] = price
 
-                # 更新行情时间戳
+                # 只有确认正常的价格才更新监控器价格
+                if should_update_monitor_price:
+                    self.market_monitor.check(
+                        monitor_data,
+                        update_price=True,
+                    )
+
                 self.last_timestamps[symbol] = timestamp
 
-                # 只有确认正常的行情才写入缓存
                 if should_update_cache:
                     self.market_data_cache.update_price(
                         symbol,
@@ -370,6 +360,7 @@ class BinanceFuturesWebSocket:
 
         if self.ws:
             self.ws.close()
+
 
 if __name__ == "__main__":
     client = BinanceFuturesWebSocket()
