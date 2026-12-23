@@ -15,7 +15,7 @@ def allow_timestamp(monkeypatch):
     )
 
     monkeypatch.setattr(
-        "backend.market_data.market_data_monitor.validate_timestamp",
+        "backend.market_data.data_validator.validate_timestamp",
         lambda timestamp, max_delay=30: True,
     )
 
@@ -28,7 +28,7 @@ def reject_timestamp(monkeypatch):
     )
 
     monkeypatch.setattr(
-        "backend.market_data.market_data_monitor.validate_timestamp",
+        "backend.market_data.data_validator.validate_timestamp",
         lambda timestamp, max_delay=30: False,
     )
 
