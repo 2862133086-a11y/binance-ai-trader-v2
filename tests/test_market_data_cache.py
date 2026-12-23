@@ -232,3 +232,97 @@ def test_rejected_kline_does_not_enter_cache():
         cache.add_kline("BTCUSDT", invalid)
 
     assert cache.get_klines("BTCUSDT") == []
+
+def make_interval_kline(open_time, close=105, interval="5m"):
+    """生成带周期和开盘时间的测试 K 线。"""
+    return {
+        "open_time": open_time,
+        "open": 100,
+        "high": 110,
+        "low": 90,
+        "close": close,
+        "volume": 1000,
+        "close_time": open_time + 299999,
+        "interval": interval,
+    }
+
+
+def test_duplicate_kline_overwrites_existing_data():
+    """相同周期和开盘时间的 K 线不能重复保存。"""
+    cache = MarketDataCache()
+
+    first = make_interval_kline(1000, close=105)
+    updated = make_interval_kline(1000, close=108)
+
+    cache.add_kline("BTCUSDT", first)
+    cache.add_kline("BTCUSDT", updated)
+
+    result = cache.get_klines("BTCUSDT", interval="5m")
+
+    assert len(result) == 1
+    assert result[0]["close"] == 108
+
+
+def test_different_intervals_are_stored_separately():
+    """同一交易对的不同周期必须分别保存。"""
+    cache = MarketDataCache()
+
+    kline_1m = make_interval_kline(
+        1000,
+        close=105,
+        interval="1m",
+    )
+
+    kline_5m = make_interval_kline(
+        1000,
+        close=110,
+        interval="5m",
+    )
+
+    cache.add_kline("BTCUSDT", kline_1m)
+    cache.add_kline("BTCUSDT", kline_5m)
+
+    result_1m = cache.get_klines(
+        "BTCUSDT",
+        interval="1m",
+    )
+
+    result_5m = cache.get_klines(
+        "BTCUSDT",
+        interval="5m",
+    )
+
+    assert len(result_1m) == 1
+    assert len(result_5m) == 1
+
+    assert result_1m[0]["close"] == 105
+    assert result_5m[0]["close"] == 110
+
+
+def test_get_klines_filters_by_interval():
+    """查询指定周期时不能混入其他周期。"""
+    cache = MarketDataCache()
+
+    cache.add_kline(
+        "BTCUSDT",
+        make_interval_kline(1000, interval="1m"),
+    )
+
+    cache.add_kline(
+        "BTCUSDT",
+        make_interval_kline(2000, interval="5m"),
+    )
+
+    cache.add_kline(
+        "BTCUSDT",
+        make_interval_kline(3000, interval="15m"),
+    )
+
+    result = cache.get_klines(
+        "BTCUSDT",
+        interval="5m",
+    )
+
+    assert len(result) == 1
+    assert result[0]["interval"] == "5m"
+    assert result[0]["open_time"] == 2000
