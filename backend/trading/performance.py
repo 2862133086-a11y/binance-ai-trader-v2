@@ -23,9 +23,14 @@ def _valid_number(value):
 
 
 def _safe_sum(values, description):
-    """安全求和，拒绝溢出结果。"""
+    """安全求和，统一处理计算溢出。"""
 
-    result = math.fsum(values)
+    try:
+        result = math.fsum(values)
+    except (OverflowError, ValueError):
+        raise ValueError(
+            f"{description}计算结果无效"
+        ) from None
 
     if not math.isfinite(result):
         raise ValueError(f"{description}计算结果无效")
@@ -158,6 +163,9 @@ def calculate_performance(trades):
                 if peak_balance > 0 else 0
             )
 
+            if not math.isfinite(drawdown_percent):
+                raise ValueError("最大回撤百分比计算结果无效")
+
             max_drawdown = max(max_drawdown, drawdown)
             max_drawdown_percent = max(
                 max_drawdown_percent,
@@ -212,7 +220,7 @@ def calculate_performance(trades):
         ),
     }
 
-    # 最后再检查输出数值，防止计算或舍入产生非有限结果。
+    # 检查最终输出，避免返回无效数值。
     for key, value in results.items():
         if isinstance(value, float) and not math.isfinite(value):
             raise ValueError(f"{key}计算结果无效")
