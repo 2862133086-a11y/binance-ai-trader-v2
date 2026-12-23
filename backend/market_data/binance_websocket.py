@@ -86,7 +86,7 @@ class BinanceFuturesWebSocket:
         self.last_timestamps = {}
         self.last_prices = {}
 
-        # 暂存尚未确认的异常价格
+        # 保存尚未确认的异常价格候选
         self.anomaly_candidates = {}
 
         self.market_monitor = MarketDataMonitor(max_delay=30)
@@ -152,12 +152,13 @@ class BinanceFuturesWebSocket:
                 status = "success"
                 should_update_cache = True
 
-                # 未设置异常阈值时，保持原有行为
+                # 未启用异常检测，保持原有行为
                 if self.anomaly_threshold_pct is None:
 
                     self.last_prices[symbol] = price
                     self.anomaly_candidates.pop(symbol, None)
 
+                # 第一次收到该币种的有效价格
                 elif previous_price is None:
 
                     self.last_prices[symbol] = price
@@ -170,9 +171,8 @@ class BinanceFuturesWebSocket:
                     # 已经存在异常候选价格
                     if candidate_price is not None:
 
-                        # 情况一：
-                        # 当前价格接近异常候选价格，
-                        # 确认市场已经进入新的价格区间。
+                        # 情况一：当前价格接近第一次异常候选价格
+                        # 确认市场进入了新的价格区间
                         if not is_price_jump(
                             candidate_price,
                             price,
@@ -182,9 +182,8 @@ class BinanceFuturesWebSocket:
                             self.last_prices[symbol] = price
                             self.anomaly_candidates.pop(symbol, None)
 
-                        # 情况二：
-                        # 当前价格回到原来的正常价格区间，
-                        # 清除异常候选。
+                        # 情况二：当前价格回到原来的正常价格区间
+                        # 清除异常候选
                         elif not is_price_jump(
                             previous_price,
                             price,
@@ -194,20 +193,17 @@ class BinanceFuturesWebSocket:
                             self.last_prices[symbol] = price
                             self.anomaly_candidates.pop(symbol, None)
 
-                        # 情况三：
-                        # 当前价格仍然远离正常价格和候选价格，
-                        # 暂时不能确认，继续等待。
+                        # 情况三：仍然无法确认
+                        # 保留第一次异常候选，不允许后续异常价格覆盖
                         else:
 
-                            self.anomaly_candidates[symbol] = price
                             price_anomaly = True
                             status = "anomaly"
                             should_update_cache = False
 
-                    # 当前没有异常候选价格
                     else:
 
-                        # 检测到首次异常跳变
+                        # 首次检测到异常价格
                         if is_price_jump(
                             previous_price,
                             price,
@@ -224,7 +220,7 @@ class BinanceFuturesWebSocket:
 
                             self.last_prices[symbol] = price
 
-                # 每条通过监控的行情都更新接收时间
+                # 更新行情时间戳
                 self.last_timestamps[symbol] = timestamp
 
                 # 只有确认正常的行情才写入缓存
