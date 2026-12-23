@@ -84,7 +84,7 @@ def test_make_decision_hold_when_atr_too_high():
         float("nan"),
         float("inf"),
         float("-inf"),
-        10**10000,
+        pytest.param(10**10000, id="extremely_large_integer"),
     ],
 )
 def test_make_decision_invalid_atr(invalid_atr):
@@ -138,7 +138,7 @@ def test_make_decision_hold_when_price_invalid():
         float("nan"),
         float("inf"),
         float("-inf"),
-        10**10000,
+        pytest.param(10**10000, id="extremely_large_price"),
     ],
 )
 def test_make_decision_hold_when_price_is_invalid(invalid_price):
@@ -177,7 +177,7 @@ def test_make_decision_hold_when_liquidity_list_empty(field):
         float("nan"),
         float("inf"),
         float("-inf"),
-        10**10000,
+        pytest.param(10**10000, id="extremely_large_level"),
     ],
 )
 def test_make_decision_hold_when_buy_liquidity_level_invalid(
@@ -283,6 +283,7 @@ def test_make_decision_invalid_input(invalid_input):
 )
 def test_make_decision_hold_when_any_input_is_not_dict(field):
     inputs = list(make_inputs())
+
     positions = {
         "trend": 0,
         "atr": 1,
@@ -307,7 +308,7 @@ def test_make_decision_extreme_small_price_returns_hold():
     inputs = make_inputs()
     inputs[3]["latest_close"] = 5e-324
     inputs[3]["buy_side_liquidity"] = [1e-323, 2e-323]
-    inputs[3]["sell_side_liquidity"] = [1e-324] if 1e-324 > 0 else [5e-324]
+    inputs[3]["sell_side_liquidity"] = [5e-324]
 
     result = run_decision(inputs)
 
