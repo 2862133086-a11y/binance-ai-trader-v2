@@ -36,11 +36,7 @@ SUPPORTED_INTERVALS = {
 class BinanceKlineProvider:
     """获取币安永续合约历史 K 线并写入统一缓存。"""
 
-    def __init__(
-        self,
-        cache=None,
-        timeout=10,
-    ):
+    def __init__(self, cache=None, timeout=10):
         if cache is not None and not isinstance(
             cache,
             MarketDataCache,
@@ -102,7 +98,9 @@ class BinanceKlineProvider:
             or not isinstance(limit, int)
             or not 1 <= limit <= 1500
         ):
-            raise ValueError("limit 必须是 1 到 1500 之间的整数")
+            raise ValueError(
+                "limit 必须是 1 到 1500 之间的整数"
+            )
 
         return limit
 
@@ -207,7 +205,7 @@ class BinanceKlineProvider:
 
             parsed.append(kline)
 
-        # 按开盘时间排序并去重
+        # 按开盘时间去重，重复数据以最后一条为准
         unique = {}
 
         for kline in parsed:
@@ -233,7 +231,7 @@ class BinanceKlineProvider:
         interval="5m",
         limit=500,
     ):
-        """获取历史 K 线并写入统一缓存。"""
+        """获取历史 K 线并原子性写入统一缓存。"""
 
         result = self.fetch_klines(
             symbol=symbol,
@@ -245,14 +243,18 @@ class BinanceKlineProvider:
             return result
 
         try:
+            cached_klines = []
+
             for kline in result["data"]:
                 cached_kline = dict(kline)
-                cached_kline["interval"] = interval
+                cached_kline["interval"] = result["interval"]
+                cached_klines.append(cached_kline)
 
-                self.cache.add_kline(
-                    symbol,
-                    cached_kline,
-                )
+            # 整批校验并提交，避免逐根写入产生部分更新
+            self.cache.add_klines(
+                result["symbol"],
+                cached_klines,
+            )
 
         except (ValueError, TypeError) as error:
             return {
@@ -265,7 +267,7 @@ class BinanceKlineProvider:
             "status": "success",
             "message": "历史 K 线已写入缓存",
             "symbol": result["symbol"],
-            "interval": interval,
+            "interval": result["interval"],
             "count": result["count"],
             "data": result["data"],
         }
