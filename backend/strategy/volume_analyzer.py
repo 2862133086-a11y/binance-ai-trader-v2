@@ -1,7 +1,20 @@
-
 """成交量分析模块。"""
 
 import math
+
+
+def _valid_number(value):
+    """检查数值是否有效，拒绝布尔值。"""
+    if isinstance(value, bool):
+        return False
+
+    if not isinstance(value, (int, float)):
+        return False
+
+    try:
+        return math.isfinite(value)
+    except (OverflowError, TypeError, ValueError):
+        return False
 
 
 def analyze_volume(klines, period=20):
@@ -36,17 +49,26 @@ def analyze_volume(klines, period=20):
         if not isinstance(candle, dict):
             raise ValueError("K线数据格式错误")
 
-        try:
-            volume = float(candle["volume"])
-            close = float(candle["close"])
-        except (KeyError, TypeError, ValueError, OverflowError):
-            raise ValueError("成交量或收盘价格式错误")
+        if "volume" not in candle or "close" not in candle:
+            raise ValueError("K线缺少成交量或收盘价")
 
-        if not math.isfinite(volume) or volume < 0:
-            raise ValueError("成交量必须是有效的非负数")
+        raw_volume = candle["volume"]
+        raw_close = candle["close"]
 
-        if not math.isfinite(close) or close <= 0:
-            raise ValueError("收盘价必须是有效正数")
+        if not _valid_number(raw_volume):
+            raise ValueError("成交量必须是有效数字，不能是布尔值")
+
+        if not _valid_number(raw_close):
+            raise ValueError("收盘价必须是有效数字，不能是布尔值")
+
+        volume = float(raw_volume)
+        close = float(raw_close)
+
+        if volume < 0:
+            raise ValueError("成交量不能小于零")
+
+        if close <= 0:
+            raise ValueError("收盘价必须大于零")
 
         volumes.append(volume)
         closes.append(close)
@@ -93,7 +115,6 @@ def analyze_volume(klines, period=20):
     else:
         price_direction = "flat"
 
-    # 判断价格变化是否得到成交量配合
     if status in ("high", "above_average"):
         if price_direction == "up":
             volume_signal = "bullish_confirmation"
