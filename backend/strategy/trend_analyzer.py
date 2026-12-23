@@ -29,13 +29,14 @@ def analyze_trend(prices, short_period=20, long_period=50):
             "reason": "历史数据不足",
         }
 
-   if any(isinstance(price, bool) for price in prices):
-    raise ValueError("价格不能是布尔值")
+    # 拒绝布尔值，避免 True 被转换成 1.0
+    if any(isinstance(price, bool) for price in prices):
+        raise ValueError("价格不能是布尔值")
 
-try:
-    values = [float(price) for price in prices]
-except (TypeError, ValueError, OverflowError):
-    raise ValueError("价格数据格式错误")
+    try:
+        values = [float(price) for price in prices]
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("价格数据格式错误")
 
     if any(
         not math.isfinite(price) or price <= 0
