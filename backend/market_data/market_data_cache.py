@@ -1,8 +1,11 @@
 
 """统一行情缓存模块。"""
 
+import math
 import threading
 from collections import deque
+
+from .data_validator import validate_kline
 
 
 class MarketDataCache:
@@ -34,8 +37,6 @@ class MarketDataCache:
         except (TypeError, ValueError, OverflowError):
             raise ValueError("price 必须是有效数字")
 
-        import math
-
         if not math.isfinite(price) or price <= 0:
             raise ValueError("price 必须是有限正数")
 
@@ -56,13 +57,16 @@ class MarketDataCache:
             return self.latest_prices.get(symbol)
 
     def add_kline(self, symbol, kline):
-        """添加一根 K 线，并限制历史数据长度。"""
+        """添加经过校验的 K 线，并限制历史数据长度。"""
 
         if not isinstance(symbol, str) or not symbol.strip():
             raise ValueError("symbol 必须是非空字符串")
 
         if not isinstance(kline, dict):
             raise ValueError("kline 必须是字典")
+
+        if not validate_kline(kline):
+            raise ValueError("K 线数据无效")
 
         symbol = symbol.strip().upper()
 
