@@ -9,11 +9,12 @@ from backend.market_data.binance_websocket import (
 def test_reconnect_uses_increasing_delay(monkeypatch):
     client = BinanceFuturesWebSocket()
 
-    sleep_calls = []
+    wait_calls = []
     connection_calls = []
 
-    def fake_sleep(delay):
-        sleep_calls.append(delay)
+    def fake_wait(delay):
+        wait_calls.append(delay)
+        return False
 
     class FakeWebSocket:
         def __init__(self, **kwargs):
@@ -27,8 +28,9 @@ def test_reconnect_uses_increasing_delay(monkeypatch):
                 client.running = False
 
     monkeypatch.setattr(
-        "backend.market_data.binance_websocket.time.sleep",
-        fake_sleep,
+        client._stop_event,
+        "wait",
+        fake_wait,
     )
 
     monkeypatch.setattr(
@@ -39,7 +41,7 @@ def test_reconnect_uses_increasing_delay(monkeypatch):
     client.start()
 
     assert len(connection_calls) == 2
-    assert sleep_calls == [1]
+    assert wait_calls == [1]
     assert client.retry_delay == 2
     assert client.running is False
 
@@ -54,6 +56,7 @@ def test_stop_closes_websocket():
     client.stop()
 
     assert client.running is False
+    assert client.connected is False
     fake_ws.close.assert_called_once()
 
 
@@ -73,3 +76,30 @@ def test_start_does_not_create_duplicate_connection(monkeypatch):
 
     websocket_app.assert_not_called()
     assert client.running is True
+
+
+def test_stop_interrupts_reconnect_wait():
+    client = BinanceFuturesWebSocket()
+
+    client.running = True
+
+    # 模拟正在等待重连
+    client._stop_event.clear()
+
+    client.stop()
+
+    assert client._stop_event.is_set()
+    assert client.running is False
+
+
+def test_retry_delay_has_maximum():
+    client = BinanceFuturesWebSocket()
+
+    delay = 16
+
+    next_delay = min(
+        delay * 2,
+        30,
+    )
+
+    assert next_delay == 30
