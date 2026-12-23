@@ -326,3 +326,83 @@ def test_get_klines_filters_by_interval():
     assert len(result) == 1
     assert result[0]["interval"] == "5m"
     assert result[0]["open_time"] == 2000
+
+def test_each_interval_has_independent_cache_capacity():
+    """不同周期分别拥有独立的缓存容量。"""
+    cache = MarketDataCache(max_klines=2)
+
+    for timestamp in [1000, 2000, 3000]:
+        cache.add_kline(
+            "BTCUSDT",
+            make_interval_kline(
+                timestamp,
+                interval="1m",
+            ),
+        )
+
+    for timestamp in [1000, 2000]:
+        cache.add_kline(
+            "BTCUSDT",
+            make_interval_kline(
+                timestamp,
+                interval="5m",
+            ),
+        )
+
+    result_1m = cache.get_klines(
+        "BTCUSDT",
+        interval="1m",
+    )
+
+    result_5m = cache.get_klines(
+        "BTCUSDT",
+        interval="5m",
+    )
+
+    assert len(result_1m) == 2
+    assert len(result_5m) == 2
+
+    assert result_1m[0]["open_time"] == 2000
+    assert result_1m[1]["open_time"] == 3000
+
+
+def test_batch_write_is_atomic_on_validation_error():
+    """批量写入中存在无效数据时，不能留下部分写入。"""
+    cache = MarketDataCache()
+
+    original = make_interval_kline(
+        1000,
+        close=105,
+        interval="5m",
+    )
+
+    cache.add_kline("BTCUSDT", original)
+
+    valid_new = make_interval_kline(
+        2000,
+        close=108,
+        interval="5m",
+    )
+
+    invalid = make_interval_kline(
+        3000,
+        close=108,
+        interval="5m",
+    )
+
+    invalid["high"] = 80
+
+    with pytest.raises(ValueError):
+        cache.add_klines(
+            "BTCUSDT",
+            [valid_new, invalid],
+        )
+
+    result = cache.get_klines(
+        "BTCUSDT",
+        interval="5m",
+    )
+
+    assert len(result) == 1
+    assert result[0]["open_time"] == 1000
+    assert result[0]["close"] == 105
