@@ -71,7 +71,6 @@ class BinanceFuturesWebSocket:
         self.on_price = on_price
         self.anomaly_threshold_pct = anomaly_threshold_pct
 
-        # 使用外部缓存，或创建自己的缓存
         self.market_data_cache = (
             market_data_cache
             if market_data_cache is not None
@@ -86,6 +85,9 @@ class BinanceFuturesWebSocket:
 
         self.last_timestamps = {}
         self.last_prices = {}
+
+        # 暂存尚未确认的异常价格
+        self.anomaly_candidates = {}
 
         self.market_monitor = MarketDataMonitor(max_delay=30)
 
@@ -139,43 +141,109 @@ class BinanceFuturesWebSocket:
             }
 
             with self._lock:
-                previous_price = self.last_prices.get(symbol)
 
                 # 过滤无效、重复、倒退或过期行情
                 if not self.market_monitor.check(monitor_data):
                     return
 
+                previous_price = self.last_prices.get(symbol)
+
                 price_anomaly = False
+                status = "success"
+                should_update_cache = True
 
-                if (
-                    previous_price is not None
-                    and self.anomaly_threshold_pct is not None
-                ):
-                    price_anomaly = is_price_jump(
-                        previous_price,
-                        price,
-                        self.anomaly_threshold_pct,
-                    )
+                # 未设置异常阈值时，保持原有行为
+                if self.anomaly_threshold_pct is None:
 
+                    self.last_prices[symbol] = price
+                    self.anomaly_candidates.pop(symbol, None)
+
+                elif previous_price is None:
+
+                    self.last_prices[symbol] = price
+                    self.anomaly_candidates.pop(symbol, None)
+
+                else:
+
+                    candidate_price = self.anomaly_candidates.get(symbol)
+
+                    # 已经存在异常候选价格
+                    if candidate_price is not None:
+
+                        # 情况一：
+                        # 当前价格接近异常候选价格，
+                        # 确认市场已经进入新的价格区间。
+                        if not is_price_jump(
+                            candidate_price,
+                            price,
+                            self.anomaly_threshold_pct,
+                        ):
+
+                            self.last_prices[symbol] = price
+                            self.anomaly_candidates.pop(symbol, None)
+
+                        # 情况二：
+                        # 当前价格回到原来的正常价格区间，
+                        # 清除异常候选。
+                        elif not is_price_jump(
+                            previous_price,
+                            price,
+                            self.anomaly_threshold_pct,
+                        ):
+
+                            self.last_prices[symbol] = price
+                            self.anomaly_candidates.pop(symbol, None)
+
+                        # 情况三：
+                        # 当前价格仍然远离正常价格和候选价格，
+                        # 暂时不能确认，继续等待。
+                        else:
+
+                            self.anomaly_candidates[symbol] = price
+                            price_anomaly = True
+                            status = "anomaly"
+                            should_update_cache = False
+
+                    # 当前没有异常候选价格
+                    else:
+
+                        # 检测到首次异常跳变
+                        if is_price_jump(
+                            previous_price,
+                            price,
+                            self.anomaly_threshold_pct,
+                        ):
+
+                            self.anomaly_candidates[symbol] = price
+
+                            price_anomaly = True
+                            status = "anomaly"
+                            should_update_cache = False
+
+                        else:
+
+                            self.last_prices[symbol] = price
+
+                # 每条通过监控的行情都更新接收时间
                 self.last_timestamps[symbol] = timestamp
-                self.last_prices[symbol] = price
 
-                # 将有效最新价格写入统一缓存
-                self.market_data_cache.update_price(
-                    symbol,
-                    price,
-                )
+                # 只有确认正常的行情才写入缓存
+                if should_update_cache:
+                    self.market_data_cache.update_price(
+                        symbol,
+                        price,
+                    )
 
             result = {
                 "symbol": symbol,
                 "price": price,
                 "timestamp": timestamp,
-                "status": "success",
+                "status": status,
                 "price_anomaly": price_anomaly,
             }
 
             if price_anomaly:
-                print("检测到价格异常跳变：", result)
+                print("检测到价格异常跳变，暂不更新缓存：", result)
 
             if self.on_price:
                 try:
