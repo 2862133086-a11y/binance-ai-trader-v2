@@ -14,12 +14,15 @@ MAX_ALTCOIN_POSITION_PERCENT = 0.05
 
 
 def _valid_number(value):
-    """检查是否为有限数字，拒绝 bool。"""
-    return (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and math.isfinite(value)
-    )
+    """检查是否为有限数字，拒绝 bool 和超大整数。"""
+
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+
+    try:
+        return math.isfinite(float(value))
+    except (OverflowError, TypeError, ValueError):
+        return False
 
 
 def calculate_position_size(
@@ -43,17 +46,17 @@ def calculate_position_size(
         如果提供，会严格检查止损方向。
     """
 
-    values = [
+    values = (
         account_balance,
         entry_price,
         stop_loss,
         risk_percent,
         max_position_percent,
         altcoin_position_limit,
-    ]
+    )
 
     if not all(_valid_number(value) for value in values):
-        raise TypeError("所有数值参数必须是有效数字")
+        raise ValueError("所有数值参数必须是有效有限数字")
 
     if account_balance <= 0 or entry_price <= 0:
         raise ValueError("账户资金和入场价格必须大于 0")
@@ -85,45 +88,69 @@ def calculate_position_size(
 
     stop_distance = abs(entry_price - stop_loss)
 
-    if stop_distance <= 0:
-        raise ValueError("止损距离不能为 0")
+    if not _valid_number(stop_distance) or stop_distance <= 0:
+        raise ValueError("止损距离无效")
 
     # 根据最大允许亏损计算理论仓位
     risk_amount = account_balance * risk_percent
+
+    if not _valid_number(risk_amount) or risk_amount <= 0:
+        raise ValueError("风险金额无效")
+
     quantity_by_risk = risk_amount / stop_distance
 
     # 根据仓位比例计算最大允许名义价值
     position_limit = account_balance * max_position_percent
 
-    # 山寨币额外限制在账户资金的 5% 以内
     if is_altcoin:
         position_limit = min(
             position_limit,
             account_balance * altcoin_position_limit,
         )
 
+    if not _valid_number(position_limit) or position_limit <= 0:
+        raise ValueError("仓位上限无效")
+
     quantity_by_limit = position_limit / entry_price
 
-    # 采用更严格的数量限制
     quantity = min(
         quantity_by_risk,
         quantity_by_limit,
     )
 
-    position_value = quantity * entry_price
-    actual_risk = quantity * stop_distance
+    if not _valid_number(quantity) or quantity <= 0:
+        raise ValueError("计算出的仓位数量无效")
+
+    # 先确定实际下单数量，再根据实际数量重新计算风险
+    rounded_quantity = round(quantity, 8)
+
+    if not _valid_number(rounded_quantity) or rounded_quantity <= 0:
+        raise ValueError("仓位数量精度处理后无效")
+
+    position_value = rounded_quantity * entry_price
+    actual_risk = rounded_quantity * stop_distance
 
     if not all(
         _valid_number(value)
-        for value in (quantity, position_value, actual_risk)
+        for value in (position_value, actual_risk)
     ):
         raise ValueError("仓位计算结果无效")
 
-    return {
-        "quantity": round(quantity, 8),
+    if position_value > position_limit:
+        raise ValueError("计算出的名义仓位超过限制")
+
+    if actual_risk > risk_amount:
+        raise ValueError("计算出的实际风险超过单笔风险上限")
+
+    risk_ratio_result = actual_risk / account_balance
+
+    result = {
+        "quantity": rounded_quantity,
         "position_value": round(position_value, 4),
         "risk_amount": round(actual_risk, 4),
-        "risk_percent": round(actual_risk / account_balance, 6),
+        "risk_percent": round(risk_ratio_result, 6),
         "stop_distance": round(stop_distance, 8),
         "is_altcoin": is_altcoin,
     }
+
+    return result
