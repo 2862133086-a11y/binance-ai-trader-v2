@@ -1,5 +1,6 @@
 
 import json
+import time
 from unittest.mock import Mock
 
 from backend.market_data.binance_websocket import (
@@ -36,7 +37,16 @@ def reject_timestamp(monkeypatch):
     )
 
 
-def make_message(symbol="BTCUSDT", price="90000", timestamp=1760000000000):
+def make_message(
+    symbol="BTCUSDT",
+    price="90000",
+    timestamp=None,
+):
+    """生成测试行情，默认使用当前毫秒时间戳。"""
+
+    if timestamp is None:
+        timestamp = int(time.time() * 1000)
+
     return json.dumps({
         "stream": f"{symbol.lower()}@ticker",
         "data": {
@@ -135,6 +145,65 @@ def test_invalid_timestamp_is_ignored(monkeypatch):
     callback.assert_not_called()
 
 
+def test_real_timestamp_validation_accepts_current_milliseconds():
+    """真实时间戳校验应该接受当前毫秒时间戳。"""
+
+    client = BinanceFuturesWebSocket()
+    callback = Mock()
+    client.on_price = callback
+
+    client.on_message(
+        None,
+        make_message(),
+    )
+
+    callback.assert_called_once()
+
+
+def test_real_timestamp_validation_rejects_stale_timestamp():
+    """真实时间戳校验应该拒绝过期行情。"""
+
+    client = BinanceFuturesWebSocket()
+    callback = Mock()
+    client.on_price = callback
+
+    stale_timestamp = int(time.time() * 1000) - 60000
+
+    client.on_message(
+        None,
+        make_message(timestamp=stale_timestamp),
+    )
+
+    callback.assert_not_called()
+
+    assert (
+        client.market_data_cache.get_latest_price("BTCUSDT")
+        is None
+    )
+
+
+def test_real_timestamp_validation_rejects_future_timestamp():
+    """真实时间戳校验应该拒绝未来行情。"""
+
+    client = BinanceFuturesWebSocket()
+    callback = Mock()
+    client.on_price = callback
+
+    future_timestamp = int(time.time() * 1000) + 60000
+
+    client.on_message(
+        None,
+        make_message(timestamp=future_timestamp),
+    )
+
+    callback.assert_not_called()
+
+    assert (
+        client.market_data_cache.get_latest_price("BTCUSDT")
+        is None
+    )
+
+
 def test_invalid_json_does_not_crash():
     client = BinanceFuturesWebSocket()
     callback = Mock()
@@ -224,16 +293,18 @@ def test_older_timestamp_is_ignored(monkeypatch):
 
     allow_timestamp(monkeypatch)
 
+    timestamp = 1760000000000
+
     client.on_message(
         None,
-        make_message(timestamp=1760000000000),
+        make_message(timestamp=timestamp),
     )
 
     client.on_message(
         None,
         make_message(
             price="89900",
-            timestamp=1759999999000,
+            timestamp=timestamp - 1000,
         ),
     )
 
