@@ -3,6 +3,7 @@
 
 import json
 import math
+import threading
 import time
 import websocket
 
@@ -19,17 +20,45 @@ MAX_RETRY_DELAY = 30
 class BinanceFuturesWebSocket:
 
     def __init__(self, symbols=None, on_price=None):
-        self.symbols = [
-            symbol.lower()
-            for symbol in (symbols or SYMBOLS)
-        ]
+        selected_symbols = symbols or SYMBOLS
+
+        if not isinstance(selected_symbols, (list, tuple)):
+            raise ValueError("symbols 必须是列表或元组")
+
+        self.symbols = []
+
+        for symbol in selected_symbols:
+            if not isinstance(symbol, str):
+                raise ValueError("币种名称必须是字符串")
+
+            symbol = symbol.strip().lower()
+
+            if not symbol or not symbol.isalnum():
+                raise ValueError("币种名称格式无效")
+
+            if symbol not in self.symbols:
+                self.symbols.append(symbol)
+
+        if not self.symbols:
+            raise ValueError("至少需要订阅一个币种")
 
         self.on_price = on_price
         self.running = False
+        self.connected = False
         self.ws = None
+
         self.retry_delay = 1
 
+        self.last_timestamps = {}
+        self.last_prices = {}
+
+        self._stop_event = threading.Event()
+        self._lock = threading.Lock()
+
     def on_open(self, ws):
+        """连接成功。"""
+
+        self.connected = True
         print("币安 WebSocket 连接成功")
 
     def on_message(self, ws, message):
@@ -50,7 +79,12 @@ class BinanceFuturesWebSocket:
             price = data.get("c")
             timestamp = data.get("E")
 
-            if not isinstance(symbol, str) or not symbol:
+            if not isinstance(symbol, str):
+                return
+
+            symbol = symbol.lower()
+
+            if symbol not in self.symbols:
                 return
 
             if not validate_price(price):
@@ -60,12 +94,30 @@ class BinanceFuturesWebSocket:
                 timestamp,
                 max_delay=30,
             ):
-                print(f"{symbol} 行情时间戳无效，已忽略")
                 return
 
+            price = float(price)
+            timestamp = int(timestamp)
+
+            if not math.isfinite(price):
+                return
+
+            with self._lock:
+
+                previous_timestamp = self.last_timestamps.get(symbol)
+
+                if (
+                    previous_timestamp is not None
+                    and timestamp <= previous_timestamp
+                ):
+                    return
+
+                self.last_timestamps[symbol] = timestamp
+                self.last_prices[symbol] = price
+
             result = {
-                "symbol": symbol,
-                "price": float(price),
+                "symbol": symbol.upper(),
+                "price": price,
                 "timestamp": timestamp,
                 "status": "success",
             }
@@ -92,6 +144,7 @@ class BinanceFuturesWebSocket:
         print("WebSocket 错误：", error)
 
     def on_close(self, ws, status_code, message):
+        self.connected = False
         print("WebSocket 连接已关闭")
 
     def start(self):
@@ -102,7 +155,10 @@ class BinanceFuturesWebSocket:
             return
 
         self.running = True
+        self.connected = False
         self.retry_delay = 1
+
+        self._stop_event.clear()
 
         streams = "/".join(
             f"{symbol}@ticker"
@@ -111,7 +167,7 @@ class BinanceFuturesWebSocket:
 
         url = f"{BASE_URL}?streams={streams}"
 
-        while self.running:
+        while self.running and not self._stop_event.is_set():
 
             try:
                 print("正在连接币安实时行情...")
@@ -133,32 +189,44 @@ class BinanceFuturesWebSocket:
                 print("连接异常：", error)
 
             finally:
+                self.connected = False
                 self.ws = None
 
-            if self.running:
+            if self.running and not self._stop_event.is_set():
+
                 delay = self.retry_delay
 
                 print(
                     f"{delay} 秒后尝试重新连接..."
                 )
 
-                time.sleep(delay)
+                stopped = self._stop_event.wait(delay)
+
+                if stopped:
+                    break
 
                 self.retry_delay = min(
                     delay * 2,
                     MAX_RETRY_DELAY,
                 )
 
+        self.running = False
+        self.connected = False
+
     def stop(self):
         """停止行情连接。"""
 
         self.running = False
+        self.connected = False
+
+        self._stop_event.set()
 
         if self.ws:
             self.ws.close()
 
 
 if __name__ == "__main__":
+
     client = BinanceFuturesWebSocket()
 
     try:
