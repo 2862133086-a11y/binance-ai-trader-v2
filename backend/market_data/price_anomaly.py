@@ -22,6 +22,22 @@ def is_price_jump(
     注意：这里只标记异常，不代表行情一定错误。
     """
 
+    values = {
+        "previous_price": previous_price,
+        "current_price": current_price,
+        "max_change_pct": max_change_pct,
+    }
+
+    for name, value in values.items():
+        if isinstance(value, bool):
+            raise ValueError(f"{name} 不能是布尔值")
+
+        if not isinstance(value, (int, float, str)):
+            raise ValueError(f"{name} 必须是有效数字")
+
+        if isinstance(value, str) and not value.strip():
+            raise ValueError(f"{name} 不能为空")
+
     try:
         previous_price = float(previous_price)
         current_price = float(current_price)
