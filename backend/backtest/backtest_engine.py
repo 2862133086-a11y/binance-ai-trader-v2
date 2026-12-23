@@ -5,10 +5,12 @@
 1. 单仓位管理
 2. 下一根K线开盘成交
 3. 根据止损距离计算仓位
-4. 手续费和滑点
+4. 手续费和滑点纳入风险预算
 5. 自动止损和跳空处理
 6. 做空专项开关
-7. 回测状态自动重置
+7. 逐K线账户净值记录
+8. 回测状态自动重置
+9. 数值安全检查
 
 注意：
 这是简化的现货式盈亏回测模型，
@@ -23,12 +25,18 @@ MAX_POSITION_PERCENT = 0.20
 
 
 def _valid_number(value):
-    """检查是否为有限数字，拒绝 bool。"""
-    return (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and math.isfinite(value)
-    )
+    """检查是否为有限数字，拒绝 bool 和溢出数值。"""
+
+    if isinstance(value, bool):
+        return False
+
+    if not isinstance(value, (int, float)):
+        return False
+
+    try:
+        return math.isfinite(float(value))
+    except (ValueError, TypeError, OverflowError):
+        return False
 
 
 class BacktestEngine:
@@ -84,13 +92,14 @@ class BacktestEngine:
         self.stop_loss_percent = float(stop_loss_percent)
         self.allow_short = allow_short
 
-        self.balance = self.initial_balance
-        self.trades = []
+        self._reset()
 
     def _reset(self):
         """重置回测状态。"""
+
         self.balance = self.initial_balance
         self.trades = []
+        self.equity_curve = [self.initial_balance]
 
     def _normalize_prices(self, prices):
         """统一处理收盘价列表或OHLC K线列表。"""
@@ -106,24 +115,29 @@ class BacktestEngine:
         for index, item in enumerate(prices):
 
             if isinstance(item, dict):
-                try:
-                    open_price = float(item["open"])
-                    high = float(item["high"])
-                    low = float(item["low"])
-                    close = float(item["close"])
-                except (KeyError, TypeError, ValueError, OverflowError):
+                raw_values = [
+                    item.get("open"),
+                    item.get("high"),
+                    item.get("low"),
+                    item.get("close"),
+                ]
+
+                if not all(_valid_number(v) for v in raw_values):
                     raise ValueError(
-                        f"第{index + 1}根K线格式错误"
+                        f"第{index + 1}根K线包含无效价格"
                     )
 
+                open_price, high, low, close = [
+                    float(v) for v in raw_values
+                ]
+
             else:
-                try:
-                    close = float(item)
-                except (TypeError, ValueError, OverflowError):
+                if not _valid_number(item):
                     raise ValueError(
                         f"第{index + 1}条价格格式错误"
                     )
 
+                close = float(item)
                 open_price = close
                 high = close
                 low = close
@@ -135,7 +149,10 @@ class BacktestEngine:
                 close,
             ]
 
-            if not all(_valid_number(v) and v > 0 for v in values):
+            if not all(
+                math.isfinite(v) and v > 0
+                for v in values
+            ):
                 raise ValueError(
                     f"第{index + 1}条行情包含无效价格"
                 )
@@ -170,9 +187,7 @@ class BacktestEngine:
             ) from error
 
         if isinstance(signal, str):
-            signal = {
-                "signal": signal,
-            }
+            signal = {"signal": signal}
 
         if not isinstance(signal, dict):
             return None
@@ -185,10 +200,9 @@ class BacktestEngine:
         return signal
 
     def _open_position(self, signal, candle):
-        """计算入场价格、止损和仓位。"""
+        """计算入场价格、止损和经过费用调整的仓位。"""
 
         side = signal["signal"]
-
         reference_price = candle["open"]
 
         if side == "long":
@@ -200,7 +214,7 @@ class BacktestEngine:
                 1 - self.slippage_rate
             )
 
-        if entry_price <= 0:
+        if not _valid_number(entry_price) or entry_price <= 0:
             return None
 
         stop_loss = signal.get("stop_loss")
@@ -218,13 +232,14 @@ class BacktestEngine:
         if not _valid_number(stop_loss) or stop_loss <= 0:
             return None
 
+        stop_loss = float(stop_loss)
+
         if side == "long" and stop_loss >= entry_price:
             return None
 
         if side == "short" and stop_loss <= entry_price:
             return None
 
-        # 做空默认关闭，且必须有明确批准
         if side == "short":
             if not self.allow_short:
                 return None
@@ -232,18 +247,42 @@ class BacktestEngine:
             if signal.get("short_approved") is not True:
                 return None
 
-        stop_distance = abs(entry_price - stop_loss)
+        # 估算止损时实际可能得到的成交价格。
+        if side == "long":
+            estimated_exit = stop_loss * (
+                1 - self.slippage_rate
+            )
+        else:
+            estimated_exit = stop_loss * (
+                1 + self.slippage_rate
+            )
 
-        if stop_distance <= 0:
+        if not _valid_number(estimated_exit) or estimated_exit <= 0:
             return None
 
-        # 单笔风险金额
+        # 每单位仓位的预计止损损失。
+        gross_risk_per_unit = abs(
+            entry_price - estimated_exit
+        )
+
+        entry_fee_per_unit = entry_price * self.fee_rate
+        exit_fee_per_unit = estimated_exit * self.fee_rate
+
+        risk_per_unit = (
+            gross_risk_per_unit
+            + entry_fee_per_unit
+            + exit_fee_per_unit
+        )
+
+        if not _valid_number(risk_per_unit) or risk_per_unit <= 0:
+            return None
+
+        # 单笔风险预算。
         risk_amount = self.balance * self.risk_percent
 
-        # 根据止损距离计算理论数量
-        quantity_by_risk = risk_amount / stop_distance
+        quantity_by_risk = risk_amount / risk_per_unit
 
-        # 名义仓位上限
+        # 名义仓位上限。
         position_limit = (
             self.balance * self.max_position_percent
         )
@@ -261,6 +300,12 @@ class BacktestEngine:
         notional = quantity * entry_price
         entry_fee = notional * self.fee_rate
 
+        if not all(
+            _valid_number(v)
+            for v in (notional, entry_fee)
+        ):
+            return None
+
         if entry_fee >= self.balance:
             return None
 
@@ -271,7 +316,7 @@ class BacktestEngine:
             "stop_loss": stop_loss,
             "quantity": quantity,
             "entry_fee": entry_fee,
-            "risk_amount": quantity * stop_distance,
+            "risk_amount": quantity * risk_per_unit,
         }
 
     def _close_position(
@@ -282,6 +327,12 @@ class BacktestEngine:
         reason,
     ):
         """平仓并计算手续费、滑点和净盈亏。"""
+
+        if not _valid_number(reference_exit_price):
+            raise ValueError("平仓参考价格无效")
+
+        if reference_exit_price <= 0:
+            raise ValueError("平仓参考价格必须大于零")
 
         if position["side"] == "long":
             exit_price = reference_exit_price * (
@@ -308,13 +359,27 @@ class BacktestEngine:
         )
 
         total_fees = position["entry_fee"] + exit_fee
-
         net_pnl = gross_pnl - total_fees
+        new_balance = self.balance + net_pnl
 
-        self.balance += net_pnl
+        if not all(
+            _valid_number(v)
+            for v in (
+                exit_price,
+                gross_pnl,
+                exit_fee,
+                total_fees,
+                net_pnl,
+                new_balance,
+            )
+        ):
+            raise ValueError("平仓计算出现无效数值")
 
-        if not _valid_number(self.balance):
-            raise ValueError("回测账户余额出现无效数值")
+        if new_balance < 0:
+            raise ValueError("平仓后账户余额不能为负数")
+
+        # 所有计算验证通过后才更新账户状态。
+        self.balance = new_balance
 
         self.trades.append({
             "index": index,
@@ -339,6 +404,48 @@ class BacktestEngine:
             "reason": reason,
         })
 
+    def _calculate_equity(self, position, close_price):
+        """计算当前K线收盘时的账户净值。"""
+
+        if position is None:
+            return self.balance
+
+        if position["side"] == "long":
+            estimated_exit = close_price * (
+                1 - self.slippage_rate
+            )
+
+            gross_pnl = (
+                estimated_exit - position["entry_price"]
+            ) * position["quantity"]
+
+        else:
+            estimated_exit = close_price * (
+                1 + self.slippage_rate
+            )
+
+            gross_pnl = (
+                position["entry_price"] - estimated_exit
+            ) * position["quantity"]
+
+        estimated_exit_fee = (
+            estimated_exit
+            * position["quantity"]
+            * self.fee_rate
+        )
+
+        equity = (
+            self.balance
+            + gross_pnl
+            - position["entry_fee"]
+            - estimated_exit_fee
+        )
+
+        if not _valid_number(equity):
+            raise ValueError("账户净值出现无效数值")
+
+        return equity
+
     def run(self, prices, strategy):
         """执行历史回测。
 
@@ -346,16 +453,6 @@ class BacktestEngine:
         下一根K线开盘时尝试成交。
 
         strategy接收截至当前的收盘价列表。
-        可以返回：
-            "long"
-            "short"
-            "hold"
-
-        也可以返回：
-            {
-                "signal": "long",
-                "stop_loss": 价格
-            }
 
         做空需要：
             {
@@ -377,49 +474,31 @@ class BacktestEngine:
             for candle in candles
         ]
 
-        index = 0
+        position = None
+        pending_signal = None
         total_candles = len(candles)
 
-        while index < total_candles - 1:
+        for index, candle in enumerate(candles):
 
-            history = closes[:index + 1]
+            # 使用上一根K线收盘后产生的信号，
+            # 在当前K线开盘时尝试成交。
+            if pending_signal is not None and position is None:
+                position = self._open_position(
+                    pending_signal,
+                    candle,
+                )
 
-            signal = self._get_signal(
-                strategy,
-                history,
-            )
+            pending_signal = None
 
-            if signal is None or signal["signal"] == "hold":
-                index += 1
-                continue
+            # 检查当前K线是否触发止损。
+            if position is not None:
 
-            # 下一根K线开盘成交
-            entry_index = index + 1
-
-            position = self._open_position(
-                signal,
-                candles[entry_index],
-            )
-
-            if position is None:
-                index += 1
-                continue
-
-            closed = False
-
-            # 从入场K线开始检查止损
-            for exit_index in range(
-                entry_index,
-                total_candles,
-            ):
-                candle = candles[exit_index]
                 stop_loss = position["stop_loss"]
 
                 if position["side"] == "long":
                     triggered = candle["low"] <= stop_loss
 
                     if triggered:
-                        # 跳空低开时按开盘价处理
                         reference_exit = min(
                             candle["open"],
                             stop_loss,
@@ -428,18 +507,16 @@ class BacktestEngine:
                         self._close_position(
                             position,
                             reference_exit,
-                            exit_index,
+                            index,
                             "stop_loss",
                         )
 
-                        closed = True
-                        break
+                        position = None
 
                 else:
                     triggered = candle["high"] >= stop_loss
 
                     if triggered:
-                        # 跳空高开时按开盘价处理
                         reference_exit = max(
                             candle["open"],
                             stop_loss,
@@ -448,35 +525,54 @@ class BacktestEngine:
                         self._close_position(
                             position,
                             reference_exit,
-                            exit_index,
+                            index,
                             "stop_loss",
                         )
 
-                        closed = True
-                        break
+                        position = None
 
-            if closed:
-                # 平仓后从下一根K线继续寻找新信号
-                index = exit_index + 1
-                continue
+            # 最后一根K线收盘时，仍持有仓位则平仓。
+            if index == total_candles - 1 and position is not None:
 
-            # 到达历史数据末尾仍未止损，按最后收盘价平仓
-            self._close_position(
+                self._close_position(
+                    position,
+                    candle["close"],
+                    index,
+                    "end_of_data",
+                )
+
+                position = None
+
+            # 逐根K线记录账户净值。
+            equity = self._calculate_equity(
                 position,
-                candles[-1]["close"],
-                total_candles - 1,
-                "end_of_data",
+                candle["close"],
             )
 
-            break
+            self.equity_curve.append(round(equity, 8))
+
+            # 当前K线收盘后产生下一根K线的交易信号。
+            # 不在最后一根K线上产生无法执行的信号。
+            if index < total_candles - 1 and position is None:
+
+                history = closes[:index + 1]
+
+                signal = self._get_signal(
+                    strategy,
+                    history,
+                )
+
+                if signal is not None and signal["signal"] != "hold":
+                    pending_signal = signal
 
         return {
-            "initial_balance": round(self.initial_balance, 4),
-            "final_balance": round(self.balance, 4),
+            "initial_balance": round(self.initial_balance, 8),
+            "final_balance": round(self.balance, 8),
             "net_profit": round(
                 self.balance - self.initial_balance,
-                4,
+                8,
             ),
             "total_trades": len(self.trades),
             "trades": self.trades,
+            "equity_curve": self.equity_curve,
         }
