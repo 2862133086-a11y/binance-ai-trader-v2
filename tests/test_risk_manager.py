@@ -1,4 +1,4 @@
-import math
+
 import pytest
 
 from backend.risk.risk_manager import (
@@ -68,7 +68,7 @@ def test_calculate_position_size_respects_position_limit():
         stop_loss=99.99,
     )
 
-    assert quantity <= pytest.approx(0.4)
+    assert quantity <= 0.4
 
 
 def test_calculate_position_size_respects_risk_limit():
@@ -195,7 +195,13 @@ def test_calculate_position_size_rejects_invalid_config():
         (100, True, "long", False),
         (float("nan"), 95, "long", False),
         (100, float("inf"), "short", False),
-        (10**10000, 95, "long", False),
+        pytest.param(
+            10**10000,
+            95,
+            "long",
+            False,
+            id="extremely_large_entry",
+        ),
     ],
 )
 def test_check_trade_risk(entry, stop, side, expected):
@@ -217,7 +223,12 @@ def test_check_trade_risk(entry, stop, side, expected):
         (float("inf"), 5, False),
         (1, 6, False),
         (1, 0, False),
-        (10**10000, 5, False),
+        pytest.param(
+            10**10000,
+            5,
+            False,
+            id="extremely_large_leverage",
+        ),
     ],
 )
 def test_check_leverage(leverage, max_leverage, expected):
