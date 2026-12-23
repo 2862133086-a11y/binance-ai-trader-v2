@@ -4,8 +4,6 @@ from backend.trading.performance import calculate_performance
 
 
 def test_basic_performance():
-    """测试基本盈亏统计。"""
-
     trades = [
         {"net_pnl": 10},
         {"net_pnl": -5},
@@ -26,8 +24,6 @@ def test_basic_performance():
 
 
 def test_average_profit_and_loss():
-    """测试平均盈利和平均亏损。"""
-
     trades = [
         {"net_pnl": 10},
         {"net_pnl": 20},
@@ -42,8 +38,6 @@ def test_average_profit_and_loss():
 
 
 def test_profit_factor():
-    """测试盈亏比。"""
-
     trades = [
         {"net_pnl": 20},
         {"net_pnl": 10},
@@ -56,8 +50,6 @@ def test_profit_factor():
 
 
 def test_max_drawdown():
-    """测试根据账户余额计算最大回撤。"""
-
     trades = [
         {"net_pnl": 10, "balance": 210},
         {"net_pnl": -5, "balance": 205},
@@ -73,8 +65,6 @@ def test_max_drawdown():
 
 
 def test_no_balance_data():
-    """没有余额数据时，不应伪造百分比回撤。"""
-
     trades = [
         {"net_pnl": 10},
         {"net_pnl": -5},
@@ -87,8 +77,6 @@ def test_no_balance_data():
 
 
 def test_all_profitable_trades():
-    """没有亏损交易时，盈亏比应为 infinity。"""
-
     trades = [
         {"net_pnl": 10},
         {"net_pnl": 20},
@@ -102,10 +90,46 @@ def test_all_profitable_trades():
 
 
 def test_empty_trades():
-    """测试没有交易记录的情况。"""
-
     result = calculate_performance([])
 
     assert result["total_trades"] == 0
     assert result["net_profit"] == 0
     assert result["win_rate"] == 0
+
+
+def test_extremely_large_integer_is_rejected():
+    trades = [
+        {"net_pnl": 10 ** 10000},
+    ]
+
+    with pytest.raises(ValueError):
+        calculate_performance(trades)
+
+
+def test_partial_balance_data_is_rejected():
+    trades = [
+        {"net_pnl": 10, "balance": 210},
+        {"net_pnl": -5},
+    ]
+
+    with pytest.raises(ValueError):
+        calculate_performance(trades)
+
+
+def test_boolean_pnl_is_rejected():
+    trades = [
+        {"net_pnl": True},
+    ]
+
+    with pytest.raises(ValueError):
+        calculate_performance(trades)
+
+
+def test_overflow_in_total_profit_is_rejected():
+    trades = [
+        {"net_pnl": 1e308},
+        {"net_pnl": 1e308},
+    ]
+
+    with pytest.raises(ValueError):
+        calculate_performance(trades)
