@@ -12,12 +12,14 @@ import math
 
 
 def _valid_number(value):
-    """检查是否为有限数字，拒绝 bool。"""
-    return (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and math.isfinite(value)
-    )
+    """检查是否为有限数字，拒绝 bool 和无法转换的极大整数。"""
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+
+    try:
+        return math.isfinite(float(value))
+    except (OverflowError, TypeError, ValueError):
+        return False
 
 
 def _hold(reason):
@@ -28,10 +30,20 @@ def _hold(reason):
     }
 
 
+def _valid_levels(levels):
+    """检查流动性价位列表。"""
+    if not isinstance(levels, list) or not levels:
+        return False
+
+    return all(
+        _valid_number(level) and level > 0
+        for level in levels
+    )
+
+
 def make_decision(trend, atr, structure, liquidity, volume):
     """综合分析市场数据，生成交易方向。"""
 
-    # 1. 检查输入数据格式
     inputs = {
         "trend": trend,
         "atr": atr,
@@ -44,15 +56,13 @@ def make_decision(trend, atr, structure, liquidity, volume):
         if not isinstance(data, dict):
             return _hold(f"{name} 数据格式错误，暂不交易")
 
-    # 2. 检查趋势
+    # 1. 趋势检查
     trend_direction = trend.get("direction")
 
-    if trend_direction not in (
-        "bullish", "bearish", "neutral"
-    ):
+    if trend_direction not in ("bullish", "bearish", "neutral"):
         return _hold("趋势数据无效或不足")
 
-    # 3. 检查 ATR
+    # 2. ATR 波动率检查
     atr_ratio = atr.get("atr_ratio")
 
     if not _valid_number(atr_ratio) or atr_ratio < 0:
@@ -64,26 +74,32 @@ def make_decision(trend, atr, structure, liquidity, volume):
     if atr_ratio > 0.05:
         return _hold("市场波动率过高，暂不交易")
 
-    # 4. 检查市场结构
+    # 3. 市场结构检查
     structure_direction = structure.get("direction")
 
     if structure_direction not in (
-        "bullish", "bearish", "neutral", "range"
+        "bullish",
+        "bearish",
+        "neutral",
+        "range",
     ):
         return _hold("市场结构数据无效或不足")
 
-    # 5. 检查成交量
+    # 4. 成交量检查
     volume_status = volume.get("status")
 
     if volume_status not in (
-        "high", "above_average", "normal", "low"
+        "high",
+        "above_average",
+        "normal",
+        "low",
     ):
         return _hold("成交量数据不足或无效")
 
     if volume_status == "low":
         return _hold("成交量明显萎缩，暂不交易")
 
-    # 6. 检查流动性数据
+    # 5. 流动性检查
     if liquidity.get("status") != "success":
         return _hold("流动性分析未成功，暂不交易")
 
@@ -95,41 +111,63 @@ def make_decision(trend, atr, structure, liquidity, volume):
     buy_levels = liquidity.get("buy_side_liquidity")
     sell_levels = liquidity.get("sell_side_liquidity")
 
-    if not isinstance(buy_levels, list) or not isinstance(sell_levels, list):
-        return _hold("流动性价位数据格式错误")
+    if not _valid_levels(buy_levels):
+        return _hold("上方买方流动性价位数据无效")
 
-    # 检查流动性价位是否有效
-    for level in buy_levels + sell_levels:
-        if not _valid_number(level) or level <= 0:
-            return _hold("发现无效流动性价位")
+    if not _valid_levels(sell_levels):
+        return _hold("下方卖方流动性价位数据无效")
+
+    # 检查流动性价位是否位于正确方向
+    if any(level <= current_price for level in buy_levels):
+        return _hold("上方买方流动性列表包含无效价位")
+
+    if any(level >= current_price for level in sell_levels):
+        return _hold("下方卖方流动性列表包含无效价位")
 
     nearest_buy = liquidity.get("nearest_buy_side")
     nearest_sell = liquidity.get("nearest_sell_side")
 
-    if nearest_buy is not None:
-        if not _valid_number(nearest_buy) or nearest_buy <= current_price:
-            return _hold("上方买方流动性价位无效")
+    # 最近买方流动性必须存在于对应列表中
+    if not _valid_number(nearest_buy):
+        return _hold("最近上方买方流动性价位无效")
 
-    if nearest_sell is not None:
-        if not _valid_number(nearest_sell) or nearest_sell >= current_price:
-            return _hold("下方卖方流动性价位无效")
+    if nearest_buy <= current_price:
+        return _hold("上方买方流动性价位无效")
 
-    # 7. 计算流动性附近的可用空间
-    # ATR 用于衡量附近价位是否过于接近
-    atr_distance = current_price * atr_ratio
-    minimum_space = atr_distance * 0.5
+    if nearest_buy not in buy_levels:
+        return _hold("最近买方流动性价位与列表不一致")
 
-    # 8. 做多条件
+    # 最近卖方流动性必须存在于对应列表中
+    if not _valid_number(nearest_sell):
+        return _hold("最近下方卖方流动性价位无效")
+
+    if nearest_sell >= current_price:
+        return _hold("下方卖方流动性价位无效")
+
+    if nearest_sell not in sell_levels:
+        return _hold("最近卖方流动性价位与列表不一致")
+
+    # 6. 计算最小交易空间
+    try:
+        atr_distance = float(current_price) * float(atr_ratio)
+        minimum_space = atr_distance * 0.5
+    except (OverflowError, TypeError, ValueError):
+        return _hold("交易空间计算异常")
+
+    if not math.isfinite(atr_distance) or not math.isfinite(minimum_space):
+        return _hold("交易空间计算结果无效")
+
+    if atr_distance <= 0 or minimum_space <= 0:
+        return _hold("交易空间不足，暂不交易")
+
+    # 7. 看涨条件：趋势与市场结构必须一致
     if (
         trend_direction == "bullish"
         and structure_direction == "bullish"
     ):
-        if nearest_buy is None:
-            return _hold("上方没有明确的流动性参考价位")
+        distance = float(nearest_buy) - float(current_price)
 
-        distance = nearest_buy - current_price
-
-        if distance <= minimum_space:
+        if not math.isfinite(distance) or distance <= minimum_space:
             return _hold("上方流动性区域过近，做多空间不足")
 
         return {
@@ -148,17 +186,14 @@ def make_decision(trend, atr, structure, liquidity, volume):
             "liquidity_target": nearest_buy,
         }
 
-    # 9. 做空条件
+    # 8. 看跌条件：趋势与市场结构必须一致
     if (
         trend_direction == "bearish"
         and structure_direction == "bearish"
     ):
-        if nearest_sell is None:
-            return _hold("下方没有明确的流动性参考价位")
+        distance = float(current_price) - float(nearest_sell)
 
-        distance = current_price - nearest_sell
-
-        if distance <= minimum_space:
+        if not math.isfinite(distance) or distance <= minimum_space:
             return _hold("下方潜在支撑或流动性区域过近，做空空间不足")
 
         return {
@@ -178,5 +213,5 @@ def make_decision(trend, atr, structure, liquidity, volume):
             "liquidity_target": nearest_sell,
         }
 
-    # 10. 其他情况一律观望
+    # 9. 其他情况全部观望
     return _hold("趋势与市场结构没有形成一致方向，继续观望")
