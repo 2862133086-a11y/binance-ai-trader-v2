@@ -123,7 +123,6 @@ class KlineIntegrityChecker:
 
             if (open_time - offset) % self.interval_ms != 0:
                 errors.append(f"第{index}根K线的open_time没有对齐UTC周期边界")
-                continue
 
             if open_time > current_time:
                 errors.append(f"第{index}根K线的open_time位于未来")
