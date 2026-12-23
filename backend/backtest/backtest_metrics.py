@@ -325,7 +325,7 @@ def calculate_backtest_metrics(result):
         ),
         "max_consecutive_losses": max_consecutive_losses,
         "current_consecutive_losses": current_consecutive_losses,
-        "expectancy": round(expectancy, 4),
+        "expectancy": expectancy,
         "max_single_profit": round(max_single_profit, 4),
         "max_single_loss": round(max_single_loss, 4),
         "average_profit": round(average_profit, 4),
