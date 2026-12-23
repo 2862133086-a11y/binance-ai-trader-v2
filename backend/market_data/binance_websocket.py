@@ -1,6 +1,8 @@
+
 """币安 USDT 永续合约 WebSocket 实时行情模块。"""
 
 import json
+import math
 import time
 import websocket
 
@@ -15,18 +17,25 @@ SYMBOLS = ["btcusdt", "ethusdt"]
 class BinanceFuturesWebSocket:
 
     def __init__(self, symbols=None, on_price=None):
-        self.symbols = symbols or SYMBOLS
+        self.symbols = [
+            symbol.lower() for symbol in (symbols or SYMBOLS)
+        ]
         self.on_price = on_price
         self.running = False
         self.ws = None
+        self.retry_delay = 1
 
     def on_open(self, ws):
         print("币安 WebSocket 连接成功")
+        self.retry_delay = 1
 
     def on_message(self, ws, message):
         try:
             payload = json.loads(message)
             data = payload.get("data", {})
+
+            if not isinstance(data, dict):
+                return
 
             symbol = data.get("s")
             price = data.get("c")
@@ -35,7 +44,7 @@ class BinanceFuturesWebSocket:
             if not symbol or not validate_price(price):
                 return
 
-            if not validate_timestamp(timestamp, max_delay=10):
+            if not validate_timestamp(timestamp, max_delay=30):
                 print(f"{symbol} 行情时间戳无效，已忽略")
                 return
 
@@ -47,7 +56,10 @@ class BinanceFuturesWebSocket:
             }
 
             if self.on_price:
-                self.on_price(result)
+                try:
+                    self.on_price(result)
+                except Exception as error:
+                    print("行情回调处理失败：", error)
             else:
                 print(result)
 
@@ -61,16 +73,19 @@ class BinanceFuturesWebSocket:
         print("WebSocket 连接已关闭")
 
     def start(self):
+        if self.running:
+            print("WebSocket 已经在运行")
+            return
+
         self.running = True
+        self.retry_delay = 1
 
         streams = "/".join(
-            f"{symbol.lower()}@ticker"
+            f"{symbol}@ticker"
             for symbol in self.symbols
         )
 
         url = f"{BASE_URL}?streams={streams}"
-
-        retry_delay = 1
 
         while self.running:
             try:
@@ -92,10 +107,14 @@ class BinanceFuturesWebSocket:
             except Exception as error:
                 print("连接异常：", error)
 
+            finally:
+                self.ws = None
+
             if self.running:
-                print(f"{retry_delay} 秒后尝试重新连接...")
-                time.sleep(retry_delay)
-                retry_delay = min(retry_delay * 2, 30)
+                delay = self.retry_delay
+                print(f"{delay} 秒后尝试重新连接...")
+                time.sleep(delay)
+                self.retry_delay = min(delay * 2, 30)
 
     def stop(self):
         self.running = False
