@@ -7,7 +7,9 @@
 3. 开仓和平仓滑点
 4. 自动止损监控
 5. 普通币种和山寨币仓位限制
-6. 交易历史记录
+6. 单笔风险审核
+7. 交易历史记录
+8. 交易安全审核
 
 注意：当前版本不模拟杠杆、保证金和强平。
 """
@@ -15,18 +17,22 @@
 import math
 from dataclasses import dataclass, field
 
+from backend.risk.trade_guard import check_trade_permission
+
 
 MAX_POSITION_RATIO = 0.20
 MAX_ALTCOIN_POSITION_RATIO = 0.05
 
 
 def _valid_number(value):
-    """检查是否为有限数字，拒绝 bool。"""
-    return (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and math.isfinite(value)
-    )
+    """检查有限数字，拒绝 bool 和无法转换的极大整数。"""
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+
+    try:
+        return math.isfinite(float(value))
+    except (OverflowError, TypeError, ValueError):
+        return False
 
 
 @dataclass
@@ -56,22 +62,26 @@ class PaperTrader:
         if not _valid_number(self.initial_balance):
             raise ValueError("初始资金必须是有效数字")
 
-        if self.initial_balance <= 0:
-            raise ValueError("初始资金必须大于零")
-
         if not _valid_number(self.fee_rate):
             raise ValueError("手续费比例无效")
-
-        if not 0 <= self.fee_rate <= 0.01:
-            raise ValueError("手续费比例必须在0到1%之间")
 
         if not _valid_number(self.slippage_rate):
             raise ValueError("滑点比例无效")
 
+        self.initial_balance = float(self.initial_balance)
+        self.fee_rate = float(self.fee_rate)
+        self.slippage_rate = float(self.slippage_rate)
+
+        if self.initial_balance <= 0:
+            raise ValueError("初始资金必须大于零")
+
+        if not 0 <= self.fee_rate <= 0.01:
+            raise ValueError("手续费比例必须在0到1%之间")
+
         if not 0 <= self.slippage_rate <= 0.02:
             raise ValueError("滑点比例必须在0到2%之间")
 
-        self.balance = float(self.initial_balance)
+        self.balance = self.initial_balance
 
     def open_position(
         self,
@@ -81,8 +91,9 @@ class PaperTrader:
         entry_price,
         stop_loss,
         is_altcoin=False,
+        short_approved=False,
     ):
-        """开设模拟仓位。"""
+        """开设模拟仓位，必须通过风险审核。"""
 
         if self.position is not None:
             raise ValueError("当前已有持仓，不能重复开仓")
@@ -92,73 +103,136 @@ class PaperTrader:
 
         symbol = symbol.strip().upper()
 
-        if side not in ("long", "short"):
+        if not isinstance(side, str) or side not in ("long", "short"):
             raise ValueError("交易方向无效")
 
         if not isinstance(is_altcoin, bool):
             raise ValueError("山寨币标记必须是布尔值")
 
-        values = [quantity, entry_price, stop_loss]
+        if not isinstance(short_approved, bool):
+            raise ValueError("做空审核状态必须是布尔值")
+
+        values = (quantity, entry_price, stop_loss)
 
         if not all(_valid_number(value) for value in values):
             raise ValueError("交易参数必须是有效数字")
 
+        quantity = float(quantity)
+        entry_price = float(entry_price)
+        stop_loss = float(stop_loss)
+
         if quantity <= 0 or entry_price <= 0 or stop_loss <= 0:
             raise ValueError("交易参数必须大于零")
 
-        # 模拟不利的开仓滑点
+        # 先检查参考价格下的止损方向，防止滑点掩盖错误方向。
+        if side == "long" and stop_loss >= entry_price:
+            raise ValueError("多单止损必须低于入场参考价格")
+
+        if side == "short" and stop_loss <= entry_price:
+            raise ValueError("空单止损必须高于入场参考价格")
+
+        # 模拟不利的开仓滑点。
         if side == "long":
             execution_price = entry_price * (
                 1 + self.slippage_rate
             )
-
-            if stop_loss >= execution_price:
-                raise ValueError("多单止损必须低于实际入场价格")
-
+            stop_execution_price = stop_loss * (
+                1 - self.slippage_rate
+            )
+            decision = "LONG"
         else:
             execution_price = entry_price * (
                 1 - self.slippage_rate
             )
+            stop_execution_price = stop_loss * (
+                1 + self.slippage_rate
+            )
+            decision = "SHORT"
 
-            if execution_price <= 0:
-                raise ValueError("滑点后的入场价格无效")
+        if not all(
+            _valid_number(value) and value > 0
+            for value in (execution_price, stop_execution_price)
+        ):
+            raise ValueError("滑点后的价格无效")
 
-            if stop_loss <= execution_price:
-                raise ValueError("空单止损必须高于实际入场价格")
-
+        # 仓位名义价值。
         notional = quantity * execution_price
 
         if not _valid_number(notional) or notional <= 0:
             raise ValueError("仓位名义价值无效")
 
-        # 普通币种最多占账户资金20%
-        position_limit = (
-            self.balance * MAX_POSITION_RATIO
-        )
+        # 普通币种最多占账户资金20%。
+        position_limit = self.balance * MAX_POSITION_RATIO
 
-        # 山寨币最多占账户资金5%
+        # 山寨币最多占账户资金5%。
         if is_altcoin:
             position_limit = min(
                 position_limit,
                 self.balance * MAX_ALTCOIN_POSITION_RATIO,
             )
 
+        if not _valid_number(position_limit):
+            raise ValueError("仓位上限计算异常")
+
         if notional > position_limit:
             raise ValueError("仓位超过账户允许的最大限制")
 
-        entry_fee = notional * self.fee_rate
+        # 计算到达止损价时的预估亏损。
+        if side == "long":
+            gross_risk = (
+                execution_price - stop_execution_price
+            ) * quantity
+        else:
+            gross_risk = (
+                stop_execution_price - execution_price
+            ) * quantity
 
+        # 将开仓和平仓手续费都纳入风险预算。
+        entry_fee = notional * self.fee_rate
+        estimated_exit_fee = (
+            stop_execution_price * quantity * self.fee_rate
+        )
+
+        risk_amount = (
+            gross_risk + entry_fee + estimated_exit_fee
+        )
+
+        if not _valid_number(risk_amount) or risk_amount <= 0:
+            raise ValueError("预估交易风险无效")
+
+        # 强制经过最后一道交易安全审核。
+        audit = check_trade_permission(
+            decision=decision,
+            current_position=self.position is not None,
+            entry_price=execution_price,
+            stop_loss=stop_execution_price,
+            risk_amount=risk_amount,
+            account_balance=self.balance,
+            is_altcoin=is_altcoin,
+            short_approved=short_approved,
+        )
+
+        if not audit["allowed"]:
+            raise ValueError(audit["reason"])
+
+        # 检查手续费扣除后的账户余额。
         if entry_fee >= self.balance:
             raise ValueError("账户余额不足以支付开仓手续费")
 
-        # 扣除开仓手续费
-        self.balance -= entry_fee
+        new_balance = self.balance - entry_fee
+
+        if not _valid_number(new_balance) or new_balance < 0:
+            raise ValueError("开仓后账户余额异常")
 
         entry_slippage = abs(
             execution_price - entry_price
         ) * quantity
 
-        self.position = Position(
+        if not _valid_number(entry_slippage):
+            raise ValueError("开仓滑点计算异常")
+
+        # 所有检查通过后，才正式更新账户状态。
+        position = Position(
             symbol=symbol,
             side=side,
             quantity=quantity,
@@ -170,7 +244,10 @@ class PaperTrader:
             is_altcoin=is_altcoin,
         )
 
-        return self.position
+        self.balance = new_balance
+        self.position = position
+
+        return position
 
     def close_position(self, exit_price, reason="manual"):
         """平仓并计算手续费、滑点和盈亏。"""
@@ -178,15 +255,20 @@ class PaperTrader:
         if self.position is None:
             raise ValueError("当前没有持仓")
 
-        if not _valid_number(exit_price) or exit_price <= 0:
+        if not _valid_number(exit_price):
             raise ValueError("平仓价格无效")
 
-        if not isinstance(reason, str) or not reason:
+        exit_price = float(exit_price)
+
+        if exit_price <= 0:
+            raise ValueError("平仓价格必须大于零")
+
+        if not isinstance(reason, str) or not reason.strip():
             raise ValueError("平仓原因无效")
 
         p = self.position
 
-        # 模拟不利的平仓滑点
+        # 模拟不利的平仓滑点。
         if p.side == "long":
             execution_price = exit_price * (
                 1 - self.slippage_rate
@@ -196,7 +278,7 @@ class PaperTrader:
                 1 + self.slippage_rate
             )
 
-        if execution_price <= 0:
+        if not _valid_number(execution_price) or execution_price <= 0:
             raise ValueError("滑点后的平仓价格无效")
 
         if p.side == "long":
@@ -213,15 +295,29 @@ class PaperTrader:
         )
 
         total_fees = p.entry_fee + exit_fee
-
-        # 开仓手续费已在开仓时扣除
         net_pnl = gross_pnl - total_fees
 
+        # 开仓手续费已扣除，这里只扣平仓手续费。
         new_balance = self.balance + gross_pnl - exit_fee
 
         exit_slippage = abs(
             execution_price - exit_price
         ) * p.quantity
+
+        calculated_values = (
+            gross_pnl,
+            exit_fee,
+            total_fees,
+            net_pnl,
+            new_balance,
+            exit_slippage,
+        )
+
+        if not all(_valid_number(value) for value in calculated_values):
+            raise ValueError("平仓计算结果异常，拒绝更新账户")
+
+        if new_balance < 0:
+            raise ValueError("平仓后账户余额不能为负数")
 
         result = {
             "symbol": p.symbol,
@@ -240,7 +336,7 @@ class PaperTrader:
             "exit_slippage": round(exit_slippage, 8),
             "net_pnl": round(net_pnl, 8),
             "balance": round(new_balance, 8),
-            "reason": reason,
+            "reason": reason.strip(),
             "is_altcoin": p.is_altcoin,
         }
 
@@ -251,11 +347,7 @@ class PaperTrader:
         return result
 
     def update_price(self, symbol, market_price):
-        """更新行情，并自动检查是否触发止损。
-
-        未触发止损：返回 None。
-        触发止损：返回平仓结果。
-        """
+        """更新行情，并自动检查是否触发止损。"""
 
         if self.position is None:
             return None
@@ -268,8 +360,13 @@ class PaperTrader:
         if symbol != self.position.symbol:
             return None
 
-        if not _valid_number(market_price) or market_price <= 0:
+        if not _valid_number(market_price):
             raise ValueError("实时行情价格无效")
+
+        market_price = float(market_price)
+
+        if market_price <= 0:
+            raise ValueError("实时行情价格必须大于零")
 
         p = self.position
 
