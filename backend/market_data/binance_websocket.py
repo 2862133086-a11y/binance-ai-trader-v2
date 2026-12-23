@@ -7,6 +7,8 @@ import threading
 import websocket
 
 from .data_validator import validate_price, validate_timestamp
+from .market_data_monitor import MarketDataMonitor
+from .price_anomaly import is_price_jump
 
 
 BASE_URL = "wss://fstream.binance.com/stream"
@@ -18,7 +20,12 @@ MAX_RETRY_DELAY = 30
 
 class BinanceFuturesWebSocket:
 
-    def __init__(self, symbols=None, on_price=None):
+    def __init__(
+        self,
+        symbols=None,
+        on_price=None,
+        anomaly_threshold_pct=None,
+    ):
         selected_symbols = SYMBOLS if symbols is None else symbols
 
         if not isinstance(selected_symbols, (list, tuple)):
@@ -41,7 +48,18 @@ class BinanceFuturesWebSocket:
         if not self.symbols:
             raise ValueError("至少需要订阅一个币种")
 
+        if anomaly_threshold_pct is not None:
+            if (
+                isinstance(anomaly_threshold_pct, bool)
+                or not isinstance(anomaly_threshold_pct, (int, float))
+                or not math.isfinite(anomaly_threshold_pct)
+                or not 0 < anomaly_threshold_pct < 1
+            ):
+                raise ValueError("异常价格阈值必须是 0 和 1 之间的有限数字")
+
         self.on_price = on_price
+        self.anomaly_threshold_pct = anomaly_threshold_pct
+
         self.running = False
         self.connected = False
         self.ws = None
@@ -50,6 +68,8 @@ class BinanceFuturesWebSocket:
 
         self.last_timestamps = {}
         self.last_prices = {}
+
+        self.market_monitor = MarketDataMonitor(max_delay=30)
 
         self._stop_event = threading.Event()
         self._lock = threading.Lock()
@@ -94,14 +114,30 @@ class BinanceFuturesWebSocket:
             if not math.isfinite(price):
                 return
 
+            monitor_data = {
+                "symbol": symbol,
+                "price": price,
+                "timestamp": timestamp,
+            }
+
             with self._lock:
-                previous_timestamp = self.last_timestamps.get(symbol)
+                previous_price = self.last_prices.get(symbol)
+
+                # 过滤无效、重复、倒退或过期行情
+                if not self.market_monitor.check(monitor_data):
+                    return
+
+                price_anomaly = False
 
                 if (
-                    previous_timestamp is not None
-                    and timestamp <= previous_timestamp
+                    previous_price is not None
+                    and self.anomaly_threshold_pct is not None
                 ):
-                    return
+                    price_anomaly = is_price_jump(
+                        previous_price,
+                        price,
+                        self.anomaly_threshold_pct,
+                    )
 
                 self.last_timestamps[symbol] = timestamp
                 self.last_prices[symbol] = price
@@ -111,7 +147,11 @@ class BinanceFuturesWebSocket:
                 "price": price,
                 "timestamp": timestamp,
                 "status": "success",
+                "price_anomaly": price_anomaly,
             }
+
+            if price_anomaly:
+                print("检测到价格异常跳变：", result)
 
             if self.on_price:
                 try:
