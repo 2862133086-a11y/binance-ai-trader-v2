@@ -94,8 +94,13 @@ def calculate_backtest_metrics(result):
     fees_list = []
 
     breakeven_trades = 0
+
     max_consecutive_losses = 0
     current_consecutive_losses = 0
+
+    max_consecutive_wins = 0
+    current_consecutive_wins = 0
+    winning_streaks = []
 
     previous_balance = initial_balance
     trade_equity_curve = [initial_balance]
@@ -164,6 +169,12 @@ def calculate_backtest_metrics(result):
         if pnl > 0:
             profits.append(pnl)
             current_consecutive_losses = 0
+            current_consecutive_wins += 1
+
+            max_consecutive_wins = max(
+                max_consecutive_wins,
+                current_consecutive_wins,
+            )
 
         elif pnl < 0:
             losses.append(abs(pnl))
@@ -174,9 +185,21 @@ def calculate_backtest_metrics(result):
                 current_consecutive_losses,
             )
 
+            if current_consecutive_wins > 0:
+                winning_streaks.append(
+                    current_consecutive_wins
+                )
+                current_consecutive_wins = 0
+
         else:
             breakeven_trades += 1
             current_consecutive_losses = 0
+
+            if current_consecutive_wins > 0:
+                winning_streaks.append(
+                    current_consecutive_wins
+                )
+                current_consecutive_wins = 0
 
         if gross_pnl > 0:
             gross_profits.append(gross_pnl)
@@ -188,6 +211,10 @@ def calculate_backtest_metrics(result):
 
         previous_balance = balance
         trade_equity_curve.append(balance)
+
+    # 如果最后一段盈利持续到最后一笔交易，也要纳入平均值。
+    if current_consecutive_wins > 0:
+        winning_streaks.append(current_consecutive_wins)
 
     total_trades = len(trades)
     winning_trades = len(profits)
@@ -230,15 +257,18 @@ def calculate_backtest_metrics(result):
         if losing_trades else 0
     )
 
-    # 每笔交易的净盈亏平均值。
     expectancy = (
         net_profit / total_trades
         if total_trades else 0
     )
 
-    # 单笔最大盈利和最大亏损，均按净盈亏统计。
     max_single_profit = max(profits, default=0)
     max_single_loss = max(losses, default=0)
+
+    average_consecutive_wins = (
+        sum(winning_streaks) / len(winning_streaks)
+        if winning_streaks else 0
+    )
 
     if average_loss > 0:
         average_win_loss_ratio = (
@@ -328,6 +358,10 @@ def calculate_backtest_metrics(result):
         "expectancy": expectancy,
         "max_single_profit": round(max_single_profit, 4),
         "max_single_loss": round(max_single_loss, 4),
+        "max_consecutive_wins": max_consecutive_wins,
+        "average_consecutive_wins": round(
+            average_consecutive_wins, 4
+        ),
         "average_profit": round(average_profit, 4),
         "average_loss": round(average_loss, 4),
         "average_win_loss_ratio": (
