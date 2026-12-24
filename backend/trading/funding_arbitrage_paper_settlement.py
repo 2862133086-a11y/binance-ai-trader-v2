@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import math
+import time
 
 from backend.security.runtime_mode import enforce_paper_only_mode
 from backend.trading.funding_arbitrage_paper_trader import FundingArbitragePaperTrader
@@ -53,7 +54,7 @@ class FundingArbitragePaperSettlementScheduler:
         self.paper_trader = paper_trader
         self.history_store = history_store
         self.event_fetcher = event_fetcher or get_historical_funding_settlement_events
-        self.clock = clock or __import__("time").time_ns
+        self.clock = clock or time.time_ns
         if not callable(self.event_fetcher) or not callable(self.clock):
             raise ValueError("event_fetcher和clock必须可调用")
         self.max_events_per_cycle = max_events_per_cycle
@@ -106,6 +107,8 @@ class FundingArbitragePaperSettlementScheduler:
                 fetched.get("message", "公开结算事件不可用")
                 if isinstance(fetched, dict) else "公开结算事件响应格式无效",
             )
+        if fetched.get("symbol") != symbol.strip().upper():
+            return self._result("reconciliation_required", "公开结算事件交易对与当前持仓不匹配")
         events = fetched.get("data")
         if not isinstance(events, list):
             return self._result("reconciliation_required", "公开结算事件列表格式无效")
@@ -168,9 +171,6 @@ class FundingArbitragePaperSettlementScheduler:
                 "reconciliation_required",
                 f"结算事件历史归档失败：{type(error).__name__}",
             )
-        if len(stored) != len(normalized):
-            return self._result("reconciliation_required", "归档事件数量与本轮获取数量不一致")
-
         if not isinstance(stored, list) or len(stored) != len(normalized):
             return self._result("reconciliation_required", "归档事件数量与本轮获取数量不一致")
 
