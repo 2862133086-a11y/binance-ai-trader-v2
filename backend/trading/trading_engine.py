@@ -184,6 +184,8 @@ class TradingEngine:
 
     def _seal_analysis(self, analysis):
         """为当前引擎生成的分析结果附加内部执行签名。"""
+        if isinstance(analysis, dict):
+            analysis.setdefault("analysis_timestamp", time.time())
         signature = self._analysis_signature(analysis)
         if signature is None:
             raise ValueError("分析结果无法签名")
@@ -475,6 +477,15 @@ class TradingEngine:
             return {
                 "status": "rejected",
                 "reason": "分析结果未通过，禁止执行",
+            }
+
+        if not validate_timestamp(
+            analysis.get("analysis_timestamp"),
+            max_delay=self.max_market_data_delay,
+        ):
+            return {
+                "status": "rejected",
+                "reason": "策略分析结果已过期，必须重新分析",
             }
 
         decision = analysis.get("decision")
