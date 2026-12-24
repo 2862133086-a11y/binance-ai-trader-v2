@@ -19,6 +19,24 @@
 - `price_anomaly.py`：异常价格跳变识别。
 - `__init__.py`：Python 模块初始化文件。
 
+
+缺口恢复建议由应用层的工作线程调度，避免阻塞 WebSocket 接收线程：
+
+```python
+import threading
+
+def handle_gap(gap):
+    threading.Thread(
+        target=client.reconcile_from_public_rest,
+        args=(gap["symbol"],),
+        daemon=True,
+    ).start()
+
+client = BinanceFuturesWebSocket(on_gap=handle_gap)
+```
+
+REST 查询失败或返回交易对/时间戳无效时，该币种会继续保持隔离，直到下一次成功恢复。
+
 ## 三、已实现的基础功能
 
 ### 1. 行情获取
@@ -30,7 +48,7 @@
 - 获取历史未平仓量变化和最近资金费率，提供杠杆拥挤度研究背景；杠杆上下文会拒绝过期的OI数据、超过24小时的资金费率记录、未来时间戳和间隔过大的OI序列；这些数据不直接产生交易信号。
 - 接收 WebSocket 实时行情。
 - 支持 WebSocket 断线重连。
-- 通过交易所事件时间检测 ticker 长时间缺口；缺口发生后该币种进入隔离状态，后续 WebSocket tick 不再写入可信缓存，直到调用方用公开 REST 快照调用 `reconcile_symbol` 完成恢复。
+- 通过交易所事件时间检测 ticker 长时间缺口；缺口发生后该币种进入隔离状态，后续 WebSocket tick 不再写入可信缓存，直到调用方用公开 REST 快照调用 `reconcile_symbol` 或 `reconcile_from_public_rest` 完成恢复。
 
 ### 2. 数据验证
 
@@ -50,7 +68,7 @@
 
 ## 四、后续待开发功能
 
-- WebSocket ticker 缺口检测和 REST 快照恢复入口已实现；调用方仍需在 `on_gap` 回调中安排非阻塞 REST 查询，并调用 `reconcile_symbol`，该模块不会在 WebSocket 线程中自动发起网络请求。
+- WebSocket ticker 缺口检测和公开 REST 快照恢复入口已实现；调用方应在 `on_gap` 回调中安排非阻塞任务并调用 `reconcile_from_public_rest`。不要在行情回调线程内同步执行网络请求。该模块不擅自创建后台线程，以便由运行环境统一管理线程生命周期。
 - K线历史数据缺口检测已实现；当整批K线缺失周期时拒绝缓存，自动按缺失时间范围分页补数仍需后续开发。
 - 行情数据延迟和过期检测。
 - REST 与 WebSocket 行情交叉验证。
