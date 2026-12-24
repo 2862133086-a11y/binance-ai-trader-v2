@@ -353,6 +353,8 @@ def get_futures_funding_rate(symbol="BTCUSDT", limit=1):
         for index, item in enumerate(payload):
             if not isinstance(item, dict):
                 raise ValueError(f"第{index}条资金费率记录格式无效")
+            if item.get("symbol") != symbol:
+                raise ValueError("资金费率返回交易对与请求不一致")
             timestamp = item.get("fundingTime")
             raw_rate = item.get("fundingRate")
             raw_mark_price = item.get("markPrice")
