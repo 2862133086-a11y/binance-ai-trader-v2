@@ -671,3 +671,46 @@ def test_service_fails_closed_when_order_fill_persistence_fails(monkeypatch, tmp
     order = original_apply.__self__.get_order(result["order_id"])
     assert order.status == "SUBMITTED"
     assert store.get_recovery_status(result["order_id"])["recovery_action"] == "reconcile_before_action"
+
+
+
+def test_reconciliation_report_flags_matching_position_without_auto_replay(monkeypatch, tmp_path):
+    service, trader = make_service(monkeypatch)
+    store = PaperOrderStateStore(tmp_path / "orders.sqlite3")
+    service.order_state_store = store
+    original_apply = store.apply_event
+
+    def fail_filled(order_id, **kwargs):
+        if kwargs.get("status") == "FILLED":
+            raise OSError("sqlite unavailable")
+        return original_apply(order_id, **kwargs)
+
+    monkeypatch.setattr(store, "apply_event", fail_filled)
+    result = service.evaluate_symbol("BTCUSDT", execute=True)
+    report = service.get_order_reconciliation_report()
+
+    assert result["status"] == "reconciliation_required"
+    assert report["read_only"] is True
+    assert report["unresolved_count"] == 1
+    item = report["items"][0]
+    assert item["order_id"] == result["order_id"]
+    assert item["account_position_matches_order"] is True
+    assert item["recovery_action"] == "manual_reconciliation_required"
+    assert item["automatic_replay_allowed"] is False
+    assert store.get_order(result["order_id"]).status == "SUBMITTED"
+    assert trader.position is not None
+
+
+def test_reconciliation_report_keeps_unmatched_submitted_order_unresolved(monkeypatch, tmp_path):
+    service, trader = make_service(monkeypatch)
+    store = PaperOrderStateStore(tmp_path / "orders.sqlite3")
+    service.order_state_store = store
+    store.register_order("orphan", "ETHUSDT", "BUY", 0.1, created_at=time.time())
+    store.apply_event("orphan", event_id="orphan-submit", status="SUBMITTED")
+
+    report = service.get_order_reconciliation_report()
+
+    assert report["unresolved_count"] == 1
+    assert report["items"][0]["account_position_matches_order"] is False
+    assert report["items"][0]["automatic_replay_allowed"] is False
+    assert trader.position is None

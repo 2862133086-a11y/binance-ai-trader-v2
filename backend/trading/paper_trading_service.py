@@ -535,3 +535,49 @@ class PaperTradingService:
             on_price=self.handle_websocket_price,
             anomaly_threshold_pct=anomaly_threshold_pct,
         )
+
+
+    def get_order_reconciliation_report(self):
+        """只读列出未终结订单，并与当前模拟持仓作保守匹配；绝不自动修复。"""
+        active_orders = self.order_state_store.list_orders(active_only=True)
+        position = self.trading_engine.paper_trader.position
+        items = []
+        for order in active_orders:
+            expected_side = (
+                "long" if order.side == "BUY" else "short"
+            )
+            position_matches = bool(
+                position is not None
+                and position.symbol == order.symbol
+                and position.side == expected_side
+                and math.isclose(
+                    position.quantity,
+                    order.quantity,
+                    rel_tol=1e-9,
+                    abs_tol=1e-12,
+                )
+            )
+            items.append({
+                "order_id": order.order_id,
+                "symbol": order.symbol,
+                "side": order.side,
+                "status": order.status,
+                "quantity": order.quantity,
+                "filled_quantity": order.filled_quantity,
+                "remaining_quantity": order.remaining_quantity,
+                "version": order.version,
+                "account_position_matches_order": position_matches,
+                "recovery_action": "manual_reconciliation_required",
+                "automatic_replay_allowed": False,
+            })
+        return {
+            "mode": "paper_only",
+            "read_only": True,
+            "unresolved_count": len(items),
+            "account_has_open_position": position is not None,
+            "items": items,
+            "warning": (
+                "该报告仅提供核对线索；订单库与账户快照尚非同一事务，"
+                "匹配不代表结算已原子完成，禁止据此自动重放或自动改写订单。"
+            ),
+        }
