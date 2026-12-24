@@ -495,7 +495,11 @@ def test_full_real_analysis_to_paper_execution_pipeline():
         fee_rate=0.001,
         slippage_rate=0.0005,
     )
-    engine = TradingEngine(paper_trader=trader)
+    engine = TradingEngine(
+        paper_trader=trader,
+        min_risk_reward_ratio=0.1,
+        min_altcoin_risk_reward_ratio=0.1,
+    )
 
     analysis = engine.analyze(
         "BTCUSDT",
