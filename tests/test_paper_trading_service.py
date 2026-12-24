@@ -2126,3 +2126,22 @@ def test_reconciliation_report_flags_malformed_persisted_position(tmp_path, monk
     assert report["account_snapshot_status"] == "valid"
     assert report["position_status"] == "corrupt"
     assert report["account_has_open_position"] is None
+
+
+def test_reconciliation_report_marks_snapshot_storage_failure_unavailable(tmp_path, monkeypatch):
+    store = PaperOrderStateStore(tmp_path / "unavailable-snapshot-report.sqlite3")
+    service = PaperTradingService(
+        order_state_store=store,
+        account_key="unavailable-snapshot-report",
+    )
+
+    def unavailable_snapshot(_account_key):
+        raise OSError("simulated storage read failure")
+
+    monkeypatch.setattr(store, "load_account_snapshot", unavailable_snapshot)
+    report = service.get_order_reconciliation_report()
+
+    assert report["account_snapshot_status"] == "unavailable"
+    assert report["account_snapshot_error"] == "OSError"
+    assert report["position_status"] == "unknown"
+    assert report["account_has_open_position"] is None
