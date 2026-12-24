@@ -24,6 +24,19 @@ from backend.trading.paper_trader import PaperTrader
 from backend.trading.trading_engine import TradingEngine
 
 
+def _parse_bool_env(name, default=False):
+    """严格解析布尔环境变量；未知值拒绝启动，避免安全开关静默失效。"""
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    normalized = raw.strip().lower()
+    if normalized in {"1", "true", "yes", "on"}:
+        return True
+    if normalized in {"0", "false", "no", "off", ""}:
+        return False
+    raise ValueError(f"{name} 必须是明确的 true/false 布尔值")
+
+
 def _timestamp_ms(value):
     """将秒/毫秒时间戳统一为毫秒；无效值返回None。"""
     if isinstance(value, bool):
@@ -110,7 +123,9 @@ class PaperTradingService:
             raise ValueError("account_key 无效")
         self.account_key = self.account_key.strip()
         if require_account_lease is None:
-            require_account_lease = os.getenv("PAPER_REQUIRE_ACCOUNT_LEASE", "false").strip().lower() in {"1", "true", "yes", "on"}
+            require_account_lease = _parse_bool_env(
+                "PAPER_REQUIRE_ACCOUNT_LEASE", default=False,
+            )
         if not isinstance(require_account_lease, bool):
             raise ValueError("require_account_lease必须是布尔值")
         if (
