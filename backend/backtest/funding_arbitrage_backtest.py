@@ -109,7 +109,8 @@ def run_funding_arbitrage_backtest(
                 raise ValueError(f"第{index}条实际资金费率无效")
             if not _valid_number(mark) or mark <= 0:
                 raise ValueError(f"第{index}条资金费结算标记价格无效")
-            if signal.get("predicted_funding_rate", 0) < 0:
+            predicted_rate = signal.get("predicted_funding_rate")
+            if _valid_number(predicted_rate) and predicted_rate < 0:
                 spot_settlement_price = event.get("spot_price")
                 if not _valid_number(spot_settlement_price) or spot_settlement_price <= 0:
                     raise ValueError(f"第{index}条现货空头资金费事件缺少有效现货价格")
