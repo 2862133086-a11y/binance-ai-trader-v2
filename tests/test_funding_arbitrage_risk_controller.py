@@ -235,3 +235,58 @@ def test_margin_assumptions_reject_missing_or_unknown_fields_without_mutation():
     assert result["status"] == "invalid"
     assert result["decision"] == "PAUSE_AND_REFRESH"
     assert trader.position is not None
+
+def test_insolvent_paper_account_forces_exit_with_fresh_quotes():
+    trader = make_trader()
+    trader.balance = 0.0
+    trader.bankrupt = True
+
+    result = monitor(FundingArbitrageRiskController(trader))
+
+    assert result["status"] == "exited"
+    assert result["decision"] == "EXIT_REQUIRED"
+    assert result["action"] == "paper_position_closed"
+    assert result["close_result"]["close_reason"] == "paper_account_insolvent_emergency_exit"
+    assert trader.position is None
+
+
+def test_insolvent_paper_account_does_not_use_stale_quotes_for_exit():
+    trader = make_trader()
+    trader.balance = 0.0
+    trader.bankrupt = True
+
+    result = monitor(
+        FundingArbitrageRiskController(trader),
+        spot_data_timestamp_ms=0,
+    )
+
+    assert result["status"] == "invalid"
+    assert result["decision"] == "PAUSE_AND_REFRESH"
+    assert trader.position is not None
+
+
+def test_insolvent_paper_account_reports_failed_close_for_manual_reconciliation():
+    trader = make_trader()
+    trader.balance = 0.0
+    trader.bankrupt = True
+    trader.close_position = lambda **kwargs: {
+        "status": "rejected",
+        "reason": "simulated close failure",
+    }
+
+    result = monitor(FundingArbitrageRiskController(trader))
+
+    assert result["status"] == "exit_failed"
+    assert result["decision"] == "EXIT_REQUIRED"
+    assert trader.position is not None
+
+
+def test_risk_controller_rejects_malformed_paper_account_balance():
+    trader = make_trader()
+    trader.balance = "200"
+
+    result = monitor(FundingArbitrageRiskController(trader))
+
+    assert result["status"] == "invalid"
+    assert result["decision"] == "PAUSE_AND_REFRESH"
+    assert trader.position is not None
