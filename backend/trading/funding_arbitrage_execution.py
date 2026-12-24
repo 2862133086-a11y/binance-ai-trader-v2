@@ -45,7 +45,8 @@ class FundingArbitrageExecutionCoordinator:
         perpetual_reference_price, spot_fill_fraction,
         perpetual_fill_fraction, spot_execution_price=None,
         perpetual_execution_price=None, spot_filled_notional_usdt=None,
-        perpetual_filled_notional_usdt=None,
+        perpetual_filled_notional_usdt=None, spot_filled_quantity=None,
+        perpetual_filled_quantity=None,
     ):
         """按两腿模拟成交比例开仓；不平衡成交会模拟紧急撤退。"""
         with self._lock:
@@ -99,9 +100,46 @@ class FundingArbitrageExecutionCoordinator:
             )
             if max(float(spot_notional), float(perp_notional)) > account_limit:
                 return self._reject("候选套利名义金额超过模拟账户上限")
+            quantity_mode = (
+                spot_filled_quantity is not None
+                or perpetual_filled_quantity is not None
+            )
+            if quantity_mode and (
+                spot_filled_quantity is None or perpetual_filled_quantity is None
+            ):
+                return self._reject("必须同时提供两腿实际成交数量")
             if (spot_filled_notional_usdt is None) != (perpetual_filled_notional_usdt is None):
                 return self._reject("必须同时提供两腿实际成交名义金额")
-            if spot_filled_notional_usdt is None:
+            if quantity_mode:
+                actual_quantities = (
+                    spot_filled_quantity,
+                    perpetual_filled_quantity,
+                )
+                if any(
+                    isinstance(value, bool)
+                    or not isinstance(value, (int, float))
+                    or not math.isfinite(float(value))
+                    or value < 0
+                    for value in actual_quantities
+                ):
+                    return self._reject("两腿实际成交数量必须为有限非负数")
+                if any(
+                    quantity > float(notional) / float(reference) * 1.05
+                    for quantity, notional, reference in (
+                        (spot_filled_quantity, spot_notional, spot_reference_price),
+                        (perpetual_filled_quantity, perp_notional, perpetual_reference_price),
+                    )
+                ):
+                    return self._reject("两腿实际成交数量超过候选规模上限")
+                if (
+                    spot_filled_quantity > 0 and spot_execution_price is None
+                ) or (
+                    perpetual_filled_quantity > 0 and perpetual_execution_price is None
+                ):
+                    return self._reject("实际成交数量大于零时必须提供对应VWAP")
+                spot_filled = float(spot_filled_quantity) * float(spot_execution_price or 0)
+                perp_filled = float(perpetual_filled_quantity) * float(perpetual_execution_price or 0)
+            elif spot_filled_notional_usdt is None:
                 spot_filled = float(spot_notional) * float(spot_fill_fraction)
                 perp_filled = float(perp_notional) * float(perpetual_fill_fraction)
             else:
@@ -134,8 +172,17 @@ class FundingArbitrageExecutionCoordinator:
                 self.events.append(event)
                 return event
 
-            denominator = max(spot_filled, perp_filled)
-            mismatch = abs(spot_filled - perp_filled) / denominator
+            if quantity_mode:
+                quantity_denominator = max(
+                    float(spot_filled_quantity),
+                    float(perpetual_filled_quantity),
+                )
+                mismatch = (
+                    abs(float(spot_filled_quantity) - float(perpetual_filled_quantity))
+                    / quantity_denominator
+                )
+            else:
+                mismatch = abs(spot_filled - perp_filled) / max(spot_filled, perp_filled)
             if spot_filled <= 0 or perp_filled <= 0 or mismatch > self.max_leg_mismatch_percent:
                 # 保守模拟已成交腿立即按不利滑点退出；估算往返费用及退出滑点。
                 fee_rate = self.paper_trader.fee_rate
@@ -167,12 +214,31 @@ class FundingArbitrageExecutionCoordinator:
 
             # 只保留两腿可匹配的共同名义金额；单腿尾差单独计提
             # 入场+退出费用和滑点，不把它悄悄留成裸露方向敞口。
-            matched_notional = min(spot_filled, perp_filled)
-            residual_notional = abs(spot_filled - perp_filled)
-            scale = matched_notional / max(float(spot_notional), float(perp_notional))
+            if quantity_mode:
+                matched_quantity = min(
+                    float(spot_filled_quantity),
+                    float(perpetual_filled_quantity),
+                )
+                residual_quantity = abs(
+                    float(spot_filled_quantity) - float(perpetual_filled_quantity)
+                )
+                spot_matched_notional = matched_quantity * float(spot_execution_price)
+                perpetual_matched_notional = matched_quantity * float(perpetual_execution_price)
+                residual_notional = residual_quantity * (
+                    float(spot_execution_price)
+                    if spot_filled_quantity > perpetual_filled_quantity
+                    else float(perpetual_execution_price)
+                )
+            else:
+                matched_quantity = None
+                residual_quantity = None
+                spot_matched_notional = min(spot_filled, perp_filled)
+                perpetual_matched_notional = min(spot_filled, perp_filled)
+                residual_notional = abs(spot_filled - perp_filled)
+            matched_notional = min(spot_matched_notional, perpetual_matched_notional)
             scaled_candidate = dict(candidate)
-            scaled_candidate["spot_notional_usdt"] = matched_notional
-            scaled_candidate["perpetual_notional_usdt"] = matched_notional
+            scaled_candidate["spot_notional_usdt"] = spot_matched_notional
+            scaled_candidate["perpetual_notional_usdt"] = perpetual_matched_notional
             result = self.paper_trader.open_position(
                 scaled_candidate,
                 timestamp_ms=timestamp_ms,
@@ -219,6 +285,16 @@ class FundingArbitrageExecutionCoordinator:
                 "status": "opened",
                 "fill_fraction": round(scale, 8),
                 "matched_notional_usdt": round(matched_notional, 8),
+                "matched_spot_notional_usdt": round(spot_matched_notional, 8),
+                "matched_perpetual_notional_usdt": round(perpetual_matched_notional, 8),
+                "matched_base_quantity": (
+                    round(matched_quantity, 12)
+                    if matched_quantity is not None else None
+                ),
+                "residual_base_quantity": (
+                    round(residual_quantity, 12)
+                    if residual_quantity is not None else None
+                ),
                 "spot_filled_usdt": round(spot_filled, 8),
                 "perpetual_filled_usdt": round(perp_filled, 8),
                 "residual_unhedged_notional_usdt": round(residual_notional, 8),
@@ -459,6 +535,8 @@ class FundingArbitrageExecutionCoordinator:
                 perpetual_fill_fraction=perp_fraction,
                 spot_execution_price=spot_fill_price,
                 perpetual_execution_price=perp_fill_price,
+                spot_filled_quantity=spot_leg["filled_quantity"],
+                perpetual_filled_quantity=perp_leg["filled_quantity"],
             )
             if opened.get("status") != "rejected":
                 return opened
