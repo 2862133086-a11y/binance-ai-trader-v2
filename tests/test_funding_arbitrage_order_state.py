@@ -1,0 +1,140 @@
+import pytest
+
+from backend.trading.funding_arbitrage_order_state import (
+    FundingArbitrageOrderStateMachine,
+)
+
+
+def make_machine(max_age=100):
+    return FundingArbitrageOrderStateMachine(
+        symbol="BTCUSDT",
+        spot_order_id="paper-spot-1",
+        perpetual_order_id="paper-perp-1",
+        spot_side="BUY",
+        perpetual_side="SELL",
+        spot_quantity=0.001,
+        perpetual_quantity=0.001,
+        created_at_ms=1_000,
+        max_order_age_ms=max_age,
+    )
+
+
+def update(machine, leg, status, filled, price, timestamp, reason=None):
+    return machine.apply_update(
+        leg,
+        status=status,
+        filled_quantity=filled,
+        average_fill_price=price,
+        timestamp_ms=timestamp,
+        reason=reason,
+    )
+
+
+def test_both_legs_fully_filled_produce_hedged_state():
+    machine = make_machine()
+    assert update(machine, "spot", "SUBMITTED", 0, None, 1_001)["status"] == "accepted"
+    assert update(machine, "perpetual", "SUBMITTED", 0, None, 1_002)["status"] == "accepted"
+    update(machine, "spot", "FILLED", 0.001, 100_000, 1_003)
+    result = update(machine, "perpetual", "FILLED", 0.001, 100_010, 1_004)
+
+    assert result["aggregate_status"] == "HEDGED_FILLED"
+    assert machine.get_state()["aggregate_status"] == "HEDGED_FILLED"
+
+
+def test_one_filled_leg_is_reported_as_incomplete_hedge():
+    machine = make_machine()
+    update(machine, "spot", "SUBMITTED", 0, None, 1_001)
+    update(machine, "perpetual", "SUBMITTED", 0, None, 1_002)
+    result = update(machine, "spot", "FILLED", 0.001, 100_000, 1_003)
+
+    assert result["aggregate_status"] == "HEDGE_INCOMPLETE"
+
+
+def test_partial_fill_then_cancel_requires_emergency_unwind():
+    machine = make_machine()
+    update(machine, "spot", "SUBMITTED", 0, None, 1_001)
+    update(machine, "perpetual", "SUBMITTED", 0, None, 1_002)
+    update(machine, "spot", "PARTIALLY_FILLED", 0.0004, 100_000, 1_003)
+    update(machine, "perpetual", "CANCEL_PENDING", 0, None, 1_004)
+    result = update(
+        machine, "perpetual", "CANCELLED", 0, None, 1_005, "counter-leg cancelled"
+    )
+
+    assert result["aggregate_status"] == "EMERGENCY_UNWIND_REQUIRED"
+
+
+def test_both_legs_rejected_without_fills_close_cleanly():
+    machine = make_machine()
+    update(machine, "spot", "SUBMITTED", 0, None, 1_001)
+    update(machine, "perpetual", "SUBMITTED", 0, None, 1_002)
+    update(machine, "spot", "REJECTED", 0, None, 1_003, "paper rejection")
+    result = update(machine, "perpetual", "REJECTED", 0, None, 1_004, "paper rejection")
+
+    assert result["aggregate_status"] == "CLOSED_NO_FILL"
+
+
+def test_partial_fill_event_cannot_decrease_or_exceed_order_quantity():
+    machine = make_machine()
+    update(machine, "spot", "SUBMITTED", 0, None, 1_001)
+    accepted = update(machine, "spot", "PARTIALLY_FILLED", 0.0005, 100_000, 1_002)
+    assert accepted["status"] == "accepted"
+
+    lower = update(machine, "spot", "PARTIALLY_FILLED", 0.0004, 100_000, 1_003)
+    greater = update(machine, "spot", "FILLED", 0.0011, 100_000, 1_004)
+    assert lower["status"] == "rejected"
+    assert greater["status"] == "rejected"
+
+
+def test_order_events_must_be_monotonic_and_valid():
+    machine = make_machine()
+    update(machine, "spot", "SUBMITTED", 0, None, 1_001)
+    duplicate = update(machine, "spot", "PARTIALLY_FILLED", 0.0005, 100_000, 1_001)
+    invalid_leg = machine.apply_update(
+        [], status="FILLED", filled_quantity=0.001,
+        average_fill_price=100_000, timestamp_ms=1_002,
+    )
+    invalid_status = machine.apply_update(
+        "spot", status=[], filled_quantity=0.001,
+        average_fill_price=100_000, timestamp_ms=1_002,
+    )
+
+    assert duplicate["status"] == "rejected"
+    assert invalid_leg["status"] == "rejected"
+    assert invalid_status["status"] == "rejected"
+
+
+def test_expired_order_pair_with_one_fill_requires_emergency_unwind():
+    machine = make_machine(max_age=10)
+    update(machine, "spot", "SUBMITTED", 0, None, 1_001)
+    update(machine, "perpetual", "SUBMITTED", 0, None, 1_002)
+    update(machine, "spot", "PARTIALLY_FILLED", 0.0005, 100_000, 1_003)
+
+    result = machine.expire_overdue(timestamp_ms=1_011)
+    assert result["status"] == "expired"
+    assert result["expired_legs"] == ["spot", "perpetual"]
+    assert result["aggregate_status"] == "EMERGENCY_UNWIND_REQUIRED"
+
+
+def test_order_state_machine_rejects_same_direction_or_invalid_inputs():
+    with pytest.raises(ValueError, match="方向必须相反"):
+        FundingArbitrageOrderStateMachine(
+            symbol="BTCUSDT",
+            spot_order_id="s",
+            perpetual_order_id="p",
+            spot_side="BUY",
+            perpetual_side="BUY",
+            spot_quantity=1,
+            perpetual_quantity=1,
+            created_at_ms=1,
+        )
+    with pytest.raises(ValueError, match="数量"):
+        FundingArbitrageOrderStateMachine(
+            symbol="BTCUSDT",
+            spot_order_id="s",
+            perpetual_order_id="p",
+            spot_side="BUY",
+            perpetual_side="SELL",
+            spot_quantity=True,
+            perpetual_quantity=1,
+            created_at_ms=1,
+        )
