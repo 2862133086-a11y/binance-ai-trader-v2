@@ -45,8 +45,8 @@ def make_klines(
         close = recent_closes[-1]
         last_candle = {
             "open": previous_close,
-            "high": close + 1,
-            "low": close - 1,
+            "high": max(previous_close, close) + 1,
+            "low": min(previous_close, close) - 1,
             "close": close,
             "volume": recent_volume,
         }
