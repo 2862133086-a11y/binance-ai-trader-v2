@@ -88,8 +88,24 @@ def test_stop_loss_trigger():
     assert trader.position is None
 
 
-def test_short_position_open():
+
+def test_short_positions_are_disabled_by_default():
     trader = PaperTrader(initial_balance=200)
+
+    with pytest.raises(ValueError, match="默认关闭做空"):
+        trader.open_position(
+            symbol="BTCUSDT",
+            side="short",
+            quantity=0.1,
+            entry_price=100,
+            stop_loss=105,
+            short_approved=True,
+        )
+
+    assert trader.position is None
+
+def test_short_position_open():
+    trader = PaperTrader(allow_short=True, initial_balance=200)
 
     position = trader.open_position(
         symbol="BTCUSDT",
@@ -104,7 +120,7 @@ def test_short_position_open():
 
 
 def test_short_stop_loss_trigger():
-    trader = PaperTrader(initial_balance=200)
+    trader = PaperTrader(allow_short=True, initial_balance=200)
 
     trader.open_position(
         symbol="BTCUSDT",
@@ -381,7 +397,7 @@ def test_close_without_position_rejected():
 
 
 def test_open_position_normalizes_symbol():
-    trader = PaperTrader(initial_balance=200)
+    trader = PaperTrader(allow_short=True, initial_balance=200)
 
     position = trader.open_position(
         symbol=" btcusdt ",
@@ -407,7 +423,7 @@ def test_position_sizer_quantity_passes_paper_trader_cost_audit(
 ):
     from backend.risk.position_sizer import calculate_position_size
 
-    trader = PaperTrader(
+    trader = PaperTrader(allow_short=True, 
         initial_balance=200,
         fee_rate=0.001,
         slippage_rate=0.0005,
@@ -448,7 +464,7 @@ def test_paper_trader_cost_risk_matches_position_sizer(
 ):
     from backend.risk.position_sizer import calculate_position_size
 
-    trader = PaperTrader(
+    trader = PaperTrader(allow_short=True, 
         initial_balance=200,
         fee_rate=0.001,
         slippage_rate=0.0005,
@@ -506,7 +522,7 @@ def test_gap_through_stop_closes_at_available_market_price(
     approved,
     expected_exit,
 ):
-    trader = PaperTrader(
+    trader = PaperTrader(allow_short=True, 
         initial_balance=200,
         fee_rate=0.001,
         slippage_rate=0.0005,
@@ -588,7 +604,7 @@ def test_maximum_configured_slippage_is_applied_to_gap_exit(
     ],
 )
 def test_invalid_market_price_preserves_open_position(market_price):
-    trader = PaperTrader(initial_balance=200)
+    trader = PaperTrader(allow_short=True, initial_balance=200)
     position = trader.open_position(
         symbol="BTCUSDT",
         side="long",
@@ -875,7 +891,7 @@ def test_long_position_closes_when_take_profit_is_reached():
 
 
 def test_short_position_closes_when_take_profit_is_reached():
-    trader = PaperTrader(
+    trader = PaperTrader(allow_short=True, 
         initial_balance=200,
         fee_rate=0,
         slippage_rate=0,
@@ -909,7 +925,7 @@ def test_paper_trader_rejects_take_profit_on_wrong_side(
     stop_loss,
     take_profit,
 ):
-    trader = PaperTrader(
+    trader = PaperTrader(allow_short=True, 
         initial_balance=200,
         fee_rate=0,
         slippage_rate=0,
@@ -977,7 +993,7 @@ def test_concurrent_open_requests_cannot_create_multiple_positions():
 
 
 def test_stop_loss_starts_reentry_cooldown(monkeypatch):
-    trader = PaperTrader(
+    trader = PaperTrader(allow_short=True, 
         initial_balance=200,
         fee_rate=0,
         slippage_rate=0,
@@ -1013,7 +1029,7 @@ def test_stop_loss_cooldown_expires(monkeypatch):
         "backend.trading.paper_trader.time.time",
         lambda: current_time[0],
     )
-    trader = PaperTrader(
+    trader = PaperTrader(allow_short=True, 
         initial_balance=200,
         fee_rate=0,
         slippage_rate=0,
@@ -1044,7 +1060,7 @@ def test_stop_loss_cooldown_expires(monkeypatch):
 
 def test_stop_loss_cooldown_survives_restart(tmp_path):
     state_file = tmp_path / "paper_account.json"
-    trader = PaperTrader(
+    trader = PaperTrader(allow_short=True, 
         initial_balance=200,
         fee_rate=0,
         slippage_rate=0,
@@ -1060,7 +1076,7 @@ def test_stop_loss_cooldown_survives_restart(tmp_path):
     )
     trader.update_price("BTCUSDT", 94)
 
-    restored = PaperTrader(
+    restored = PaperTrader(allow_short=True, 
         initial_balance=200,
         fee_rate=0,
         slippage_rate=0,
