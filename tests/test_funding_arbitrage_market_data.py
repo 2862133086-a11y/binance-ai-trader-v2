@@ -190,3 +190,71 @@ def test_order_book_fetch_rejects_invalid_arguments_without_network(
 
     assert result["status"] == "error"
 
+def test_parallel_order_book_fetch_returns_pair_with_bounded_receive_skew(monkeypatch):
+    def fake_fetch(symbol, *, market_type, limit):
+        return {
+            "status": "success",
+            "symbol": symbol,
+            "market_type": market_type,
+            "timestamp_ms": 10_000 if market_type == "spot" else 10_250,
+            "bids": [["99", "1"]],
+            "asks": [["101", "1"]],
+        }
+
+    monkeypatch.setattr(market, "get_funding_arbitrage_order_book", fake_fetch)
+    result = market.get_funding_arbitrage_order_books(
+        "BTCUSDT", max_receive_skew_ms=300
+    )
+
+    assert result["status"] == "success"
+    assert result["receive_skew_ms"] == 250
+    assert result["spot"]["market_type"] == "spot"
+    assert result["perpetual"]["market_type"] == "perpetual"
+
+
+def test_parallel_order_book_fetch_rejects_excessive_receive_skew(monkeypatch):
+    def fake_fetch(symbol, *, market_type, limit):
+        return {
+            "status": "success",
+            "symbol": symbol,
+            "market_type": market_type,
+            "timestamp_ms": 10_000 if market_type == "spot" else 12_000,
+            "bids": [["99", "1"]],
+            "asks": [["101", "1"]],
+        }
+
+    monkeypatch.setattr(market, "get_funding_arbitrage_order_book", fake_fetch)
+    result = market.get_funding_arbitrage_order_books(
+        "BTCUSDT", max_receive_skew_ms=500
+    )
+
+    assert result["status"] == "error"
+    assert "偏差超过上限" in result["message"]
+
+
+def test_parallel_order_book_fetch_rejects_one_failed_leg(monkeypatch):
+    def fake_fetch(symbol, *, market_type, limit):
+        if market_type == "spot":
+            return {"status": "error", "symbol": symbol, "message": "offline"}
+        return {
+            "status": "success",
+            "symbol": symbol,
+            "market_type": market_type,
+            "timestamp_ms": 10_000,
+            "bids": [["99", "1"]],
+            "asks": [["101", "1"]],
+        }
+
+    monkeypatch.setattr(market, "get_funding_arbitrage_order_book", fake_fetch)
+    result = market.get_funding_arbitrage_order_books("BTCUSDT")
+
+    assert result["status"] == "error"
+    assert "不完整双腿快照" in result["message"]
+
+
+def test_parallel_order_book_fetch_rejects_invalid_skew_limit():
+    result = market.get_funding_arbitrage_order_books(
+        "BTCUSDT", max_receive_skew_ms=True
+    )
+    assert result["status"] == "error"
+
