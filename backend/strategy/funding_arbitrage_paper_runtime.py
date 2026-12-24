@@ -425,6 +425,30 @@ class FundingArbitragePaperRuntime:
             or candidate.get("symbol") != candidate_report.get("symbol")
         ):
             return self._error("研究候选与报告交易对或准入状态不一致")
+        spot_notional = candidate.get("spot_notional_usdt")
+        perpetual_notional = candidate.get("perpetual_notional_usdt")
+        if (
+            not _valid_finite_number(spot_notional)
+            or not _valid_finite_number(perpetual_notional)
+            or spot_notional <= 0
+            or perpetual_notional <= 0
+        ):
+            return self._error("候选双腿名义金额无效", attempted=False)
+        dynamic_leg_cap = (
+            balance
+            * self.config.max_notional_percent
+            / (1 + self.config.max_slippage_bps / 10_000)
+        )
+        if max(spot_notional, perpetual_notional) > dynamic_leg_cap:
+            return {
+                "status": "no_candidate",
+                "mode": "paper_only",
+                "paper_execution_enabled": True,
+                "live_trading_enabled": False,
+                "attempted": False,
+                "reason": "候选名义金额超过当前模拟账户扣除滑点缓冲后的单腿仓位上限",
+                "max_leg_notional_usdt": round(dynamic_leg_cap, 8),
+            }
 
         try:
             execution = self.coordinator.execute_from_public_order_books(
