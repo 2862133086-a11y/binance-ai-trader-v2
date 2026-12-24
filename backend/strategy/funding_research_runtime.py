@@ -261,7 +261,7 @@ class FundingResearchRuntime:
                     target_funding_time_ms=target_time,
                     payload=payload,
                 )
-                reports.append({
+                report = {
                     "status": "success" if stored["status"] == "stored" else "hold",
                     "symbol": symbol,
                     "decision": evaluation.get("decision", "HOLD"),
@@ -272,7 +272,15 @@ class FundingResearchRuntime:
                     ),
                     "opportunity_snapshot_stored": True,
                     "execution_enabled": False,
-                })
+                }
+                # 将完整、带来源的准入结果交给独立纸面执行编排器。
+                # 研究运行器本身仍不执行交易，也不把研究标签改写成订单。
+                if (
+                    evaluation.get("status") == "eligible"
+                    and evaluation.get("decision") == "SIMULATED_CANDIDATE"
+                ):
+                    report["candidate"] = evaluation
+                reports.append(report)
             except Exception as error:
                 reports.append({
                     "status": "error",
