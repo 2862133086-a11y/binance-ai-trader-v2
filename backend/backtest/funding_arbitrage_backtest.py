@@ -301,8 +301,8 @@ def run_funding_arbitrage_backtest(
     for index, signal in enumerate(signals):
         entry = signal["entry_timestamp_ms"]
         exit_time = signal["exit_timestamp_ms"]
-        # 平仓时间点不与资金费结算时间重合，避免同一毫秒内先后顺序歧义。
-        holding_hours = (exit_time - entry - 1) / 3_600_000
+        # 准入器内部会把计划平仓边界减去1毫秒，避免同一毫秒内顺序歧义。
+        holding_hours = (exit_time - entry) / 3_600_000
         borrow_available = signal.get("spot_borrow_available", False)
         borrow_rate = signal.get("spot_borrow_rate_per_hour", 0.0)
         candidate = evaluate_funding_arbitrage(
