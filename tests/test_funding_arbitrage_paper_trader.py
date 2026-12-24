@@ -1012,6 +1012,11 @@ def test_borrow_recall_close_is_idempotent_after_restart(tmp_path):
             perpetual_reference_price=100_100,
         )
         assert first["status"] == "closed"
+        assert first["final_borrow_rate_event"]["end_time_ms"] == 2_000
+        assert first["final_borrow_rate_event"]["spot_price_usdt"] == 100_100
+        assert first["total_borrow_cost_usdt"] == pytest.approx(
+            first["borrow_cost_usdt"] + first["final_borrow_cost_usdt"]
+        )
         balance_after_close = trader.balance
 
         recovered = make_trader(
@@ -1027,6 +1032,8 @@ def test_borrow_recall_close_is_idempotent_after_restart(tmp_path):
         )
         assert replay["status"] == "closed"
         assert replay["idempotent_replay"] is True
+        assert replay["final_borrow_rate_event"] == first["final_borrow_rate_event"]
+        assert replay["total_borrow_cost_usdt"] == first["total_borrow_cost_usdt"]
         assert recovered.balance == balance_after_close
         assert len(recovered.history) == 1
         assert recovered.position is None
