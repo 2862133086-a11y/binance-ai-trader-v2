@@ -277,50 +277,57 @@ class PaperTradingRuntime:
         return True
 
     def run(self, *, max_cycles: int | None = None) -> dict:
-        enforce_paper_only_mode()
         if max_cycles is not None and (
             isinstance(max_cycles, bool) or not isinstance(max_cycles, int) or max_cycles <= 0
         ):
             raise ValueError("max_cycles必须是正整数或None")
 
-        readiness = self.service.get_execution_readiness()
-        if readiness.get("status") != "ready":
-            return {
-                "status": "reconciliation_required",
-                "reason": readiness.get("reason", "账户尚未通过执行就绪检查"),
-                "shutdown_clean": self._shutdown(),
-            }
-
-        self.service.start_position_guard(
-            interval_seconds=float(self.config.position_guard_seconds)
-        )
-        self._start_background("depth", self.depth_websocket.run_forever)
-        self._start_background("ticker", self.ticker_websocket.start)
-
         cycles = 0
         results: list[dict] = []
+        initial_status = None
+        run_error = None
         try:
-            while not self.stop_event.is_set():
-                if self._background_error is not None:
-                    break
-                results.extend(self._scan_once())
-                cycles += 1
-                if max_cycles is not None and cycles >= max_cycles:
-                    break
-                self.stop_event.wait(self.config.scan_interval_seconds)
+            enforce_paper_only_mode()
+            readiness = self.service.get_execution_readiness()
+            if readiness.get("status") != "ready":
+                initial_status = {
+                    "status": "reconciliation_required",
+                    "reason": readiness.get("reason", "账户尚未通过执行就绪检查"),
+                }
+            else:
+                self.service.start_position_guard(
+                    interval_seconds=float(self.config.position_guard_seconds)
+                )
+                self._start_background("depth", self.depth_websocket.run_forever)
+                self._start_background("ticker", self.ticker_websocket.start)
+
+                while not self.stop_event.is_set():
+                    if self._background_error is not None:
+                        break
+                    results.extend(self._scan_once())
+                    cycles += 1
+                    if max_cycles is not None and cycles >= max_cycles:
+                        break
+                    self.stop_event.wait(self.config.scan_interval_seconds)
         except KeyboardInterrupt:
             self.logger.info("收到键盘停止信号，开始安全关闭")
-        except Exception:
-            self.logger.exception("模拟策略调度异常，停止运行")
-            self.stop_event.set()
-            raise
+        except Exception as error:
+            run_error = type(error).__name__
+            self.logger.exception("模拟运行异常，停止调度并执行安全关闭")
         finally:
             self.stop_event.set()
             clean = self._shutdown()
 
-        status = "stopped" if clean and self._background_error is None else "shutdown_blocked"
+        if initial_status is not None:
+            return {
+                **initial_status,
+                "shutdown_clean": clean,
+            }
+        status = "stopped" if clean and self._background_error is None and run_error is None else "shutdown_blocked"
         if self._background_error is not None:
             status = "background_error"
+        elif run_error is not None and clean:
+            status = "runtime_error"
         return {
             "status": status,
             "cycles": cycles,
@@ -330,6 +337,7 @@ class PaperTradingRuntime:
             "account_key": self.config.account_key,
             "shutdown_clean": clean,
             "background_error": self._background_error,
+            "runtime_error": run_error,
         }
 
 
