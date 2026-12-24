@@ -48,8 +48,8 @@ def redact_sensitive_data(value):
     if isinstance(value, tuple):
         return tuple(redact_sensitive_data(item) for item in value)
     if isinstance(value, str):
-        text = _KEY_VALUE_PATTERN.sub(lambda match: match.group(1) + "[REDACTED]", value)
-        return _BEARER_PATTERN.sub(r"\1[REDACTED]", text)
+        text = _BEARER_PATTERN.sub(r"\1[REDACTED]", value)
+        return _KEY_VALUE_PATTERN.sub(lambda match: match.group(1) + "[REDACTED]", text)
     return value
 
 
