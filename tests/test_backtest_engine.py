@@ -251,3 +251,66 @@ def test_invalid_ohlc_relationship_is_rejected():
         assert "最高价无效" in str(error)
     else:
         raise AssertionError("无效OHLC数据未被拒绝")
+
+
+def test_backtest_altcoin_obeys_stricter_risk_and_position_limits():
+    """回测中的山寨币仓位必须执行0.25%风险和5%名义仓位上限。"""
+    engine = BacktestEngine(initial_balance=200)
+    prices = [
+        make_candle(100, 101, 99, 100),
+        make_candle(100, 103, 99, 102),
+        make_candle(102, 105, 101, 104),
+    ]
+
+    def strategy(history):
+        if len(history) == 1:
+            return {
+                "signal": "long",
+                "stop_loss": 95,
+                "is_altcoin": True,
+            }
+        return "hold"
+
+    result = engine.run(prices, strategy)
+
+    assert result["total_trades"] == 1
+    trade = result["trades"][0]
+    assert trade["is_altcoin"] is True
+    assert trade["quantity"] * trade["entry_price"] <= 10
+    assert trade["risk_amount"] <= 0.5
+
+
+def test_backtest_position_quantity_uses_shared_cost_aware_sizer():
+    """回测数量应与统一仓位模块在相同输入下保持一致。"""
+    from backend.risk.position_sizer import calculate_position_size
+
+    engine = BacktestEngine(
+        initial_balance=200,
+        fee_rate=0.001,
+        slippage_rate=0.0005,
+    )
+    prices = [
+        make_candle(100, 101, 99, 100),
+        make_candle(100, 103, 99, 102),
+    ]
+
+    def strategy(history):
+        if len(history) == 1:
+            return {"signal": "long", "stop_loss": 95}
+        return "hold"
+
+    result = engine.run(prices, strategy)
+    expected = calculate_position_size(
+        account_balance=200,
+        entry_price=100,
+        stop_loss=95,
+        risk_percent=0.005,
+        max_position_percent=0.20,
+        direction="long",
+        fee_rate=0.001,
+        slippage_rate=0.0005,
+    )
+
+    assert result["total_trades"] == 1
+    assert result["trades"][0]["quantity"] == expected["quantity"]
+    assert result["trades"][0]["risk_amount"] == expected["risk_amount"]
