@@ -29,6 +29,19 @@ def _valid_finite_number(value):
         return False
 
 
+def _validate_research_notional(notional, *, initial_balance, max_notional_percent):
+    if (
+        not _valid_finite_number(notional)
+        or not _valid_finite_number(initial_balance)
+        or not _valid_finite_number(max_notional_percent)
+        or not 0 < notional <= initial_balance * max_notional_percent
+    ):
+        raise ValueError(
+            "研究名义金额必须大于零且不超过模拟账户单腿仓位上限"
+        )
+    return float(notional)
+
+
 @dataclass(frozen=True)
 class FundingPaperExecutionConfig:
     enabled: bool = False
@@ -37,6 +50,7 @@ class FundingPaperExecutionConfig:
     max_receive_skew_ms: int = 1500
     max_slippage_bps: float = 25.0
     max_levels: int = 100
+    max_notional_percent: float = 0.10
     max_settlement_events_per_cycle: int = 50
 
     def __post_init__(self):
@@ -74,6 +88,11 @@ class FundingPaperExecutionConfig:
             or not 0 < self.max_slippage_bps <= 100
         ):
             raise ValueError("max_slippage_bps必须大于0且不超过100")
+        if (
+            not _valid_finite_number(self.max_notional_percent)
+            or not 0 < self.max_notional_percent <= 0.25
+        ):
+            raise ValueError("max_notional_percent必须大于0且不超过25%")
 
     @classmethod
     def from_env(cls, environ=None):
@@ -92,6 +111,9 @@ class FundingPaperExecutionConfig:
                 max_receive_skew_ms=int(values.get("FUNDING_PAPER_EXECUTION_MAX_RECEIVE_SKEW_MS", "1500")),
                 max_slippage_bps=float(values.get("FUNDING_PAPER_EXECUTION_MAX_SLIPPAGE_BPS", "25")),
                 max_levels=int(values.get("FUNDING_PAPER_EXECUTION_MAX_LEVELS", "100")),
+                max_notional_percent=float(
+                    values.get("FUNDING_PAPER_MAX_NOTIONAL_PERCENT", "0.10")
+                ),
                 max_settlement_events_per_cycle=int(
                     values.get("FUNDING_PAPER_SETTLEMENT_MAX_EVENTS_PER_CYCLE", "50")
                 ),
@@ -120,6 +142,14 @@ class FundingArbitragePaperRuntime:
             raise ValueError("coordinator必须是FundingArbitrageExecutionCoordinator")
         if not isinstance(coordinator.paper_trader, FundingArbitragePaperTrader):
             raise ValueError("只允许FundingArbitragePaperTrader纸面账户")
+        trader_notional_limit = getattr(
+            coordinator.paper_trader, "max_notional_percent", None
+        )
+        if (
+            not _valid_finite_number(trader_notional_limit)
+            or trader_notional_limit > config.max_notional_percent
+        ):
+            raise ValueError("模拟账户单腿仓位上限不得高于运行器风险上限")
         enforce_paper_only_mode()
         self.config = config
         self.research_runtime = research_runtime
@@ -487,6 +517,11 @@ def main(argv=None):
 
         config = FundingPaperExecutionConfig.from_env()
         research_config = FundingResearchConfig.from_env()
+        _validate_research_notional(
+            research_config.notional_usdt,
+            initial_balance=200.0,
+            max_notional_percent=config.max_notional_percent,
+        )
         history_store = FundingArbitrageHistoryStore(
             research_config.database_path
         )
@@ -501,6 +536,10 @@ def main(argv=None):
             "funding-arbitrage-paper",
         ).strip()
         paper_trader = FundingArbitragePaperTrader(
+            initial_balance=200.0,
+            max_notional_percent=config.max_notional_percent,
+            max_leg_mismatch_percent=0.01,
+            spot_borrow_available=False,
             state_store=account_store,
             account_key=account_key,
         )
