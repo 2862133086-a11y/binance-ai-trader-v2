@@ -400,10 +400,15 @@ class PaperTradingRuntime:
             status = "background_error"
         elif run_error is not None and clean:
             status = "runtime_error"
+        health_getter = getattr(self.service, "get_market_data_health", None)
+        market_data_health = (
+            health_getter() if callable(health_getter) else None
+        )
         return {
             "status": status,
             "cycles": cycles,
             "results": last_cycle_results,
+            "market_data_health": market_data_health,
             "scanned_symbol_count": scanned_symbol_count,
             "execute_enabled": self.config.execute,
             "mode": "paper_only",
