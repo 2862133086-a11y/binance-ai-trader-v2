@@ -250,3 +250,17 @@ def test_order_state_restore_rejects_different_order_configuration():
     finally:
         store.close()
 
+
+
+def test_order_state_rejects_quantity_that_overflows_float_conversion():
+    with pytest.raises(ValueError, match="数量"):
+        FundingArbitrageOrderStateMachine(
+            symbol="BTCUSDT",
+            spot_order_id="huge-spot",
+            perpetual_order_id="huge-perp",
+            spot_side="BUY",
+            perpetual_side="SELL",
+            spot_quantity=10 ** 10000,
+            perpetual_quantity=1,
+            created_at_ms=1_000,
+        )
