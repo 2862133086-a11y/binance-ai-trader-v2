@@ -601,3 +601,78 @@ def test_invalid_market_price_preserves_open_position(market_price):
     assert trader.position is position
     assert trader.balance == balance_before
     assert trader.history == []
+
+@pytest.mark.parametrize(
+    "side,stop_loss,exit_reference,approved",
+    [
+        ("long", 95, 110, False),
+        ("short", 105, 90, True),
+    ],
+)
+def test_long_and_short_balance_reconciliation(
+    side,
+    stop_loss,
+    exit_reference,
+    approved,
+):
+    trader = PaperTrader(
+        initial_balance=200,
+        fee_rate=0.001,
+        slippage_rate=0.0005,
+    )
+    quantity = 0.001
+    position = trader.open_position(
+        symbol="BTCUSDT",
+        side=side,
+        quantity=quantity,
+        entry_price=100,
+        stop_loss=stop_loss,
+        short_approved=approved,
+    )
+
+    entry_balance = trader.balance
+    result = trader.close_position(exit_reference)
+
+    expected_exit = (
+        exit_reference * (1 - trader.slippage_rate)
+        if side == "long"
+        else exit_reference * (1 + trader.slippage_rate)
+    )
+    expected_gross = (
+        (expected_exit - position.entry_price) * quantity
+        if side == "long"
+        else (position.entry_price - expected_exit) * quantity
+    )
+    expected_exit_fee = expected_exit * quantity * trader.fee_rate
+    expected_balance = entry_balance + expected_gross - expected_exit_fee
+
+    assert result["gross_pnl"] == pytest.approx(expected_gross)
+    assert result["exit_fee"] == pytest.approx(expected_exit_fee)
+    assert result["net_pnl"] == pytest.approx(
+        expected_gross - position.entry_fee - expected_exit_fee
+    )
+    assert trader.balance == pytest.approx(expected_balance)
+    assert result["balance"] == pytest.approx(expected_balance)
+    assert trader.balance == pytest.approx(
+        trader.initial_balance + result["net_pnl"]
+    )
+
+
+def test_failed_close_keeps_account_position_and_history_unchanged():
+    trader = PaperTrader(initial_balance=200)
+    position = trader.open_position(
+        symbol="BTCUSDT",
+        side="long",
+        quantity=0.001,
+        entry_price=100,
+        stop_loss=95,
+    )
+    balance_before = trader.balance
+    history_before = list(trader.history)
+
+    with pytest.raises(ValueError):
+        trader.close_position(float("inf"))
+
+    assert trader.position is position
+    assert trader.balance == balance_before
+    assert trader.history == history_before
