@@ -1,7 +1,8 @@
 """结构化日志敏感字段脱敏工具。
 
-此模块不负责加载凭证，也不会自动修改全局 logging 配置。
-应用必须把 SecretRedactionFilter 安装到所有实际日志 Handler 上。
+此模块不负责加载凭证。应用可在进程启动时调用
+install_secret_redaction()，在 LogRecord 创建阶段统一脱敏；
+SecretRedactionFilter 仍可用于需要局部过滤的独立 Handler。
 """
 from __future__ import annotations
 
