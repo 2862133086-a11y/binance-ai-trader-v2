@@ -167,6 +167,16 @@ def test_recovery_rejects_order_intent_mismatch(tmp_path):
     assert status["automatic_resubmit_allowed"] is False
 
 
+def test_order_intent_rejects_integer_outside_numeric_range(tmp_path):
+    store = make_store(tmp_path)
+    huge = 10 ** 400
+    with pytest.raises(ValueError, match="超出安全范围"):
+        register_account_open_order(
+            store, "oversized-intent", "BTCUSDT", huge,
+            "oversized-account", created_at=1,
+        )
+
+
 def test_recovery_rejects_tampered_intent_checksum(tmp_path):
     import sqlite3
 
