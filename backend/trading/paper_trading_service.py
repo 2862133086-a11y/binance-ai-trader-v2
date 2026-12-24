@@ -221,6 +221,33 @@ class PaperTradingService:
             }
         return None
 
+    def refresh_account_from_store(self):
+        """仅在没有活动订单时显式刷新本实例账户快照，防止绕过未决订单对账。"""
+        lease_error = self._account_lease_guard()
+        if lease_error is not None:
+            return lease_error
+        trader = self.trading_engine.paper_trader
+        if trader.state_store is not self.order_state_store:
+            return {
+                "status": "rejected",
+                "reason": "账户刷新要求PaperTrader与服务共享同一SQLite存储",
+            }
+        active_orders = self.order_state_store.list_orders(active_only=True)
+        if active_orders:
+            return {
+                "status": "reconciliation_required",
+                "reason": "存在未终结订单，必须先完成订单核对，禁止直接刷新账户",
+                "active_order_ids": [order.order_id for order in active_orders],
+            }
+        try:
+            refreshed = trader.refresh_from_store()
+        except (ValueError, RuntimeError) as error:
+            return {
+                "status": "reconciliation_required",
+                "reason": f"持久化账户刷新失败：{error}",
+            }
+        return {"status": "refreshed", **refreshed}
+
     def close(self):
         """释放本服务持有的模拟账户租约；不修改账户、订单或持仓。"""
         if not self.require_account_lease or not self._account_lease_acquired:
