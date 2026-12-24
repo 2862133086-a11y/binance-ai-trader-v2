@@ -732,3 +732,13 @@ def test_equity_curve_with_unchanged_balance():
     assert metrics["total_trades"] == 0
     assert metrics["max_drawdown"] == 0
     assert metrics["total_return"] == 0
+def test_equity_curve_returns_to_initial_balance():
+    """盈利后回到初始余额，应正确计算最大回撤。"""
+    result = make_result()
+    result["equity_curve"] = [200, 220, 200]
+
+    metrics = calculate_backtest_metrics(result)
+
+    assert metrics["total_trades"] == 0
+    assert metrics["max_drawdown"] == 9.09
+    assert metrics["total_return"] == 0
