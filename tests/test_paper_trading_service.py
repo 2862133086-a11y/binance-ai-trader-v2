@@ -1819,6 +1819,49 @@ def test_close_waits_for_inflight_heartbeat_before_releasing_lease(tmp_path, mon
             service.close()
 
 
+def test_duplicate_cancel_confirmation_restores_stale_worker_account_snapshot(tmp_path):
+    service, trader, store = make_store_backed_service(tmp_path)
+    trader.open_position("BTCUSDT", "long", 0.1, 100, 90)
+    registered = service.register_partial_close_order(0.1)
+    requested = service.request_order_cancel(
+        registered["order_id"],
+        event_id="stale-cancel-request",
+        expected_order_version=registered["version"],
+    )
+    assert requested["status"] == "cancel_pending"
+
+    stale_trader = PaperTrader(
+        initial_balance=200, fee_rate=0, slippage_rate=0,
+        state_store=store, account_key="partial-service-test",
+    )
+    stale_service = PaperTradingService(
+        trading_engine=TradingEngine(paper_trader=stale_trader),
+        order_state_store=store,
+        account_key="partial-service-test",
+    )
+    confirmed = service.confirm_order_cancel(
+        registered["order_id"],
+        event_id="stale-cancel-confirm",
+        expected_order_version=requested["version"],
+    )
+    assert confirmed["status"] == "cancelled"
+    assert trader.position.close_order_id is None
+
+    replay = stale_service.confirm_order_cancel(
+        registered["order_id"],
+        event_id="stale-cancel-confirm",
+        expected_order_version=requested["version"],
+    )
+
+    assert replay["status"] == "duplicate"
+    assert replay["idempotent_replay"] is True
+    assert stale_trader.position is not None
+    assert stale_trader.position.close_order_id is None
+    assert stale_trader.position.position_id == trader.position.position_id
+    snapshot = store.load_account_snapshot("partial-service-test")
+    assert stale_trader._state_version == snapshot["version"]
+
+
 def test_partial_close_cancel_preserves_fill_replay_and_rejects_new_late_fill(tmp_path):
     service, trader, store = make_store_backed_service(tmp_path)
     trader.open_position(
