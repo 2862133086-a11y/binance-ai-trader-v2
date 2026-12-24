@@ -30,9 +30,9 @@ def forecast(rate=0.001, *, symbol="BTCUSDT", timestamp=None):
     }
 
 
-def evaluate(rate=0.001, **kwargs):
+def evaluate(rate=0.001, *, forecast_timestamp=None, **kwargs):
     defaults = {
-        "forecast": forecast(rate),
+        "forecast": forecast(rate, timestamp=forecast_timestamp),
         "holding_period_hours": 8,
         "notional_usdt": 80,
         "fee_rate": 0.00002,
@@ -46,7 +46,7 @@ def evaluate(rate=0.001, **kwargs):
 def test_service_connects_market_snapshot_and_independent_forecast(monkeypatch):
     snapshot = market_snapshot()
     monkeypatch.setattr(service, "get_funding_arbitrage_market_snapshot", lambda symbol: snapshot)
-    result = evaluate()
+    result = evaluate(forecast_timestamp=snapshot["timestamp_ms"])
 
     assert result["decision"] == "SIMULATED_CANDIDATE"
     assert result["mode"] == "research_only"
@@ -65,7 +65,7 @@ def test_service_never_uses_last_funding_rate_as_prediction(monkeypatch):
 def test_negative_funding_requires_structured_borrow_confirmation(monkeypatch):
     snapshot = market_snapshot()
     monkeypatch.setattr(service, "get_funding_arbitrage_market_snapshot", lambda symbol: snapshot)
-    missing = evaluate(-0.001)
+    missing = evaluate(-0.001, forecast_timestamp=snapshot["timestamp_ms"])
     assert missing["decision"] == "HOLD"
 
     now = snapshot["timestamp_ms"]
@@ -75,7 +75,7 @@ def test_negative_funding_requires_structured_borrow_confirmation(monkeypatch):
         "timestamp_ms": now,
         "source": "borrow_availability_provider",
     }
-    result = evaluate(-0.001, spot_borrow_confirmation=confirmation)
+    result = evaluate(-0.001, forecast_timestamp=now, spot_borrow_confirmation=confirmation)
     assert result["decision"] == "SIMULATED_CANDIDATE"
     assert result["direction"] == "spot_short_perpetual_long"
 
@@ -99,7 +99,7 @@ def test_service_rejects_stale_borrow_confirmation(monkeypatch):
         "timestamp_ms": snapshot["timestamp_ms"] - 30_001,
         "source": "borrow_provider",
     }
-    result = evaluate(-0.001, spot_borrow_confirmation=confirmation)
+    result = evaluate(-0.001, forecast_timestamp=snapshot["timestamp_ms"], spot_borrow_confirmation=confirmation)
     assert result["decision"] == "HOLD"
 
 
