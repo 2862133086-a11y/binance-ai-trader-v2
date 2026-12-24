@@ -770,6 +770,16 @@ def test_legacy_orphan_order_blocks_new_account_scoped_order_registration(tmp_pa
         )
 
 
+def test_legacy_order_registration_cannot_claim_account_without_intent(tmp_path):
+    store = make_store(tmp_path)
+    with pytest.raises(ValueError, match="register_order_with_intent"):
+        store.register_order(
+            "unowned-account-order", "BTCUSDT", "BUY", 1,
+            account_key="paper-main",
+        )
+    assert store.get_order("unowned-account-order") is None
+
+
 def test_account_scoped_fill_rejects_legacy_order_without_intent(tmp_path):
     store = make_store(tmp_path)
     store.save_account_snapshot(

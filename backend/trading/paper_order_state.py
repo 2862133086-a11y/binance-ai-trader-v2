@@ -164,6 +164,8 @@ class PaperOrderStateStore:
                      *, created_at: float | None = None,
                      account_key: str | None = None,
                      lease_owner_id: str | None = None) -> PaperOrder:
+        if account_key is not None:
+            raise ValueError("账户级订单必须使用register_order_with_intent")
         if not isinstance(order_id, str) or not order_id.strip():
             raise ValueError("order_id 不能为空")
         if not isinstance(symbol, str) or not symbol or symbol != symbol.upper():
