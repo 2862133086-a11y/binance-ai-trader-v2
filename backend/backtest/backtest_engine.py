@@ -65,6 +65,8 @@ class BacktestEngine:
         max_position_percent=0.20,
         stop_loss_percent=0.02,
         allow_short=False,
+        min_risk_reward_ratio=1.5,
+        min_altcoin_risk_reward_ratio=2.0,
     ):
         values = [
             initial_balance,
@@ -73,6 +75,8 @@ class BacktestEngine:
             risk_percent,
             max_position_percent,
             stop_loss_percent,
+            min_risk_reward_ratio,
+            min_altcoin_risk_reward_ratio,
         ]
 
         if not all(_valid_number(v) for v in values):
@@ -99,6 +103,12 @@ class BacktestEngine:
         if not isinstance(allow_short, bool):
             raise ValueError("allow_short必须是布尔值")
 
+        if (
+            min_risk_reward_ratio <= 0
+            or min_altcoin_risk_reward_ratio < min_risk_reward_ratio
+        ):
+            raise ValueError("风险收益比阈值无效，山寨币阈值不得低于普通币")
+
         self.initial_balance = float(initial_balance)
         self.fee_rate = float(fee_rate)
         self.slippage_rate = float(slippage_rate)
@@ -106,6 +116,10 @@ class BacktestEngine:
         self.max_position_percent = float(max_position_percent)
         self.stop_loss_percent = float(stop_loss_percent)
         self.allow_short = allow_short
+        self.min_risk_reward_ratio = float(min_risk_reward_ratio)
+        self.min_altcoin_risk_reward_ratio = float(
+            min_altcoin_risk_reward_ratio
+        )
 
         self._reset()
 
@@ -365,6 +379,14 @@ class BacktestEngine:
 
             # 以真实回测入场执行价重算，不沿用信号生成时的旧比值。
             risk_reward_ratio = calculated_ratio
+
+            minimum_ratio = (
+                self.min_altcoin_risk_reward_ratio
+                if signal.get("is_altcoin", False)
+                else self.min_risk_reward_ratio
+            )
+            if risk_reward_ratio < minimum_ratio:
+                return None
 
         if risk_reward_ratio is not None:
             if (
