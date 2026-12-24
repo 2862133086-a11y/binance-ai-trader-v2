@@ -888,3 +888,23 @@ def test_equity_curve_returns_to_initial_balance_after_new_high():
     assert metrics["net_profit"] == 0
     assert metrics["max_drawdown"] == 16.67
     assert metrics["total_return"] == 0
+def test_equity_curve_drawdown_after_peak_with_continuous_decline():
+    """创新高后连续下跌，应正确计算从历史高点开始的回撤。"""
+    result = make_result(
+        trades=[
+            make_trade(50, 250),
+            make_trade(-10, 240),
+            make_trade(-20, 220),
+            make_trade(-30, 190),
+        ],
+        initial_balance=200,
+    )
+
+    result["equity_curve"] = [200, 250, 240, 220, 190]
+
+    metrics = calculate_backtest_metrics(result)
+
+    assert metrics["total_trades"] == 4
+    assert metrics["net_profit"] == -10
+    assert metrics["max_drawdown"] == 24
+    assert metrics["total_return"] == -5
