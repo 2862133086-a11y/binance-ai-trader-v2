@@ -13,6 +13,7 @@ from urllib.request import urlopen
 from urllib.error import HTTPError, URLError
 
 from .http_client import request_json
+from .cross_source_monitor import compare_cross_source_quotes
 
 
 SPOT_BASE_URL = "https://api.binance.com"
@@ -209,9 +210,11 @@ def get_funding_arbitrage_market_snapshot(symbol):
     try:
         query = urlencode({"symbol": symbol})
         spot = _get_json(f"{SPOT_BASE_URL}/api/v3/ticker/price?{query}")
+        spot_observed_at_ms = int(time.time() * 1000)
         premium = _get_json(
             f"{FUTURES_BASE_URL}/fapi/v1/premiumIndex?{query}"
         )
+        perpetual_observed_at_ms = int(time.time() * 1000)
         funding_info = _get_json(
             f"{FUTURES_BASE_URL}/fapi/v1/fundingInfo"
         )
@@ -241,6 +244,21 @@ def get_funding_arbitrage_market_snapshot(symbol):
             for value in (spot_price, mark_price, index_price)
         ):
             raise ValueError("现货、标记或指数价格无效")
+        cross_source = compare_cross_source_quotes(
+            {
+                "symbol": symbol,
+                "price": float(spot_price),
+                "timestamp_ms": spot_observed_at_ms,
+            },
+            {
+                "symbol": symbol,
+                "price": float(mark_price),
+                "timestamp_ms": market_timestamp,
+            },
+            max_timestamp_skew_ms=10_000,
+        )
+        if cross_source["status"] != "success":
+            raise ValueError("现货与永续行情跨来源时间差超限")
         if not _finite_number(last_rate) or abs(float(last_rate)) > 0.05:
             raise ValueError("最近一次已结算资金费率无效")
         if (
@@ -283,6 +301,10 @@ def get_funding_arbitrage_market_snapshot(symbol):
             "symbol": symbol,
             "timestamp_ms": market_timestamp,
             "spot_request_timestamp_ms": now_ms,
+            "spot_observed_at_ms": spot_observed_at_ms,
+            "perpetual_observed_at_ms": perpetual_observed_at_ms,
+            "source_timestamp_skew_ms": cross_source["source_timestamp_skew_ms"],
+            "basis_alerts": cross_source["alerts"],
             "spot_price": spot_price,
             "perpetual_mark_price": mark_price,
             "perpetual_index_price": index_price,
