@@ -83,6 +83,7 @@ class Position:
     entry_reference_price: float
     entry_slippage: float
     is_altcoin: bool = False
+    take_profit: float | None = None
 
 
 @dataclass
@@ -326,6 +327,15 @@ class PaperTrader:
                 raise ValueError("持久化持仓包含无效数字")
 
             if (
+                position.take_profit is not None
+                and (
+                    not _valid_number(position.take_profit)
+                    or position.take_profit <= 0
+                )
+            ):
+                raise ValueError("持久化止盈价格无效")
+
+            if (
                 position.quantity <= 0
                 or position.entry_price <= 0
                 or position.stop_loss <= 0
@@ -339,6 +349,16 @@ class PaperTrader:
                 or (
                     position.side == "short"
                     and position.stop_loss <= position.entry_price
+                )
+                or (
+                    position.take_profit is not None
+                    and position.side == "long"
+                    and position.take_profit <= position.entry_price
+                )
+                or (
+                    position.take_profit is not None
+                    and position.side == "short"
+                    and position.take_profit >= position.entry_price
                 )
             ):
                 raise ValueError("持久化持仓价格或数量关系无效")
@@ -359,8 +379,9 @@ class PaperTrader:
         stop_loss,
         is_altcoin=False,
         short_approved=False,
+        take_profit=None,
     ):
-        """开设模拟仓位，必须通过风险审核。"""
+        """开设模拟仓位，必须通过风险审核并可选设置止盈。"""
 
         if self.position is not None:
             raise ValueError("当前已有持仓，不能重复开仓")
@@ -403,6 +424,18 @@ class PaperTrader:
 
         if side == "short" and stop_loss <= entry_price:
             raise ValueError("空单止损必须高于入场参考价格")
+
+        if take_profit is not None:
+            if not _valid_number(take_profit) or take_profit <= 0:
+                raise ValueError("止盈价格必须是有限正数")
+
+            take_profit = float(take_profit)
+
+            if side == "long" and take_profit <= entry_price:
+                raise ValueError("多单止盈必须高于入场参考价格")
+
+            if side == "short" and take_profit >= entry_price:
+                raise ValueError("空单止盈必须低于入场参考价格")
 
         # 模拟不利的开仓滑点。
         if side == "long":
@@ -514,6 +547,7 @@ class PaperTrader:
             entry_reference_price=entry_price,
             entry_slippage=entry_slippage,
             is_altcoin=is_altcoin,
+            take_profit=take_profit,
         )
 
         self._persist_state(
@@ -605,6 +639,7 @@ class PaperTrader:
             "exit_price": execution_price,
             "exit_reference_price": exit_price,
             "stop_loss": p.stop_loss,
+            "take_profit": p.take_profit,
             "gross_pnl": round(gross_pnl, 8),
             "entry_fee": round(p.entry_fee, 8),
             "exit_fee": round(exit_fee, 8),
@@ -667,11 +702,29 @@ class PaperTrader:
                     reason="stop_loss",
                 )
 
+            if (
+                p.take_profit is not None
+                and market_price >= p.take_profit
+            ):
+                return self.close_position(
+                    market_price,
+                    reason="take_profit",
+                )
+
         elif p.side == "short":
             if market_price >= p.stop_loss:
                 return self.close_position(
                     market_price,
                     reason="stop_loss",
+                )
+
+            if (
+                p.take_profit is not None
+                and market_price <= p.take_profit
+            ):
+                return self.close_position(
+                    market_price,
+                    reason="take_profit",
                 )
 
         return None
