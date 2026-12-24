@@ -123,15 +123,15 @@ class FundingArbitrageOrderStateMachine:
         fills = [leg["filled_quantity"] for leg in self.legs.values()]
         if all(status == "FILLED" for status in statuses):
             return "HEDGED_FILLED"
-        if all(status in {"CANCELLED", "REJECTED", "EXPIRED"} for status in statuses):
-            if all(quantity == 0 for quantity in fills):
+        terminal_statuses = {"CANCELLED", "REJECTED", "EXPIRED"}
+        if any(status in terminal_statuses for status in statuses):
+            if any(quantity > 0 for quantity in fills):
+                return "EMERGENCY_UNWIND_REQUIRED"
+            active_statuses = {"SUBMITTED", "PARTIALLY_FILLED", "CANCEL_PENDING"}
+            if any(status in active_statuses for status in statuses):
+                return "CANCEL_OTHER_LEG_REQUIRED"
+            if all(status in terminal_statuses or status == "NEW" for status in statuses):
                 return "CLOSED_NO_FILL"
-            return "EMERGENCY_UNWIND_REQUIRED"
-        if any(
-            status in {"CANCELLED", "REJECTED", "EXPIRED"}
-            for status in statuses
-        ) and any(quantity > 0 for quantity in fills):
-            return "EMERGENCY_UNWIND_REQUIRED"
         if any(
             status in {"CANCELLED", "REJECTED", "EXPIRED"}
             for status in statuses
