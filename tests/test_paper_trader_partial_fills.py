@@ -259,3 +259,43 @@ def test_concurrent_distinct_partial_fills_with_same_versions_fail_closed(tmp_pa
         first_trader.position.quantity if first_trader.position else 0,
         second_trader.position.quantity if second_trader.position else 0,
     ]) == pytest.approx([0, 0.05])
+
+
+
+def test_partial_fill_commit_then_process_crash_recovers_from_sqlite(tmp_path, monkeypatch):
+    store, trader = make_trader(tmp_path)
+    submit_order(store)
+    original_commit = store.commit_account_partial_fill
+
+    def commit_then_crash(*args, **kwargs):
+        original_commit(*args, **kwargs)
+        raise RuntimeError("simulated process death after sqlite commit")
+
+    monkeypatch.setattr(store, "commit_account_partial_fill", commit_then_crash)
+    with pytest.raises(RuntimeError, match="SQLite事务提交失败"):
+        fill(trader, qty=0.05, price=100, version=1, event_id="commit-before-crash")
+
+    # The process-local object never applied the fill, but SQLite committed it.
+    assert trader.balance == pytest.approx(200)
+    assert trader.position is None
+    persisted = store.load_account_snapshot("partial-open")
+    assert persisted["state"]["position"]["quantity"] == pytest.approx(0.05)
+    assert store.get_order("open-partial").filled_quantity == pytest.approx(0.05)
+
+    recovered = PaperTrader(
+        initial_balance=200, state_store=PaperOrderStateStore(tmp_path / "paper.sqlite3"),
+        account_key="partial-open", fee_rate=0.001, slippage_rate=0.001,
+    )
+    assert recovered.position.quantity == pytest.approx(0.05)
+    assert recovered.balance == pytest.approx(persisted["state"]["balance"])
+
+    # A replay on the stale worker must reconcile, not apply the fill twice.
+    monkeypatch.setattr(store, "commit_account_partial_fill", original_commit)
+    replay = fill(
+        trader, qty=0.05, price=100, version=1,
+        event_id="commit-before-crash", event_time=4,
+    )
+    assert replay["status"] == "duplicate"
+    assert trader.position.quantity == pytest.approx(0.05)
+    assert trader.balance == pytest.approx(recovered.balance)
+    assert store.get_order("open-partial").filled_quantity == pytest.approx(0.05)
