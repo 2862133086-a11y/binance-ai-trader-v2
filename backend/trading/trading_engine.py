@@ -275,6 +275,22 @@ class TradingEngine:
                 f"动态止损计算失败，停止交易：{error}",
             )
 
+        risk_distance = stop["risk_distance"]
+        reward_distance = abs(take_profit - current_price)
+
+        if (
+            not _valid_number(risk_distance)
+            or risk_distance <= 0
+            or not _valid_number(reward_distance)
+            or reward_distance <= 0
+        ):
+            return _hold(symbol, "风险或潜在收益距离无效")
+
+        risk_reward_ratio = reward_distance / risk_distance
+
+        if not _valid_number(risk_reward_ratio):
+            return _hold(symbol, "风险收益比计算无效")
+
         short_approved = False
         short_audit = None
 
@@ -316,7 +332,9 @@ class TradingEngine:
             "liquidity_target": decision.get("liquidity_target"),
             "stop_loss": stop["stop_loss"],
             "take_profit": take_profit,
-            "risk_distance": stop["risk_distance"],
+            "risk_distance": risk_distance,
+            "reward_distance": reward_distance,
+            "risk_reward_ratio": round(risk_reward_ratio, 6),
             "atr_multiplier": self.atr_multiplier,
             "is_altcoin": is_altcoin,
             "short_approved": short_approved,
@@ -567,6 +585,41 @@ class TradingEngine:
                     "order_book_audit": order_book_audit,
                 }
 
+            if side == "long":
+                execution_risk_distance = (
+                    reference_entry_price - stop_loss
+                )
+                execution_reward_distance = (
+                    take_profit - reference_entry_price
+                )
+            else:
+                execution_risk_distance = (
+                    stop_loss - reference_entry_price
+                )
+                execution_reward_distance = (
+                    reference_entry_price - take_profit
+                )
+
+            if (
+                execution_risk_distance <= 0
+                or execution_reward_distance <= 0
+            ):
+                return {
+                    "status": "rejected",
+                    "reason": "订单簿成交价格已破坏止损或止盈方向",
+                }
+
+            execution_risk_reward_ratio = (
+                execution_reward_distance
+                / execution_risk_distance
+            )
+
+            if not _valid_number(execution_risk_reward_ratio):
+                return {
+                    "status": "rejected",
+                    "reason": "实际风险收益比计算无效",
+                }
+
             position = self.paper_trader.open_position(
                 symbol=symbol,
                 side=side,
@@ -592,6 +645,10 @@ class TradingEngine:
             "entry_price": position.entry_price,
             "stop_loss": position.stop_loss,
             "take_profit": position.take_profit,
+            "risk_reward_ratio": round(
+                execution_risk_reward_ratio,
+                6,
+            ),
             "risk_amount": sized["risk_amount"],
             "position_value": sized["position_value"],
             "is_altcoin": position.is_altcoin,
