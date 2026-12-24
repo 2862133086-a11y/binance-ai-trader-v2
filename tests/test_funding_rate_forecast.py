@@ -1,0 +1,85 @@
+import pytest
+
+from backend.strategy.funding_rate_forecast import (
+    predict_next_funding_rate_ewma,
+)
+
+
+def make_history(rates=None, *, start=1_700_000_000_000, interval_hours=8):
+    rates = rates or [0.0005, 0.0007, 0.0006, 0.0008, 0.0009]
+    interval_ms = interval_hours * 3_600_000
+    return [
+        {"timestamp_ms": start + index * interval_ms, "funding_rate": rate}
+        for index, rate in enumerate(rates)
+    ]
+
+
+def predict(history=None, **overrides):
+    history = make_history() if history is None else history
+    forecast_time = history[-1]["timestamp_ms"] + 1_000
+    args = {
+        "symbol": "BTCUSDT",
+        "history": history,
+        "forecast_timestamp_ms": forecast_time,
+        "target_funding_time_ms": forecast_time + 8 * 3_600_000,
+        "funding_interval_hours": 8,
+    }
+    args.update(overrides)
+    return predict_next_funding_rate_ewma(**args)
+
+
+def test_ewma_forecast_uses_multiple_historical_rates_and_returns_snapshot():
+    result = predict()
+
+    assert result["status"] == "success"
+    assert result["model"] == "ewma_baseline_v1"
+    assert result["forecast"]["source"] == "ewma_baseline_v1"
+    assert result["forecast"]["symbol"] == "BTCUSDT"
+    assert result["forecast"]["predicted_funding_rate"] != make_history()[-1]["funding_rate"]
+    assert result["metrics"]["sample_count"] == 5
+    assert "尚未经过完整样本外校准" in result["warning"]
+
+
+def test_ewma_forecast_rejects_future_or_unsorted_history():
+    history = make_history()
+    forecast_time = history[-1]["timestamp_ms"] + 1_000
+    future = [*history[:-1], {
+        "timestamp_ms": forecast_time,
+        "funding_rate": 0.001,
+    }]
+    unsorted = [history[1], history[0], *history[2:]]
+
+    assert predict(future)["status"] == "hold"
+    assert predict(unsorted)["status"] == "hold"
+
+
+def test_ewma_forecast_rejects_stale_or_insufficient_history():
+    history = make_history()
+    forecast_time = history[-1]["timestamp_ms"] + 4 * 8 * 3_600_000
+    stale = predict(
+        history,
+        forecast_timestamp_ms=forecast_time,
+        target_funding_time_ms=forecast_time + 8 * 3_600_000,
+    )
+    insufficient = predict(history[:3])
+
+    assert stale["status"] == "hold"
+    assert "过期" in stale["reason"]
+    assert insufficient["status"] == "hold"
+    assert "样本不足" in insufficient["reason"]
+
+
+def test_ewma_forecast_rejects_invalid_rates_and_times():
+    history = make_history()
+    bad_rate = [*history[:-1], {
+        "timestamp_ms": history[-1]["timestamp_ms"],
+        "funding_rate": float("nan"),
+    }]
+    assert predict(bad_rate)["status"] == "hold"
+    assert predict(target_funding_time_ms=1)["status"] == "hold"
+
+
+@pytest.mark.parametrize("value", [True, float("inf"), "0.001"])
+def test_ewma_forecast_rejects_invalid_numeric_parameters(value):
+    result = predict(half_life_periods=value)
+    assert result["status"] == "hold"
