@@ -615,14 +615,15 @@ class PaperTradingService:
                 "is_altcoin": is_altcoin, "short_approved": short_approved,
             }
             order = self.order_state_store.register_order_with_intent(
+                lease_owner_id=self.account_lease_owner_id,
                 order_id=order_id, symbol=symbol,
                 side="BUY" if side == "long" else "SELL",
                 quantity=float(quantity), account_key=self.account_key,
                 intent=intent, created_at=created_at,
             )
             submitted = self.order_state_store.apply_event(
-            submitted =     account_key=self.account_key,
-            submitted =     lease_owner_id=self.account_lease_owner_id,
+                account_key=self.account_key,
+                lease_owner_id=self.account_lease_owner_id,
                 order_id=order_id,
                 event_id=f"{order_id}:submitted",
                 status="SUBMITTED",
@@ -741,8 +742,8 @@ class PaperTradingService:
             return {"status": "rejected", "reason": "当前订单状态不允许请求撤单"}
         try:
             updated = self.order_state_store.apply_event(
-            updated =     account_key=self.account_key,
-            updated =     lease_owner_id=self.account_lease_owner_id,
+                account_key=self.account_key,
+                lease_owner_id=self.account_lease_owner_id,
                 order_id=order_id,
                 event_id=event_id,
                 status="CANCEL_PENDING",
@@ -882,14 +883,15 @@ class PaperTradingService:
                 "reason": reason.strip(), "position_identity": position.position_id,
             }
             order = self.order_state_store.register_order_with_intent(
+                lease_owner_id=self.account_lease_owner_id,
                 order_id=order_id, symbol=position.symbol,
                 side="SELL" if position.side == "long" else "BUY",
                 quantity=float(quantity), account_key=self.account_key,
                 intent=intent, created_at=created_at,
             )
             submitted = self.order_state_store.apply_event(
-            submitted =     account_key=self.account_key,
-            submitted =     lease_owner_id=self.account_lease_owner_id,
+                account_key=self.account_key,
+                lease_owner_id=self.account_lease_owner_id,
                 order_id=order_id,
                 event_id=f"{order_id}:submitted",
                 status="SUBMITTED",
