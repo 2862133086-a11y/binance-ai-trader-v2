@@ -332,3 +332,22 @@ def test_calculate_position_size_rejects_non_boolean_altcoin_flag():
             stop_loss=95,
             is_altcoin=1,
         )
+
+def test_calculate_position_size_cost_parameters_reduce_quantity():
+    base = calculate_position_size(
+        balance=200,
+        entry_price=100,
+        stop_loss=95,
+        direction="long",
+    )
+    with_costs = calculate_position_size(
+        balance=200,
+        entry_price=100,
+        stop_loss=95,
+        direction="long",
+        fee_rate=0.001,
+        slippage_rate=0.0005,
+    )
+
+    assert with_costs < base
+    assert with_costs > 0
