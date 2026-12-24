@@ -337,6 +337,12 @@ def main(argv=None):
             previous_handlers[signum] = signal.signal(signum, request_stop)
         result = runtime.run_forever()
         print(json.dumps(result, ensure_ascii=False, indent=2))
+        last_result = result.get("last_result") if isinstance(result, dict) else None
+        if (
+            isinstance(last_result, dict)
+            and last_result.get("status") in {"error", "reconciliation_required"}
+        ):
+            return 1
         return 0 if result.get("status") == "stopped" else 1
     except Exception as error:
         print(json.dumps({
