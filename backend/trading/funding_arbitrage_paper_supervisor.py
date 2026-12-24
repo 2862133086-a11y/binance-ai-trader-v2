@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import threading
+import time
 
 from backend.security.runtime_mode import enforce_paper_only_mode
 from backend.trading.funding_arbitrage_paper_trader import FundingArbitragePaperTrader
@@ -20,7 +21,10 @@ class FundingArbitragePaperSupervisor:
         entry_runtime,
         lifecycle_runtime,
         *,
-        poll_interval_seconds=30,
+        poll_interval_seconds=300,
+        position_poll_interval_seconds=10,
+        reentry_cooldown_seconds=3600,
+        clock=None,
         stop_event=None,
     ):
         if not isinstance(paper_trader, FundingArbitragePaperTrader):
@@ -40,10 +44,27 @@ class FundingArbitragePaperSupervisor:
             or not 1 <= poll_interval_seconds <= 86_400
         ):
             raise ValueError("poll_interval_seconds必须在1到86400秒之间")
+        if (
+            isinstance(position_poll_interval_seconds, bool)
+            or not isinstance(position_poll_interval_seconds, int)
+            or not 1 <= position_poll_interval_seconds <= 300
+        ):
+            raise ValueError("position_poll_interval_seconds必须在1到300秒之间")
+        if (
+            isinstance(reentry_cooldown_seconds, bool)
+            or not isinstance(reentry_cooldown_seconds, int)
+            or not 0 <= reentry_cooldown_seconds <= 86_400
+        ):
+            raise ValueError("reentry_cooldown_seconds必须在0到86400秒之间")
+        self.clock = clock or (lambda: int(time.time() * 1000))
+        if not callable(self.clock):
+            raise ValueError("clock必须可调用")
         self.paper_trader = paper_trader
         self.entry_runtime = entry_runtime
         self.lifecycle_runtime = lifecycle_runtime
         self.poll_interval_seconds = poll_interval_seconds
+        self.position_poll_interval_seconds = position_poll_interval_seconds
+        self.reentry_cooldown_seconds = reentry_cooldown_seconds
         self.stop_event = stop_event or threading.Event()
         self._cycle_lock = threading.Lock()
 
@@ -71,6 +92,24 @@ class FundingArbitragePaperSupervisor:
                 )
             position = account.get("position")
             if position is None:
+                remaining = self._reentry_cooldown_remaining_ms()
+                if remaining is None:
+                    self.stop()
+                    return self._result(
+                        "reconciliation_required",
+                        "最近一次平仓记录或冷却计时无效，禁止自动重新开仓",
+                        route="entry",
+                        attempted=False,
+                        automatic_retry_allowed=False,
+                    )
+                if remaining > 0:
+                    return self._result(
+                        "cooldown",
+                        "平仓后观察冷却期尚未结束，本轮不扫描或重新开仓",
+                        route="entry",
+                        attempted=False,
+                        cooldown_remaining_ms=remaining,
+                    )
                 route = "entry"
                 runtime = self.entry_runtime
             elif isinstance(position, dict):
@@ -99,6 +138,17 @@ class FundingArbitragePaperSupervisor:
                     route=route,
                     attempted=False,
                 )
+            fatal_reason = self._fatal_child_result(result)
+            if fatal_reason is not None:
+                self.stop()
+                return self._result(
+                    "reconciliation_required",
+                    fatal_reason,
+                    route=route,
+                    result=result,
+                    attempted=True,
+                    automatic_retry_allowed=False,
+                )
             return self._result(
                 "completed",
                 "已按账户状态完成单路径调度",
@@ -123,7 +173,17 @@ class FundingArbitragePaperSupervisor:
             cycles += 1
             if max_cycles is not None and cycles >= max_cycles:
                 break
-            self.stop_event.wait(self.poll_interval_seconds)
+            interval = (
+                self.position_poll_interval_seconds
+                if isinstance(last_result, dict)
+                and last_result.get("route") == "position_lifecycle"
+                else self.poll_interval_seconds
+            )
+            if isinstance(last_result, dict) and last_result.get("status") == "cooldown":
+                remaining = last_result.get("cooldown_remaining_ms")
+                if isinstance(remaining, int) and not isinstance(remaining, bool) and remaining > 0:
+                    interval = min(interval, max(1, (remaining + 999) // 1000))
+            self.stop_event.wait(interval)
         return {
             "status": "stopped",
             "mode": "paper_only",
@@ -131,6 +191,57 @@ class FundingArbitragePaperSupervisor:
             "cycles": cycles,
             "last_result": last_result,
         }
+
+
+    def _reentry_cooldown_remaining_ms(self):
+        if self.reentry_cooldown_seconds == 0:
+            return 0
+        history = getattr(self.paper_trader, "history", None)
+        if not isinstance(history, list):
+            return None
+        if not history:
+            return 0
+        latest = history[-1]
+        if not isinstance(latest, dict):
+            return None
+        closed_at_ms = latest.get("closed_at_ms")
+        if (
+            isinstance(closed_at_ms, bool)
+            or not isinstance(closed_at_ms, int)
+            or closed_at_ms <= 0
+        ):
+            return None
+        try:
+            now_ms = self.clock()
+        except Exception:
+            return None
+        if (
+            isinstance(now_ms, bool)
+            or not isinstance(now_ms, int)
+            or now_ms < closed_at_ms
+        ):
+            return None
+        cooldown_until_ms = (
+            closed_at_ms + self.reentry_cooldown_seconds * 1000
+        )
+        return max(0, cooldown_until_ms - now_ms)
+
+    @staticmethod
+    def _fatal_child_result(result):
+        status = result.get("status")
+        if status in {"error", "reconciliation_required", "blocked", "exit_failed"}:
+            return result.get("reason", "子运行器进入停止/人工对账状态")
+        settlement = result.get("settlement")
+        if isinstance(settlement, dict) and settlement.get("status") in {
+            "error", "reconciliation_required"
+        }:
+            return settlement.get("reason", "资金费结算需要人工对账")
+        risk = result.get("risk")
+        if isinstance(risk, dict) and risk.get("status") in {
+            "error", "reconciliation_required", "exit_failed"
+        }:
+            return risk.get("warning") or risk.get("reason") or "持仓风险退出结果未知"
+        return None
 
     def stop(self):
         self.stop_event.set()
