@@ -299,3 +299,39 @@ def test_partial_fill_commit_then_process_crash_recovers_from_sqlite(tmp_path, m
     assert trader.position.quantity == pytest.approx(0.05)
     assert trader.balance == pytest.approx(recovered.balance)
     assert store.get_order("open-partial").filled_quantity == pytest.approx(0.05)
+
+
+
+def test_partial_fill_sqlite_abort_before_commit_rolls_back_snapshot_and_order(tmp_path):
+    import sqlite3
+
+    store, trader = make_trader(tmp_path)
+    submit_order(store)
+    with store._connect() as db:
+        db.execute("""
+            CREATE TRIGGER abort_selected_fill_event
+            BEFORE INSERT ON paper_order_events
+            WHEN NEW.event_id = 'rollback-before-commit'
+            BEGIN
+                SELECT RAISE(ABORT, 'simulated failure before transaction commit');
+            END
+        """)
+
+    with pytest.raises(RuntimeError, match="SQLite事务提交失败"):
+        fill(
+            trader, qty=0.05, price=100, version=1,
+            event_id="rollback-before-commit",
+        )
+
+    persisted = store.load_account_snapshot("partial-open")
+    order = store.get_order("open-partial")
+    assert persisted["version"] == 1
+    assert persisted["state"]["balance"] == pytest.approx(200)
+    assert persisted["state"]["position"] is None
+    assert order.status == "SUBMITTED"
+    assert order.version == 1
+    assert order.filled_quantity == 0
+    assert trader.balance == pytest.approx(200)
+    assert trader.position is None
+    with store._connect() as db:
+        db.execute("DROP TRIGGER abort_selected_fill_event")
