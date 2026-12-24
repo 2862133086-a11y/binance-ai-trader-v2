@@ -96,3 +96,33 @@ def test_margin_estimator_rejects_same_direction_legs():
 def test_margin_estimator_rejects_invalid_assumptions(overrides):
     result = estimate(**overrides)
     assert result["status"] == "rejected"
+
+
+
+def test_margin_estimator_rejects_unrepresentable_integer_assumptions():
+    result = estimate(account_equity_usdt=10 ** 1000)
+
+    assert result["status"] == "rejected"
+    assert "无效数字" in result["reason"]
+
+
+def test_margin_estimator_rejects_intermediate_collateral_overflow():
+    oversized_position = {
+        "spot_side": "long",
+        "perpetual_side": "short",
+        "spot_quantity": 5e307,
+        "perpetual_quantity": 5e307,
+    }
+    result = estimate_funding_arbitrage_margin(
+        oversized_position,
+        spot_price=1,
+        perpetual_price=1,
+        account_equity_usdt=1e308,
+        spot_collateral_rate=5,
+        perpetual_initial_margin_rate=0.1,
+        perpetual_maintenance_margin_rate=0.005,
+        additional_buffer_rate=0,
+    )
+
+    assert result["status"] == "rejected"
+    assert "溢出" in result["reason"]
