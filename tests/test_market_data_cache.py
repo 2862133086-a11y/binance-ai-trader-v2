@@ -30,6 +30,16 @@ def test_update_price_rejects_invalid_values():
             cache.update_price("BTCUSDT", price)
 
 
+def test_update_price_rejects_boolean_values():
+    cache = MarketDataCache()
+
+    for price in [True, False]:
+        with pytest.raises(ValueError):
+            cache.update_price("BTCUSDT", price)
+
+    assert cache.get_latest_price("BTCUSDT") is None
+
+
 def test_update_price_rejects_invalid_symbol():
     cache = MarketDataCache()
 
