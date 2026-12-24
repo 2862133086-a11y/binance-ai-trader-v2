@@ -77,6 +77,16 @@ def get_funding_arbitrage_market_snapshot(symbol):
         index_price = premium.get("indexPrice")
         last_rate = premium.get("lastFundingRate")
         next_funding_time = premium.get("nextFundingTime")
+        market_timestamp = premium.get("time")
+        if (
+            isinstance(market_timestamp, bool)
+            or not isinstance(market_timestamp, int)
+            or market_timestamp <= 0
+        ):
+            raise ValueError("永续市场快照时间戳无效")
+        now_ms = int(time.time() * 1000)
+        if market_timestamp > now_ms + 60_000 or now_ms - market_timestamp > 30_000:
+            raise ValueError("永续市场快照已过期或时间戳位于未来")
         if not all(
             _finite_positive(value)
             for value in (spot_price, mark_price, index_price)
@@ -111,7 +121,6 @@ def get_funding_arbitrage_market_snapshot(symbol):
                 interval_source = "binance_funding_info"
                 break
 
-        now_ms = int(time.time() * 1000)
         if next_funding_time <= now_ms:
             raise ValueError("下一次资金费结算时间已过")
 
@@ -123,7 +132,8 @@ def get_funding_arbitrage_market_snapshot(symbol):
         return {
             "status": "success",
             "symbol": symbol,
-            "timestamp_ms": now_ms,
+            "timestamp_ms": market_timestamp,
+            "spot_request_timestamp_ms": now_ms,
             "spot_price": spot_price,
             "perpetual_mark_price": mark_price,
             "perpetual_index_price": index_price,
