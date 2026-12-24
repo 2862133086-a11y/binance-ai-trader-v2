@@ -111,6 +111,7 @@ class FundingArbitrageOrderStateMachine:
         self._state_store = state_store
         self._order_key = order_key
         self._state_version = 0
+        self.execution = {"status": "pending", "result": None}
         if (self._state_store is None) != (self._order_key is None):
             raise ValueError("持久化订单状态必须同时提供存储对象和订单标识")
         if self._state_store is not None:
@@ -137,6 +138,7 @@ class FundingArbitrageOrderStateMachine:
             "legs": copy.deepcopy(self.legs),
             "events": copy.deepcopy(self.events),
             "aggregate_status": self._aggregate_status(),
+            "execution": copy.deepcopy(self.execution),
         }
 
     def _restore_or_initialize_persisted_state(self):
@@ -213,8 +215,25 @@ class FundingArbitrageOrderStateMachine:
                 raise ValueError("持久化模拟订单腿字段校验失败")
         if not isinstance(events, list) or any(not isinstance(item, dict) for item in events):
             raise ValueError("持久化模拟订单事件列表无效")
+        execution = payload.get(
+            "execution", {"status": "pending", "result": None}
+        )
+        if (
+            not isinstance(execution, dict)
+            or execution.get("status") not in {"pending", "processing", "completed"}
+            or (
+                execution.get("status") == "completed"
+                and not isinstance(execution.get("result"), dict)
+            )
+            or (
+                execution.get("status") != "completed"
+                and execution.get("result") is not None
+            )
+        ):
+            raise ValueError("持久化模拟订单执行状态无效")
         self.legs = copy.deepcopy(legs)
         self.events = copy.deepcopy(events)
+        self.execution = copy.deepcopy(execution)
         if payload.get("aggregate_status") != self._aggregate_status():
             raise ValueError("持久化模拟订单汇总状态不一致")
         self._state_version = snapshot["version"]
@@ -255,6 +274,54 @@ class FundingArbitrageOrderStateMachine:
             self.events = previous_events
             return str(exc)
         return None
+
+    def _persist_execution_change(self, previous_execution):
+        if self._state_store is None:
+            return None
+        try:
+            self._state_version = self._state_store.save_order_state(
+                self._order_key,
+                self._export_persisted_state(),
+                expected_version=self._state_version,
+            )
+        except Exception as exc:
+            self.execution = previous_execution
+            return str(exc)
+        return None
+
+    def claim_execution(self):
+        """以持久化CAS领取一次性终态结算权，防止重放重复记账。"""
+        with self._lock:
+            if self.execution["status"] == "completed":
+                return {
+                    "status": "completed",
+                    "result": copy.deepcopy(self.execution["result"]),
+                }
+            if self.execution["status"] == "processing":
+                return {"status": "in_progress"}
+            previous = copy.deepcopy(self.execution)
+            self.execution = {"status": "processing", "result": None}
+            error = self._persist_execution_change(previous)
+            if error is not None:
+                return {"status": "rejected", "reason": f"执行领取持久化失败：{error}"}
+            return {"status": "claimed"}
+
+    def complete_execution(self, result):
+        """持久化一次性执行结果；失败时保留processing以阻止危险重放。"""
+        if not isinstance(result, dict):
+            return {"status": "rejected", "reason": "执行结果必须为对象"}
+        with self._lock:
+            if self.execution["status"] != "processing":
+                return {"status": "rejected", "reason": "当前订单没有待完成的执行领取"}
+            previous = copy.deepcopy(self.execution)
+            self.execution = {
+                "status": "completed",
+                "result": copy.deepcopy(result),
+            }
+            error = self._persist_execution_change(previous)
+            if error is not None:
+                return {"status": "rejected", "reason": f"执行结果持久化失败：{error}"}
+            return {"status": "completed"}
 
     @staticmethod
     def _new_leg(order_id, side, quantity):
@@ -428,5 +495,6 @@ class FundingArbitrageOrderStateMachine:
                 "events": [dict(event) for event in self.events],
                 "persistence_enabled": self._state_store is not None,
                 "state_version": self._state_version if self._state_store is not None else None,
+                "execution": copy.deepcopy(self.execution),
                 "warning": "该状态机仅验证模拟订单事件，不代表真实交易所订单状态。",
             }
