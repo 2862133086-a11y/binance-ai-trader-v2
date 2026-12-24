@@ -956,8 +956,8 @@ class PaperTradingService:
             return self._account_scoped_order_missing_result(
                 order_id, purpose="撤单确认", missing_reason="订单不存在",
             )
-        if order.status != "CANCEL_PENDING":
-            return {"status": "rejected", "reason": "订单未处于CANCEL_PENDING状态"}
+        if order.status not in {"CANCEL_PENDING", "CANCELLED"}:
+            return {"status": "rejected", "reason": "订单未处于可确认撤单或幂等回放状态"}
         trader = self.trading_engine.paper_trader
         if trader.state_store is not self.order_state_store:
             return {
@@ -979,6 +979,39 @@ class PaperTradingService:
                 "status": "reconciliation_required",
                 "reason": "订单缺少当前账户的持久化intent，禁止跨账户确认撤单",
                 "order_id": order_id,
+            }
+
+        # 已终态撤单只允许用同一event_id进行幂等回放；此时不能信任当前worker内存，
+        # 必须从事务内返回的持久化账户快照恢复，避免把陈旧position重新写回数据库。
+        if order.status == "CANCELLED":
+            try:
+                result = trader._persist_state(
+                    paper_order_id=order_id,
+                    paper_order_version=expected_order_version,
+                    paper_order_event_id=event_id,
+                    paper_order_event_time=max(time.time(), order.updated_at),
+                    paper_order_cancel=True,
+                )
+            except (ValueError, RuntimeError) as error:
+                return {
+                    "status": "reconciliation_required",
+                    "reason": f"撤单幂等回放无法安全恢复账户快照：{error}",
+                    "order_id": order_id,
+                }
+            if not result.get("idempotent_replay"):
+                return {
+                    "status": "reconciliation_required",
+                    "reason": "已终态撤单未命中相同幂等事件",
+                    "order_id": order_id,
+                }
+            replay_order = result["order"]
+            return {
+                "status": "duplicate",
+                "order_id": order_id,
+                "version": replay_order.version,
+                "filled_quantity": replay_order.filled_quantity,
+                "remaining_quantity": replay_order.remaining_quantity,
+                "idempotent_replay": True,
             }
 
         next_position = trader.position

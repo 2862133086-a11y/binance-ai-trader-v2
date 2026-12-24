@@ -922,7 +922,7 @@ class PaperOrderStateStore:
                     if prior["payload_hash"] != digest or prior["order_id"] != order_id:
                         raise ValueError("撤单event_id已被不同内容使用")
                     account = db.execute(
-                        "SELECT version FROM paper_account_snapshots WHERE account_key=?",
+                        "SELECT version, payload_json FROM paper_account_snapshots WHERE account_key=?",
                         (key,),
                     ).fetchone()
                     row = db.execute(
@@ -930,9 +930,16 @@ class PaperOrderStateStore:
                     ).fetchone()
                     if account is None or row is None or row["status"] != "CANCELLED":
                         raise RuntimeError("撤单幂等记录与当前账户/订单状态不一致")
+                    try:
+                        account_state = json.loads(account["payload_json"])
+                    except (TypeError, ValueError) as error:
+                        raise RuntimeError("撤单幂等事件对应的账户快照损坏") from error
+                    if not isinstance(account_state, dict):
+                        raise RuntimeError("撤单幂等事件对应的账户快照格式无效")
                     db.commit()
                     return {
                         "account_version": account["version"],
+                        "account_state": account_state,
                         "order": self._from_row(row),
                         "idempotent_replay": True,
                     }
