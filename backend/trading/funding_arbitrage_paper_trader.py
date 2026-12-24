@@ -77,6 +77,97 @@ class FundingArbitragePaperTrader:
         if self._state_store is not None:
             self._restore_or_initialize_persisted_state()
 
+
+    def _config_snapshot(self):
+        return {
+            "initial_balance": self.initial_balance,
+            "fee_rate": self.fee_rate,
+            "slippage_rate": self.slippage_rate,
+            "max_notional_percent": self.max_notional_percent,
+            "max_leg_mismatch_percent": self.max_leg_mismatch_percent,
+            "spot_borrow_available": self.spot_borrow_available,
+            "spot_borrow_rate_per_hour": self.spot_borrow_rate_per_hour,
+        }
+
+    def _export_persisted_state(self):
+        return {
+            "schema_version": 1,
+            "config": self._config_snapshot(),
+            "account": {
+                "balance": self.balance,
+                "position": copy.deepcopy(self.position),
+                "history": copy.deepcopy(self.history),
+                "execution_events": copy.deepcopy(self.execution_events),
+            },
+        }
+
+    def _restore_or_initialize_persisted_state(self):
+        snapshot = self._state_store.load_snapshot(self._account_key)
+        if snapshot is None:
+            self._state_version = self._state_store.save_snapshot(
+                self._account_key,
+                self._export_persisted_state(),
+                expected_version=0,
+            )
+            return
+        payload = snapshot.get("state")
+        if (
+            not isinstance(payload, dict)
+            or payload.get("schema_version") != 1
+            or payload.get("config") != self._config_snapshot()
+        ):
+            raise ValueError("持久化模拟账户配置不匹配或版本不受支持")
+        account = payload.get("account")
+        if not isinstance(account, dict):
+            raise ValueError("持久化模拟账户数据格式无效")
+        balance = account.get("balance")
+        position = account.get("position")
+        history = account.get("history")
+        events = account.get("execution_events")
+        if (
+            not _number(balance)
+            or balance < 0
+            or (position is not None and not isinstance(position, dict))
+            or not isinstance(history, list)
+            or any(not isinstance(item, dict) for item in history)
+            or not isinstance(events, list)
+            or any(not isinstance(item, dict) for item in events)
+        ):
+            raise ValueError("持久化模拟账户数据校验失败")
+        self.balance = float(balance)
+        self.position = copy.deepcopy(position)
+        self.history = copy.deepcopy(history)
+        self.execution_events = copy.deepcopy(events)
+        self._state_version = snapshot["version"]
+
+    def _capture_mutable_state(self):
+        return {
+            "balance": self.balance,
+            "position": copy.deepcopy(self.position),
+            "history": copy.deepcopy(self.history),
+            "execution_events": copy.deepcopy(self.execution_events),
+        }
+
+    def _restore_mutable_state(self, snapshot):
+        self.balance = snapshot["balance"]
+        self.position = copy.deepcopy(snapshot["position"])
+        self.history = copy.deepcopy(snapshot["history"])
+        self.execution_events = copy.deepcopy(snapshot["execution_events"])
+
+    def _persist_mutation(self, before):
+        if self._state_store is None:
+            return None
+        try:
+            self._state_version = self._state_store.save_snapshot(
+                self._account_key,
+                self._export_persisted_state(),
+                expected_version=self._state_version,
+            )
+        except Exception as exc:
+            self._restore_mutable_state(before)
+            return str(exc)
+        return None
+
     @staticmethod
     def _reject(reason):
         return {"status": "rejected", "reason": reason}
