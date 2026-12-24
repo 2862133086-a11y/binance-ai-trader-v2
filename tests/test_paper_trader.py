@@ -1343,7 +1343,16 @@ def test_paper_trader_commits_open_position_and_order_fill_atomically(tmp_path):
         state_store=store,
         account_key="paper-test",
     )
-    store.register_order("atomic-open", "BTCUSDT", "BUY", 0.1, created_at=time.time())
+    store.register_order_with_intent(
+        "atomic-open", "BTCUSDT", "BUY", 0.1,
+        account_key="paper-test",
+        intent={
+            "intent_type": "OPEN", "symbol": "BTCUSDT", "side": "long",
+            "quantity": 0.1, "stop_loss": 95, "take_profit": None,
+            "is_altcoin": False, "short_approved": False,
+        },
+        created_at=time.time(),
+    )
     submitted = store.apply_event(
         "atomic-open", event_id="atomic-open:submitted",
         status="SUBMITTED", expected_version=0,
@@ -1374,7 +1383,16 @@ def test_paper_trader_atomic_open_failure_does_not_mutate_account_or_order(tmp_p
         initial_balance=200, fee_rate=0, slippage_rate=0,
         state_store=store, account_key="paper-test",
     )
-    store.register_order("atomic-fail", "BTCUSDT", "BUY", 0.1, created_at=time.time())
+    store.register_order_with_intent(
+        "atomic-fail", "BTCUSDT", "BUY", 0.1,
+        account_key="paper-test",
+        intent={
+            "intent_type": "OPEN", "symbol": "BTCUSDT", "side": "long",
+            "quantity": 0.1, "stop_loss": 95, "take_profit": None,
+            "is_altcoin": False, "short_approved": False,
+        },
+        created_at=time.time(),
+    )
     submitted = store.apply_event(
         "atomic-fail", event_id="atomic-fail:submitted",
         status="SUBMITTED", expected_version=0,
