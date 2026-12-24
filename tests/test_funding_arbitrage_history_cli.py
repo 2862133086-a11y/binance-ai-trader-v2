@@ -75,3 +75,17 @@ def test_history_cli_rejects_invalid_time_range_without_network(monkeypatch, cap
 
     assert result == 2
     assert "时间范围无效" in capsys.readouterr().err
+
+def test_history_cli_rejects_empty_time_range(monkeypatch, capsys):
+    def unexpected(*args, **kwargs):
+        raise AssertionError("network must not be called")
+
+    monkeypatch.setattr(cli, "get_historical_funding_settlement_events", unexpected)
+    result = cli.main([
+        "--symbol", "BTCUSDT",
+        "--start-time-ms", "2000",
+        "--end-time-ms", "2000",
+    ])
+    assert result == 2
+    assert "早于结束时间" in capsys.readouterr().err
+
