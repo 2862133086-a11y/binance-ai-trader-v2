@@ -25,6 +25,14 @@ def _valid_symbol(symbol):
     )
 
 
+def _valid_number(value):
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    )
+
+
 def _elapsed_ms(started_at):
     return round((time.perf_counter() - started_at) * 1000, 2)
 
@@ -134,6 +142,17 @@ def run_public_api_smoke_test(
             isinstance(ticker_result, dict)
             and ticker_result.get("status") == "success"
             and matching_ticker is not None
+            and _valid_number(
+                matching_ticker.get("quote_volume")
+            )
+            and matching_ticker.get("quote_volume") >= 0
+            and _valid_number(
+                matching_ticker.get("price_change_percent")
+            )
+            and _valid_number(
+                matching_ticker.get("last_price")
+            )
+            and matching_ticker.get("last_price") > 0
         )
         checks["ticker_24h"] = {
             "status": "success" if valid else "error",
@@ -193,7 +212,11 @@ def run_public_api_smoke_test(
     )
 
     return {
-        "status": "success" if passed == len(checks) else "partial",
+        "status": (
+            "success" if passed == len(checks)
+            else "partial" if passed
+            else "error"
+        ),
         "symbol": symbol,
         "passed_checks": passed,
         "total_checks": len(checks),
