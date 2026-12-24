@@ -2538,6 +2538,47 @@ def test_duplicate_close_fill_refreshes_stale_worker_account_snapshot(tmp_path):
     assert stale_trader._state_version == replay["account_version"]
 
 
+def test_direct_paper_trader_open_fill_replay_restores_stale_worker_snapshot(tmp_path):
+    store = PaperOrderStateStore(tmp_path / "direct-open-replay.sqlite3")
+    primary = PaperTrader(
+        initial_balance=200, fee_rate=0, slippage_rate=0,
+        state_store=store, account_key="direct-open-replay",
+    )
+    stale = PaperTrader(
+        initial_balance=200, fee_rate=0, slippage_rate=0,
+        state_store=store, account_key="direct-open-replay",
+    )
+    service = PaperTradingService(
+        trading_engine=TradingEngine(paper_trader=primary),
+        order_state_store=store,
+        account_key="direct-open-replay",
+    )
+    registered = service.register_partial_open_order(
+        "BTCUSDT", "long", 0.02, stop_loss=90,
+    )
+    assert registered["status"] == "submitted"
+
+    first = primary.apply_partial_open_fill(
+        registered["order_id"], 0.01, 100,
+        expected_order_version=registered["version"],
+        event_id="direct-open-replay-fill",
+    )
+    assert first["status"] == "partially_filled"
+    assert stale.position is None
+
+    replay = stale.apply_partial_open_fill(
+        registered["order_id"], 0.01, 100,
+        expected_order_version=registered["version"],
+        event_id="direct-open-replay-fill",
+    )
+
+    assert replay["status"] == "duplicate"
+    assert stale.position is not None
+    assert stale.position.quantity == pytest.approx(0.01)
+    assert stale.balance == pytest.approx(primary.balance)
+    assert stale._state_version == replay["account_version"]
+
+
 def test_direct_paper_trader_close_fill_replay_restores_stale_worker_snapshot(tmp_path):
     store = PaperOrderStateStore(tmp_path / "direct-close-replay.sqlite3")
     primary = PaperTrader(
