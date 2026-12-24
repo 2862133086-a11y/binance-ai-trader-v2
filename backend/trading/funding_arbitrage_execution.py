@@ -620,8 +620,10 @@ class FundingArbitrageExecutionCoordinator:
                 reason="order_state_machine_unhedged_emergency_unwind",
             )
 
-        if aggregate in {"CANCEL_OTHER_LEG_REQUIRED", "HEDGE_INCOMPLETE"}:
+        if aggregate == "CANCEL_OTHER_LEG_REQUIRED":
             status = "cancel_other_leg_required"
+        elif aggregate == "HEDGE_INCOMPLETE":
+            status = "awaiting_counterleg_completion"
         else:
             status = "awaiting_order_updates"
         return {
