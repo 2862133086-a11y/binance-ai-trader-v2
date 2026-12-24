@@ -2,6 +2,7 @@ import math
 import time
 
 from backend.market_data.kline_provider import BinanceKlineProvider
+from backend.trading.paper_order_state import PaperOrderStateStore
 from backend.trading.paper_trader import PaperTrader
 from backend.trading.trading_engine import TradingEngine
 from backend.trading.paper_trading_service import PaperTradingService
@@ -614,3 +615,59 @@ def test_service_holds_when_strategy_analysis_raises(monkeypatch):
     assert result["stage"] == "analysis"
     assert "strategy analysis failed" in result["reasons"][0]
     assert trader.position is None
+
+
+
+def test_service_persists_successful_paper_execution_as_filled_order(monkeypatch, tmp_path):
+    service, trader = make_service(monkeypatch)
+    service.order_state_store = PaperOrderStateStore(tmp_path / "orders.sqlite3")
+
+    result = service.evaluate_symbol("BTCUSDT", execute=True)
+
+    assert result["status"] == "executed"
+    order_id = result["order_id"]
+    order = service.order_state_store.get_order(order_id)
+    assert order.status == "FILLED"
+    assert order.filled_quantity == trader.position.quantity
+    assert order.average_fill_price == trader.position.entry_price
+    assert [event["to_status"] for event in service.order_state_store.list_events(order_id)] == [
+        "SUBMITTED", "FILLED"
+    ]
+
+
+def test_service_records_paper_execution_rejection_without_open_position(monkeypatch, tmp_path):
+    service, trader = make_service(monkeypatch)
+    service.order_state_store = PaperOrderStateStore(tmp_path / "orders.sqlite3")
+
+    def reject_open(**kwargs):
+        raise ValueError("paper risk limit rejected")
+
+    monkeypatch.setattr(trader, "open_position", reject_open)
+    result = service.evaluate_symbol("BTCUSDT", execute=True)
+
+    assert result["status"] == "rejected"
+    order = service.order_state_store.get_order(result["order_id"])
+    assert order.status == "REJECTED"
+    assert "risk limit" in order.rejection_reason
+    assert trader.position is None
+
+
+def test_service_fails_closed_when_order_fill_persistence_fails(monkeypatch, tmp_path):
+    service, trader = make_service(monkeypatch)
+    store = PaperOrderStateStore(tmp_path / "orders.sqlite3")
+    service.order_state_store = store
+    original_apply = store.apply_event
+
+    def fail_filled(order_id, **kwargs):
+        if kwargs.get("status") == "FILLED":
+            raise OSError("simulated sqlite write failure")
+        return original_apply(order_id, **kwargs)
+
+    monkeypatch.setattr(store, "apply_event", fail_filled)
+    result = service.evaluate_symbol("BTCUSDT", execute=True)
+
+    assert result["status"] == "reconciliation_required"
+    assert result["account_position_open"] is True
+    order = original_apply.__self__.get_order(result["order_id"])
+    assert order.status == "SUBMITTED"
+    assert store.get_recovery_status(result["order_id"])["recovery_action"] == "reconcile_before_action"

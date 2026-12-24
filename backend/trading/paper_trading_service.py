@@ -5,7 +5,11 @@
 """
 
 import math
+import os
+import time
+import uuid
 
+from backend.trading.paper_order_state import PaperOrderStateStore
 from backend.market_data.data_validator import validate_market_data
 from backend.market_data.binance_websocket import BinanceFuturesWebSocket
 from backend.market_data.binance_futures import (
@@ -49,6 +53,7 @@ class PaperTradingService:
         market_data_monitor=None,
         max_price_jump_pct=0.05,
         max_altcoin_price_jump_pct=0.03,
+        order_state_store=None,
     ):
         self.kline_provider = (
             kline_provider
@@ -79,6 +84,15 @@ class PaperTradingService:
         self.max_altcoin_price_jump_pct = (
             max_altcoin_price_jump_pct
         )
+        self.order_state_store = (
+            order_state_store
+            if order_state_store is not None
+            else PaperOrderStateStore(
+                os.getenv("PAPER_ORDER_DB_PATH", "data/paper_orders.sqlite3")
+            )
+        )
+        if not isinstance(self.order_state_store, PaperOrderStateStore):
+            raise ValueError("order_state_store 必须是 PaperOrderStateStore 实例")
 
         for threshold in (
             self.max_price_jump_pct,
@@ -312,13 +326,73 @@ class PaperTradingService:
                 "analysis": analysis,
             }
 
-        return self.trading_engine.execute(
+        order_context = {}
+
+        def register_paper_order(symbol, side, quantity, entry_price):
+            order_id = uuid.uuid4().hex
+            created_at = time.time()
+            self.order_state_store.register_order(
+                order_id=order_id,
+                symbol=symbol,
+                side="BUY" if side == "long" else "SELL",
+                quantity=quantity,
+                created_at=created_at,
+            )
+            self.order_state_store.apply_event(
+                order_id,
+                event_id=f"{order_id}:submitted",
+                status="SUBMITTED",
+                event_time=created_at,
+                expected_version=0,
+            )
+            order_context["order_id"] = order_id
+            order_context["submitted_at"] = created_at
+
+        result = self.trading_engine.execute(
             analysis=analysis,
             entry_price=quote.get("price"),
             entry_timestamp=quote.get("timestamp"),
             entry_symbol=quote.get("symbol"),
             order_book=order_book,
+            order_registered_callback=register_paper_order,
         )
+
+        order_id = order_context.get("order_id")
+        if order_id is None:
+            return result
+
+        try:
+            if result.get("status") == "executed":
+                self.order_state_store.apply_event(
+                    order_id,
+                    event_id=f"{order_id}:filled",
+                    status="FILLED",
+                    filled_quantity=result["quantity"],
+                    average_fill_price=result["entry_price"],
+                    event_time=max(time.time(), order_context["submitted_at"]),
+                )
+                return {**result, "order_id": order_id}
+
+            reason = result.get("reason", "模拟执行未完成")
+            self.order_state_store.apply_event(
+                order_id,
+                event_id=f"{order_id}:rejected",
+                status="REJECTED",
+                rejection_reason=str(reason),
+                event_time=max(time.time(), order_context["submitted_at"]),
+            )
+            return {**result, "order_id": order_id}
+        except Exception as error:
+            # PaperTrader账户快照与SQLite订单库是两个独立持久化介质，
+            # 不能声称跨库原子提交；保留SUBMITTED状态，要求人工核对。
+            return {
+                "status": "reconciliation_required",
+                "reason": f"订单状态落库失败，禁止自动重放：{error}",
+                "order_id": order_id,
+                "account_position_open": (
+                    self.trading_engine.paper_trader.position is not None
+                ),
+            }
 
     def update_price(self, symbol, price, timestamp):
         """校验新鲜行情后推送给模拟账户，监控止损和止盈。"""

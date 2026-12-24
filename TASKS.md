@@ -126,8 +126,8 @@
 - [x] 交易记录、绩效统计和确定性复盘。
 - [~] 公开行情到模拟开仓有单次编排和测试，缺长期连续运行验证。
 - [~] WebSocket 持仓监控缺真实网络长时间压力测试。
-- [~] 普通模拟订单状态机已加入独立 SQLite 存储模块：NEW/SUBMITTED/PARTIALLY_FILLED/FILLED/CANCEL_PENDING/CANCELLED/REJECTED/EXPIRED；支持累计成交量单调校验、事件 ID 幂等、终态保护、超时过期、重启恢复检查及 SQLite BEGIN IMMEDIATE + version CAS 并发保护。当前尚未接入 PaperTrader/PaperTradingService 的撮合执行链路，也未完成订单簿撮合、排队和延迟模型。
-- [ ] 将普通模拟订单状态机接入 PaperTrader/PaperTradingService，统一订单、账户余额、持仓和成交账本的原子结算。\n- [ ] 订单簿撮合、排队、市场冲击和成交延迟模型。
+- [~] 普通模拟订单状态机已接入 PaperTradingService 的开仓执行阶段：通过 TradingEngine 的受控回调在账户开仓前创建并提交纸面订单，成功后记录 FILLED，风控拒绝后记录 REJECTED；订单库写入失败时保留 SUBMITTED 并返回 reconciliation_required，要求人工核对。账户快照与 SQLite 订单库仍是两个独立持久化介质，不宣称跨库原子提交。独立状态机仍支持部分成交/撤单/超时，但当前真实服务路径按一次性盘口估算成交，尚未接入逐笔部分成交/撤单撮合。
+- [ ] 将 PaperTrader 账户快照与 SQLite 订单状态升级为同一数据库事务，或采用可验证的事务性 outbox/恢复协议；当前跨存储故障通过 SUBMITTED + 人工核对 fail closed。\n- [ ] 订单簿逐档部分成交、排队、市场冲击、撤单竞态和成交延迟模型。
 - [ ] 跨日持仓费用和账户风险归属完善。
 - [ ] 账户备份、恢复、迁移和一致性审计。
 - [ ] 监控告警、人工暂停/恢复和紧急关闭开关。

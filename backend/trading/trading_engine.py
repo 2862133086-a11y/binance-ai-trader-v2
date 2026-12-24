@@ -482,6 +482,7 @@ class TradingEngine:
         entry_timestamp,
         entry_symbol,
         order_book,
+        order_registered_callback=None,
     ):
         """将已批准的分析建议送入模拟交易账户。
 
@@ -882,6 +883,16 @@ class TradingEngine:
                         f"低于最低要求{minimum_ratio:.3f}"
                     ),
                 }
+
+            if order_registered_callback is not None:
+                if not callable(order_registered_callback):
+                    raise ValueError("order_registered_callback 必须可调用")
+                order_registered_callback(
+                    symbol=symbol,
+                    side=side,
+                    quantity=sized["quantity"],
+                    entry_price=reference_entry_price,
+                )
 
             position = self.paper_trader.open_position(
                 symbol=symbol,
