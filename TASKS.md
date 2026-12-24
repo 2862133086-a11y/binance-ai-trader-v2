@@ -536,3 +536,7 @@
 - [x] 该测试验证文件系统权限拒绝路径，而不只是mock存储方法抛错；失败后恢复测试目录权限，避免污染后续测试清理。
 - [x] 只读文件系统回归CI #1461成功：1882 passed；Docker构建、pip-audit、CycloneDX SBOM生成及上传均通过：https://github.com/2862133086-a11y/binance-ai-trader-v2/actions/runs/51622182531
 - [!] 尚未模拟真正磁盘耗尽、I/O错误、断电与硬件缓存丢失；只读权限故障不能替代这些灾备演练。
+
+- [x] 补充平仓订单反向关联校验：账户持仓若记录 close_order_id，备份必须找到同账户 CLOSE intent，订单交易对/方向必须与持仓匹配，订单累计成交量必须等于持仓记录的平仓订单累计成交量；缺失关联或数量不一致均拒绝恢复。
+- [x] 新增平仓订单账本脱节备份篡改测试，覆盖开仓与平仓两个方向的持仓—订单关联。
+- [x] 开仓/平仓关联校验CI #1463成功：1883 passed；Docker构建、pip-audit及CycloneDX SBOM生成/上传全部通过：https://github.com/2862133086-a11y/binance-ai-trader-v2/actions/runs/51622539614
