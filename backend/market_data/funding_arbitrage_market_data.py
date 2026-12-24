@@ -65,8 +65,8 @@ def get_historical_funding_settlement_events(
     if any(
         isinstance(value, bool) or not isinstance(value, int) or value <= 0
         for value in (start_time_ms, end_time_ms)
-    ) or start_time_ms >= end_time_ms:
-        return {"status": "error", "symbol": symbol, "message": "历史查询时间范围无效", "data": []}
+    ) or start_time_ms >= end_time_ms or end_time_ms > int(time.time() * 1000):
+        return {"status": "error", "symbol": symbol, "message": "历史查询时间范围无效或结束时间位于未来", "data": []}
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 50:
         return {"status": "error", "symbol": symbol, "message": "单次结算事件数量必须在1到50之间", "data": []}
 
@@ -123,11 +123,17 @@ def get_historical_funding_settlement_events(
             candle = candles[0]
             if not isinstance(candle, list) or len(candle) < 7:
                 raise ValueError(f"第{index}条结算前现货K线格式无效")
-            if any(isinstance(candle[field], bool) for field in (0, 4, 6)):
-                raise ValueError(f"第{index}条结算前现货K线包含布尔值")
-            candle_open = int(candle[0])
+            if (
+                isinstance(candle[0], bool)
+                or not isinstance(candle[0], int)
+                or isinstance(candle[6], bool)
+                or not isinstance(candle[6], int)
+                or isinstance(candle[4], bool)
+            ):
+                raise ValueError(f"第{index}条结算前现货K线时间或收盘价类型无效")
+            candle_open = candle[0]
             spot_close = float(candle[4])
-            candle_close = int(candle[6])
+            candle_close = candle[6]
             if (
                 candle_open != candle_start
                 or candle_close != candle_end
