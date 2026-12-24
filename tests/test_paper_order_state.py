@@ -1,3 +1,4 @@
+import sqlite3
 import threading
 import time
 
@@ -1253,3 +1254,51 @@ def test_account_lease_allows_only_one_simultaneous_multiprocess_owner(tmp_path)
                 worker.join(timeout=2)
         results.close()
         results.join_thread()
+
+
+@pytest.mark.parametrize(
+    ("status", "expected_message"),
+    [
+        ("FILLED", "FILLED订单累计成交量必须等于订单数量"),
+        ("PARTIALLY_FILLED", "PARTIALLY_FILLED订单成交量必须介于零与订单量之间"),
+    ],
+)
+def test_backup_rejects_order_status_inconsistent_with_fill_quantity(
+    tmp_path, status, expected_message,
+):
+    source = tmp_path / "source-semantic.sqlite3"
+    backup = tmp_path / f"corrupt-{status.lower()}.sqlite3"
+    store = PaperOrderStateStore(source)
+    order = store.register_order_with_intent(
+        "semantic-order", "BTCUSDT", "BUY", 0.1,
+        account_key="semantic-account",
+        intent={
+            "intent_type": "OPEN", "symbol": "BTCUSDT", "side": "long",
+            "quantity": 0.1, "stop_loss": 90, "take_profit": None,
+            "is_altcoin": False, "short_approved": False,
+        },
+        created_at=1,
+    )
+    store.apply_event(
+        order.order_id, event_id="semantic-submit", status="SUBMITTED",
+        expected_version=0, event_time=2, account_key="semantic-account",
+    )
+    store.backup_to(backup)
+
+    # Keep the event chain and order row mutually consistent while making the
+    # fill/status semantics impossible. SQLite integrity_check alone cannot
+    # detect this class of logically corrupt but structurally valid backup.
+    with sqlite3.connect(backup) as db:
+        db.execute(
+            "UPDATE paper_orders SET status=?, updated_at=3 WHERE order_id=?",
+            (status, order.order_id),
+        )
+        db.execute(
+            """UPDATE paper_order_events
+               SET to_status=? WHERE event_id='semantic-submit'""",
+            (status,),
+        )
+        db.commit()
+
+    with pytest.raises(ValueError, match=expected_message):
+        PaperOrderStateStore.verify_backup(backup)
