@@ -96,8 +96,19 @@ def analyze_order_book_imbalance(order_book, depth_band_ratio=0.005):
         if price <= mid_price * (1 + band)
     )
     total = bid_value + ask_value
-    if not math.isfinite(total) or total <= 0:
+    if not math.isfinite(total):
         raise ValueError("双边订单簿深度无效")
+    if total <= 0:
+        return {
+            "status": "insufficient_depth",
+            "mid_price": mid_price,
+            "depth_band_ratio": band,
+            "bid_depth_value": 0.0,
+            "ask_depth_value": 0.0,
+            "depth_imbalance": None,
+            "depth_bias": "insufficient_depth",
+            "interpretation": "snapshot_depth_only",
+        }
 
     imbalance = (bid_value - ask_value) / total
     if not math.isfinite(imbalance):
