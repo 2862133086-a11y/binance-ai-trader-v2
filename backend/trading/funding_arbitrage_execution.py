@@ -307,11 +307,20 @@ class FundingArbitrageExecutionCoordinator:
                         perpetual_reference_price=perpetual_reference_price,
                         reason="residual_cost_booking_failed",
                     )
+                    account_state = self.paper_trader.get_state()
+                    position_still_open = bool(
+                        account_state.get("has_open_position")
+                    )
                     event = {
-                        "status": "emergency_unwind",
+                        "status": (
+                            "emergency_unwind_failed"
+                            if position_still_open
+                            else "emergency_unwind"
+                        ),
                         "reason": adjustment.get("reason", "尾差成本记账失败"),
-                        "position_opened": False,
+                        "position_opened": position_still_open,
                         "unwind_status": unwind.get("status"),
+                        "account_state": account_state,
                         "mode": "paper_only",
                     }
                     self.events.append(event)
