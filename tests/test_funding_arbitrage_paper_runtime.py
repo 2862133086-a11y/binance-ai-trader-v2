@@ -409,7 +409,7 @@ def test_paper_runtime_integrates_idempotent_actual_funding_settlement(tmp_path)
     assert first["status"] == "position_active"
     assert first["settlement"]["status"] == "settled"
     assert first["settlement"]["count"] == 1
-    assert first["account"]["position"]["last_accounting_timestamp_ms"] == 2_000
+    assert first["account"]["position"]["last_accounting_timestamp_ms"] == 120_000
     assert second["status"] == "position_active"
     assert second["settlement"]["status"] == "no_new_events"
     assert trader.balance == balance_after_settlement
@@ -482,3 +482,20 @@ def test_funding_paper_runtime_rejects_trader_cap_above_runtime_limit(tmp_path):
             coordinator=FundingArbitrageExecutionCoordinator(trader),
         )
     account_store.close()
+
+
+def test_paper_runtime_rejects_settlement_scheduler_bound_to_another_account(tmp_path):
+    runtime, trader, research, store = make_runtime(tmp_path, [])
+    other = FundingArbitragePaperTrader(initial_balance=200)
+    scheduler = FakeSettlementScheduler({"status": "no_new_events"})
+    scheduler.paper_trader = other
+
+    with pytest.raises(ValueError, match="同一个资金费率模拟账户"):
+        FundingArbitragePaperRuntime(
+            runtime.config,
+            research_runtime=research,
+            coordinator=FundingArbitrageExecutionCoordinator(trader),
+            settlement_scheduler=scheduler,
+        )
+
+    store.close()
