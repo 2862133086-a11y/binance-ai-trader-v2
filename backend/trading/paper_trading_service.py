@@ -445,6 +445,165 @@ class PaperTradingService:
                 ),
             }
 
+    def register_partial_open_order(self, symbol, side, quantity):
+        """注册待增量成交的模拟开仓订单；只创建纸面订单，不发送交易所请求。"""
+        trader = self.trading_engine.paper_trader
+        if trader.state_store is not self.order_state_store:
+            return {"status": "rejected", "reason": "部分成交要求账户与订单共享同一SQLite存储"}
+        if trader.position is not None:
+            return {"status": "rejected", "reason": "单仓位模式下已有持仓，禁止注册新开仓"}
+        if not isinstance(symbol, str) or not symbol.strip():
+            return {"status": "rejected", "reason": "交易对无效"}
+        symbol = symbol.strip().upper()
+        if side not in {"long", "short"}:
+            return {"status": "rejected", "reason": "开仓方向必须是long或short"}
+        if side == "short" and not trader.allow_short:
+            return {"status": "rejected", "reason": "普通模拟账户默认禁止做空"}
+        if (
+            isinstance(quantity, bool)
+            or not isinstance(quantity, (int, float))
+            or not math.isfinite(float(quantity))
+            or quantity <= 0
+        ):
+            return {"status": "rejected", "reason": "订单数量必须是有限正数"}
+
+        # 同一模拟账户只允许一个未完成开仓订单，避免两个订单竞相建立仓位。
+        for active in self.order_state_store.list_orders(active_only=True):
+            if active.side in {"BUY", "SELL"}:
+                return {
+                    "status": "rejected",
+                    "reason": "存在未完成订单，需先完成或核对后再开仓",
+                    "blocking_order_id": active.order_id,
+                }
+
+        order_id = uuid.uuid4().hex
+        created_at = time.time()
+        try:
+            order = self.order_state_store.register_order(
+                order_id=order_id,
+                symbol=symbol,
+                side="BUY" if side == "long" else "SELL",
+                quantity=float(quantity),
+                created_at=created_at,
+            )
+            submitted = self.order_state_store.apply_event(
+                order_id,
+                event_id=f"{order_id}:submitted",
+                status="SUBMITTED",
+                event_time=created_at,
+                expected_version=order.version,
+            )
+        except Exception as error:
+            return {
+                "status": "reconciliation_required",
+                "reason": f"开仓订单注册结果不确定，禁止自动重试：{error}",
+                "order_id": order_id,
+            }
+        return {
+            "status": "submitted",
+            "order_id": order_id,
+            "version": submitted.version,
+            "quantity": submitted.quantity,
+            "remaining_quantity": submitted.remaining_quantity,
+        }
+
+    def apply_open_fill(
+        self, order_id, fill_quantity, fill_price, *,
+        expected_order_version, event_id, stop_loss,
+        is_altcoin=False, short_approved=False, take_profit=None,
+        event_time=None,
+    ):
+        """将一笔模拟撮合增量成交原子记入订单和普通模拟账户。"""
+        trader = self.trading_engine.paper_trader
+        if trader.state_store is not self.order_state_store:
+            return {"status": "rejected", "reason": "账户与订单未共享同一SQLite存储"}
+        order = self.order_state_store.get_order(order_id)
+        if order is None:
+            return {"status": "rejected", "reason": "开仓订单不存在"}
+        if order.status not in {"SUBMITTED", "PARTIALLY_FILLED", "CANCEL_PENDING"}:
+            return {
+                "status": "rejected",
+                "reason": "订单状态不允许新增成交",
+                "order_status": order.status,
+            }
+        try:
+            result = trader.apply_partial_open_fill(
+                order_id,
+                fill_quantity,
+                fill_price,
+                expected_order_version=expected_order_version,
+                event_id=event_id,
+                stop_loss=stop_loss,
+                is_altcoin=is_altcoin,
+                short_approved=short_approved,
+                take_profit=take_profit,
+                event_time=event_time,
+            )
+        except RuntimeError as error:
+            return {
+                "status": "reconciliation_required",
+                "reason": f"账户/订单版本或SQLite提交不一致，禁止自动重放：{error}",
+                "order_id": order_id,
+                "order_status": self.order_state_store.get_order(order_id).status,
+            }
+        except (ValueError, KeyError) as error:
+            return {"status": "rejected", "reason": str(error), "order_id": order_id}
+        return {
+            **result,
+            "order_id": order_id,
+            "remaining_quantity": result["order"].remaining_quantity,
+        }
+
+    def request_order_cancel(self, order_id, *, event_id, expected_order_version):
+        """请求撤销未成交余量；不回滚已记账成交。"""
+        order = self.order_state_store.get_order(order_id)
+        if order is None:
+            return {"status": "rejected", "reason": "订单不存在"}
+        if order.status not in {"SUBMITTED", "PARTIALLY_FILLED"}:
+            return {"status": "rejected", "reason": "当前订单状态不允许请求撤单"}
+        try:
+            updated = self.order_state_store.apply_event(
+                order_id,
+                event_id=event_id,
+                status="CANCEL_PENDING",
+                expected_version=expected_order_version,
+                event_time=max(time.time(), order.updated_at),
+            )
+        except (ValueError, RuntimeError) as error:
+            return {"status": "reconciliation_required", "reason": str(error), "order_id": order_id}
+        return {
+            "status": "cancel_pending",
+            "order_id": order_id,
+            "version": updated.version,
+            "filled_quantity": updated.filled_quantity,
+            "remaining_quantity": updated.remaining_quantity,
+        }
+
+    def confirm_order_cancel(self, order_id, *, event_id, expected_order_version):
+        """确认撤销剩余未成交量；已成交部分保持在账户和订单账本中。"""
+        order = self.order_state_store.get_order(order_id)
+        if order is None:
+            return {"status": "rejected", "reason": "订单不存在"}
+        if order.status != "CANCEL_PENDING":
+            return {"status": "rejected", "reason": "订单未处于CANCEL_PENDING状态"}
+        try:
+            updated = self.order_state_store.apply_event(
+                order_id,
+                event_id=event_id,
+                status="CANCELLED",
+                expected_version=expected_order_version,
+                event_time=max(time.time(), order.updated_at),
+            )
+        except (ValueError, RuntimeError) as error:
+            return {"status": "reconciliation_required", "reason": str(error), "order_id": order_id}
+        return {
+            "status": "cancelled",
+            "order_id": order_id,
+            "version": updated.version,
+            "filled_quantity": updated.filled_quantity,
+            "remaining_quantity": updated.remaining_quantity,
+        }
+
     def _make_close_order_callback(self, order_context):
         """仅在账户与订单共用SQLite实例时注册原子平仓订单。"""
 
