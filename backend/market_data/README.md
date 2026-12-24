@@ -96,3 +96,8 @@ python -m backend.market_data.public_api_smoke_test --symbol BTCUSDT
 
 
 也可在GitHub仓库的 **Actions** 页面手动运行 `Public Binance Market Smoke Test`，输入交易对（默认 `BTCUSDT`）。该工作流只读公开行情，无需配置Secrets或交易API密钥；结果会显示各公开端点是否连通。
+
+
+### 资金费率套利专用公开行情快照
+
+`funding_arbitrage_market_data.py` 只读取现货价格、永续 mark/index 价格、最近已结算费率、下一次结算时间和币安资金费规则。它会把历史 `lastFundingRate` 与未来预测值明确分开：`predicted_funding_rate` 始终为 `None`，必须由独立预测数据提供。永续快照使用交易所返回的时间戳，超过30秒或位于未来的快照会被拒绝；特殊结算间隔优先使用 `fundingInfo`，未列出的合约按币安默认8小时规则标记来源。该模块不确认现货借币可用性。
