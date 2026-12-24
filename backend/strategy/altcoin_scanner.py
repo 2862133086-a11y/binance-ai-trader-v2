@@ -336,7 +336,7 @@ class AltcoinAnomalyScanner:
         leverage_context_errors = 0
         leverage_period = (
             interval
-            if interval in {
+            if isinstance(interval, str) and interval in {
                 "5m", "15m", "30m", "1h", "2h",
                 "4h", "6h", "12h", "1d",
             }
@@ -365,6 +365,23 @@ class AltcoinAnomalyScanner:
                 not isinstance(leverage_context, dict)
                 or leverage_context.get("status") != "success"
                 or leverage_context.get("symbol") != item["symbol"]
+                or not all(
+                    isinstance(value, (int, float))
+                    and not isinstance(value, bool)
+                    and math.isfinite(value)
+                    for value in (
+                        leverage_context.get(
+                            "open_interest_change_percent"
+                        ),
+                        leverage_context.get("funding_rate"),
+                    )
+                )
+                or leverage_context.get("leverage_signal") not in {
+                    "long_leverage_crowded",
+                    "short_leverage_crowded",
+                    "open_interest_falling",
+                    "neutral",
+                }
             ):
                 leverage_context_errors += 1
                 item["leverage_context"] = {
