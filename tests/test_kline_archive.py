@@ -1,6 +1,7 @@
 """历史K线SQLite归档测试。"""
 
 import sqlite3
+from datetime import datetime, timezone
 
 import pytest
 
@@ -84,3 +85,25 @@ def test_archive_rejects_invalid_market_symbol_and_gapped_batch(tmp_path):
     gap[1]["close_time"] += 300_000
     with pytest.raises(ValueError, match="完整性检查"):
         store.append_klines("spot", "BTCUSDT", "5m", gap)
+
+
+def test_archive_supports_natural_month_intervals(tmp_path):
+    store = KlineArchiveStore(tmp_path / "monthly.sqlite3")
+    rows = []
+    for year, month, next_year, next_month in (
+        (2020, 1, 2020, 2),
+        (2020, 2, 2020, 3),
+    ):
+        opened = datetime(year, month, 1, tzinfo=timezone.utc)
+        closed_next = datetime(next_year, next_month, 1, tzinfo=timezone.utc)
+        rows.append({
+            "open_time": int(opened.timestamp() * 1000),
+            "close_time": int(closed_next.timestamp() * 1000) - 1,
+            "open": 100, "high": 101, "low": 99,
+            "close": 100, "volume": 10,
+        })
+    result = store.append_klines(
+        "spot", "BTCUSDT", "1M", rows, archived_at=2_000_000_000,
+    )
+    assert result["inserted"] == 2
+    assert store.find_gaps("spot", "BTCUSDT", "1M") == []
