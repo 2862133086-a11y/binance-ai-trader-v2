@@ -234,6 +234,7 @@ class PaperTrader:
         paper_order_partial_fill_quantity=None,
         paper_order_partial_fill_price=None,
         paper_order_event_time=None,
+        paper_order_cancel=False,
     ):
         """原子保存余额、持仓、历史和账户风险状态。"""
         if self.state_file is None and self.state_store is None:
@@ -290,6 +291,18 @@ class PaperTrader:
 
         if self.state_store is not None:
             try:
+                if paper_order_id is not None and paper_order_cancel:
+                    result = self.state_store.commit_account_cancel(
+                        self.account_key,
+                        payload,
+                        expected_account_version=self._state_version,
+                        order_id=paper_order_id,
+                        expected_order_version=paper_order_version,
+                        event_id=paper_order_event_id,
+                        event_time=paper_order_event_time,
+                    )
+                    self._state_version = result["account_version"]
+                    return result
                 if paper_order_id is not None and paper_order_partial_fill_quantity is not None:
                     result = self.state_store.commit_account_partial_fill(
                         self.account_key,

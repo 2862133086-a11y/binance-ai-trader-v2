@@ -1229,3 +1229,52 @@ def test_confirm_partial_close_cancel_unbinds_order_and_keeps_remaining_position
     assert cancelled["status"] == "cancelled"
     assert trader.position.close_order_id is None
     assert trader.position.quantity == 0.02
+
+
+def test_close_cancel_confirmation_atomically_persists_unbound_position(tmp_path):
+    service, trader, store = make_store_backed_service(tmp_path)
+    trader.open_position(
+        symbol="BTCUSDT", side="long", quantity=0.02,
+        entry_price=100, stop_loss=95,
+    )
+    registered = service.register_partial_close_order(0.02)
+    pending = service.request_order_cancel(
+        registered["order_id"], event_id="atomic-close-cancel-request",
+        expected_order_version=registered["version"],
+    )
+    before = store.load_account_snapshot("partial-service-test")
+    result = service.confirm_order_cancel(
+        registered["order_id"], event_id="atomic-close-cancel-confirm",
+        expected_order_version=pending["version"],
+    )
+    after = store.load_account_snapshot("partial-service-test")
+    assert result["status"] == "cancelled"
+    assert after["version"] == before["version"] + 1
+    assert after["state"]["position"]["close_order_id"] is None
+    assert store.get_order(registered["order_id"]).status == "CANCELLED"
+    assert trader.position.close_order_id is None
+
+
+def test_close_cancel_confirmation_rejects_wrong_position_identity(tmp_path):
+    service, trader, store = make_store_backed_service(tmp_path)
+    trader.open_position(
+        symbol="BTCUSDT", side="long", quantity=0.02,
+        entry_price=100, stop_loss=95,
+    )
+    registered = service.register_partial_close_order(0.02)
+    pending = service.request_order_cancel(
+        registered["order_id"], event_id="wrong-position-cancel-request",
+        expected_order_version=registered["version"],
+    )
+    original = trader.position
+    trader.position = type(original)(**{
+        **original.__dict__, "position_id": "not-the-bound-position",
+    })
+    before_order = store.get_order(registered["order_id"])
+    result = service.confirm_order_cancel(
+        registered["order_id"], event_id="wrong-position-cancel-confirm",
+        expected_order_version=pending["version"],
+    )
+    assert result["status"] == "reconciliation_required"
+    assert store.get_order(registered["order_id"]).status == "CANCEL_PENDING"
+    assert store.get_order(registered["order_id"]).version == before_order.version

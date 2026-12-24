@@ -678,6 +678,124 @@ class PaperOrderStateStore:
                 db.rollback()
                 raise
 
+    def commit_account_cancel(
+        self,
+        account_key: str,
+        account_state: dict[str, Any],
+        *,
+        expected_account_version: int,
+        order_id: str,
+        expected_order_version: int,
+        event_id: str,
+        event_time: float | None = None,
+    ) -> dict[str, Any]:
+        """同一SQLite事务提交账户快照、撤单终态和撤单事件。"""
+        key = self._account_key(account_key)
+        payload = self._account_payload(account_state)
+        if not isinstance(order_id, str) or not order_id.strip():
+            raise ValueError("order_id无效")
+        if not isinstance(event_id, str) or not event_id.strip():
+            raise ValueError("event_id无效")
+        for version in (expected_account_version, expected_order_version):
+            if isinstance(version, bool) or not isinstance(version, int) or version < 0:
+                raise ValueError("账户或订单版本号无效")
+        timestamp = time.time() if event_time is None else _number(event_time, "event_time", allow_zero=True)
+        digest = hashlib.sha256(json.dumps({
+            "account_key": key,
+            "order_id": order_id,
+            "status": "CANCELLED",
+        }, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                prior = db.execute(
+                    "SELECT payload_hash, order_id FROM paper_order_events WHERE event_id=?",
+                    (event_id,),
+                ).fetchone()
+                if prior is not None:
+                    if prior["payload_hash"] != digest or prior["order_id"] != order_id:
+                        raise ValueError("撤单event_id已被不同内容使用")
+                    account = db.execute(
+                        "SELECT version FROM paper_account_snapshots WHERE account_key=?",
+                        (key,),
+                    ).fetchone()
+                    row = db.execute(
+                        "SELECT * FROM paper_orders WHERE order_id=?", (order_id,)
+                    ).fetchone()
+                    if account is None or row is None or row["status"] != "CANCELLED":
+                        raise RuntimeError("撤单幂等记录与当前账户/订单状态不一致")
+                    db.commit()
+                    return {
+                        "account_version": account["version"],
+                        "order": self._from_row(row),
+                        "idempotent_replay": True,
+                    }
+
+                account = db.execute(
+                    "SELECT version FROM paper_account_snapshots WHERE account_key=?",
+                    (key,),
+                ).fetchone()
+                actual_account_version = account["version"] if account else 0
+                if actual_account_version != expected_account_version:
+                    raise RuntimeError("模拟账户版本冲突，原子撤单未提交")
+
+                row = db.execute(
+                    "SELECT * FROM paper_orders WHERE order_id=?", (order_id,)
+                ).fetchone()
+                if row is None:
+                    raise KeyError(f"订单不存在：{order_id}")
+                old = self._from_row(row)
+                if old.version != expected_order_version or old.status != "CANCEL_PENDING":
+                    raise RuntimeError("订单版本或撤单状态冲突，原子撤单未提交")
+                if timestamp < old.updated_at:
+                    raise ValueError("撤单事件时间早于订单更新时间")
+
+                next_account_version = actual_account_version + 1
+                if account is None:
+                    db.execute(
+                        """INSERT INTO paper_account_snapshots
+                           (account_key, version, payload_json, updated_at)
+                           VALUES (?, ?, ?, ?)""",
+                        (key, next_account_version, payload, timestamp),
+                    )
+                else:
+                    changed = db.execute(
+                        """UPDATE paper_account_snapshots
+                           SET version=?, payload_json=?, updated_at=?
+                           WHERE account_key=? AND version=?""",
+                        (next_account_version, payload, timestamp, key, actual_account_version),
+                    ).rowcount
+                    if changed != 1:
+                        raise RuntimeError("账户快照CAS冲突")
+
+                changed = db.execute(
+                    """UPDATE paper_orders
+                       SET status='CANCELLED', updated_at=?, version=version+1
+                       WHERE order_id=? AND version=? AND status='CANCEL_PENDING'""",
+                    (timestamp, order_id, expected_order_version),
+                ).rowcount
+                if changed != 1:
+                    raise RuntimeError("订单撤单CAS冲突")
+                db.execute(
+                    """INSERT INTO paper_order_events
+                       (event_id, order_id, payload_hash, from_status, to_status, created_at)
+                       VALUES (?, ?, ?, 'CANCEL_PENDING', 'CANCELLED', ?)""",
+                    (event_id, order_id, digest, timestamp),
+                )
+                updated = db.execute(
+                    "SELECT * FROM paper_orders WHERE order_id=?", (order_id,)
+                ).fetchone()
+                db.commit()
+                return {
+                    "account_version": next_account_version,
+                    "order": self._from_row(updated),
+                    "idempotent_replay": False,
+                }
+            except Exception:
+                db.rollback()
+                raise
+
     def apply_fill(
         self,
         order_id: str,
