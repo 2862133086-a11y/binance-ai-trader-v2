@@ -2,11 +2,14 @@
 
 import os
 import threading
+import time
 
 import uvicorn
 
 from backend.api.app import create_app
-from backend.trading.paper_runtime import PaperRuntimeConfig, PaperTradingRuntime
+from backend.trading.paper_runtime import (
+    PaperRuntimeConfig, PaperTradingRuntime, runtime_exit_code,
+)
 
 
 def main():
@@ -77,14 +80,31 @@ def main():
         reload=False,
         log_level=os.getenv("API_LOG_LEVEL", "info"),
     ))
+    watchdog_stop = threading.Event()
+
+    def stop_api_if_runtime_exits():
+        while not watchdog_stop.wait(1.0):
+            if not runtime_thread.is_alive() and not runtime.stop_event.is_set():
+                server.should_exit = True
+                return
+
+    watchdog = threading.Thread(
+        target=stop_api_if_runtime_exits,
+        name="paper-runtime-watchdog",
+        daemon=True,
+    )
+    watchdog.start()
     try:
         server.run()
     finally:
+        watchdog_stop.set()
         runtime.stop_event.set()
         runtime_thread.join(timeout=15)
         if runtime_thread.is_alive():
             raise SystemExit("PaperTradingRuntime未能在15秒内正常停止")
-    return 0 if not runtime_error else 1
+    if runtime_error:
+        return 1
+    return runtime_exit_code(runtime_result)
 
 
 if __name__ == "__main__":
