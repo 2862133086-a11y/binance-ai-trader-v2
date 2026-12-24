@@ -518,3 +518,37 @@ def test_paper_runtime_rejects_settlement_scheduler_bound_to_another_account(tmp
         )
 
     store.close()
+
+def test_paper_margin_provider_uses_marked_equity_and_conservative_maintenance():
+    from backend.strategy.funding_arbitrage_paper_runtime import _paper_margin_provider
+
+    position = {
+        "spot_side": "long",
+        "perpetual_side": "short",
+        "spot_quantity": 0.1,
+        "perpetual_quantity": 0.1,
+        "spot_entry_price": 100.0,
+        "perpetual_entry_price": 101.0,
+    }
+    account = {"balance": 200.0}
+    snapshot = {"spot_price": 99.0, "perpetual_mark_price": 102.0}
+
+    margin = _paper_margin_provider(position, account, snapshot)
+
+    assert margin["margin_equity_usdt"] == pytest.approx(199.7)
+    assert margin["maintenance_margin_usdt"] == pytest.approx(0.102)
+    assert margin["max_loss_usdt"] == 1.0
+    assert margin["max_basis_deviation_rate"] == 0.01
+    assert margin["spot_borrow_available"] is False
+
+
+def test_paper_margin_provider_fails_closed_on_invalid_position_fields():
+    from backend.strategy.funding_arbitrage_paper_runtime import _paper_margin_provider
+
+    result = _paper_margin_provider(
+        {"spot_side": "unknown"},
+        {"balance": 200.0},
+        {"spot_price": 100.0, "perpetual_mark_price": 101.0},
+    )
+
+    assert result == {}
