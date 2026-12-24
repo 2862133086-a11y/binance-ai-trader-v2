@@ -261,6 +261,7 @@ class FundingArbitragePaperTrader:
             if opening_fees >= self.balance:
                 return self._reject("开仓手续费超过模拟账户余额")
 
+            before = self._capture_mutable_state()
             self.position = {
                 "symbol": symbol.strip().upper(),
                 "direction": direction,
@@ -284,6 +285,9 @@ class FundingArbitragePaperTrader:
                 "funding_events": 0,
             }
             self.balance -= opening_fees
+            persistence_error = self._persist_mutation(before)
+            if persistence_error is not None:
+                return self._reject(f"模拟开仓持久化失败并已回滚：{persistence_error}")
             return {
                 "status": "opened",
                 "symbol": self.position["symbol"],
