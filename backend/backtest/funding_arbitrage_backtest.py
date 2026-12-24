@@ -162,6 +162,9 @@ def run_funding_arbitrage_backtest(
             })
             continue
 
+        # 本笔借币费率必须写入本笔仓位，不能依赖账户级默认值。
+        candidate["spot_borrow_rate_per_hour"] = borrow_rate
+
         opened = trader.open_position(
             candidate,
             timestamp_ms=entry,
