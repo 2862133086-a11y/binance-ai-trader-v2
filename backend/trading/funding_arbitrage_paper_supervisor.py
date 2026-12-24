@@ -115,6 +115,14 @@ class FundingArbitragePaperSupervisor:
                     route=route,
                     attempted=False,
                 )
+            if result.get("status") in {
+                "error",
+                "blocked",
+                "reconciliation_required",
+                "emergency_unwind_failed",
+                "emergency_unwind_accounting_failed",
+            }:
+                self.stop()
             return self._result(
                 "completed",
                 "已按账户状态完成单路径调度",
