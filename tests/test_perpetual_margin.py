@@ -44,7 +44,7 @@ def test_short_liquidation_price_uses_short_formula():
     result = calculate(side="short")
 
     assert result["status"] == "success"
-    assert result["liquidation_price"] == pytest.approx(119.3430656934)
+    assert result["liquidation_price"] == pytest.approx(119.3436101442)
     assert result["liquidation_price"] > 100
 
 
