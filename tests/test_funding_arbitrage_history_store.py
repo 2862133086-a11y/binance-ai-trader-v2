@@ -193,3 +193,16 @@ def test_latest_forecast_as_of_entry_never_returns_future_snapshot(tmp_path):
     finally:
         store.close()
 
+def test_history_store_supports_in_memory_database():
+    store = FundingArbitrageHistoryStore(":memory:")
+    try:
+        result = store.record_settlement_events("BTCUSDT", [event(1_700_000_000_000)])
+        assert result["inserted"] == 1
+        assert len(store.load_settlement_events(
+            "BTCUSDT",
+            start_time_ms=1_700_000_000_000,
+            end_time_ms=1_700_000_000_000,
+        )) == 1
+    finally:
+        store.close()
+
