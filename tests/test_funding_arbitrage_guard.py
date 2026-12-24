@@ -117,3 +117,10 @@ def test_short_spot_and_long_perpetual_direction_is_supported():
     assert result["metrics"]["unrealized_net_pnl_usdt"] == pytest.approx(
         0.16 - 200.01 * (0.001 + 0.0005)
     )
+
+def test_same_direction_legs_are_rejected_as_unhedged():
+    pos = position(spot_side="long", perpetual_side="long")
+    result = assess(pos)
+    assert result["decision"] == "PAUSE_AND_REFRESH"
+    assert any("方向相反" in reason for reason in result["reasons"])
+\n
