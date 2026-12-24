@@ -151,7 +151,7 @@ def test_short_stop_loss_trigger():
     ],
 )
 def test_invalid_stop_loss_direction(side, stop_loss):
-    trader = PaperTrader(initial_balance=200)
+    trader = PaperTrader(allow_short=True, initial_balance=200)
 
     with pytest.raises(ValueError):
         trader.open_position(
@@ -560,7 +560,7 @@ def test_maximum_configured_slippage_is_applied_to_gap_exit(
     gap_price,
     approved,
 ):
-    trader = PaperTrader(
+    trader = PaperTrader(allow_short=True, 
         initial_balance=200,
         fee_rate=0.01,
         slippage_rate=0.02,
@@ -634,7 +634,7 @@ def test_long_and_short_balance_reconciliation(
     exit_reference,
     approved,
 ):
-    trader = PaperTrader(
+    trader = PaperTrader(allow_short=True, 
         initial_balance=200,
         fee_rate=0.001,
         slippage_rate=0.0005,
@@ -1213,3 +1213,31 @@ def test_paper_trader_rejects_balance_or_history_tampering(
             slippage_rate=0,
             state_file=state_file,
         )
+
+
+def test_allow_short_configuration_is_persisted_and_validated(tmp_path):
+    state_file = tmp_path / "paper_account.json"
+    PaperTrader(
+        initial_balance=200,
+        allow_short=True,
+        state_file=state_file,
+    )
+
+    restored = PaperTrader(
+        initial_balance=200,
+        allow_short=True,
+        state_file=state_file,
+    )
+    assert restored.allow_short is True
+
+    with pytest.raises(ValueError, match="做空开关"):
+        PaperTrader(
+            initial_balance=200,
+            allow_short=False,
+            state_file=state_file,
+        )
+
+
+def test_allow_short_must_be_boolean():
+    with pytest.raises(ValueError, match="allow_short"):
+        PaperTrader(allow_short=1)
