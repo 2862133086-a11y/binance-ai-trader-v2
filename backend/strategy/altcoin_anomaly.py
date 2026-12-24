@@ -105,6 +105,8 @@ def analyze_altcoin_anomaly(
         volume_period,
         pump_return_threshold,
         volume_surge_threshold,
+        early_move_threshold,
+        early_volume_surge_threshold,
         exhaustion_wick_ratio,
         exhaustion_close_location,
     )
