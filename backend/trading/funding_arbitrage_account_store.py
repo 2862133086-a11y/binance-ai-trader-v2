@@ -168,6 +168,96 @@ class FundingArbitrageAccountStore:
                 raise
 
 
+    def save_account_and_order_state(
+        self,
+        account_key,
+        account_state,
+        *,
+        expected_account_version,
+        order_key,
+        order_state,
+        expected_order_version,
+    ):
+        """在同一SQLite事务中提交模拟账户与对应订单的终态结果。"""
+        if not self._account_key(account_key) or not self._account_key(order_key):
+            raise ValueError("模拟账户或订单标识无效")
+        if not isinstance(account_state, dict) or not isinstance(order_state, dict):
+            raise ValueError("账户与订单快照必须为对象")
+        for version in (expected_account_version, expected_order_version):
+            if isinstance(version, bool) or not isinstance(version, int) or version < 0:
+                raise ValueError("账户或订单版本号无效")
+        try:
+            account_payload = json.dumps(
+                account_state, ensure_ascii=False, allow_nan=False,
+                sort_keys=True, separators=(",", ":"),
+            )
+            order_payload = json.dumps(
+                order_state, ensure_ascii=False, allow_nan=False,
+                sort_keys=True, separators=(",", ":"),
+            )
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("账户或订单快照不可序列化") from exc
+
+        now_ms = int(time.time() * 1000)
+        account_key = account_key.strip()
+        order_key = order_key.strip()
+        with self._lock:
+            self._require_open()
+            connection = self._connection
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                account_row = connection.execute(
+                    "SELECT version FROM funding_arbitrage_paper_accounts WHERE account_key=?",
+                    (account_key,),
+                ).fetchone()
+                order_row = connection.execute(
+                    "SELECT version FROM funding_arbitrage_order_states WHERE order_key=?",
+                    (order_key,),
+                ).fetchone()
+                actual_account = account_row["version"] if account_row else 0
+                actual_order = order_row["version"] if order_row else 0
+                if actual_account != expected_account_version:
+                    raise RuntimeError("模拟账户版本冲突：原子结算未提交")
+                if actual_order != expected_order_version:
+                    raise RuntimeError("模拟订单状态版本冲突：原子结算未提交")
+
+                new_account = actual_account + 1
+                new_order = actual_order + 1
+                if account_row is None:
+                    connection.execute(
+                        """INSERT INTO funding_arbitrage_paper_accounts
+                        (account_key, version, payload_json, updated_at_ms)
+                        VALUES (?, ?, ?, ?)""",
+                        (account_key, new_account, account_payload, now_ms),
+                    )
+                else:
+                    connection.execute(
+                        """UPDATE funding_arbitrage_paper_accounts
+                        SET version=?, payload_json=?, updated_at_ms=?
+                        WHERE account_key=?""",
+                        (new_account, account_payload, now_ms, account_key),
+                    )
+                if order_row is None:
+                    connection.execute(
+                        """INSERT INTO funding_arbitrage_order_states
+                        (order_key, version, payload_json, updated_at_ms)
+                        VALUES (?, ?, ?, ?)""",
+                        (order_key, new_order, order_payload, now_ms),
+                    )
+                else:
+                    connection.execute(
+                        """UPDATE funding_arbitrage_order_states
+                        SET version=?, payload_json=?, updated_at_ms=?
+                        WHERE order_key=?""",
+                        (new_order, order_payload, now_ms, order_key),
+                    )
+                connection.execute("COMMIT")
+                return new_account, new_order
+            except Exception:
+                if connection.in_transaction:
+                    connection.execute("ROLLBACK")
+                raise
+
     def load_order_state(self, order_key):
         if not self._account_key(order_key):
             raise ValueError("模拟订单状态标识无效")
