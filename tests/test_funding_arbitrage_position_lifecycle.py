@@ -197,3 +197,22 @@ def test_lifecycle_runtime_exits_when_marked_equity_is_negative():
     assert result["risk"]["decision"] == "EXIT_REQUIRED"
     assert "保证金权益" in " ".join(result["risk"]["reasons"])
     assert trader.position is None
+
+
+def test_lifecycle_runtime_stops_after_settlement_reconciliation_required():
+    trader = FundingArbitragePaperTrader(initial_balance=200)
+    trader.position = position()
+    runtime, _ = make_runtime(
+        trader,
+        settlement={
+            "status": "reconciliation_required",
+            "automatic_retry_allowed": False,
+        },
+    )
+
+    result = runtime.run_once()
+
+    assert result["status"] == "reconciliation_required"
+    assert result["risk"]["decision"] == "HOLD"
+    assert result["automatic_retry_allowed"] is False
+    assert trader.position is not None
