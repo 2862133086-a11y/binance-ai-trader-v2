@@ -152,7 +152,8 @@ def test_invalid_execution_timestamp_does_not_charge_emergency_cost():
     assert result["status"] == "rejected"
     assert trader.balance == 200
     assert trader.get_state()["execution_event_count"] == 0
-\n
+
+
 
 def test_unhedged_candidate_above_account_limit_is_rejected_without_debit():
     coordinator, trader = make_coordinator()
