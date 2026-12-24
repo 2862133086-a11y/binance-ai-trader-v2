@@ -1290,13 +1290,15 @@ def test_backup_rejects_order_status_inconsistent_with_fill_quantity(
     # detect this class of logically corrupt but structurally valid backup.
     with sqlite3.connect(backup) as db:
         db.execute(
-            "UPDATE paper_orders SET status=?, updated_at=3 WHERE order_id=?",
+            """UPDATE paper_orders
+               SET status=?, updated_at=4, version=2 WHERE order_id=?""",
             (status, order.order_id),
         )
         db.execute(
-            """UPDATE paper_order_events
-               SET to_status=? WHERE event_id='semantic-submit'""",
-            (status,),
+            """INSERT INTO paper_order_events
+               (event_id, order_id, payload_hash, from_status, to_status, created_at)
+               VALUES ('semantic-final', ?, ?, 'SUBMITTED', ?, 4)""",
+            (order.order_id, "a" * 64, status),
         )
         db.commit()
 
