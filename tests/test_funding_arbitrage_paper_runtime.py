@@ -666,3 +666,33 @@ def test_paper_runtime_skips_candidate_above_dynamic_equity_based_leg_cap(tmp_pa
     assert result["max_leg_notional_usdt"] < 19.9
     assert trader.position is None
     store.close()
+
+
+def test_margin_provider_leaves_unborrowable_spot_short_for_risk_exit():
+    assumptions = {
+        "spot_collateral_rate": 1.0,
+        "perpetual_initial_margin_rate": 0.05,
+        "perpetual_maintenance_margin_rate": 0.025,
+        "additional_buffer_rate": 0.10,
+        "minimum_maintenance_coverage": 1.5,
+    }
+    provider = build_funding_paper_margin_provider(
+        assumptions, max_loss_usdt=1.0
+    )
+    position = {
+        "spot_side": "short",
+        "perpetual_side": "long",
+        "spot_quantity": 0.1,
+        "perpetual_quantity": 0.1,
+        "spot_entry_price": 100.0,
+        "perpetual_entry_price": 101.0,
+    }
+    context = provider(
+        position,
+        {"balance": 200.0},
+        {"spot_price": 100.0, "perpetual_mark_price": 101.0},
+    )
+
+    assert context["spot_borrow_available"] is False
+    assert "margin_assumptions" not in context
+    assert context["margin_equity_usdt"] == pytest.approx(200.0)
