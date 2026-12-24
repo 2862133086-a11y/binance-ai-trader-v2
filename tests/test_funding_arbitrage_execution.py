@@ -52,8 +52,8 @@ def execute(coordinator, spot_fraction, perp_fraction):
 def depth_book(*, timestamp_ms=1_000, bid_quantity=1.0, ask_quantity=1.0):
     return {
         "timestamp_ms": timestamp_ms,
-        "bids": [["99_900", str(bid_quantity)]],
-        "asks": [["100_100", str(ask_quantity)]],
+        "bids": [["99900", str(bid_quantity)]],
+        "asks": [["100100", str(ask_quantity)]],
     }
 
 
