@@ -98,6 +98,61 @@ def test_status_cli_shows_account_pause_active_orders_and_audit(tmp_path, capsys
     assert output["control_audit"][0]["reason"] == "status test"
 
 
+def test_emergency_close_cli_closes_only_paper_position_with_explicit_confirmation(
+    tmp_path, capsys, monkeypatch,
+):
+    import json
+    import backend.trading.paper_account_backup as cli_module
+    from backend.trading.paper_trader import PaperTrader
+
+    database = tmp_path / "emergency.sqlite3"
+    store = PaperOrderStateStore(database)
+    trader = PaperTrader(
+        initial_balance=200, fee_rate=0, slippage_rate=0,
+        state_store=store, account_key="emergency-account",
+    )
+    trader.open_position("BTCUSDT", "long", 0.1, 100, 90)
+    monkeypatch.setattr(
+        cli_module, "get_futures_price",
+        lambda symbol: {"status": "success", "symbol": symbol, "price": "110"},
+    )
+
+    assert main([
+        "emergency-close", "--database", str(database),
+        "--account-key", "emergency-account",
+        "--confirm", "PAPER-EMERGENCY-CLOSE",
+    ]) == 0
+    output = json.loads(capsys.readouterr().out)
+    assert output["status"] == "closed"
+    assert PaperOrderStateStore(database).load_account_snapshot("emergency-account")["state"]["position"] is None
+    orders = PaperOrderStateStore(database).list_orders(account_key="emergency-account")
+    assert orders[-1].status == "FILLED"
+
+
+def test_emergency_close_cli_requires_exact_confirmation_without_mutation(tmp_path, capsys, monkeypatch):
+    import backend.trading.paper_account_backup as cli_module
+    from backend.trading.paper_trader import PaperTrader
+
+    database = tmp_path / "emergency-confirm.sqlite3"
+    store = PaperOrderStateStore(database)
+    trader = PaperTrader(
+        initial_balance=200, fee_rate=0, slippage_rate=0,
+        state_store=store, account_key="emergency-confirm",
+    )
+    trader.open_position("BTCUSDT", "long", 0.1, 100, 90)
+    monkeypatch.setattr(
+        cli_module, "get_futures_price",
+        lambda symbol: {"status": "success", "symbol": symbol, "price": "110"},
+    )
+
+    assert main([
+        "emergency-close", "--database", str(database),
+        "--account-key", "emergency-confirm", "--confirm", "CLOSE",
+    ]) == 2
+    assert "确认口令不正确" in capsys.readouterr().err
+    assert PaperOrderStateStore(database).load_account_snapshot("emergency-confirm")["state"]["position"] is not None
+
+
 def test_backup_cli_refuses_missing_source_and_existing_restore_destination(tmp_path, capsys):
     missing = tmp_path / "missing.sqlite3"
     output = tmp_path / "backup.sqlite3"
