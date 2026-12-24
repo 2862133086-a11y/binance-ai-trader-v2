@@ -1,0 +1,63 @@
+"""历史K线公开下载与SQLite归档CLI。"""
+
+import argparse
+import json
+
+from backend.market_data.kline_archive import KlineArchiveStore
+from backend.market_data.kline_provider import (
+    BinanceKlineProvider,
+    BinanceSpotKlineProvider,
+)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="归档币安现货/USDT永续历史K线")
+    parser.add_argument("--market", choices=("spot", "futures"), required=True)
+    parser.add_argument("--symbol", required=True)
+    parser.add_argument("--interval", required=True)
+    parser.add_argument("--start-time-ms", type=int, required=True)
+    parser.add_argument("--end-time-ms", type=int, required=True)
+    parser.add_argument("--database", default="data/market_history.sqlite3")
+    parser.add_argument("--limit", type=int, default=1000)
+    parser.add_argument("--max-pages", type=int, default=20)
+    args = parser.parse_args(argv)
+
+    provider = (
+        BinanceSpotKlineProvider()
+        if args.market == "spot"
+        else BinanceKlineProvider()
+    )
+    fetched = provider.fetch_klines_range(
+        args.symbol, args.interval,
+        args.start_time_ms, args.end_time_ms,
+        limit=args.limit, max_pages=args.max_pages,
+    )
+    if fetched.get("status") != "success":
+        print(json.dumps({
+            "status": "error",
+            "stage": "fetch",
+            "message": fetched.get("message", "K线下载失败"),
+        }, ensure_ascii=False))
+        return 1
+
+    store = KlineArchiveStore(args.database)
+    archived = store.append_klines(
+        args.market, args.symbol.strip().upper(), args.interval,
+        fetched["data"],
+    )
+    verification = store.verify_integrity()
+    result = {
+        "status": "success" if verification["valid"] else "error",
+        "market": args.market,
+        "symbol": args.symbol.strip().upper(),
+        "interval": args.interval,
+        "pages": fetched.get("pages"),
+        "archive": archived,
+        "verification": verification,
+    }
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0 if verification["valid"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
