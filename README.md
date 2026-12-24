@@ -490,3 +490,8 @@ API不提供真实下单接口，OpenAPI文档默认关闭。未配置密钥或�
 
 
 策略参数候选与审批可通过 `python -m backend.strategy.registry_cli` 管理；候选参数版本不可变，晋级/回滚均要求具名审批及当前版本CAS，详见 [backend/strategy/README.md](backend/strategy/README.md)。激活版本在受控重启PaperTradingRuntime后加载，不支持运行时热更新。
+
+
+### 资金费率套利研究扫描器
+
+可选启用 `python -m backend.strategy.funding_research_runtime`，必须显式设置 `FUNDING_RESEARCH_ENABLED=true` 并提供交易对。运行器从已归档的实际结算事件生成下一期EWMA预测，调用资金费套利准入评估，并将市场快照、预测和候选结果写入历史数据库。它是**研究扫描器**，不创建模拟仓位、不执行双腿订单、更不会连接真实交易账户。样本不足、预测过期、借币确认缺失或成本后收益不达标时均保持HOLD。
