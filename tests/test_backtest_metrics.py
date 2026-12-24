@@ -103,6 +103,59 @@ def test_negative_equity_is_rejected():
         calculate_max_drawdown([200, -10])
 
 
+
+
+def test_bankrupt_backtest_metrics_preserve_negative_equity_and_over_100_drawdown():
+    """显式破产回测允许理论负债，并正确报告超过100%的回撤。"""
+    result = make_result(
+        trades=[make_trade(-380, -180)],
+        final_balance=-180,
+    )
+    result["bankrupt"] = True
+    result["equity_curve"] = [200, -180]
+
+    metrics = calculate_backtest_metrics(result)
+
+    assert metrics["bankrupt"] is True
+    assert metrics["net_profit"] == -380
+    assert metrics["total_return"] == -190
+    assert metrics["max_drawdown"] == 190
+
+
+def test_negative_final_balance_requires_bankrupt_flag():
+    """普通回测不能通过省略破产标记隐藏负余额。"""
+    result = make_result(
+        trades=[make_trade(-380, -180)],
+        final_balance=-180,
+    )
+    result["equity_curve"] = [200, -180]
+
+    with pytest.raises(ValueError):
+        calculate_backtest_metrics(result)
+
+
+def test_bankrupt_flag_must_match_final_balance():
+    """破产标记与最终余额必须一致。"""
+    result = make_result(
+        trades=[make_trade(-10, 190)],
+        final_balance=190,
+    )
+    result["bankrupt"] = True
+    result["equity_curve"] = [200, 190]
+
+    with pytest.raises(ValueError):
+        calculate_backtest_metrics(result)
+
+
+def test_calculate_max_drawdown_requires_explicit_negative_equity_permission():
+    with pytest.raises(ValueError):
+        calculate_max_drawdown([200, -10])
+
+    assert calculate_max_drawdown(
+        [200, -10],
+        allow_negative=True,
+    ) == 105
+
 def test_boolean_equity_is_rejected():
     with pytest.raises(ValueError):
         calculate_max_drawdown([200, True])
