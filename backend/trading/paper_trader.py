@@ -183,6 +183,8 @@ class PaperTrader:
             "initial_balance": self.initial_balance,
             "fee_rate": self.fee_rate,
             "slippage_rate": self.slippage_rate,
+            "max_daily_loss_percent": self.max_daily_loss_percent,
+            "max_consecutive_losses": self.max_consecutive_losses,
             "balance": selected_balance,
             "position": (
                 asdict(selected_position)
@@ -251,6 +253,7 @@ class PaperTrader:
             ("initial_balance", self.initial_balance),
             ("fee_rate", self.fee_rate),
             ("slippage_rate", self.slippage_rate),
+            ("max_daily_loss_percent", self.max_daily_loss_percent),
         ):
             stored = payload.get(key)
             if (
@@ -265,6 +268,18 @@ class PaperTrader:
                 raise ValueError(
                     f"状态文件中的{key}与当前账户配置不一致"
                 )
+
+        stored_consecutive_limit = payload.get(
+            "max_consecutive_losses"
+        )
+        if (
+            isinstance(stored_consecutive_limit, bool)
+            or not isinstance(stored_consecutive_limit, int)
+            or stored_consecutive_limit != self.max_consecutive_losses
+        ):
+            raise ValueError(
+                "状态文件中的连续亏损限制与当前账户配置不一致"
+            )
 
         balance = payload.get("balance")
         if not _valid_number(balance) or balance < 0:
