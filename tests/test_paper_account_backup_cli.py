@@ -201,3 +201,60 @@ def test_cli_emergency_pause_works_during_live_lease_but_resume_is_fenced(tmp_pa
         "--account-key", "cli-pause-account",
     ]) == 0
     assert '"paused": false' in capsys.readouterr().out
+
+
+
+def test_backup_rejects_symlink_source_and_destination(tmp_path):
+    import pytest
+
+    real_database = tmp_path / "real.sqlite3"
+    store = PaperOrderStateStore(real_database)
+    store.save_account_snapshot("symlink", {"balance": 200}, expected_version=0)
+
+    source_link = tmp_path / "source-link.sqlite3"
+    source_link.symlink_to(real_database)
+    with pytest.raises(ValueError, match="符号链接"):
+        PaperOrderStateStore._copy_database_atomically(
+            source_link, tmp_path / "backup.sqlite3",
+        )
+
+    backup = tmp_path / "backup.sqlite3"
+    store.backup_to(backup)
+    destination_link = tmp_path / "destination-link.sqlite3"
+    destination_link.symlink_to(tmp_path / "not-created.sqlite3")
+    with pytest.raises(ValueError, match="符号链接"):
+        PaperOrderStateStore.restore_to_new_path(backup, destination_link)
+    assert not (tmp_path / "not-created.sqlite3").exists()
+
+
+def test_backup_rejects_symlinked_parent_directory(tmp_path):
+    import pytest
+
+    real_dir = tmp_path / "real-dir"
+    real_dir.mkdir()
+    store = PaperOrderStateStore(real_dir / "source.sqlite3")
+    store.save_account_snapshot("parent-link", {"balance": 200}, expected_version=0)
+
+    linked_dir = tmp_path / "linked-dir"
+    linked_dir.symlink_to(real_dir, target_is_directory=True)
+    with pytest.raises(ValueError, match="符号链接目录"):
+        store.backup_to(linked_dir / "backup.sqlite3")
+
+
+def test_backup_publication_never_overwrites_racing_destination(tmp_path, monkeypatch):
+    import os
+    import pytest
+
+    store = PaperOrderStateStore(tmp_path / "source.sqlite3")
+    store.save_account_snapshot("race", {"balance": 200}, expected_version=0)
+    destination = tmp_path / "raced.sqlite3"
+    original_link = os.link
+
+    def create_target_then_link(source, target):
+        destination.write_bytes(b"created by concurrent process")
+        return original_link(source, target)
+
+    monkeypatch.setattr(os, "link", create_target_then_link)
+    with pytest.raises(FileExistsError, match="拒绝覆盖"):
+        store.backup_to(destination)
+    assert destination.read_bytes() == b"created by concurrent process"
