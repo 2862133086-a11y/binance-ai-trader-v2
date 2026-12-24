@@ -618,7 +618,7 @@ def test_commit_account_cancel_rolls_back_on_stale_account_version(tmp_path):
     assert store.load_account_snapshot("paper-main")["state"]["balance"] == 200
 
 
-def test_account_lease_rejects_clock_rollback_and_old_owner_write(tmp_path):
+def test_account_lease_rejects_clock_rollback_and_old_owner_write(tmp_path, monkeypatch):
     store = make_store(tmp_path)
     assert store.acquire_account_lease(
         "clock-account", "worker-a", ttl_seconds=30, now=1000,
@@ -629,6 +629,8 @@ def test_account_lease_rejects_clock_rollback_and_old_owner_write(tmp_path):
     assert store.renew_account_lease(
         "clock-account", "worker-a", ttl_seconds=30, now=900,
     ) is False
+    import backend.trading.paper_order_state as state_module
+    monkeypatch.setattr(state_module.time, "time", lambda: 900)
     with pytest.raises(RuntimeError, match="时钟回拨"):
         store.save_account_snapshot(
             "clock-account", {"balance": 200}, expected_version=0,
