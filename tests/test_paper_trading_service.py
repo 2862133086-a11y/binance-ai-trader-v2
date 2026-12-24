@@ -231,3 +231,68 @@ def test_service_update_price_uses_engine_freshness_checks(monkeypatch):
 
     assert result["status"] == "rejected"
     assert trader.position is not None
+
+
+def test_service_blocks_large_btc_price_jump_before_order_book(monkeypatch):
+    service, trader = make_service(
+        monkeypatch,
+        price_source=lambda symbol: {
+            "status": "success",
+            "symbol": symbol,
+            "price": make_trending_klines()[-1]["close"] * 1.06,
+            "timestamp": int(time.time() * 1000),
+        },
+    )
+
+    result = service.evaluate_symbol(
+        "BTCUSDT",
+        execute=True,
+    )
+
+    assert result["status"] == "rejected"
+    assert result["stage"] == "anomaly"
+    assert "异常跳变" in result["reason"]
+    assert trader.position is None
+
+
+def test_service_uses_stricter_altcoin_price_jump_threshold(monkeypatch):
+    service, trader = make_service(
+        monkeypatch,
+        price_source=lambda symbol: {
+            "status": "success",
+            "symbol": symbol,
+            "price": make_trending_klines()[-1]["close"] * 1.04,
+            "timestamp": int(time.time() * 1000),
+        },
+    )
+
+    result = service.evaluate_symbol(
+        "DOGEUSDT",
+        is_altcoin=True,
+        execute=True,
+    )
+
+    assert result["status"] == "rejected"
+    assert result["stage"] == "anomaly"
+    assert trader.position is None
+
+
+def test_service_rejects_ticker_for_different_symbol(monkeypatch):
+    service, trader = make_service(
+        monkeypatch,
+        price_source=lambda symbol: {
+            "status": "success",
+            "symbol": "ETHUSDT",
+            "price": 100,
+            "timestamp": int(time.time() * 1000),
+        },
+    )
+
+    result = service.evaluate_symbol(
+        "BTCUSDT",
+        execute=True,
+    )
+
+    assert result["status"] == "rejected"
+    assert "交易对不一致" in result["reason"]
+    assert trader.position is None
