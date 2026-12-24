@@ -320,12 +320,22 @@ class FundingResearchRuntime:
 def main(argv=None):
     del argv
     import json
+    import signal
 
     try:
         config = FundingResearchConfig.from_env()
         with FundingArbitrageHistoryStore(config.database_path) as store:
             runtime = FundingResearchRuntime(config, history_store=store)
-            result = runtime.run_forever()
+            previous_handlers = {}
+            def request_stop(signum, frame):
+                runtime.stop()
+            for signum in (signal.SIGINT, signal.SIGTERM):
+                previous_handlers[signum] = signal.signal(signum, request_stop)
+            try:
+                result = runtime.run_forever()
+            finally:
+                for signum, handler in previous_handlers.items():
+                    signal.signal(signum, handler)
     except Exception as error:
         print(json.dumps({
             "status": "error", "mode": "research_only",
