@@ -35,7 +35,7 @@
 - [x] 容器非 root、只读根文件系统等基础加固。
 - [x] Docker smoke test 工作流。
 - [x] 本地数据和模拟账户文件加入忽略规则。
-- [x] 最近一次完整通过的主分支 CI：SHA `65b0fa5e0277eb2fad0ae58de715957975e153c7`，1724 项测试通过，Docker build 与非 root/只读容器检查通过，pip-audit 无已知漏洞，CycloneDX SBOM 上传成功（Actions run #51595612138）。
+- [x] 最近一次完整通过的主分支 CI：SHA `4680845ea85d7cb2eb1cc96d9aed58435a06c50f`，1741 项测试通过，Docker build 与非 root/只读容器检查通过，pip-audit 无已知漏洞，CycloneDX SBOM 上传成功（Actions run #51596236881）。
 - [~] 运行/测试依赖已精确固定版本；尚未为每个 wheel 固定哈希，完整可复现构建仍待加强。
 - [ ] lint、格式检查、静态类型检查纳入 CI。
 - [ ] 覆盖率报告和关键风控路径覆盖率门槛。
