@@ -154,3 +154,26 @@ def predict_next_funding_rate_ewma(
             "不能单独作为自动交易依据，也不能预测多个未来结算周期。"
         ),
     }
+
+def predict_and_store_next_funding_rate_ewma(history_store, **kwargs):
+    """生成并持久化下一期EWMA预测；存储失败时不返回可用预测状态。"""
+    result = predict_next_funding_rate_ewma(**kwargs)
+    if result.get("status") != "success":
+        return result
+    forecast = result["forecast"]
+    try:
+        stored = history_store.record_forecast_snapshot(
+            symbol=forecast["symbol"],
+            forecast_timestamp_ms=forecast["forecast_timestamp_ms"],
+            target_funding_time_ms=forecast["target_funding_time_ms"],
+            predicted_funding_rate=forecast["predicted_funding_rate"],
+            source=forecast["source"],
+        )
+    except Exception as exc:
+        return {
+            "status": "hold",
+            "reason": f"预测快照持久化失败：{exc}",
+            "model": SOURCE,
+        }
+    return {**result, "stored": stored}
+
