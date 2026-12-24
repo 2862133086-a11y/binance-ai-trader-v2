@@ -494,3 +494,9 @@
 - [x] 长期运行内存边界补强：运行器只保留最近一轮扫描结果，并累计有限整数计数，不再将每轮完整行情/策略结果无限追加到进程内存。
 - [x] 运行器最终代码CI #1433成功，1867 passed；Docker构建、pip-audit、CycloneDX SBOM生成/上传全部成功：https://github.com/2862133086-a11y/binance-ai-trader-v2/actions/runs/51618121388
 - [x] 运行器部署文档及环境默认值CI #1431成功，1867 passed：https://github.com/2862133086-a11y/binance-ai-trader-v2/actions/runs/51618042786
+
+- [x] 为systemd/进程管理器补齐退出码语义：正常停止及干净退出的reconciliation_required返回0；后台行情线程故障、运行异常或无法安全关闭返回非0，便于Restart=on-failure正确处理。
+- [x] 新增Linux systemd部署模板：专用非登录用户、独立虚拟环境、只读系统目录、私有/tmp、StateDirectory账户数据目录、NoNewPrivileges和地址族限制；默认分析模式，模拟成交必须显式启用。
+- [x] 新增systemd模板安全属性回归、运行器退出码分类测试；最新代码CI #1440成功，1874 passed，Docker构建、pip-audit、CycloneDX SBOM生成/上传全部成功：https://github.com/2862133086-a11y/binance-ai-trader-v2/actions/runs/51618468446
+- [x] systemd部署说明及环境默认配置CI #1439成功：https://github.com/2862133086-a11y/binance-ai-trader-v2/actions/runs/51618449924
+- [!] systemd单元仍只是仓库模板，尚未在真实Linux服务器上安装和运行验收；不能把CI中的静态配置测试当作生产部署验证。
