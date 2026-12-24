@@ -351,8 +351,7 @@ def test_close_event_identity_distinguishes_reopened_positions():
     )
     assert first_close["status"] == "closed"
 
-    # 模拟导入/恢复的旧时间轴：不同仓位可有相同开仓时间，
-    # 但不能让新仓位误命中旧仓位的平仓幂等回执。
+    # 即使恢复/导入的时间轴出现相同开仓时间，也必须使用独立仓位ID。
     second_open = trader.open_position(
         candidate(),
         timestamp_ms=1_000,
