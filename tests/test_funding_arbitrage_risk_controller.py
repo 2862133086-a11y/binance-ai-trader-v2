@@ -49,6 +49,82 @@ def monitor(controller, **overrides):
     return controller.monitor(**args)
 
 
+
+def make_borrowed_short_trader():
+    trader = FundingArbitragePaperTrader(
+        initial_balance=200,
+        fee_rate=0.0002,
+        slippage_rate=0.0001,
+        max_notional_percent=0.5,
+        spot_borrow_available=True,
+        spot_borrow_rate_per_hour=0.00001,
+    )
+    candidate = evaluate_funding_arbitrage(
+        symbol="BTCUSDT",
+        spot_price=100_000,
+        perpetual_mark_price=100_010,
+        predicted_funding_rate=-0.001,
+        funding_interval_hours=8,
+        next_funding_time_ms=3_601_000,
+        data_timestamp_ms=1_000,
+        now_ms=1_000,
+        holding_period_hours=8,
+        notional_usdt=80,
+        fee_rate=0.00002,
+        slippage_rate=0.00001,
+        basis_risk_buffer_rate=0.00001,
+        spot_borrow_available=True,
+        spot_borrow_rate_per_hour=0.00001,
+    )
+    opened = trader.open_position(
+        candidate,
+        timestamp_ms=1_000,
+        spot_reference_price=100_000,
+        perpetual_reference_price=100_010,
+    )
+    assert opened["status"] == "opened"
+    return trader
+
+
+def test_borrow_unavailable_signal_forces_guarded_paper_exit():
+    trader = make_borrowed_short_trader()
+    result = monitor(
+        FundingArbitrageRiskController(trader),
+        spot_borrow_available=False,
+    )
+
+    assert result["status"] == "exited"
+    assert result["decision"] == "EXIT_REQUIRED"
+    assert "现货借币不可用或收到召回通知" in result["reasons"]
+    assert result["close_result"]["close_reason"] == "spot_borrow_recall"
+    assert trader.position is None
+
+
+def test_borrow_recall_with_stale_market_data_pauses_without_using_old_quotes():
+    trader = make_borrowed_short_trader()
+    result = monitor(
+        FundingArbitrageRiskController(trader),
+        spot_borrow_available=False,
+        spot_data_timestamp_ms=0,
+    )
+
+    assert result["decision"] == "PAUSE_AND_REFRESH"
+    assert result["action"] == "pause_borrow_recall_exit_until_fresh_quotes"
+    assert trader.position is not None
+
+
+def test_borrow_availability_signal_must_be_boolean_or_none():
+    trader = make_borrowed_short_trader()
+    result = monitor(
+        FundingArbitrageRiskController(trader),
+        spot_borrow_available="false",
+    )
+
+    assert result["status"] == "invalid"
+    assert result["decision"] == "PAUSE_AND_REFRESH"
+    assert trader.position is not None
+
+
 def test_healthy_position_is_monitored_without_closing():
     trader = make_trader()
     result = monitor(FundingArbitrageRiskController(trader))
