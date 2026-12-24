@@ -9,6 +9,9 @@ import math
 import threading
 import time
 
+from backend.security.runtime_mode import enforce_paper_only_mode
+from backend.trading.funding_arbitrage_paper_trader import FundingArbitragePaperTrader
+
 
 class FundingArbitragePositionLifecycleRuntime:
     """纸面持仓的结算、盯市和风险退出调度器。"""
@@ -25,8 +28,9 @@ class FundingArbitragePositionLifecycleRuntime:
         poll_interval_seconds=5,
         stop_event=None,
     ):
-        if not callable(getattr(paper_trader, "get_state", None)):
-            raise ValueError("paper_trader必须提供模拟账户状态")
+        if not isinstance(paper_trader, FundingArbitragePaperTrader):
+            raise ValueError("只允许FundingArbitragePaperTrader独立模拟账户")
+        enforce_paper_only_mode()
         if getattr(settlement_scheduler, "paper_trader", None) is not paper_trader:
             raise ValueError("结算调度器必须绑定同一个模拟账户")
         if getattr(risk_controller, "paper_trader", None) is not paper_trader:
