@@ -359,9 +359,7 @@ def calculate_backtest_metrics(result):
         "max_single_profit": round(max_single_profit, 4),
         "max_single_loss": round(max_single_loss, 4),
         "max_consecutive_wins": max_consecutive_wins,
-        "average_consecutive_wins": round(
-            average_consecutive_wins, 4
-        ),
+        "average_consecutive_wins": average_consecutive_wins,
         "average_profit": round(average_profit, 4),
         "average_loss": round(average_loss, 4),
         "average_win_loss_ratio": (
