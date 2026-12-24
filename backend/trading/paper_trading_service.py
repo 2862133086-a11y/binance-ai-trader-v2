@@ -176,6 +176,13 @@ class PaperTradingService:
         if not execute:
             return analysis
 
+        if self.trading_engine.paper_trader.position is not None:
+            return {
+                "status": "rejected",
+                "reason": "模拟账户已有持仓，单仓位模式禁止重复开仓",
+                "analysis": analysis,
+            }
+
         quote = self.price_source(symbol)
 
         if not isinstance(quote, dict) or quote.get("status") != "success":
