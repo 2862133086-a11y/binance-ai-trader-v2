@@ -2463,3 +2463,82 @@ def test_close_fill_requires_reconciliation_when_replay_ledger_is_inconsistent(t
     assert trader.balance == original_balance
     assert store.get_order(registered["order_id"]).filled_quantity == 0
 
+def test_open_fill_runtime_failure_survives_followup_order_read_failure(tmp_path, monkeypatch):
+    service, trader, store = make_store_backed_service(tmp_path)
+    registered = service.register_partial_open_order(
+        "BTCUSDT", "long", 0.02, stop_loss=95,
+    )
+    original_get = store.get_order_for_account
+    reads = 0
+
+    def fail_commit(*_args, **_kwargs):
+        raise RuntimeError("simulated account/order CAS conflict")
+
+    def fail_followup_read(account_key, order_id):
+        nonlocal reads
+        reads += 1
+        if reads > 1:
+            raise OSError("simulated follow-up order read failure")
+        return original_get(account_key, order_id)
+
+    monkeypatch.setattr(trader, "apply_partial_open_fill", fail_commit)
+    monkeypatch.setattr(store, "get_order_for_account", fail_followup_read)
+    result = service.apply_open_fill(
+        registered["order_id"], 0.01, 100,
+        expected_order_version=registered["version"],
+        event_id="open-fill-followup-order-read-failure",
+    )
+
+    assert result["status"] == "reconciliation_required"
+    assert result["order_status"] is None
+    assert result["order_read_error"] == "OSError"
+    assert trader.position is None
+    assert trader.balance == 200
+
+
+def test_open_fill_unexpected_commit_exception_returns_reconciliation_required(tmp_path, monkeypatch):
+    service, trader, store = make_store_backed_service(tmp_path)
+    registered = service.register_partial_open_order(
+        "BTCUSDT", "long", 0.02, stop_loss=95,
+    )
+
+    def fail_commit(*_args, **_kwargs):
+        raise OSError("simulated SQLite commit failure")
+
+    monkeypatch.setattr(trader, "apply_partial_open_fill", fail_commit)
+    result = service.apply_open_fill(
+        registered["order_id"], 0.01, 100,
+        expected_order_version=registered["version"],
+        event_id="open-fill-unexpected-commit-failure",
+    )
+
+    assert result["status"] == "reconciliation_required"
+    assert "OSError" in result["reason"]
+    assert trader.position is None
+    assert trader.balance == 200
+    assert store.get_order(registered["order_id"]).filled_quantity == 0
+
+
+def test_close_fill_unexpected_commit_exception_returns_reconciliation_required(tmp_path, monkeypatch):
+    service, trader, store = make_store_backed_service(tmp_path)
+    trader.open_position("BTCUSDT", "long", 0.1, 100, 90)
+    registered = service.register_partial_close_order(0.1)
+    original_quantity = trader.position.quantity
+    original_balance = trader.balance
+
+    def fail_commit(*_args, **_kwargs):
+        raise OSError("simulated SQLite close commit failure")
+
+    monkeypatch.setattr(trader, "apply_partial_close_fill", fail_commit)
+    result = service.apply_close_fill(
+        registered["order_id"], 0.04, 110,
+        expected_order_version=registered["version"],
+        event_id="close-fill-unexpected-commit-failure",
+    )
+
+    assert result["status"] == "reconciliation_required"
+    assert "OSError" in result["reason"]
+    assert trader.position.quantity == original_quantity
+    assert trader.balance == original_balance
+    assert store.get_order(registered["order_id"]).filled_quantity == 0
+
