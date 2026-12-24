@@ -2250,3 +2250,26 @@ def test_reconciliation_report_marks_intent_storage_failure_unavailable(tmp_path
     assert item["event_history_status"] == "valid"
     assert item["automatic_replay_allowed"] is False
 
+def test_reconciliation_report_returns_unknown_when_order_ledger_is_unavailable(tmp_path, monkeypatch):
+    store = PaperOrderStateStore(tmp_path / "order-ledger-unavailable.sqlite3")
+    service = PaperTradingService(
+        order_state_store=store,
+        account_key="order-ledger-unavailable",
+    )
+
+    def unavailable_orders(*, active_only=False, limit=500, account_key=None):
+        raise OSError("simulated order ledger read failure")
+
+    monkeypatch.setattr(store, "list_orders", unavailable_orders)
+    report = service.get_order_reconciliation_report()
+
+    assert report["read_only"] is True
+    assert report["order_store_status"] == "unavailable"
+    assert report["order_store_error"] == "OSError"
+    assert report["account_snapshot_status"] == "not_checked"
+    assert report["position_status"] == "unknown"
+    assert report["unresolved_count"] is None
+    assert report["account_has_open_position"] is None
+    assert report["items"] == []
+    assert "人工核对" in report["warning"]
+
