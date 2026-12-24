@@ -93,3 +93,16 @@ footer { margin-top: 26px; text-align: center; color: #61758e; font-size: 10px; 
   .admin-buttons button { flex: 1; padding: 10px; }
   .connect-form { align-items: stretch; flex-direction: column; }
 }
+
+.review-panel { margin-bottom: 16px; }
+.review-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.review-summary > div { padding: 13px; border: 1px solid var(--border); border-radius: 10px; background: #0e1929; min-width: 0; }
+.review-summary span { display: block; color: var(--muted); font-size: 10px; margin-bottom: 8px; }
+.review-summary strong { font: 600 17px "DM Mono", monospace; overflow-wrap: anywhere; }
+.finding-list { display: grid; gap: 8px; margin-top: 14px; }
+.finding-list article { display: grid; gap: 6px; border-left: 2px solid #d9a65d; padding: 9px 12px; background: #1e2938; border-radius: 0 8px 8px 0; }
+.finding-list article strong { font-size: 12px; font-weight: 600; }
+.finding-list article span { color: var(--muted); font: 10px "DM Mono", monospace; overflow-wrap: anywhere; }
+@media (max-width: 620px) {
+  .review-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
