@@ -1,5 +1,6 @@
 import pytest
 
+import backend.backtest.strategy_lab as strategy_lab
 from backend.backtest.strategy_lab import run_strategy_experiments
 
 
@@ -83,3 +84,60 @@ def test_strategy_lab_reports_failed_experiment():
             warmup_candles=5,
             test_candles=5,
         )
+
+
+
+def test_strategy_experiments_isolate_mutable_price_data(monkeypatch):
+    prices = make_prices()
+    original_close = prices[0]["close"]
+    seen_initial_closes = []
+
+    def fake_walk_forward(
+        prices,
+        strategy_factory,
+        warmup_candles,
+        test_candles,
+        step_candles,
+        engine_config,
+    ):
+        seen_initial_closes.append(prices[0]["close"])
+        prices[0]["close"] = 999999
+        return {
+            "status": "success",
+            "engine_config": engine_config,
+            "folds": [{
+                "warmup_start": 0,
+                "test_start": 5,
+                "test_end": 10,
+                "metrics": {
+                    "total_trades": 0,
+                    "winning_trades": 0,
+                    "losing_trades": 0,
+                    "total_profit": 0,
+                    "total_loss": 0,
+                    "net_profit": 0,
+                    "total_fees": 0,
+                    "max_drawdown": 0,
+                },
+            }],
+        }
+
+    monkeypatch.setattr(
+        strategy_lab,
+        "run_walk_forward",
+        fake_walk_forward,
+    )
+
+    run_strategy_experiments(
+        prices,
+        {
+            "rule_v1": hold_strategy_factory,
+            "rule_v2": hold_strategy_factory,
+        },
+        warmup_candles=5,
+        test_candles=5,
+        engine_config={"initial_balance": 200},
+    )
+
+    assert seen_initial_closes == [original_close, original_close]
+    assert prices[0]["close"] == original_close
