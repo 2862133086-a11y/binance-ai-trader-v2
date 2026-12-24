@@ -75,8 +75,6 @@ class BacktestEngine:
             risk_percent,
             max_position_percent,
             stop_loss_percent,
-            min_risk_reward_ratio,
-            min_altcoin_risk_reward_ratio,
         ]
 
         if not all(_valid_number(v) for v in values):
@@ -104,7 +102,10 @@ class BacktestEngine:
             raise ValueError("allow_short必须是布尔值")
 
         if (
-            min_risk_reward_ratio <= 0
+            not _valid_number(min_risk_reward_ratio)
+            or min_risk_reward_ratio <= 0
+            or not _valid_number(min_altcoin_risk_reward_ratio)
+            or min_altcoin_risk_reward_ratio <= 0
             or min_altcoin_risk_reward_ratio < min_risk_reward_ratio
         ):
             raise ValueError("风险收益比阈值无效，山寨币阈值不得低于普通币")
