@@ -165,6 +165,7 @@ class FundingArbitrageOrderStateMachine:
                 or leg.get("order_id") != original["order_id"]
                 or leg.get("side") != original["side"]
                 or leg.get("quantity") != original["quantity"]
+                or not isinstance(leg.get("status"), str)
                 or leg.get("status") not in LEG_STATES
                 or not _finite(leg.get("filled_quantity"))
                 or not 0 <= leg["filled_quantity"] <= leg["quantity"]
@@ -191,6 +192,13 @@ class FundingArbitrageOrderStateMachine:
                 or (
                     leg.get("status") == "FILLED"
                     and leg["filled_quantity"] != leg["quantity"]
+                )
+                or (
+                    leg.get("reason") is not None
+                    and (
+                        not isinstance(leg.get("reason"), str)
+                        or not leg["reason"].strip()
+                    )
                 )
                 or (
                     leg.get("updated_at_ms") is not None
