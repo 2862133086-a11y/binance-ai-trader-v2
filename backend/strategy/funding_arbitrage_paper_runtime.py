@@ -20,6 +20,15 @@ from backend.trading.funding_arbitrage_paper_trader import (
 )
 
 
+def _valid_finite_number(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(float(value))
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
 @dataclass(frozen=True)
 class FundingPaperExecutionConfig:
     enabled: bool = False
@@ -61,8 +70,7 @@ class FundingPaperExecutionConfig:
             raise ValueError("max_settlement_events_per_cycle必须在1到50之间")
         if (
             isinstance(self.max_slippage_bps, bool)
-            or not isinstance(self.max_slippage_bps, (int, float))
-            or not math.isfinite(float(self.max_slippage_bps))
+            or not _valid_finite_number(self.max_slippage_bps)
             or not 0 < self.max_slippage_bps <= 100
         ):
             raise ValueError("max_slippage_bps必须大于0且不超过100")
@@ -146,9 +154,7 @@ class FundingArbitragePaperRuntime:
         bankrupt = account.get("bankrupt")
         has_open_position = account.get("has_open_position")
         if (
-            isinstance(balance, bool)
-            or not isinstance(balance, (int, float))
-            or not math.isfinite(float(balance))
+            not _valid_finite_number(balance)
             or not isinstance(bankrupt, bool)
             or not isinstance(has_open_position, bool)
         ):
@@ -263,9 +269,7 @@ class FundingArbitragePaperRuntime:
                 updated_bankrupt = account.get("bankrupt")
                 updated_has_position = account.get("has_open_position")
                 if (
-                    isinstance(updated_balance, bool)
-                    or not isinstance(updated_balance, (int, float))
-                    or not math.isfinite(float(updated_balance))
+                    not _valid_finite_number(updated_balance)
                     or not isinstance(updated_bankrupt, bool)
                     or updated_has_position is not True
                 ):
