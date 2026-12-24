@@ -1345,3 +1345,54 @@ def test_service_account_lease_blocks_second_writer_until_owner_releases(tmp_pat
     )
     assert third._account_lease_acquired is True
     assert third.close() is True
+
+
+def test_idempotent_replay_does_not_advance_stale_trader_account_version(tmp_path):
+    store = PaperOrderStateStore(tmp_path / "stale-worker.sqlite3")
+    trader_a = PaperTrader(
+        initial_balance=200, fee_rate=0, slippage_rate=0,
+        state_store=store, account_key="stale-worker",
+    )
+    service_a = PaperTradingService(
+        trading_engine=TradingEngine(paper_trader=trader_a),
+        order_state_store=store, account_key="stale-worker",
+    )
+    # 第二个实例在首次成交前加载旧快照，模拟另一个worker的陈旧内存。
+    trader_b = PaperTrader(
+        initial_balance=200, fee_rate=0, slippage_rate=0,
+        state_store=store, account_key="stale-worker",
+    )
+    service_b = PaperTradingService(
+        trading_engine=TradingEngine(paper_trader=trader_b),
+        order_state_store=store, account_key="stale-worker",
+    )
+    registered = service_a.register_partial_open_order(
+        "BTCUSDT", "long", 0.02, stop_loss=95,
+    )
+    first = service_a.apply_open_fill(
+        registered["order_id"], 0.01, 100,
+        expected_order_version=registered["version"],
+        event_id="stale-worker-first-fill",
+    )
+    assert first["status"] == "partially_filled"
+    assert trader_a._state_version == 1
+    assert trader_b._state_version == 0
+
+    replay = service_b.apply_open_fill(
+        registered["order_id"], 0.01, 100,
+        expected_order_version=first["order"].version,
+        event_id="stale-worker-first-fill",
+    )
+    assert replay["status"] == "duplicate"
+    # 幂等重放不能把陈旧worker的版本号推进到新快照版本。
+    assert trader_b._state_version == 0
+
+    stale_write = service_b.apply_open_fill(
+        registered["order_id"], 0.01, 102,
+        expected_order_version=first["order"].version,
+        event_id="stale-worker-second-fill",
+    )
+    assert stale_write["status"] == "reconciliation_required"
+    assert store.get_order(registered["order_id"]).filled_quantity == 0.01
+    snapshot = store.load_account_snapshot("stale-worker")
+    assert snapshot["state"]["position"]["quantity"] == 0.01

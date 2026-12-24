@@ -301,7 +301,8 @@ class PaperTrader:
                         event_id=paper_order_event_id,
                         event_time=paper_order_event_time,
                     )
-                    self._state_version = result["account_version"]
+                    if not result.get("idempotent_replay", False):
+                        self._state_version = result["account_version"]
                     return result
                 if paper_order_id is not None and paper_order_partial_fill_quantity is not None:
                     result = self.state_store.commit_account_partial_fill(
@@ -315,7 +316,8 @@ class PaperTrader:
                         event_id=paper_order_event_id,
                         event_time=paper_order_event_time,
                     )
-                    self._state_version = result["account_version"]
+                    if not result.get("idempotent_replay", False):
+                        self._state_version = result["account_version"]
                     return result
                 if paper_order_id is not None:
                     result = self.state_store.commit_account_fill(
@@ -329,7 +331,8 @@ class PaperTrader:
                         event_id=paper_order_event_id,
                         event_time=time.time(),
                     )
-                    self._state_version = result["account_version"]
+                    if not result.get("idempotent_replay", False):
+                        self._state_version = result["account_version"]
                     return result
                 else:
                     self._state_version = self.state_store.save_account_snapshot(
