@@ -490,6 +490,7 @@ class FundingArbitragePaperTrader:
                             "end_time_ms": end_ms,
                             "effective_rate_per_hour": float(rate),
                             "borrow_cost_usdt": segment_cost,
+                            "spot_price_usdt": float(spot_price),
                             "source": "explicit_rate_interval_schedule",
                         })
                         borrow_cost += segment_cost
@@ -535,6 +536,9 @@ class FundingArbitragePaperTrader:
                         "end_time_ms": timestamp_ms,
                         "effective_rate_per_hour": effective_borrow_rate,
                         "borrow_cost_usdt": borrow_cost,
+                        "spot_price_usdt": (
+                            float(spot_price) if position["spot_side"] == "short" else None
+                        ),
                         "source": (
                             "settlement_interval_input"
                             if effective_spot_borrow_rate_per_hour is not None
