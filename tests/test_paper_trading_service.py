@@ -1744,10 +1744,12 @@ def test_close_waits_for_inflight_heartbeat_before_releasing_lease(tmp_path, mon
     close_thread = None
     try:
         assert heartbeat_entered.wait(timeout=3)
+        # 将关闭等待上限压到旧实现的最短值；旧实现会在1秒后错误释放，
+        # 新实现必须等待续租真正结束，不能靠一个短暂的等待窗口误通过。
+        service.account_lease_ttl_seconds = 0.01
         close_thread = threading.Thread(target=lambda: close_result.append(service.close()))
         close_thread.start()
-        # close已发出停止信号，但必须等待正在进行的renew完成。
-        assert not release_observed.wait(timeout=0.2)
+        assert not release_observed.wait(timeout=1.2)
         assert close_thread.is_alive()
         allow_heartbeat_to_finish.set()
         close_thread.join(timeout=3)
