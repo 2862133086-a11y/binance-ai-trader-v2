@@ -132,3 +132,22 @@ print(review["by_asset_type"])
 ### 双腿模拟订单状态机
 
 `funding_arbitrage_order_state.py` 单独追踪现货腿和永续腿的提交、部分成交、完全成交、撤单中、撤单、拒单和超时状态。它会将单腿已成交而对腿未完成标记为 `HEDGE_INCOMPLETE`；一腿终态且无成交时要求取消另一腿；已出现单腿成交而另一腿终止时输出 `EMERGENCY_UNWIND_REQUIRED`。成交数量必须单调增加且不能超过委托量，订单事件时间必须严格递增。该状态机只接受模拟回报，不调用真实交易所订单接口。执行协调器的 `execute_from_order_state` 已连接该状态机：完整双腿成交才尝试由 PaperTrader 接管；一腿拒单/撤单会要求取消对腿；单腿已成交而对腿终止时记入紧急退出成本；若两腿已成交但模拟账户拒绝接管，也会记录模拟紧急退出成本。
+
+
+### 资金费率套利模拟账户持久化
+
+`FundingArbitragePaperTrader` 可注入 `FundingArbitrageAccountStore`，将余额、当前双腿仓位、资金费/借币结算、平仓历史和紧急退出成本写入SQLite。每次变更使用版本号乐观锁和事务保存；保存失败会回滚本次内存变更，检测到其他实例已更新账户时拒绝陈旧写入。重启时会恢复账户，并要求风险配置与原账户快照完全一致。
+
+```python
+from backend.trading.funding_arbitrage_account_store import FundingArbitrageAccountStore
+from backend.trading.funding_arbitrage_paper_trader import FundingArbitragePaperTrader
+
+store = FundingArbitrageAccountStore("data/funding_arbitrage_paper.sqlite3")
+trader = FundingArbitragePaperTrader(
+    initial_balance=200.0,
+    state_store=store,
+    account_key="funding-arbitrage-paper",
+)
+```
+
+调用方负责在进程结束时关闭 `store`。未注入持久化存储时，模拟账户仍为进程内存状态。该模块只记录纸面模拟结果，不具备真实交易下单能力。
