@@ -208,6 +208,7 @@ class FundingArbitrageExecutionCoordinator:
                     emergency_cost,
                     reason="unhedged_partial_fill_emergency_unwind",
                     timestamp_ms=timestamp_ms,
+                    event_id=f"{candidate.get('symbol', 'unknown')}:{timestamp_ms}:partial_fill_unwind",
                 )
                 event = {
                     "status": "emergency_unwind" if ledger_result.get("status") == "recorded" else "emergency_unwind_accounting_failed",
@@ -274,6 +275,7 @@ class FundingArbitrageExecutionCoordinator:
                     emergency_cost,
                     reason="filled_legs_rejected_by_paper_account",
                     timestamp_ms=timestamp_ms,
+                    event_id=f"{candidate.get('symbol', 'unknown')}:{timestamp_ms}:paper_account_reject",
                 )
                 event = {
                     "status": (
@@ -299,6 +301,7 @@ class FundingArbitrageExecutionCoordinator:
                 adjustment = self.paper_trader.record_execution_adjustment_cost(
                     residual_cost,
                     reason="partial_fill_residual_emergency_unwind",
+                    event_id=f"{candidate.get('symbol', 'unknown')}:{timestamp_ms}:residual_adjustment",
                 )
                 if adjustment.get("status") != "recorded":
                     unwind = self.paper_trader.close_position(
@@ -375,7 +378,10 @@ class FundingArbitrageExecutionCoordinator:
             + 2 * self.paper_trader.slippage_rate
         )
         ledger = self.paper_trader.record_standalone_execution_cost(
-            emergency_cost, reason=reason, timestamp_ms=timestamp_ms
+            emergency_cost,
+            reason=reason,
+            timestamp_ms=timestamp_ms,
+            event_id=f"{state.get('symbol', 'unknown')}:{timestamp_ms}:{reason}",
         )
         event = {
             "status": "emergency_unwind" if ledger.get("status") == "recorded" else "emergency_unwind_accounting_failed",
