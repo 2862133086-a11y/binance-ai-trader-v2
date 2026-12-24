@@ -102,7 +102,7 @@ def patch_analysis(monkeypatch, decision="LONG", atr_ratio=0.01):
         lambda *args, **kwargs: {
             "decision": decision,
             "reasons": ["测试信号"],
-            "liquidity_target": 105 if decision == "LONG" else 95,
+            "liquidity_target": 115 if decision == "LONG" else 90,
         },
     )
 
@@ -120,7 +120,7 @@ def test_analyze_generates_long_with_dynamic_stop(monkeypatch):
     assert result["status"] == "success"
     assert result["decision"] == "LONG"
     assert result["stop_loss"] == pytest.approx(93.5)
-    assert result["take_profit"] == 105
+    assert result["take_profit"] == 115
     assert result["risk_reward_ratio"] > 0
     assert result["short_approved"] is False
     assert trader.position is None
@@ -139,7 +139,7 @@ def test_analyze_short_runs_separate_short_guard(monkeypatch):
     assert result["status"] == "success"
     assert result["decision"] == "SHORT"
     assert result["stop_loss"] == pytest.approx(106.5)
-    assert result["take_profit"] == 95
+    assert result["take_profit"] == 90
     assert result["risk_reward_ratio"] > 0
     assert result["short_approved"] is True
     assert trader.position is None
@@ -226,7 +226,7 @@ def test_execute_enforces_altcoin_position_and_risk_limits():
         "current_price": 100,
         "atr": 1,
         "stop_loss": 90,
-        "take_profit": 110,
+        "take_profit": 120,
     }
 
     result = engine.execute(
@@ -306,7 +306,7 @@ def test_execute_rejects_short_without_short_approval():
         "current_price": 100,
         "atr": 1,
         "stop_loss": 105,
-        "take_profit": 95,
+        "take_profit": 90,
     }
 
     result = engine.execute(
@@ -370,7 +370,7 @@ def test_execute_short_requires_and_accepts_short_audit_evidence():
         "current_price": 100,
         "atr": 1,
         "stop_loss": 106.5,
-        "take_profit": 95,
+        "take_profit": 90,
     }
 
     result = engine.execute(
