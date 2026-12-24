@@ -842,3 +842,42 @@ def test_account_scoped_order_lookup_validates_account_and_order_id(tmp_path):
         store.get_order_for_account(" ", "some-order")
     with pytest.raises(ValueError, match="order_id"):
         store.get_order_for_account("account-a", " ")
+
+def test_order_event_reads_are_scoped_to_the_intent_account(tmp_path):
+    store = PaperOrderStateStore(tmp_path / "account-scoped-events.sqlite3")
+    intent = {
+        "intent_type": "OPEN", "symbol": "BTCUSDT", "side": "long",
+        "quantity": 0.25, "stop_loss": 90000.0, "take_profit": 110000.0,
+        "is_altcoin": False, "short_approved": False,
+    }
+    own = store.register_order_with_intent(
+        "account-a-order", "BTCUSDT", "BUY", 0.25,
+        account_key="account-a", intent=intent, created_at=10,
+    )
+    foreign = store.register_order_with_intent(
+        "account-b-order", "BTCUSDT", "BUY", 0.25,
+        account_key="account-b", intent=intent, created_at=11,
+    )
+    store.apply_event(
+        own.order_id, event_id="account-a-submit", status="SUBMITTED",
+        expected_version=0, event_time=12,
+    )
+    store.apply_event(
+        foreign.order_id, event_id="account-b-submit", status="SUBMITTED",
+        expected_version=0, event_time=13,
+    )
+
+    assert [event["event_id"] for event in store.list_events_for_account(
+        "account-a", own.order_id
+    )] == ["account-a-submit"]
+    assert store.list_events_for_account("account-a", foreign.order_id) == []
+    assert [event["event_id"] for event in store.list_events_for_account(
+        "account-b", foreign.order_id
+    )] == ["account-b-submit"]
+
+
+def test_order_event_reads_reject_invalid_order_id(tmp_path):
+    store = PaperOrderStateStore(tmp_path / "invalid-scoped-events.sqlite3")
+    with pytest.raises(ValueError, match="order_id"):
+        store.list_events_for_account("paper-main", " ")
+
