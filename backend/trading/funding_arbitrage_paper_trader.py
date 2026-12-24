@@ -4,6 +4,7 @@
 现货与永续合约两条腿作为一个原子策略仓位管理。
 """
 
+import copy
 import math
 import threading
 
@@ -30,6 +31,8 @@ class FundingArbitragePaperTrader:
         max_leg_mismatch_percent=0.01,
         spot_borrow_available=False,
         spot_borrow_rate_per_hour=0.0,
+        state_store=None,
+        account_key="funding-arbitrage-paper",
     ):
         values = (
             initial_balance,
@@ -68,6 +71,11 @@ class FundingArbitragePaperTrader:
         self.history = []
         self.execution_events = []
         self._lock = threading.RLock()
+        self._state_store = state_store
+        self._account_key = account_key
+        self._state_version = 0
+        if self._state_store is not None:
+            self._restore_or_initialize_persisted_state()
 
     @staticmethod
     def _reject(reason):
