@@ -672,3 +672,11 @@ def test_negative_equity_curve_is_rejected():
 
     with pytest.raises(ValueError):
         calculate_backtest_metrics(result)
+def test_boolean_equity_curve_is_rejected():
+    """资金曲线中出现布尔值时应拒绝。"""
+    result = make_result()
+
+    result["equity_curve"] = [200, True]
+
+    with pytest.raises(ValueError):
+        calculate_backtest_metrics(result)
