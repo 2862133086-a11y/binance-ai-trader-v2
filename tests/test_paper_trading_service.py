@@ -3541,7 +3541,7 @@ def test_stale_service_after_lease_takeover_cannot_mutate_position_or_snapshot(t
         require_account_lease=True,
     )
     first_trader = first.trading_engine.paper_trader
-    first_trader.open_position("BTCUSDT", "long", 0.1, 100, 90)
+    first_trader.open_position("BTCUSDT", "long", 0.005, 100, 90)
     before = store.load_account_snapshot("lease-fence")
     original_owner = first.account_lease_owner_id
 
@@ -3567,7 +3567,7 @@ def test_stale_service_after_lease_takeover_cannot_mutate_position_or_snapshot(t
     assert "租约丢失" in blocked["reason"]
     after = store.load_account_snapshot("lease-fence")
     assert after == before
-    assert first_trader.position.quantity == pytest.approx(0.1)
+    assert first_trader.position.quantity == pytest.approx(0.005)
     assert first_trader.balance == pytest.approx(before["state"]["balance"])
 
     assert first.close() is False
