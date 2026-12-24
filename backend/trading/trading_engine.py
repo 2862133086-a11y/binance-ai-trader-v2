@@ -497,14 +497,18 @@ class TradingEngine:
         order_book_timestamp_ms = _timestamp_ms(
             order_book.get("timestamp")
         )
+        max_quote_book_skew_ms = (
+            min(self.max_market_data_delay, 2.0) * 1000
+        )
         if (
             quote_timestamp_ms is None
             or order_book_timestamp_ms is None
-            or order_book_timestamp_ms < quote_timestamp_ms
+            or quote_timestamp_ms - order_book_timestamp_ms
+            > max_quote_book_skew_ms
         ):
             return {
                 "status": "rejected",
-                "reason": "订单簿快照早于最新报价，拒绝使用旧盘口",
+                "reason": "订单簿快照相对最新报价过旧，拒绝使用旧盘口",
             }
 
         current_price = analysis.get("current_price")
