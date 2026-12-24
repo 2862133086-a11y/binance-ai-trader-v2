@@ -164,3 +164,112 @@ def test_historical_settlement_loader_uses_previous_closed_minute_for_unaligned_
         (unaligned_funding_time // 60_000 - 1) * 60_000 + 59_999
     )
 
+def paginated_event(timestamp):
+    return {
+        "timestamp_ms": timestamp,
+        "funding_rate": 0.0001,
+        "mark_price": 100_010.0,
+        "spot_price": 100_005.0,
+        "spot_price_timestamp_ms": timestamp - 1,
+        "spot_price_source": "previous_closed_1m",
+    }
+
+
+def test_paginated_history_loader_advances_cursor_without_duplicates(monkeypatch):
+    first = [paginated_event(1_000), paginated_event(2_000)]
+    second = [paginated_event(3_000)]
+    calls = []
+
+    def fake_loader(symbol, **kwargs):
+        calls.append(kwargs)
+        if len(calls) == 1:
+            return {"status": "success", "data": first}
+        return {"status": "success", "data": second}
+
+    monkeypatch.setattr(market, "get_historical_funding_settlement_events", fake_loader)
+    result = market.get_historical_funding_settlement_events_paginated(
+        "btcusdt",
+        start_time_ms=1_000,
+        end_time_ms=5_000,
+        page_size=2,
+        max_events=4,
+    )
+
+    assert result["status"] == "success"
+    assert result["downloaded_events"] == 3
+    assert [item["timestamp_ms"] for item in result["data"]] == [1_000, 2_000, 3_000]
+    assert calls[1]["start_time_ms"] == 2_001
+
+
+def test_paginated_history_loader_returns_partial_cursor_at_event_limit(monkeypatch):
+    batch = [paginated_event(1_000 + index * 1_000) for index in range(50)]
+    monkeypatch.setattr(
+        market,
+        "get_historical_funding_settlement_events",
+        lambda symbol, **kwargs: {"status": "success", "data": batch},
+    )
+    result = market.get_historical_funding_settlement_events_paginated(
+        "BTCUSDT",
+        start_time_ms=1_000,
+        end_time_ms=100_000,
+        page_size=50,
+        max_events=50,
+    )
+
+    assert result["status"] == "partial"
+    assert result["has_more"] is True
+    assert result["next_start_time_ms"] == batch[-1]["timestamp_ms"] + 1
+
+
+def test_paginated_history_loader_discards_partial_results_after_page_error(monkeypatch):
+    responses = iter([
+        {"status": "success", "data": [paginated_event(1_000), paginated_event(2_000)]},
+        {"status": "error", "message": "network timeout"},
+    ])
+    monkeypatch.setattr(
+        market,
+        "get_historical_funding_settlement_events",
+        lambda symbol, **kwargs: next(responses),
+    )
+    result = market.get_historical_funding_settlement_events_paginated(
+        "BTCUSDT",
+        start_time_ms=1_000,
+        end_time_ms=5_000,
+        page_size=2,
+        max_events=4,
+    )
+
+    assert result["status"] == "error"
+    assert result["data"] == []
+    assert "network timeout" in result["message"]
+
+
+def test_paginated_history_loader_rejects_duplicate_or_unsorted_page(monkeypatch):
+    batch = [paginated_event(2_000), paginated_event(1_000)]
+    monkeypatch.setattr(
+        market,
+        "get_historical_funding_settlement_events",
+        lambda symbol, **kwargs: {"status": "success", "data": batch},
+    )
+    result = market.get_historical_funding_settlement_events_paginated(
+        "BTCUSDT",
+        start_time_ms=1_000,
+        end_time_ms=5_000,
+        page_size=2,
+        max_events=4,
+    )
+
+    assert result["status"] == "error"
+    assert result["data"] == []
+
+
+def test_paginated_history_loader_rejects_invalid_limits():
+    assert market.get_historical_funding_settlement_events_paginated(
+        "BTCUSDT", start_time_ms=1_000, end_time_ms=5_000,
+        page_size=51, max_events=100,
+    )["status"] == "error"
+    assert market.get_historical_funding_settlement_events_paginated(
+        "BTCUSDT", start_time_ms=1_000, end_time_ms=5_000,
+        page_size=50, max_events=201,
+    )["status"] == "error"
+
