@@ -417,8 +417,10 @@
 - [x] 启用租约的PaperTradingService在账户写操作前续租；租约丢失后fail closed，不自动重新获取。
 - [x] 支持PAPER_REQUIRE_ACCOUNT_LEASE=true或构造参数require_account_lease=True；默认关闭以保持旧部署兼容。
 - [x] 增加并发worker互斥、租约过期接管、owner隔离和服务层写入阻断测试。
-- [~] 租约依赖服务端定期调用账户写操作或显式部署心跳；当前没有后台自动心跳线程，空闲超过TTL后租约可被接管，旧实例下一次写入会被拒绝。
-- [~] 直接绕过PaperTradingService调用PaperTrader的写入不受该服务租约保护；生产启用租约时应统一通过服务入口。
+- [x] PaperTradingService后台心跳按TTL约三分之一续租；后台心跳、前台续租和close通过同一把锁串行化，避免旧心跳在关闭/释放后复活租约。
+- [x] 启用租约且PaperTrader与服务共享同一SQLite账户时，PaperTrader直接写入也携带owner并在事务内fencing；旧owner失效或服务关闭后不能退化为无租约写入。
+- [~] 直接调用PaperTrader.close_position仍可能绕过服务层订单intent/订单状态机，因此统一业务平仓入口仍应使用PaperTradingService。
+- [~] 进程强杀、多主机时钟偏差、SQLite共享文件系统可靠性和部署级接管演练仍未完成。
 
 
 ## 2026-12-24 多实例幂等重放不推进陈旧账户版本
