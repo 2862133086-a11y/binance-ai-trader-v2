@@ -254,7 +254,19 @@ class FundingArbitragePaperSupervisor:
     @staticmethod
     def _fatal_child_result(result):
         status = result.get("status")
-        if status in {"error", "reconciliation_required", "blocked", "exit_failed"}:
+        if status in {
+            "error",
+            "reconciliation_required",
+            "blocked",
+            "exit_failed",
+            "unknown",
+            "partial",
+            "emergency_unwind_accounting_failed",
+            "emergency_unwind_failed",
+            "cancel_other_leg_required",
+            "awaiting_counterleg_completion",
+            "awaiting_order_updates",
+        }:
             return result.get("reason", "子运行器进入停止/人工对账状态")
         settlement = result.get("settlement")
         if isinstance(settlement, dict) and settlement.get("status") in {
