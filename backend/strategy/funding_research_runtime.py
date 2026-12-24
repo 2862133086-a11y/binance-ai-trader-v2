@@ -247,7 +247,7 @@ class FundingResearchRuntime:
                             "spot_price", "perpetual_mark_price",
                             "next_funding_time_ms", "funding_interval_hours",
                             "funding_interval_source", "observed_last_funding_rate",
-                            "basis_rate",
+                            "spot_perpetual_basis_rate",
                         )
                     },
                     "forecast": forecast,
