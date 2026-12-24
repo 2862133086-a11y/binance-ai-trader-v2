@@ -1817,26 +1817,44 @@ def test_partial_close_cancel_preserves_fill_replay_and_rejects_new_late_fill(tm
         expected_order_version=first["order"].version,
     )
     assert pending["status"] == "cancel_pending"
-    cancelled = service.confirm_order_cancel(
-        registered["order_id"],
-        event_id="close-cancel-replay-confirm",
-        expected_order_version=pending["version"],
-    )
-    assert cancelled["status"] == "cancelled"
-    assert cancelled["filled_quantity"] == pytest.approx(0.02)
-    assert cancelled["remaining_quantity"] == pytest.approx(0.03)
-    assert trader.position.close_order_id is None
 
-    before = (
+    # 撤单请求发出后、确认返回前仍可能收到真实成交回报；模拟账本必须接收
+    # 这笔迟到但有效的增量成交，并在撤单确认时保留它。
+    during_cancel = service.apply_close_fill(
+        registered["order_id"], 0.01, 111,
+        expected_order_version=pending["version"],
+        event_id="close-cancel-race-fill",
+    )
+    assert during_cancel["status"] == "partially_closed"
+    assert during_cancel["order"].status == "CANCEL_PENDING"
+    before_cancel_confirmation = (
         trader.balance,
         trader.position.quantity,
         trader.position.realized_gross_pnl,
         trader.position.realized_exit_fee,
     )
+
+    cancelled = service.confirm_order_cancel(
+        registered["order_id"],
+        event_id="close-cancel-replay-confirm",
+        expected_order_version=during_cancel["order"].version,
+    )
+    assert cancelled["status"] == "cancelled"
+    assert cancelled["filled_quantity"] == pytest.approx(0.03)
+    assert cancelled["remaining_quantity"] == pytest.approx(0.02)
+    assert trader.position.close_order_id is None
+    assert (
+        trader.balance,
+        trader.position.quantity,
+        trader.position.realized_gross_pnl,
+        trader.position.realized_exit_fee,
+    ) == before_cancel_confirmation
+
+    before = before_cancel_confirmation
     replay = service.apply_close_fill(
-        registered["order_id"], 0.02, 110,
+        registered["order_id"], 0.01, 111,
         expected_order_version=cancelled["version"],
-        event_id="close-cancel-replay-fill",
+        event_id="close-cancel-race-fill",
     )
     assert replay["status"] == "duplicate"
     assert (
@@ -1860,5 +1878,5 @@ def test_partial_close_cancel_preserves_fill_replay_and_rejects_new_late_fill(tm
         trader.position.realized_exit_fee,
     ) == before
 
-    next_order = service.register_partial_close_order(0.08)
+    next_order = service.register_partial_close_order(0.07)
     assert next_order["status"] == "submitted"
