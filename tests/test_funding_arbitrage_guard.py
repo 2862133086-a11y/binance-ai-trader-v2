@@ -124,3 +124,28 @@ def test_same_direction_legs_are_rejected_as_unhedged():
     assert result["decision"] == "PAUSE_AND_REFRESH"
     assert any("方向相反" in reason for reason in result["reasons"])
 
+
+
+@pytest.mark.parametrize("equity, expected_coverage", [(0.0, 0.0), (-2.0, -0.4)])
+def test_non_positive_margin_equity_requires_exit_when_quotes_are_fresh(
+    equity,
+    expected_coverage,
+):
+    result = assess(margin_equity_usdt=equity, maintenance_margin_usdt=5.0)
+
+    assert result["decision"] == "EXIT_REQUIRED"
+    assert result["metrics"]["margin_coverage_ratio"] == pytest.approx(
+        expected_coverage
+    )
+    assert any("保证金权益" in reason for reason in result["reasons"])
+
+
+def test_non_positive_margin_equity_with_stale_quotes_still_pauses():
+    result = assess(
+        margin_equity_usdt=-2.0,
+        maintenance_margin_usdt=5.0,
+        spot_data_timestamp_ms=NOW - 31_000,
+    )
+
+    assert result["decision"] == "PAUSE_AND_REFRESH"
+    assert "metrics" not in result
