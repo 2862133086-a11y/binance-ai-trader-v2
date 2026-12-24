@@ -49,6 +49,136 @@ def _validate_research_notional(
         )
     return float(notional)
 
+def load_funding_paper_margin_assumptions(environ=None):
+    """读取部署者明确提供的纸面保证金率；不猜测交易所分档规则。"""
+    values = os.environ if environ is None else environ
+    required = {
+        "spot_collateral_rate": "FUNDING_PAPER_SPOT_COLLATERAL_RATE",
+        "perpetual_initial_margin_rate": "FUNDING_PAPER_PERPETUAL_INITIAL_MARGIN_RATE",
+        "perpetual_maintenance_margin_rate": "FUNDING_PAPER_PERPETUAL_MAINTENANCE_MARGIN_RATE",
+    }
+    missing = [name for name in required.values() if not str(values.get(name, "")).strip()]
+    if missing:
+        raise RuntimeError(
+            "启用持仓风险监控前必须明确配置保证金假设：" + ", ".join(missing)
+        )
+    try:
+        assumptions = {
+            key: float(values[name]) for key, name in required.items()
+        }
+        assumptions["additional_buffer_rate"] = float(
+            values.get("FUNDING_PAPER_ADDITIONAL_BUFFER_RATE", "0.10")
+        )
+        assumptions["minimum_maintenance_coverage"] = float(
+            values.get("FUNDING_PAPER_MIN_MAINTENANCE_COVERAGE", "1.5")
+        )
+    except (TypeError, ValueError, OverflowError) as error:
+        raise ValueError("资金费率纸面保证金假设必须为有限数字") from error
+
+    from backend.risk.funding_arbitrage_margin import estimate_funding_arbitrage_margin
+
+    validation = estimate_funding_arbitrage_margin(
+        {
+            "spot_side": "long",
+            "perpetual_side": "short",
+            "spot_quantity": 0.001,
+            "perpetual_quantity": 0.001,
+        },
+        spot_price=100.0,
+        perpetual_price=100.0,
+        account_equity_usdt=200.0,
+        **assumptions,
+    )
+    if validation.get("status") != "success":
+        raise ValueError(
+            "纸面保证金假设无效：" + str(validation.get("reason", "参数验证失败"))
+        )
+    return assumptions
+
+
+def build_funding_paper_margin_provider(margin_assumptions, *, max_loss_usdt):
+    """用模拟账本现金余额加双腿未实现价格损益计算标记权益。"""
+    if not isinstance(margin_assumptions, dict):
+        raise ValueError("margin_assumptions必须是显式保证金参数字典")
+    if not _valid_finite_number(max_loss_usdt) or max_loss_usdt <= 0:
+        raise ValueError("max_loss_usdt必须为有限正数")
+
+    from backend.risk.funding_arbitrage_margin import estimate_funding_arbitrage_margin
+
+    assumptions = dict(margin_assumptions)
+
+    def provide(position, account, snapshot):
+        if not isinstance(position, dict) or not isinstance(account, dict):
+            raise ValueError("持仓或模拟账户快照格式无效")
+        balance = account.get("balance")
+        spot_price = snapshot.get("spot_price")
+        perpetual_price = snapshot.get("perpetual_mark_price")
+        if not all(
+            _valid_finite_number(value)
+            for value in (balance, spot_price, perpetual_price)
+        ):
+            raise ValueError("模拟现金余额或标记价格无效")
+        if spot_price <= 0 or perpetual_price <= 0:
+            raise ValueError("标记价格必须为正数")
+        spot_quantity = position.get("spot_quantity")
+        perpetual_quantity = position.get("perpetual_quantity")
+        spot_entry = position.get("spot_entry_price")
+        perpetual_entry = position.get("perpetual_entry_price")
+        if not all(
+            _valid_finite_number(value) and value > 0
+            for value in (spot_quantity, perpetual_quantity, spot_entry, perpetual_entry)
+        ):
+            raise ValueError("持仓数量或入场价格无效")
+        if position.get("spot_side") not in {"long", "short"} or position.get(
+            "perpetual_side"
+        ) not in {"long", "short"}:
+            raise ValueError("持仓双腿方向无效")
+        spot_sign = 1 if position["spot_side"] == "long" else -1
+        perpetual_sign = 1 if position["perpetual_side"] == "long" else -1
+        spot_pnl = (spot_price - spot_entry) * spot_quantity * spot_sign
+        perpetual_pnl = (
+            (perpetual_price - perpetual_entry)
+            * perpetual_quantity
+            * perpetual_sign
+        )
+        marked_equity = float(balance) + spot_pnl + perpetual_pnl
+        maintenance_floor = (
+            perpetual_quantity
+            * perpetual_price
+            * assumptions["perpetual_maintenance_margin_rate"]
+        )
+        if not math.isfinite(marked_equity) or not _valid_finite_number(maintenance_floor) or maintenance_floor <= 0:
+            raise ValueError("标记权益或维持保证金估算无效")
+
+        context = {
+            "margin_equity_usdt": marked_equity,
+            "maintenance_margin_usdt": maintenance_floor,
+            "max_loss_usdt": float(max_loss_usdt),
+            "spot_borrow_available": False,
+        }
+        # 权益<=0时不能调用要求正权益的保证金估算器；保留负权益交给风险控制器，
+        # 让覆盖倍数和最大亏损规则触发退出，而不是误判为普通数据缺失。
+        if marked_equity > 0:
+            estimate = estimate_funding_arbitrage_margin(
+                position,
+                spot_price=spot_price,
+                perpetual_price=perpetual_price,
+                account_equity_usdt=marked_equity,
+                **assumptions,
+            )
+            if estimate.get("status") != "success":
+                raise ValueError(
+                    "动态保证金估算失败：" + str(estimate.get("reason", "未知错误"))
+                )
+            context["maintenance_margin_usdt"] = estimate[
+                "maintenance_margin_estimate_usdt"
+            ]
+            context["margin_assumptions"] = assumptions
+        return context
+
+    return provide
+
+
 
 @dataclass(frozen=True)
 class FundingPaperExecutionConfig:
@@ -60,6 +190,8 @@ class FundingPaperExecutionConfig:
     max_levels: int = 100
     max_notional_percent: float = 0.10
     max_settlement_events_per_cycle: int = 50
+    max_loss_usdt: float = 4.0
+    entry_cooldown_seconds: int = 300
 
     def __post_init__(self):
         if not isinstance(self.enabled, bool):
@@ -90,6 +222,17 @@ class FundingPaperExecutionConfig:
             or not 1 <= self.max_settlement_events_per_cycle <= 50
         ):
             raise ValueError("max_settlement_events_per_cycle必须在1到50之间")
+        if (
+            isinstance(self.entry_cooldown_seconds, bool)
+            or not isinstance(self.entry_cooldown_seconds, int)
+            or not 1 <= self.entry_cooldown_seconds <= 86_400
+        ):
+            raise ValueError("entry_cooldown_seconds必须在1到86400秒之间")
+        if (
+            not _valid_finite_number(self.max_loss_usdt)
+            or not 0 < self.max_loss_usdt <= 200
+        ):
+            raise ValueError("max_loss_usdt必须大于0且不超过200 USDT")
         if (
             isinstance(self.max_slippage_bps, bool)
             or not _valid_finite_number(self.max_slippage_bps)
@@ -124,6 +267,10 @@ class FundingPaperExecutionConfig:
                 ),
                 max_settlement_events_per_cycle=int(
                     values.get("FUNDING_PAPER_SETTLEMENT_MAX_EVENTS_PER_CYCLE", "50")
+                ),
+                max_loss_usdt=float(values.get("FUNDING_PAPER_MAX_LOSS_USDT", "4.0")),
+                entry_cooldown_seconds=int(
+                    values.get("FUNDING_PAPER_ENTRY_COOLDOWN_SECONDS", "300")
                 ),
             )
         except (TypeError, ValueError, OverflowError) as error:
