@@ -928,8 +928,15 @@ class PaperTrader:
         return position
 
     @_synchronized
-    def close_position(self, exit_price, reason="manual"):
-        """平仓并计算手续费、滑点和盈亏。"""
+    def close_position(
+        self,
+        exit_price,
+        reason="manual",
+        paper_order_id=None,
+        paper_order_version=None,
+        paper_order_event_id=None,
+    ):
+        """平仓并计算手续费、滑点和盈亏；可原子结算纸面平仓订单。"""
 
         if self.position is None:
             raise ValueError("当前没有持仓")
@@ -1033,6 +1040,15 @@ class PaperTrader:
                 position=None,
                 history=[*self.history, result],
                 bankrupt=new_bankrupt,
+                paper_order_id=paper_order_id,
+                paper_order_version=paper_order_version,
+                paper_order_event_id=paper_order_event_id,
+                paper_order_fill_quantity=(
+                    p.quantity if paper_order_id is not None else None
+                ),
+                paper_order_fill_price=(
+                    execution_price if paper_order_id is not None else None
+                ),
             )
         except (ValueError, RuntimeError):
             self.account_risk_manager.restore(previous_risk_state)
@@ -1049,8 +1065,13 @@ class PaperTrader:
         return result
 
     @_synchronized
-    def update_price(self, symbol, market_price):
-        """更新行情，并自动检查是否触发止损。"""
+    def update_price(
+        self,
+        symbol,
+        market_price,
+        order_registered_callback=None,
+    ):
+        """更新行情并监控止损/止盈；可在结算前注册纸面平仓订单。"""
 
         if self.position is None:
             return None
@@ -1073,36 +1094,46 @@ class PaperTrader:
 
         p = self.position
 
+        close_reason = None
         if p.side == "long":
             if market_price <= p.stop_loss:
-                return self.close_position(
-                    market_price,
-                    reason="stop_loss",
-                )
-
-            if (
-                p.take_profit is not None
-                and market_price >= p.take_profit
-            ):
-                return self.close_position(
-                    market_price,
-                    reason="take_profit",
-                )
-
+                close_reason = "stop_loss"
+            elif p.take_profit is not None and market_price >= p.take_profit:
+                close_reason = "take_profit"
         elif p.side == "short":
             if market_price >= p.stop_loss:
-                return self.close_position(
-                    market_price,
-                    reason="stop_loss",
-                )
+                close_reason = "stop_loss"
+            elif p.take_profit is not None and market_price <= p.take_profit:
+                close_reason = "take_profit"
 
+        if close_reason is None:
+            return None
+
+        order_metadata = {}
+        if order_registered_callback is not None:
+            order_metadata = order_registered_callback(
+                symbol=p.symbol,
+                side=p.side,
+                quantity=p.quantity,
+                exit_price=market_price,
+                reason=close_reason,
+            )
             if (
-                p.take_profit is not None
-                and market_price <= p.take_profit
+                not isinstance(order_metadata, dict)
+                or not isinstance(order_metadata.get("order_id"), str)
+                or not order_metadata.get("order_id")
+                or isinstance(order_metadata.get("version"), bool)
+                or not isinstance(order_metadata.get("version"), int)
+                or order_metadata["version"] < 0
+                or not isinstance(order_metadata.get("fill_event_id"), str)
+                or not order_metadata.get("fill_event_id")
             ):
-                return self.close_position(
-                    market_price,
-                    reason="take_profit",
-                )
+                raise ValueError("平仓订单注册回调返回无效元数据")
 
-        return None
+        return self.close_position(
+            market_price,
+            reason=close_reason,
+            paper_order_id=order_metadata.get("order_id"),
+            paper_order_version=order_metadata.get("version"),
+            paper_order_event_id=order_metadata.get("fill_event_id"),
+        )

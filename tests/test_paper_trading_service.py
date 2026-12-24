@@ -844,3 +844,88 @@ def test_default_service_shares_sqlite_store_and_restores_account_after_restart(
     assert restored_trader.position.symbol == "BTCUSDT"
     assert restored_trader.position.quantity == 0.1
     assert restored_trader.balance == saved_balance
+
+
+
+def test_default_service_stop_loss_atomically_fills_close_order(tmp_path):
+    store = PaperOrderStateStore(tmp_path / "close-stop.sqlite3")
+    service = PaperTradingService(order_state_store=store, account_key="close-stop")
+    trader = service.trading_engine.paper_trader
+    trader.open_position(
+        symbol="BTCUSDT",
+        side="long",
+        quantity=0.1,
+        entry_price=100,
+        stop_loss=95,
+    )
+
+    result = service.update_price(
+        "BTCUSDT",
+        94,
+        int(time.time() * 1000),
+    )
+
+    assert result["status"] == "closed"
+    order = store.get_order(result["order_id"])
+    assert order.status == "FILLED"
+    assert order.side == "SELL"
+    assert order.filled_quantity == 0.1
+    assert order.average_fill_price == result["trade"]["exit_price"]
+    assert trader.position is None
+    assert store.load_account_snapshot("close-stop")["state"]["position"] is None
+    assert [event["to_status"] for event in store.list_events(order.order_id)] == [
+        "SUBMITTED", "FILLED"
+    ]
+
+
+def test_default_service_manual_close_atomically_fills_close_order(tmp_path):
+    store = PaperOrderStateStore(tmp_path / "close-manual.sqlite3")
+    service = PaperTradingService(order_state_store=store, account_key="close-manual")
+    trader = service.trading_engine.paper_trader
+    trader.open_position(
+        symbol="BTCUSDT",
+        side="long",
+        quantity=0.1,
+        entry_price=100,
+        stop_loss=95,
+    )
+
+    result = service.close_position(102, reason="manual")
+
+    assert result["status"] == "closed"
+    assert result["trade"]["reason"] == "manual"
+    order = store.get_order(result["order_id"])
+    assert order.status == "FILLED"
+    assert order.side == "SELL"
+    assert order.average_fill_price == result["trade"]["exit_price"]
+    assert trader.position is None
+
+
+def test_default_service_close_failure_keeps_position_and_submitted_order(tmp_path, monkeypatch):
+    store = PaperOrderStateStore(tmp_path / "close-failure.sqlite3")
+    service = PaperTradingService(order_state_store=store, account_key="close-failure")
+    trader = service.trading_engine.paper_trader
+    trader.open_position(
+        symbol="BTCUSDT",
+        side="long",
+        quantity=0.1,
+        entry_price=100,
+        stop_loss=95,
+    )
+    original_commit = store.commit_account_fill
+
+    def fail_close(*args, **kwargs):
+        raise OSError("simulated close transaction failure")
+
+    monkeypatch.setattr(store, "commit_account_fill", fail_close)
+    result = service.update_price("BTCUSDT", 94, int(time.time() * 1000))
+
+    assert result["status"] == "reconciliation_required"
+    assert result["account_position_open"] is True
+    assert trader.position is not None
+    order = store.get_order(result["order_id"])
+    assert order.status == "SUBMITTED"
+    snapshot = store.load_account_snapshot("close-failure")
+    assert snapshot["state"]["position"] is not None
+    assert store.get_recovery_status(result["order_id"])["recovery_action"] == "reconcile_before_action"
+    assert callable(original_commit)
