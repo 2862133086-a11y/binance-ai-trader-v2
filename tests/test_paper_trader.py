@@ -389,3 +389,102 @@ def test_open_position_normalizes_symbol():
     )
 
     assert position.symbol == "BTCUSDT"
+
+@pytest.mark.parametrize(
+    "side,stop_loss,approved",
+    [
+        ("long", 95, False),
+        ("short", 105, True),
+    ],
+)
+def test_position_sizer_quantity_passes_paper_trader_cost_audit(
+    side,
+    stop_loss,
+    approved,
+):
+    from backend.risk.position_sizer import calculate_position_size
+
+    trader = PaperTrader(
+        initial_balance=200,
+        fee_rate=0.001,
+        slippage_rate=0.0005,
+    )
+    sized = calculate_position_size(
+        account_balance=trader.balance,
+        entry_price=100,
+        stop_loss=stop_loss,
+        direction=side,
+        fee_rate=trader.fee_rate,
+        slippage_rate=trader.slippage_rate,
+    )
+
+    position = trader.open_position(
+        symbol="BTCUSDT",
+        side=side,
+        quantity=sized["quantity"],
+        entry_price=100,
+        stop_loss=stop_loss,
+        short_approved=approved,
+    )
+
+    assert position.quantity == sized["quantity"]
+    assert trader.position is position
+
+
+@pytest.mark.parametrize(
+    "side,stop_loss,approved",
+    [
+        ("long", 95, False),
+        ("short", 105, True),
+    ],
+)
+def test_paper_trader_cost_risk_matches_position_sizer(
+    side,
+    stop_loss,
+    approved,
+):
+    from backend.risk.position_sizer import calculate_position_size
+
+    trader = PaperTrader(
+        initial_balance=200,
+        fee_rate=0.001,
+        slippage_rate=0.0005,
+    )
+    sized = calculate_position_size(
+        account_balance=trader.balance,
+        entry_price=100,
+        stop_loss=stop_loss,
+        direction=side,
+        fee_rate=trader.fee_rate,
+        slippage_rate=trader.slippage_rate,
+    )
+    quantity = sized["quantity"]
+
+    entry_execution = 100 * (
+        1 + trader.slippage_rate if side == "long"
+        else 1 - trader.slippage_rate
+    )
+    stop_execution = stop_loss * (
+        1 - trader.slippage_rate if side == "long"
+        else 1 + trader.slippage_rate
+    )
+    gross_risk = abs(entry_execution - stop_execution) * quantity
+    total_costs = (
+        entry_execution * quantity * trader.fee_rate
+        + stop_execution * quantity * trader.fee_rate
+    )
+
+    expected_total_risk = gross_risk + total_costs
+
+    trader.open_position(
+        symbol="BTCUSDT",
+        side=side,
+        quantity=quantity,
+        entry_price=100,
+        stop_loss=stop_loss,
+        short_approved=approved,
+    )
+
+    assert expected_total_risk <= trader.initial_balance * (
+        0.005 if side == "long" else 0.005
+    ) + 1e-8
