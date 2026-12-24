@@ -713,3 +713,60 @@ def test_monthly_pagination_cursor_handles_december_rollover():
     assert BinanceKlineProvider._next_kline_open_time(
         december, "1M",
     ) == january
+
+
+def test_fetch_klines_retries_rate_limit_with_bounded_retry_after(monkeypatch):
+    from email.message import Message
+    from urllib.error import HTTPError
+
+    provider = BinanceKlineProvider(max_retries=2)
+    raw = make_raw_kline()
+    calls = []
+    delays = []
+
+    def fake_urlopen(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            headers = Message()
+            headers["Retry-After"] = "0"
+            raise HTTPError(
+                "https://fapi.binance.com/fapi/v1/klines",
+                429, "rate limited", headers, None,
+            )
+        return fake_response([raw])
+
+    monkeypatch.setattr("backend.market_data.kline_provider.urlopen", fake_urlopen)
+    monkeypatch.setattr("backend.market_data.kline_provider.time.sleep", delays.append)
+
+    result = provider.fetch_klines("BTCUSDT")
+    assert result["status"] == "success"
+    assert len(calls) == 2
+    assert delays == []
+
+
+def test_fetch_klines_does_not_retry_http_418_ban(monkeypatch):
+    from urllib.error import HTTPError
+
+    provider = BinanceKlineProvider(max_retries=3)
+    calls = []
+
+    def banned(*args, **kwargs):
+        calls.append(1)
+        raise HTTPError(
+            "https://fapi.binance.com/fapi/v1/klines",
+            418, "banned", None, None,
+        )
+
+    monkeypatch.setattr("backend.market_data.kline_provider.urlopen", banned)
+    result = provider.fetch_klines("BTCUSDT")
+    assert result["status"] == "error"
+    assert "418" in result["message"]
+    assert result["data"] == []
+    assert len(calls) == 1
+
+
+def test_fetch_klines_rejects_unbounded_retry_configuration():
+    with pytest.raises(ValueError, match="max_retries"):
+        BinanceKlineProvider(max_retries=6)
+    with pytest.raises(ValueError, match="backoff_base_seconds"):
+        BinanceKlineProvider(backoff_base_seconds=5.1)
