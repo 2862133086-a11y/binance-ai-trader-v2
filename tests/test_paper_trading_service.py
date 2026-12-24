@@ -807,3 +807,40 @@ def test_service_atomic_open_failure_keeps_order_submitted_and_account_flat(monk
     assert order.status == "SUBMITTED"
     assert store.load_account_snapshot("service-failure")["state"]["position"] is None
     assert store.get_recovery_status(result["order_id"])["automatic_resubmit_allowed"] is False
+
+
+
+def test_default_service_shares_sqlite_store_and_restores_account_after_restart(tmp_path):
+    database = tmp_path / "default-paper.sqlite3"
+    store = PaperOrderStateStore(database)
+
+    first_service = PaperTradingService(
+        order_state_store=store,
+        account_key="restart-test",
+    )
+    first_trader = first_service.trading_engine.paper_trader
+
+    assert first_trader.state_store is first_service.order_state_store
+    assert first_trader.account_key == "restart-test"
+    assert first_trader.balance == 200.0
+
+    first_trader.open_position(
+        symbol="BTCUSDT",
+        side="long",
+        quantity=0.1,
+        entry_price=100.0,
+        stop_loss=95.0,
+    )
+    saved_balance = first_trader.balance
+
+    restarted_service = PaperTradingService(
+        order_state_store=PaperOrderStateStore(database),
+        account_key="restart-test",
+    )
+    restored_trader = restarted_service.trading_engine.paper_trader
+
+    assert restored_trader.state_store is restarted_service.order_state_store
+    assert restored_trader.position is not None
+    assert restored_trader.position.symbol == "BTCUSDT"
+    assert restored_trader.position.quantity == 0.1
+    assert restored_trader.balance == saved_balance

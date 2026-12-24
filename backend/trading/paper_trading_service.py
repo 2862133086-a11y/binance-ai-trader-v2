@@ -19,6 +19,7 @@ from backend.market_data.binance_futures import (
 from backend.market_data.kline_provider import BinanceKlineProvider
 from backend.market_data.market_data_monitor import MarketDataMonitor
 from backend.market_data.price_anomaly import is_price_jump
+from backend.trading.paper_trader import PaperTrader
 from backend.trading.trading_engine import TradingEngine
 
 
@@ -54,17 +55,54 @@ class PaperTradingService:
         max_price_jump_pct=0.05,
         max_altcoin_price_jump_pct=0.03,
         order_state_store=None,
+        account_key=None,
     ):
         self.kline_provider = (
             kline_provider
             if kline_provider is not None
             else BinanceKlineProvider()
         )
-        self.trading_engine = (
-            trading_engine
-            if trading_engine is not None
-            else TradingEngine()
+        self.order_state_store = (
+            order_state_store
+            if order_state_store is not None
+            else PaperOrderStateStore(
+                os.getenv("PAPER_ORDER_DB_PATH", "data/paper_orders.sqlite3")
+            )
         )
+        if not isinstance(self.order_state_store, PaperOrderStateStore):
+            raise ValueError("order_state_store 必须是 PaperOrderStateStore 实例")
+
+        # 默认服务必须让账户快照与订单状态共用同一 SQLite store，
+        # 否则开仓账户状态和订单 FILLED 事件无法在同一事务提交。
+        self.account_key = (
+            account_key
+            if account_key is not None
+            else os.getenv("PAPER_ACCOUNT_KEY", "paper-main")
+        )
+        if (
+            not isinstance(self.account_key, str)
+            or not self.account_key.strip()
+            or len(self.account_key.strip()) > 128
+        ):
+            raise ValueError("account_key 无效")
+        self.account_key = self.account_key.strip()
+
+        if trading_engine is None:
+            self.trading_engine = TradingEngine(
+                paper_trader=PaperTrader(
+                    state_store=self.order_state_store,
+                    account_key=self.account_key,
+                )
+            )
+        else:
+            self.trading_engine = trading_engine
+            injected_trader = getattr(trading_engine, "paper_trader", None)
+            injected_store = getattr(injected_trader, "state_store", None)
+            if injected_store is not None and injected_store is not self.order_state_store:
+                raise ValueError(
+                    "注入的 PaperTrader 与 PaperTradingService 必须共享同一个 state_store 实例"
+                )
+
         self.price_source = (
             price_source
             if price_source is not None
@@ -84,15 +122,6 @@ class PaperTradingService:
         self.max_altcoin_price_jump_pct = (
             max_altcoin_price_jump_pct
         )
-        self.order_state_store = (
-            order_state_store
-            if order_state_store is not None
-            else PaperOrderStateStore(
-                os.getenv("PAPER_ORDER_DB_PATH", "data/paper_orders.sqlite3")
-            )
-        )
-        if not isinstance(self.order_state_store, PaperOrderStateStore):
-            raise ValueError("order_state_store 必须是 PaperOrderStateStore 实例")
 
         for threshold in (
             self.max_price_jump_pct,
