@@ -138,3 +138,10 @@ def test_docs_are_disabled_and_untrusted_hosts_are_rejected():
     ))
     assert client.get("/docs").status_code == 404
     assert client.get("/healthz", headers={"host": "evil.example"}).status_code == 400
+
+
+def test_api_and_admin_secrets_must_be_distinct():
+    import pytest
+
+    with pytest.raises(ValueError, match="必须使用不同密钥"):
+        create_app(api_key=READ_KEY, admin_key=READ_KEY)
