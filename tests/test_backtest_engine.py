@@ -1,3 +1,5 @@
+import pytest
+
 
 from backend.backtest.backtest_engine import BacktestEngine
 
