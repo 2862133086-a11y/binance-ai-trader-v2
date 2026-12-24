@@ -10,15 +10,20 @@ import threading
 
 
 def _finite(value):
-    return (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and math.isfinite(float(value))
-    )
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(float(value))
+    except (TypeError, ValueError, OverflowError):
+        return False
 
 
 def _timestamp(value):
-    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+    return (
+        isinstance(value, int)
+        and not isinstance(value, bool)
+        and 0 < value <= 9_223_372_036_854_775_807
+    )
 
 
 def _symbol(value):
