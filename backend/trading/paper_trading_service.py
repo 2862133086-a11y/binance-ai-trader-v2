@@ -1493,6 +1493,24 @@ class PaperTradingService:
             except (TypeError, ValueError, KeyError):
                 intent_status = "corrupt"
 
+            events = self.order_state_store.list_events(order.order_id)
+            event_chain_status = "valid"
+            expected_event_status = "NEW"
+            if not events:
+                if order.version != 0 or order.status != "NEW":
+                    event_chain_status = "missing"
+            else:
+                for event in events:
+                    if event["from_status"] != expected_event_status:
+                        event_chain_status = "corrupt"
+                        break
+                    expected_event_status = event["to_status"]
+                if event_chain_status == "valid" and (
+                    expected_event_status != order.status
+                    or len(events) != order.version
+                ):
+                    event_chain_status = "incomplete"
+
             position_matches = False
             position_identity_matches = None
             position_fill_quantity_matches = None
@@ -1576,6 +1594,9 @@ class PaperTradingService:
                 "version": order.version,
                 "intent_status": intent_status,
                 "intent_type": intent_type,
+                "event_history_count": len(events),
+                "event_history_status": event_chain_status,
+                "latest_event": events[-1] if events else None,
                 "account_position_matches_order": position_matches,
                 "position_identity_matches": position_identity_matches,
                 "position_fill_quantity_matches": position_fill_quantity_matches,

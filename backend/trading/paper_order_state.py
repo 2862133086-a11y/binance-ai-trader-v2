@@ -1173,7 +1173,7 @@ class PaperOrderStateStore:
             rows = db.execute(
                 """SELECT event_id, order_id, from_status, to_status, created_at
                    FROM paper_order_events WHERE order_id = ?
-                   ORDER BY created_at, event_id""", (order_id,)
+                   ORDER BY rowid""", (order_id,)
             ).fetchall()
         return [dict(row) for row in rows]
 

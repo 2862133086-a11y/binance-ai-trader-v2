@@ -2048,3 +2048,30 @@ def test_service_fails_closed_when_close_order_is_already_active(tmp_path, actio
     assert trader.position is not None
     assert trader.position.close_order_id == existing["order_id"]
     assert math.isclose(trader.position.quantity, 0.1)
+
+
+def test_reconciliation_report_audits_order_event_chain_without_mutating_state(tmp_path):
+    store = PaperOrderStateStore(tmp_path / "event-chain-audit.sqlite3")
+    service = PaperTradingService(
+        order_state_store=store,
+        account_key="event-chain-audit",
+    )
+    registered = service.register_partial_open_order(
+        "BTCUSDT", "long", 0.02, stop_loss=95,
+    )
+    assert registered["status"] == "submitted"
+    order_before = store.get_order(registered["order_id"])
+    snapshot_before = store.load_account_snapshot("event-chain-audit")
+
+    report = service.get_order_reconciliation_report()
+
+    assert report["read_only"] is True
+    assert report["unresolved_count"] == 1
+    item = report["items"][0]
+    assert item["order_id"] == registered["order_id"]
+    assert item["event_history_count"] == order_before.version
+    assert item["event_history_status"] == "valid"
+    assert item["latest_event"]["to_status"] == order_before.status
+    assert item["automatic_replay_allowed"] is False
+    assert store.get_order(registered["order_id"]) == order_before
+    assert store.load_account_snapshot("event-chain-audit") == snapshot_before
