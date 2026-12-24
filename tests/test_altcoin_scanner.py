@@ -75,7 +75,7 @@ def make_early_watch_klines():
     return candles
 
 
-def make_scanner(monkeypatch, results=None):
+def make_scanner(monkeypatch=None, results=None):
     provider = BinanceKlineProvider()
     results = results or {}
 
@@ -88,11 +88,7 @@ def make_scanner(monkeypatch, results=None):
             "data": make_pump_klines(),
         }
 
-    monkeypatch.setattr(
-        provider,
-        "fetch_and_cache",
-        fake_fetch,
-    )
+    provider.fetch_and_cache = fake_fetch
     return AltcoinAnomalyScanner(
         kline_provider=provider,
         ticker_source=lambda: {
