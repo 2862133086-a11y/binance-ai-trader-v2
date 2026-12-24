@@ -170,3 +170,19 @@ def test_missing_price():
         result = get_ticker("BTCUSDT")
 
     assert result["status"] == "error"
+
+
+
+def test_get_ticker_rejects_boolean_price():
+    response_data = {
+        "symbol": "BTCUSDT",
+        "price": True,
+    }
+
+    with patch(
+        "backend.market_data.binance_public.urlopen",
+        return_value=FakeResponse(response_data),
+    ):
+        result = get_ticker("BTCUSDT")
+
+    assert result["status"] == "error"
