@@ -474,3 +474,6 @@
 
 - [x] 新增旧PaperTradingService在账户租约已被替代实例接管后的fencing回归：旧实例即使本地曾持有租约，行情止损入口也必须先续租失败并返回reconciliation_required；账户内存持仓和SQLite快照均保持不变，新owner正常持有租约。
 - [x] 租约接管测试提交 `3b9824de48655858428ece77c38d66906fe67adc` 的Actions run #1416成功，1855 passed；Docker构建、非root/只读容器检查、pip-audit及CycloneDX SBOM生成/上传全部成功。
+
+- [x] 在部分平仓订单上补齐撤单竞态两种顺序：CANCEL_PENDING期间已确认的部分平仓成交必须先记入实现盈亏和剩余持仓，随后撤单只解除未成交余量绑定；CANCELLED终态之后的新成交回报必须拒绝，不能重复实现盈亏或改变账户快照。
+- [x] 部分平仓撤单竞态测试提交 `9fdaf1b8d8812364ff5d51a9254fda6b70008f63` 的Actions run #1418成功，1857 passed；Docker构建、pip-audit及CycloneDX SBOM生成/上传通过。
