@@ -886,12 +886,16 @@ class PaperTradingService:
             }
 
 
-    def pause_new_entries(self, reason: str = "operator pause") -> dict:
+    def pause_new_entries(
+        self, reason: str = "operator pause", *, actor: str = "service",
+    ) -> dict:
         """持久化暂停本账户新开仓；不自动撤销已有订单或平仓。"""
+        if not isinstance(actor, str) or not actor.strip() or len(actor.strip()) > 128:
+            raise ValueError("actor必须是1到128字符")
         current = self.order_state_store.get_account_control(self.account_key)
         control = self.order_state_store.set_account_trading_paused(
             self.account_key, True, reason=reason,
-            expected_version=current["version"], actor="service",
+            expected_version=current["version"], actor=actor.strip(),
             lease_owner_id=(
                 self.account_lease_owner_id
                 if self.require_account_lease and self._account_lease_acquired
@@ -909,12 +913,14 @@ class PaperTradingService:
             "note": "暂停只阻止新开仓；已有开仓订单需人工核对/撤单，平仓仍可执行。",
         }
 
-    def resume_new_entries(self) -> dict:
+    def resume_new_entries(self, *, actor: str = "service") -> dict:
         """显式恢复新开仓；控制版本CAS避免旧worker覆盖暂停状态。"""
+        if not isinstance(actor, str) or not actor.strip() or len(actor.strip()) > 128:
+            raise ValueError("actor必须是1到128字符")
         current = self.order_state_store.get_account_control(self.account_key)
         control = self.order_state_store.set_account_trading_paused(
             self.account_key, False, expected_version=current["version"],
-            actor="service",
+            actor=actor.strip(),
             lease_owner_id=(
                 self.account_lease_owner_id
                 if self.require_account_lease and self._account_lease_acquired
