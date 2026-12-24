@@ -510,7 +510,7 @@ API不提供真实下单接口，OpenAPI文档默认关闭。未配置密钥或�
 
 运行器默认关闭，必须显式设置 `FUNDING_PAPER_EXECUTION_ENABLED=true`。盘口接收时间偏差、最大盘口年龄、滑点和深度档数均有上限配置。执行仅使用公开盘口数据，不读取账户凭证、不创建交易所订单、不连接真实账户。异常后不自动重试，以免未知记账结果被重复执行。
 
-当前已完成合格候选到纸面开仓的受控编排，并将实际已结算资金费事件调度到独立模拟账本；持仓周期风险监控、自动退出和完整异常恢复编排仍需后续完成。资金结算使用稳定事件ID幂等记账，批次不完整或账本结果未知时停止运行并要求人工对账，不自动重放。研究/纸面执行运行器应使用同一隔离的资金费模拟账户，不能与普通方向性 PaperTrader 混用。
+当前以200 USDT独立模拟账户运行，默认单腿名义金额上限为账户权益的10%（20 USDT），研究扫描名义金额必须与该上限一致；两腿合计总敞口因此受限。已完成合格候选到纸面开仓的受控编排，并将实际已结算资金费事件调度到独立模拟账本；持仓周期风险监控、自动退出和完整异常恢复编排仍需后续完成。资金结算使用稳定事件ID幂等记账，批次不完整或账本结果未知时停止运行并要求人工对账，不自动重放。研究/纸面执行运行器应使用同一隔离的资金费模拟账户，不能与普通方向性 PaperTrader 混用。
 
 启动前必须同时显式启用研究扫描与纸面执行，并确保历史资金费数据库已积累有效结算样本：
 
@@ -519,6 +519,8 @@ export FUNDING_RESEARCH_ENABLED=true
 export FUNDING_PAPER_EXECUTION_ENABLED=true
 export FUNDING_PAPER_DB_PATH=data/funding_arbitrage_paper.sqlite3
 export FUNDING_PAPER_ACCOUNT_KEY=funding-arbitrage-paper
+export FUNDING_RESEARCH_NOTIONAL_USDT=20
+export FUNDING_PAPER_MAX_NOTIONAL_PERCENT=0.10
 export FUNDING_PAPER_SETTLEMENT_MAX_EVENTS_PER_CYCLE=50
 python -m backend.strategy.funding_arbitrage_paper_runtime
 ```
