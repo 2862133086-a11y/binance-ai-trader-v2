@@ -10,7 +10,9 @@ import hmac
 import json
 import math
 import secrets
+import threading
 import time
+from collections import OrderedDict
 
 from backend.market_data.data_validator import (
     validate_market_data,
@@ -154,6 +156,8 @@ class TradingEngine:
             min_altcoin_risk_reward_ratio
         )
         self._analysis_secret = secrets.token_bytes(32)
+        self._analysis_use_lock = threading.Lock()
+        self._consumed_analysis_signatures = OrderedDict()
 
     def _analysis_signature(self, analysis):
         """对本引擎生成的分析结果签名，防止执行前被调用方篡改。"""
@@ -205,6 +209,19 @@ class TradingEngine:
             return False
 
         return hmac.compare_digest(provided, expected)
+
+    def _consume_analysis_signature(self, analysis):
+        """同一份已签名分析只能尝试执行一次，防止重复信号重放。"""
+        signature = analysis.get("_execution_signature")
+        with self._analysis_use_lock:
+            if signature in self._consumed_analysis_signatures:
+                return False
+
+            self._consumed_analysis_signatures[signature] = None
+            if len(self._consumed_analysis_signatures) > 10_000:
+                self._consumed_analysis_signatures.popitem(last=False)
+
+        return True
 
     def analyze(
         self,
@@ -471,6 +488,12 @@ class TradingEngine:
             return {
                 "status": "rejected",
                 "reason": "分析结果未由当前交易引擎签发或内容已被修改",
+            }
+
+        if not self._consume_analysis_signature(analysis):
+            return {
+                "status": "rejected",
+                "reason": "这份策略分析已经尝试执行过，必须重新分析",
             }
 
         if analysis.get("status") != "success":
