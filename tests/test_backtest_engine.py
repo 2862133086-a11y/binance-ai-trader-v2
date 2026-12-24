@@ -712,3 +712,73 @@ def test_backtest_rejects_invalid_optional_volume():
 
     with pytest.raises(ValueError, match="volume"):
         engine.run(prices, lambda history: "hold")
+
+
+@pytest.mark.parametrize(
+    "candles,expected_message",
+    [
+        (
+            [
+                {
+                    **make_candle(100, 101, 99, 100),
+                    "open_time": 0,
+                    "close_time": 999,
+                },
+                {
+                    **make_candle(100, 102, 99, 101),
+                    "open_time": 2000,
+                    "close_time": 2999,
+                },
+            ],
+            "时间不连续",
+        ),
+        (
+            [
+                {
+                    **make_candle(100, 101, 99, 100),
+                    "open_time": 0,
+                    "close_time": 999,
+                },
+                {
+                    **make_candle(100, 102, 99, 101),
+                    "open_time": 900,
+                    "close_time": 1899,
+                },
+            ],
+            "时间不连续",
+        ),
+        (
+            [
+                {
+                    **make_candle(100, 101, 99, 100),
+                    "open_time": 0,
+                    "close_time": 999,
+                },
+                {
+                    **make_candle(100, 102, 99, 101),
+                    "open_time": 1000,
+                    "close_time": 2999,
+                },
+            ],
+            "周期长度不一致",
+        ),
+        (
+            [
+                {
+                    **make_candle(100, 101, 99, 100),
+                    "open_time": 0,
+                },
+                make_candle(100, 102, 99, 101),
+            ],
+            "时间戳必须完整",
+        ),
+    ],
+)
+def test_backtest_rejects_gapped_or_inconsistent_timestamps(
+    candles,
+    expected_message,
+):
+    engine = BacktestEngine()
+
+    with pytest.raises(ValueError, match=expected_message):
+        engine.run(candles, lambda history: "hold")
