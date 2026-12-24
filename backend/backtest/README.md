@@ -182,3 +182,21 @@
 `BacktestEngine` 现在为成交记录保留 `entry_index`。`summarize_trades_by_regime` 按开仓K线所属环境统计交易数、胜率、净盈亏、费用和盈利因子，避免用平仓时的市场环境错误归因。该分析只用于诊断，不自动关闭策略、改变仓位或选择部署对象。
 
 趋势阈值、ATR周期和波动率倍数是研究参数，不是普适市场定律；不同币种、周期和市场阶段必须进行敏感性测试。`warmup` 交易单独归类，不应与已识别环境的绩效混为一谈。
+
+
+注册策略版本样本外实验
+
+`backend.backtest.strategy_pipeline.run_registered_strategy_experiments`读取StrategyRegistry中的多个不可变版本，对同一份已验证K线数据使用完全相同的Walk-forward时间切分和回测引擎配置执行比较。数据集元信息与K线内容规范化后计算SHA-256，每个版本的折数、交易数、收益、回撤、胜率、费用和比较汇总绑定到该数据集哈希并写回注册表。流程要求至少多个样本外折，结果只登记实验，不自动选赢家、不晋级、不部署。
+
+CLI：
+
+```bash
+python -m backend.backtest.strategy_pipeline_cli \\
+  --strategy-id trend --versions 1,2 \\
+  --prices-json btcusdt_5m.json \\
+  --metadata-json dataset_metadata.json \\
+  --created-by backtest-worker \\
+  --warmup-candles 500 --test-candles 500 --step-candles 250
+```
+
+K线JSON必须来自已验证的历史归档；metadata至少包含market、symbol、interval。实验结束后仍需人工审查回撤、折间稳定性、费用和市场环境覆盖，再由具名审批人单独晋级。
