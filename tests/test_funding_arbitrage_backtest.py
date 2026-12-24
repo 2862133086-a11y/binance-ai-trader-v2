@@ -58,6 +58,8 @@ def test_event_driven_backtest_books_actual_funding_after_entry():
     assert result["trades"][0]["actual_funding_events"] == 1
     assert result["trades"][0]["funding_income_usdt"] > 0
     assert result["final_balance"] > 200
+    assert len(result["equity_curve"]) == 3
+    assert result["equity_curve_timestamps_ms"] == [NEXT_FUNDING, EXIT]
 
 
 def test_backtest_rejects_missing_actual_settlement_event():
@@ -141,6 +143,11 @@ def test_negative_funding_backtest_rejects_missing_spot_settlement_price():
         predicted_funding_rate=-0.001,
         spot_borrow_available=True,
         spot_borrow_rate_per_hour=0.00001,
+        actual_funding_events=[{
+            "timestamp_ms": NEXT_FUNDING,
+            "funding_rate": -0.001,
+            "mark_price": 100_000.0,
+        }],
     )
     with pytest.raises(ValueError, match="缺少有效现货价格"):
         run([negative])
