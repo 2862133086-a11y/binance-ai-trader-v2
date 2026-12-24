@@ -17,6 +17,8 @@ import json
 import math
 import os
 import tempfile
+import threading
+from functools import wraps
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -31,6 +33,17 @@ from backend.risk.account_risk import AccountRiskManager
 MAX_POSITION_RATIO = MAX_POSITION_PERCENT
 MAX_ALTCOIN_POSITION_RATIO = MAX_ALTCOIN_POSITION_PERCENT
 _UNSET = object()
+
+
+def _synchronized(method):
+    """串行化模拟账户的状态变更，允许同线程嵌套调用。"""
+
+    @wraps(method)
+    def wrapper(self, *args, **kwargs):
+        with self._lock:
+            return method(self, *args, **kwargs)
+
+    return wrapper
 
 
 def _reject_json_constant(value):
@@ -101,6 +114,8 @@ class PaperTrader:
     history: list = field(default_factory=list, init=False)
 
     def __post_init__(self):
+        self._lock = threading.RLock()
+
         if not _valid_number(self.initial_balance):
             raise ValueError("初始资金必须是有效数字")
 
@@ -370,6 +385,7 @@ class PaperTrader:
         self.history = history
         self.position = position
 
+    @_synchronized
     def open_position(
         self,
         symbol,
@@ -567,6 +583,7 @@ class PaperTrader:
 
         return position
 
+    @_synchronized
     def close_position(self, exit_price, reason="manual"):
         """平仓并计算手续费、滑点和盈亏。"""
 
@@ -678,6 +695,7 @@ class PaperTrader:
 
         return result
 
+    @_synchronized
     def update_price(self, symbol, market_price):
         """更新行情，并自动检查是否触发止损。"""
 
