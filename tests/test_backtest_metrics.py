@@ -399,3 +399,39 @@ def test_empty_trades_have_zero_consecutive_wins():
 
     assert metrics["max_consecutive_wins"] == 0
     assert metrics["average_consecutive_wins"] == 0
+def test_average_consecutive_losses():
+    """统计平均连续亏损次数。"""
+    result = make_result([
+        make_trade(-5, 195),
+        make_trade(-3, 192),
+        make_trade(10, 202),
+        make_trade(-2, 200),
+        make_trade(-4, 196),
+        make_trade(-1, 195),
+    ])
+
+    metrics = calculate_backtest_metrics(result)
+
+    assert metrics["average_consecutive_losses"] == pytest.approx(2.5)
+
+
+def test_breakeven_resets_average_consecutive_losses():
+    """持平交易应中断连续亏损。"""
+    result = make_result([
+        make_trade(-5, 195),
+        make_trade(0, 195),
+        make_trade(-3, 192),
+    ])
+
+    metrics = calculate_backtest_metrics(result)
+
+    assert metrics["average_consecutive_losses"] == pytest.approx(1)
+
+
+def test_empty_trades_have_zero_average_consecutive_losses():
+    """没有交易时，平均连续亏损次数为0。"""
+    result = make_result([])
+
+    metrics = calculate_backtest_metrics(result)
+
+    assert metrics["average_consecutive_losses"] == 0
