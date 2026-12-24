@@ -24,7 +24,7 @@
 | 普通账户状态文件路径 | 基础边界已加固 | 初始化及每次读取/写入前拒绝状态文件和父目录符号链接；仍存在路径检查与打开之间的 TOCTOU 限制 |
 | 账户租约环境开关 | fail-closed 校验已添加 | `PAPER_REQUIRE_ACCOUNT_LEASE` 仅接受明确 true/false 值；未知值拒绝启动，避免拼写错误静默关闭租约 |
 | 公开行情 REST 限频恢复 | 有界重试已统一 | 现货 ticker、永续 ticker/订单簿/24h/OI/资金费率、资金费率套利快照/历史结算及 K 线接口共享有界重试；HTTP 429/5xx/网络故障退避，Retry-After 最长5秒，HTTP 418 不重试；请求权重预算/全局配额/熔断仍未实现 |
-| 永续 diff depth 本地簿 | 自动恢复协调初版已添加 | 独立同步器 + `@depth@100ms` WebSocket，后台 REST 快照、断线/错误/显式停止时失效、连接 epoch 防止旧快照覆盖、事件时间戳新鲜度、序列连续性、Decimal 档位、交叉盘口/缓冲溢出 fail-closed；尚未接入策略消费，需真实网络长时间验证 |
+| 永续 diff depth 本地簿 | 自动恢复协调初版已添加 | 独立同步器 + `@depth@100ms` WebSocket，后台 REST 快照、断线/错误/显式停止时失效、连接 epoch 防止旧快照覆盖、事件时间戳新鲜度、monotonic 订单簿年龄与消费者 stale-getter、序列连续性、Decimal 档位、交叉盘口/缓冲溢出 fail-closed；尚未接入策略消费，需真实网络长时间验证 |
 
 ## 仍未满足的实盘前阻断项
 
