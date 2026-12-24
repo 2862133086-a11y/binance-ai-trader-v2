@@ -1086,3 +1086,49 @@ def test_stop_loss_cooldown_survives_restart(tmp_path):
 def test_paper_trader_rejects_invalid_cooldown(cooldown_seconds):
     with pytest.raises(ValueError, match="冷却时间"):
         PaperTrader(cooldown_seconds=cooldown_seconds)
+
+
+
+@pytest.mark.parametrize(
+    "field,value,error_message",
+    [
+        ("quantity", 1.0, "仓位超过账户仓位上限"),
+        ("entry_fee", 999.0, "成交价格或费用不一致"),
+        ("entry_slippage", 999.0, "成交价格或费用不一致"),
+    ],
+)
+def test_paper_trader_rejects_semantically_corrupted_position_state(
+    tmp_path,
+    field,
+    value,
+    error_message,
+):
+    state_file = tmp_path / "paper_account.json"
+    trader = PaperTrader(
+        initial_balance=200,
+        fee_rate=0.001,
+        slippage_rate=0.0005,
+        state_file=state_file,
+    )
+    trader.open_position(
+        symbol="BTCUSDT",
+        side="long",
+        quantity=0.1,
+        entry_price=100,
+        stop_loss=95,
+    )
+
+    payload = json.loads(state_file.read_text(encoding="utf-8"))
+    payload["position"][field] = value
+    state_file.write_text(
+        json.dumps(payload),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match=error_message):
+        PaperTrader(
+            initial_balance=200,
+            fee_rate=0.001,
+            slippage_rate=0.0005,
+            state_file=state_file,
+        )
