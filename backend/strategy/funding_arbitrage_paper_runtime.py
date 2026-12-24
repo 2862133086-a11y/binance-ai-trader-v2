@@ -259,6 +259,39 @@ class FundingArbitragePaperRuntime:
                         "settlement": settlement,
                         "automatic_retry_allowed": False,
                     }
+                updated_balance = account.get("balance")
+                updated_bankrupt = account.get("bankrupt")
+                updated_has_position = account.get("has_open_position")
+                if (
+                    isinstance(updated_balance, bool)
+                    or not isinstance(updated_balance, (int, float))
+                    or not math.isfinite(float(updated_balance))
+                    or not isinstance(updated_bankrupt, bool)
+                    or updated_has_position is not True
+                ):
+                    self._settlement_halted = True
+                    self.stop_event.set()
+                    return {
+                        "status": "reconciliation_required",
+                        "mode": "paper_only",
+                        "paper_execution_enabled": True,
+                        "live_trading_enabled": False,
+                        "attempted": False,
+                        "reason": "资金费结算后账户状态与未平仓持仓不一致",
+                        "settlement": settlement,
+                        "automatic_retry_allowed": False,
+                    }
+                if updated_bankrupt or updated_balance <= 0:
+                    return {
+                        "status": "blocked",
+                        "mode": "paper_only",
+                        "paper_execution_enabled": True,
+                        "live_trading_enabled": False,
+                        "attempted": False,
+                        "reason": "资金费结算后模拟账户权益耗尽，禁止开新仓",
+                        "settlement": settlement,
+                        "account": account,
+                    }
             return {
                 "status": "position_active",
                 "mode": "paper_only",
@@ -477,7 +510,7 @@ def main(argv=None):
         last_result = result.get("last_result") if isinstance(result, dict) else None
         if (
             isinstance(last_result, dict)
-            and last_result.get("status") in {"error", "reconciliation_required"}
+            and last_result.get("status") in {"error", "reconciliation_required", "data_unavailable"}
         ):
             return 1
         return 0 if result.get("status") == "stopped" else 1
