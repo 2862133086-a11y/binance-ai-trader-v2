@@ -702,3 +702,44 @@ def test_list_orders_filters_by_intent_account_but_keeps_legacy_orphans_visible(
     assert {x.order_id for x in store.list_orders(active_only=True)} == {
         "account-a-order", "account-b-order", "legacy-orphan",
     }
+
+
+def test_order_registration_enforces_one_active_order_per_account_transactionally(tmp_path):
+    store = make_store(tmp_path)
+    intent = {
+        "intent_type": "OPEN", "symbol": "BTCUSDT", "side": "long",
+        "quantity": 1, "stop_loss": 90, "take_profit": None,
+        "is_altcoin": False, "short_approved": False,
+    }
+    first = store.register_order_with_intent(
+        "single-active-a1", "BTCUSDT", "BUY", 1,
+        account_key="single-active-a", intent=intent,
+    )
+    assert first.status == "NEW"
+    with pytest.raises(RuntimeError, match="未终结订单"):
+        store.register_order_with_intent(
+            "single-active-a2", "BTCUSDT", "BUY", 1,
+            account_key="single-active-a", intent=intent,
+        )
+    # 不同账户有独立订单空间。
+    other = store.register_order_with_intent(
+        "single-active-b1", "BTCUSDT", "BUY", 1,
+        account_key="single-active-b", intent=intent,
+    )
+    assert other.status == "NEW"
+    assert store.get_order("single-active-a2") is None
+
+
+def test_legacy_orphan_order_blocks_new_account_scoped_order_registration(tmp_path):
+    store = make_store(tmp_path)
+    store.register_order("legacy-blocker", "BTCUSDT", "BUY", 1)
+    intent = {
+        "intent_type": "OPEN", "symbol": "ETHUSDT", "side": "long",
+        "quantity": 1, "stop_loss": 90, "take_profit": None,
+        "is_altcoin": False, "short_approved": False,
+    }
+    with pytest.raises(RuntimeError, match="未终结订单"):
+        store.register_order_with_intent(
+            "new-account-order", "ETHUSDT", "BUY", 1,
+            account_key="new-account", intent=intent,
+        )

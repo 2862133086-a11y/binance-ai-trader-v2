@@ -176,6 +176,7 @@ class PaperOrderStateStore:
             db.execute("BEGIN IMMEDIATE")
             try:
                 self._assert_account_lease(db, account_key, lease_owner_id, timestamp)
+                self._assert_no_active_order_for_account(db, account_key)
                 db.execute(
                     """INSERT INTO paper_orders
                     (order_id, symbol, side, quantity, status, filled_quantity,
@@ -257,6 +258,7 @@ class PaperOrderStateStore:
             db.execute("BEGIN IMMEDIATE")
             try:
                 self._assert_account_lease(db, key, lease_owner_id, timestamp)
+                self._assert_no_active_order_for_account(db, key)
                 db.execute(
                     """INSERT INTO paper_orders
                     (order_id, symbol, side, quantity, status, filled_quantity,
@@ -440,6 +442,27 @@ class PaperOrderStateStore:
         if not isinstance(value, str) or not value.strip() or len(value.strip()) > 128:
             raise ValueError("account_key 必须是 1 到 128 个字符")
         return value.strip()
+
+    @staticmethod
+    def _assert_no_active_order_for_account(
+        db: sqlite3.Connection, account_key: str | None,
+    ) -> None:
+        """单账户只允许一个活动订单；legacy orphan按保守策略阻塞所有账户。"""
+        if account_key is None:
+            return
+        key = PaperOrderStateStore._account_key(account_key)
+        row = db.execute(
+            """SELECT o.order_id FROM paper_orders o
+               LEFT JOIN paper_order_intents i ON i.order_id=o.order_id
+               WHERE o.status NOT IN ('FILLED', 'CANCELLED', 'REJECTED', 'EXPIRED')
+                 AND (i.account_key=? OR i.account_key IS NULL)
+               LIMIT 1""",
+            (key,),
+        ).fetchone()
+        if row is not None:
+            raise RuntimeError(
+                f"账户存在未终结订单{row['order_id']}，禁止注册新的模拟订单"
+            )
 
     @staticmethod
     def _assert_account_lease(

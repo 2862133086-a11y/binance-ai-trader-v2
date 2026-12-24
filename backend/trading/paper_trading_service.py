@@ -364,6 +364,17 @@ class PaperTradingService:
         if not execute:
             return analysis
 
+        active_orders = self.order_state_store.list_orders(
+            active_only=True, account_key=self.account_key,
+        )
+        if active_orders:
+            return {
+                "status": "reconciliation_required",
+                "reason": "模拟账户存在未终结订单，完成对账前禁止创建新订单",
+                "active_order_ids": [order.order_id for order in active_orders],
+                "analysis": analysis,
+            }
+
         if self.trading_engine.paper_trader.position is not None:
             return {
                 "status": "rejected",
