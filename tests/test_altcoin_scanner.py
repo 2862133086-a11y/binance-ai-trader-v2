@@ -323,6 +323,52 @@ def test_scan_market_filters_and_prioritizes_liquid_altcoins():
     )
 
 
+def test_scan_market_attaches_funding_and_open_interest_context():
+    scanner = make_scanner(monkeypatch=None)
+    result = scanner.scan_market(
+        min_quote_volume=0,
+        max_symbols=1,
+    )
+
+    assert result["status"] == "success"
+    assert result["leverage_context_error_count"] == 0
+    context = result["results"][0]["leverage_context"]
+    assert context["status"] == "success"
+    assert context["leverage_signal"] == "neutral"
+
+
+def test_scan_market_reports_partial_when_leverage_context_is_unavailable():
+    provider = BinanceKlineProvider()
+    provider.fetch_and_cache = lambda symbol, **kwargs: {
+        "status": "success",
+        "symbol": symbol,
+        "data": make_pump_klines(),
+    }
+    scanner = AltcoinAnomalyScanner(
+        kline_provider=provider,
+        ticker_source=lambda: {
+            "status": "success",
+            "data": [{
+                "symbol": "DOGEUSDT",
+                "quote_volume": 10_000_000,
+                "price_change_percent": 10,
+                "last_price": 0.2,
+            }],
+        },
+        leverage_context_source=lambda symbol, **kwargs: {
+            "status": "error",
+            "message": "funding endpoint unavailable",
+        },
+    )
+
+    result = scanner.scan_market(min_quote_volume=0, max_symbols=1)
+
+    assert result["status"] == "partial"
+    assert result["leverage_context_error_count"] == 1
+    assert result["results"][0]["alert"] is True
+    assert result["results"][0]["leverage_context"]["status"] == "error"
+
+
 def test_scan_market_fails_closed_when_market_statistics_fail():
     scanner = AltcoinAnomalyScanner(
         ticker_source=lambda: {
