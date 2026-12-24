@@ -227,3 +227,29 @@ def test_forecast_snapshot_is_idempotent_across_store_instances(tmp_path):
         first.close()
         second.close()
 
+def test_as_of_forecast_lookup_can_reject_stale_forecasts(tmp_path):
+    store = FundingArbitrageHistoryStore(str(tmp_path / "history.sqlite3"))
+    try:
+        store.record_forecast_snapshot(
+            symbol="BTCUSDT",
+            forecast_timestamp_ms=1_000,
+            target_funding_time_ms=3_000,
+            predicted_funding_rate=0.001,
+            source="model",
+        )
+        assert store.latest_forecast_as_of(
+            "BTCUSDT",
+            target_funding_time_ms=3_000,
+            as_of_timestamp_ms=2_000,
+            max_age_ms=500,
+        ) is None
+        with pytest.raises(ValueError, match="最大数据年龄"):
+            store.latest_forecast_as_of(
+                "BTCUSDT",
+                target_funding_time_ms=3_000,
+                as_of_timestamp_ms=2_000,
+                max_age_ms=True,
+            )
+    finally:
+        store.close()
+
