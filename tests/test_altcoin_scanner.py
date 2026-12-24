@@ -225,3 +225,161 @@ def test_scanner_alerts_on_early_watch_before_full_pump():
     assert result["alert"] is True
     assert result["pump_detected"] is False
     assert result["short_executable"] is False
+
+
+
+def test_scan_market_filters_and_prioritizes_liquid_altcoins():
+    provider = BinanceKlineProvider()
+    calls = []
+
+    def fake_fetch(symbol, **kwargs):
+        calls.append(symbol)
+        return {
+            "status": "success",
+            "symbol": symbol,
+            "data": make_pump_klines(),
+        }
+
+    provider.fetch_and_cache = fake_fetch
+    tickers = {
+        "status": "success",
+        "data": [
+            {
+                "symbol": "BTCUSDT",
+                "quote_volume": 1_000_000_000,
+                "price_change_percent": 2,
+                "last_price": 95000,
+            },
+            {
+                "symbol": "ETHUSDT",
+                "quote_volume": 500_000_000,
+                "price_change_percent": 3,
+                "last_price": 3000,
+            },
+            {
+                "symbol": "DOGEUSDT",
+                "quote_volume": 30_000_000,
+                "price_change_percent": 15,
+                "last_price": 0.2,
+            },
+            {
+                "symbol": "ADAUSDT",
+                "quote_volume": 20_000_000,
+                "price_change_percent": 8,
+                "last_price": 0.5,
+            },
+            {
+                "symbol": "XRPUSDT",
+                "quote_volume": 10_000_000,
+                "price_change_percent": 4,
+                "last_price": 2,
+            },
+            {
+                "symbol": "USDCUSDT",
+                "quote_volume": 100_000_000,
+                "price_change_percent": 0,
+                "last_price": 1,
+            },
+        ],
+    }
+    scanner = AltcoinAnomalyScanner(
+        kline_provider=provider,
+        ticker_source=lambda: tickers,
+    )
+
+    result = scanner.scan_market(
+        max_symbols=2,
+        min_quote_volume=5_000_000,
+    )
+
+    assert result["status"] == "success"
+    assert result["candidate_count"] == 3
+    assert result["scanned"] == 2
+    assert result["selected_symbols"] == ["DOGEUSDT", "ADAUSDT"]
+    assert calls == ["DOGEUSDT", "ADAUSDT"]
+    assert all(
+        item["short_executable"] is False
+        for item in result["results"]
+    )
+
+
+def test_scan_market_fails_closed_when_market_statistics_fail():
+    scanner = AltcoinAnomalyScanner(
+        ticker_source=lambda: {
+            "status": "error",
+            "message": "ticker statistics unavailable",
+            "data": [],
+        },
+    )
+
+    result = scanner.scan_market()
+
+    assert result["status"] == "error"
+    assert result["scanned"] == 0
+    assert "ticker statistics unavailable" in result["reason"]
+
+
+def test_scan_market_rejects_invalid_market_statistics():
+    provider = BinanceKlineProvider()
+    scanner = AltcoinAnomalyScanner(
+        kline_provider=provider,
+        ticker_source=lambda: {
+            "status": "success",
+            "data": [{
+                "symbol": "DOGEUSDT",
+                "quote_volume": True,
+                "price_change_percent": 10,
+                "last_price": 0.2,
+            }],
+        },
+    )
+
+    result = scanner.scan_market()
+
+    assert result["status"] == "error"
+    assert result["scanned"] == 0
+
+
+def test_scan_market_returns_empty_success_when_no_liquid_alts():
+    scanner = AltcoinAnomalyScanner(
+        ticker_source=lambda: {
+            "status": "success",
+            "data": [{
+                "symbol": "BTCUSDT",
+                "quote_volume": 1_000_000_000,
+                "price_change_percent": 2,
+                "last_price": 95000,
+            }],
+        },
+    )
+
+    result = scanner.scan_market()
+
+    assert result["status"] == "success"
+    assert result["scanned"] == 0
+    assert result["alerts"] == []
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"max_symbols": True},
+        {"max_symbols": 0},
+        {"max_symbols": 51},
+        {"min_quote_volume": float("nan")},
+        {"min_quote_volume": -1},
+        {"min_quote_volume": True},
+    ],
+)
+def test_scan_market_rejects_invalid_scan_limits(kwargs):
+    scanner = AltcoinAnomalyScanner(
+        ticker_source=lambda: {
+            "status": "success",
+            "data": [],
+        },
+    )
+
+    result = scanner.scan_market(**kwargs)
+
+    assert result["status"] == "error"
+    assert result["scanned"] == 0
