@@ -35,7 +35,7 @@
 - [x] 容器非 root、只读根文件系统等基础加固。
 - [x] Docker smoke test 工作流。
 - [x] 本地数据和模拟账户文件加入忽略规则。
-- [x] 最近一次完整通过的 CI：SHA `9c944df15fe6ac24ebcf259354e95e45d4eecfd8`，1322 项测试通过，Docker build 与只读/非 root smoke test 通过；后续新提交仍需重新验收。
+- [x] 最近一次完整通过的主分支 CI：SHA `13b3dd726d6b2afd2cd1913ed3e2d1cf1bdd5888`，1563 项测试通过，Docker build 与非 root/只读容器检查通过（Actions run #51569444865）；后续新提交仍需重新验收。
 - [ ] 依赖锁定、可复现构建和哈希校验。
 - [ ] lint、格式检查、静态类型检查纳入 CI。
 - [ ] 覆盖率报告和关键风控路径覆盖率门槛。
@@ -272,7 +272,7 @@
 ## 12. 部署、长期运行与最终验收
 - [x] Docker Compose 只读公开行情监控器部署配置。
 - [x] 基础容器安全配置和 smoke test 工作流。
-- [x] 最近一次完整通过的 CI（SHA `9c944df1`）Docker build 与非 root/只读容器 smoke test 成功。
+- [x] 最近一次完整通过的 CI（SHA `13b3dd72`，run #51569444865）Docker build 与非 root/只读容器检查成功。
 - [ ] 独立 Linux 主机实际部署。
 - [ ] 数周公开行情稳定性测试。
 - [ ] 数周模拟交易验证，不使用真实资金。
@@ -284,8 +284,9 @@
 - [ ] 达成安全门槛后再讨论是否另行设计真实交易权限；当前不实施真实下单。
 
 ## 当前验收快照
-- 最近一次完整通过的主分支 CI：提交 `c1b038bd9bbc8f9c808183dcd86fe18aa43ca97d`。
-- 测试：1562 passed；Docker build 与非 root/只读容器检查：success（GitHub Actions run #51569068364）。
+- 最近一次完整通过的主分支 CI：提交 `13b3dd726d6b2afd2cd1913ed3e2d1cf1bdd5888`。
+- 测试：1563 passed；Docker build 与非 root/只读容器检查：success（GitHub Actions run #51569444865）。
+- 本次验收新增旧owner心跳在租约接管后不能复活、旧实例关闭不能释放新owner租约的回归覆盖。
 - 本快照只代表该提交的自动化验证；不代表长期运行、实盘安全或策略盈利能力已验证。
 - 极端空单跳空破产结果、负净值绩效统计与零余额兼容性均已纳入回归测试。
 - 永续逐仓保证金研究估算器支持多空强平价、逐档连续性和标记价格下的未实现盈亏/强平阈值判断；仍未接入普通模拟账户。
@@ -417,8 +418,9 @@
 - [x] 启用租约的PaperTradingService在账户写操作前续租；租约丢失后fail closed，不自动重新获取。
 - [x] 支持PAPER_REQUIRE_ACCOUNT_LEASE=true或构造参数require_account_lease=True；默认关闭以保持旧部署兼容。
 - [x] 增加并发worker互斥、租约过期接管、owner隔离和服务层写入阻断测试。
-- [~] 租约依赖服务端定期调用账户写操作或显式部署心跳；当前没有后台自动心跳线程，空闲超过TTL后租约可被接管，旧实例下一次写入会被拒绝。
-- [~] 直接绕过PaperTradingService调用PaperTrader的写入不受该服务租约保护；生产启用租约时应统一通过服务入口。
+- [x] PaperTradingService后台心跳按TTL约三分之一续租，前台续租、后台心跳与close通过同一把锁串行化；续租失败后fail closed。
+- [x] 启用租约时，PaperTrader直接写入也携带同一owner并在SQLite写事务内fencing；旧owner失效或服务关闭后不能退化为无租约写入。
+- [~] 多主机时钟、SQLite共享文件系统可靠性、进程强杀和租约接管部署演练仍未完成。
 
 
 ## 2026-12-24 多实例幂等重放不推进陈旧账户版本
@@ -514,3 +516,9 @@
 - [x] 增加跨账户事件/成交/撤单原子提交与服务层隔离回归测试，验证外账户订单状态及账户快照保持不变。
 - [x] PR #39 合并；主分支 SHA `c1b038bd9bbc8f9c808183dcd86fe18aa43ca97d`，run #51569068364：1562 passed，Docker build 与非 root/只读容器检查均通过。
 - [~] 仍需继续检查所有读写API、恢复报告和多账户迁移场景的账户归属一致性。
+
+
+## 2026-12-24 旧owner租约接管与心跳隔离验收
+- [x] 新增替代worker接管账户租约后，旧服务心跳续租失败并永久fail closed的回归测试。
+- [x] 验证旧服务close不会释放替代worker的租约，旧PaperTrader仍被SQLite owner fencing阻断。
+- [x] PR #43合并；主分支SHA `13b3dd726d6b2afd2cd1913ed3e2d1cf1bdd5888`，Actions run #51569444865：1563 passed，Docker build及非root/只读容器检查通过。
