@@ -1216,3 +1216,22 @@ def test_analyze_includes_aligned_higher_timeframe_confirmation(monkeypatch):
     assert result["status"] == "success"
     assert result["multi_timeframe"]["status"] == "success"
     assert result["multi_timeframe"]["timeframes"]["15m"]["direction"] == "bullish"
+
+
+def test_analysis_includes_current_lookahead_safe_market_regime(monkeypatch):
+    patch_analysis(monkeypatch)
+    expected = {
+        "index": 99,
+        "regime": "bullish_normal",
+        "trend": "bullish",
+        "volatility": "normal",
+        "atr_ratio": 0.01,
+    }
+    monkeypatch.setattr(
+        trading_engine_module,
+        "classify_market_regimes",
+        lambda klines: {"status": "success", "regimes": [expected]},
+    )
+    result = TradingEngine().analyze("BTCUSDT", make_klines())
+    assert result["status"] == "success"
+    assert result["market_regime"] == expected
