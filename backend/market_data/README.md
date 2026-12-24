@@ -181,3 +181,8 @@ finally:
 
 
 `get_funding_arbitrage_order_books(symbol, limit=100, max_receive_skew_ms=1500)` 并行获取两条腿盘口，任一端点失败、交易对不一致、时间戳无效或本机接收时间偏差超限时，整体返回错误，避免将不完整或不同步的两腿快照交给模拟撮合。
+
+
+行情质量快照
+
+`MarketDataMonitor.snapshot()`输出收到/接受/拒绝计数、拒绝原因分布、每个交易对最后行情时间、数据年龄和healthy/stale状态，并对超过配置最大延迟的交易对生成stale_market_data告警。`PaperTradingService.get_market_data_health()`与普通模拟运行器结果暴露该快照，供后续API/仪表盘使用。计数器可独立重置而不清除最后可信行情状态。
