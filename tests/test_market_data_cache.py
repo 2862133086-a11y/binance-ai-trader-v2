@@ -416,3 +416,23 @@ def test_batch_write_is_atomic_on_validation_error():
     assert len(result) == 1
     assert result[0]["open_time"] == 1000
     assert result[0]["close"] == 105
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("close_time", True),
+        ("close_time", -1),
+        ("close_time", 1.5),
+        ("close_time", 999),
+    ],
+)
+def test_invalid_kline_close_time_is_rejected(field, value):
+    cache = MarketDataCache()
+    kline = make_interval_kline(1000)
+    kline[field] = value
+
+    with pytest.raises(ValueError):
+        cache.add_kline("BTCUSDT", kline)
+
+    assert cache.get_klines("BTCUSDT") == []
