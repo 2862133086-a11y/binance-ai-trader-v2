@@ -1,0 +1,155 @@
+"""资金费率套利所需的只读公开市场数据。
+
+只读取现货ticker、永续mark/index价格和交易所资金费结算元数据。
+Binance premiumIndex 的 lastFundingRate 是最近一次已结算费率，
+不是下一期预测值；本模块绝不将它伪装成预测费率。
+"""
+
+import json
+import math
+import time
+from urllib.parse import urlencode
+from urllib.request import urlopen
+from urllib.error import HTTPError, URLError
+
+
+SPOT_BASE_URL = "https://api.binance.com"
+FUTURES_BASE_URL = "https://fapi.binance.com"
+REQUEST_TIMEOUT = 10
+DEFAULT_FUNDING_INTERVAL_HOURS = 8
+
+
+def _get_json(url):
+    with urlopen(url, timeout=REQUEST_TIMEOUT) as response:
+        return json.loads(response.read().decode("utf-8"))
+
+
+def _finite_positive(value):
+    if isinstance(value, bool):
+        return False
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return False
+    return math.isfinite(number) and number > 0
+
+
+def _finite_number(value):
+    if isinstance(value, bool):
+        return False
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return False
+    return math.isfinite(number)
+
+
+def get_funding_arbitrage_market_snapshot(symbol):
+    """获取单个交易对的现货/永续市场快照和下一次结算时间。
+
+    返回 observed_last_funding_rate（历史已结算费率）和
+    predicted_funding_rate=None。预测模型必须独立提供未来费率，
+    避免把历史值当成确定的未来收益。
+    """
+    if not isinstance(symbol, str):
+        return {"status": "error", "message": "交易对必须是字符串"}
+    symbol = symbol.strip().upper()
+    if not symbol or not symbol.isalnum() or len(symbol) > 30:
+        return {"status": "error", "message": "交易对格式无效"}
+
+    try:
+        query = urlencode({"symbol": symbol})
+        spot = _get_json(f"{SPOT_BASE_URL}/api/v3/ticker/price?{query}")
+        premium = _get_json(
+            f"{FUTURES_BASE_URL}/fapi/v1/premiumIndex?{query}"
+        )
+        funding_info = _get_json(
+            f"{FUTURES_BASE_URL}/fapi/v1/fundingInfo"
+        )
+
+        if not isinstance(spot, dict) or not isinstance(premium, dict):
+            raise ValueError("现货或永续行情响应格式无效")
+        if spot.get("symbol") != symbol or premium.get("symbol") != symbol:
+            raise ValueError("现货与永续返回的交易对不匹配")
+
+        spot_price = spot.get("price")
+        mark_price = premium.get("markPrice")
+        index_price = premium.get("indexPrice")
+        last_rate = premium.get("lastFundingRate")
+        next_funding_time = premium.get("nextFundingTime")
+        if not all(
+            _finite_positive(value)
+            for value in (spot_price, mark_price, index_price)
+        ):
+            raise ValueError("现货、标记或指数价格无效")
+        if not _finite_number(last_rate) or abs(float(last_rate)) > 0.05:
+            raise ValueError("最近一次已结算资金费率无效")
+        if (
+            isinstance(next_funding_time, bool)
+            or not isinstance(next_funding_time, int)
+            or next_funding_time <= 0
+        ):
+            raise ValueError("下一次资金费结算时间无效")
+        if not isinstance(funding_info, list):
+            raise ValueError("资金费率规则接口响应格式无效")
+
+        interval_hours = DEFAULT_FUNDING_INTERVAL_HOURS
+        interval_source = "binance_default_8h"
+        for item in funding_info:
+            if not isinstance(item, dict):
+                continue
+            if item.get("symbol") == symbol:
+                raw_interval = item.get("fundingIntervalHours")
+                if (
+                    isinstance(raw_interval, bool)
+                    or not isinstance(raw_interval, (int, float))
+                    or not math.isfinite(float(raw_interval))
+                    or not 0 < float(raw_interval) <= 24
+                ):
+                    raise ValueError("交易对调整后的资金费结算间隔无效")
+                interval_hours = float(raw_interval)
+                interval_source = "binance_funding_info"
+                break
+
+        now_ms = int(time.time() * 1000)
+        if next_funding_time <= now_ms:
+            raise ValueError("下一次资金费结算时间已过")
+
+        spot_price = float(spot_price)
+        mark_price = float(mark_price)
+        index_price = float(index_price)
+        basis_rate = (mark_price - spot_price) / spot_price
+
+        return {
+            "status": "success",
+            "symbol": symbol,
+            "timestamp_ms": now_ms,
+            "spot_price": spot_price,
+            "perpetual_mark_price": mark_price,
+            "perpetual_index_price": index_price,
+            "spot_perpetual_basis_rate": basis_rate,
+            "observed_last_funding_rate": float(last_rate),
+            "predicted_funding_rate": None,
+            "next_funding_time_ms": next_funding_time,
+            "funding_interval_hours": interval_hours,
+            "funding_interval_source": interval_source,
+            "forecast_required": True,
+            "warning": (
+                "最近一次资金费率仅是历史已结算数据，不是下一期预测；"
+                "必须接入独立预测值后才能评估套利收益。"
+            ),
+        }
+    except HTTPError as error:
+        message = f"币安公开接口HTTP错误：{error.code}"
+    except URLError as error:
+        message = f"币安公开接口网络错误：{error.reason}"
+    except (ValueError, TypeError, KeyError, OverflowError) as error:
+        message = f"资金费率套利行情数据无效：{error}"
+    except Exception as error:
+        message = f"资金费率套利行情获取失败：{error}"
+
+    return {
+        "status": "error",
+        "symbol": symbol,
+        "message": message,
+    }
