@@ -509,3 +509,6 @@
 - [x] 以上为真实独立OS进程退出，不是同进程mock异常；使用临时SQLite数据库，不接触真实账户或真实交易。
 - [x] CI #1446成功，1876 passed；Docker构建、pip-audit和CycloneDX SBOM生成/上传全部成功：https://github.com/2862133086-a11y/binance-ai-trader-v2/actions/runs/51619083677
 - [!] 仍未覆盖断电/硬件缓存丢失、磁盘损坏、文件系统只读/空间耗尽、主机故障和异地备份恢复；这些需要独立Linux测试环境与灾备演练。
+
+- [x] 将真实OS进程强杀覆盖扩展到部分平仓：子进程在SQLite提交平仓成交、但尚未更新内存之前退出；重启恢复剩余持仓、已实现数量与订单累计成交量一致，重复成交事件只返回duplicate。
+- [x] 最新开/平仓真实进程崩溃测试CI #1448成功，1877 passed；Docker构建、pip-audit和CycloneDX SBOM生成/上传全部成功：https://github.com/2862133086-a11y/binance-ai-trader-v2/actions/runs/51619367478
