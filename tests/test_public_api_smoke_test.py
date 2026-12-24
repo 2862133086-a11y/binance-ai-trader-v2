@@ -1,6 +1,7 @@
 import time
 
 from backend.market_data.public_api_smoke_test import (
+    main,
     run_public_api_smoke_test,
 )
 
@@ -136,3 +137,31 @@ def test_public_api_smoke_test_handles_provider_exception():
 
     assert result["status"] == "partial"
     assert result["checks"]["klines_5m"]["status"] == "error"
+
+
+
+def test_public_api_smoke_cli_returns_nonzero_when_any_check_fails(
+    monkeypatch,
+):
+    import sys
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["public_api_smoke_test", "--symbol", "BTCUSDT"],
+    )
+    monkeypatch.setattr(
+        "backend.market_data.public_api_smoke_test.run_public_api_smoke_test",
+        lambda symbol: {
+            "status": "partial",
+            "symbol": symbol,
+            "passed_checks": 3,
+            "total_checks": 4,
+        },
+    )
+
+    import pytest
+    with pytest.raises(SystemExit) as error:
+        main()
+
+    assert error.value.code == 1
