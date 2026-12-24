@@ -3,6 +3,7 @@
 只处理模拟订单事件，不提交真实订单、不调用交易所私有接口。
 当两腿状态不再能形成完整对冲时，显式输出紧急修复要求。
 """
+import copy
 import math
 import threading
 
@@ -65,6 +66,8 @@ class FundingArbitrageOrderStateMachine:
         perpetual_quantity,
         created_at_ms,
         max_order_age_ms=10_000,
+        state_store=None,
+        order_key=None,
     ):
         if not isinstance(symbol, str) or not symbol.strip():
             raise ValueError("交易对无效")
@@ -104,6 +107,125 @@ class FundingArbitrageOrderStateMachine:
         }
         self.events = []
         self._lock = threading.RLock()
+        self._state_store = state_store
+        self._order_key = order_key
+        self._state_version = 0
+        if (self._state_store is None) != (self._order_key is None):
+            raise ValueError("持久化订单状态必须同时提供存储对象和订单标识")
+        if self._state_store is not None:
+            self._restore_or_initialize_persisted_state()
+
+
+    def _config_snapshot(self):
+        return {
+            "symbol": self.symbol,
+            "created_at_ms": self.created_at_ms,
+            "max_order_age_ms": self.max_order_age_ms,
+            "spot_order_id": self.legs["spot"]["order_id"],
+            "spot_side": self.legs["spot"]["side"],
+            "spot_quantity": self.legs["spot"]["quantity"],
+            "perpetual_order_id": self.legs["perpetual"]["order_id"],
+            "perpetual_side": self.legs["perpetual"]["side"],
+            "perpetual_quantity": self.legs["perpetual"]["quantity"],
+        }
+
+    def _export_persisted_state(self):
+        return {
+            "schema_version": 1,
+            "config": self._config_snapshot(),
+            "legs": copy.deepcopy(self.legs),
+            "events": copy.deepcopy(self.events),
+            "aggregate_status": self._aggregate_status(),
+        }
+
+    def _restore_or_initialize_persisted_state(self):
+        snapshot = self._state_store.load_order_state(self._order_key)
+        if snapshot is None:
+            self._state_version = self._state_store.save_order_state(
+                self._order_key,
+                self._export_persisted_state(),
+                expected_version=0,
+            )
+            return
+        payload = snapshot.get("state")
+        if (
+            not isinstance(payload, dict)
+            or payload.get("schema_version") != 1
+            or payload.get("config") != self._config_snapshot()
+        ):
+            raise ValueError("持久化模拟订单配置不匹配或版本不受支持")
+        legs = payload.get("legs")
+        events = payload.get("events")
+        if not isinstance(legs, dict) or set(legs) != {"spot", "perpetual"}:
+            raise ValueError("持久化模拟订单腿数据格式无效")
+        for name, leg in legs.items():
+            original = self.legs[name]
+            if (
+                not isinstance(leg, dict)
+                or leg.get("order_id") != original["order_id"]
+                or leg.get("side") != original["side"]
+                or leg.get("quantity") != original["quantity"]
+                or leg.get("status") not in LEG_STATES
+                or not _finite(leg.get("filled_quantity"))
+                or not 0 <= leg["filled_quantity"] <= leg["quantity"]
+                or (
+                    leg.get("average_fill_price") is not None
+                    and not _positive(leg.get("average_fill_price"))
+                )
+                or (
+                    leg.get("updated_at_ms") is not None
+                    and (
+                        isinstance(leg["updated_at_ms"], bool)
+                        or not isinstance(leg["updated_at_ms"], int)
+                        or leg["updated_at_ms"] < self.created_at_ms
+                    )
+                )
+            ):
+                raise ValueError("持久化模拟订单腿字段校验失败")
+        if not isinstance(events, list) or any(not isinstance(item, dict) for item in events):
+            raise ValueError("持久化模拟订单事件列表无效")
+        self.legs = copy.deepcopy(legs)
+        self.events = copy.deepcopy(events)
+        if payload.get("aggregate_status") != self._aggregate_status():
+            raise ValueError("持久化模拟订单汇总状态不一致")
+        self._state_version = snapshot["version"]
+
+    @classmethod
+    def restore_from_store(cls, state_store, order_key):
+        snapshot = state_store.load_order_state(order_key)
+        if snapshot is None:
+            raise ValueError("找不到可恢复的模拟订单状态")
+        config = snapshot["state"].get("config")
+        if not isinstance(config, dict):
+            raise ValueError("模拟订单恢复配置无效")
+        return cls(
+            symbol=config["symbol"],
+            spot_order_id=config["spot_order_id"],
+            perpetual_order_id=config["perpetual_order_id"],
+            spot_side=config["spot_side"],
+            perpetual_side=config["perpetual_side"],
+            spot_quantity=config["spot_quantity"],
+            perpetual_quantity=config["perpetual_quantity"],
+            created_at_ms=config["created_at_ms"],
+            max_order_age_ms=config["max_order_age_ms"],
+            state_store=state_store,
+            order_key=order_key,
+        )
+
+    def _persist_after_update(self, previous_legs, previous_events):
+        if self._state_store is None:
+            return None
+        try:
+            self._state_version = self._state_store.save_order_state(
+                self._order_key,
+                self._export_persisted_state(),
+                expected_version=self._state_version,
+            )
+        except Exception as exc:
+            self.legs = previous_legs
+            self.events = previous_events
+            return str(exc)
+        return None
 
     @staticmethod
     def _new_leg(order_id, side, quantity):
