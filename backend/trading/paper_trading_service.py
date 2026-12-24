@@ -1471,7 +1471,7 @@ class PaperTradingService:
         else:
             position = None
 
-        position_status = "flat" if position is None else "valid"
+        position_status = "unknown" if snapshot_status == "corrupt" else ("flat" if position is None else "valid")
         if isinstance(position, dict):
             raw_quantity = position.get("quantity")
             raw_close_filled = position.get("close_order_filled_quantity", 0)
