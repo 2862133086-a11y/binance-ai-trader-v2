@@ -2562,6 +2562,7 @@ def test_direct_paper_trader_open_fill_replay_restores_stale_worker_snapshot(tmp
         registered["order_id"], 0.01, 100,
         expected_order_version=registered["version"],
         event_id="direct-open-replay-fill",
+        stop_loss=90,
     )
     assert first["status"] == "partially_filled"
     assert stale.position is None
@@ -2570,6 +2571,7 @@ def test_direct_paper_trader_open_fill_replay_restores_stale_worker_snapshot(tmp
         registered["order_id"], 0.01, 100,
         expected_order_version=registered["version"],
         event_id="direct-open-replay-fill",
+        stop_loss=90,
     )
 
     assert replay["status"] == "duplicate"
