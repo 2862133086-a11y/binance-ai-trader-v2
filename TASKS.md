@@ -401,3 +401,16 @@
 - [x] 新增关闭后禁止重启的回归测试。
 - [x] 最新代码提交 cc63aa9 与测试提交 06a05ee 的CI #1390/#1391均成功：1842 passed；Docker构建、非root/只读容器验证、pip-audit和CycloneDX SBOM全部通过。
 - [!] 此处完成的是PaperTradingService内部的守护线程生命周期安全，不代表仓库已有完整的策略扫描调度器或生产常驻模拟交易应用入口。部署仍须由外层应用显式启动守护并安排策略调用。
+
+
+### 2026-12-24 重启后开仓就绪门禁与账户快照版本核验
+
+- [x] 新增 PaperTradingService.get_execution_readiness()：持久化模式开仓前只读核对SQLite账户快照、账户版本及当前账户未终结订单。
+- [x] 若订单账本/快照不可读、快照缺失/格式异常、存在未终结订单或当前worker账户版本落后于持久化版本，返回 reconciliation_required 并阻止策略新开仓。
+- [x] 对存在未决订单的账户，不允许通过简单刷新账户快照绕过订单恢复；必须先完成人工/专门恢复流程。
+- [x] 对无未决订单但worker版本落后的实例，要求显式调用 refresh_account_from_store()；刷新成功后重新通过就绪检查。
+- [x] 纯内存研究/测试实例保留兼容行为，但明确标记 memory_only，不声称具有崩溃恢复能力。
+- [x] evaluate_symbol(execute=True) 在执行策略前调用就绪门禁；分析模式 execute=False 不受影响。
+- [x] 新增未决订单阻断、过期worker显式刷新、SQLite快照不可读fail-closed测试。
+- [x] 验收：CI #1394 成功，1845 passed；Docker构建、容器非root/只读检查、pip-audit、CycloneDX SBOM全部通过：https://github.com/2862133086-a11y/binance-ai-trader-v2/actions/runs/51612152179
+- [!] 就绪门禁不会自动重放或修复未决订单。重启后遇到SUBMITTED/PARTIALLY_FILLED/CANCEL_PENDING订单仍需对照交易模拟账本与事件链人工核对；不得猜测成交结果。
