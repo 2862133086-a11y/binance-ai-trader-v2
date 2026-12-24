@@ -1,0 +1,196 @@
+import threading
+import time
+
+import pytest
+
+from backend.trading.paper_runtime import (
+    PaperRuntimeConfig,
+    PaperTradingRuntime,
+)
+
+
+def valid_environment(**overrides):
+    values = {
+        "PAPER_RUNTIME_ENABLED": "true",
+        "TRADING_MODE": "paper",
+        "LIVE_TRADING_ENABLED": "false",
+        "PAPER_RUNTIME_SYMBOLS": "BTCUSDT,ETHUSDT",
+    }
+    values.update(overrides)
+    return values
+
+
+def test_runtime_config_requires_explicit_enable_and_symbols():
+    with pytest.raises(RuntimeError, match="PAPER_RUNTIME_ENABLED"):
+        PaperRuntimeConfig.from_env({})
+    with pytest.raises(ValueError, match="至少一个交易对"):
+        PaperRuntimeConfig.from_env(valid_environment(PAPER_RUNTIME_SYMBOLS=" , "))
+    with pytest.raises(ValueError, match="最多监控20个"):
+        PaperRuntimeConfig.from_env(
+            valid_environment(
+                PAPER_RUNTIME_SYMBOLS=",".join(f"COIN{i}USDT" for i in range(21))
+            )
+        )
+
+
+def test_runtime_config_is_paper_only_and_execution_is_opt_in():
+    config = PaperRuntimeConfig.from_env(valid_environment())
+    assert config.symbols == ("BTCUSDT", "ETHUSDT")
+    assert config.execute is False
+    assert config.scan_interval_seconds == 300
+    assert config.position_guard_seconds == 5
+
+    with pytest.raises(RuntimeError, match="禁止启用LIVE"):
+        PaperRuntimeConfig.from_env(
+            valid_environment(LIVE_TRADING_ENABLED="true")
+        )
+    with pytest.raises(RuntimeError, match="只允许TRADING_MODE=paper"):
+        PaperRuntimeConfig.from_env(
+            valid_environment(TRADING_MODE="live")
+        )
+
+
+def test_runtime_config_rejects_invalid_intervals_and_scan_periods():
+    with pytest.raises(ValueError, match="仅支持"):
+        PaperRuntimeConfig.from_env(
+            valid_environment(PAPER_RUNTIME_KLINE_INTERVAL="1m")
+        )
+    with pytest.raises(ValueError, match="60到3600"):
+        PaperRuntimeConfig.from_env(
+            valid_environment(PAPER_RUNTIME_SCAN_INTERVAL_SECONDS="5")
+        )
+    with pytest.raises(ValueError, match="1到300"):
+        PaperRuntimeConfig.from_env(
+            valid_environment(PAPER_RUNTIME_POSITION_GUARD_SECONDS="0")
+        )
+
+
+class FakeService:
+    def __init__(self, depth, readiness=None):
+        self.depth_websocket = depth
+        self.readiness = readiness or {"status": "ready"}
+        self.results = []
+        self.closed = False
+        self.guard_intervals = []
+        self.symbol_calls = []
+
+    def handle_market_data_gap(self, payload):
+        return {"status": "ignored"}
+
+    def create_websocket(self, symbols):
+        raise AssertionError("test supplies ticker websocket")
+
+    def get_execution_readiness(self):
+        return self.readiness
+
+    def start_position_guard(self, interval_seconds):
+        self.guard_intervals.append(interval_seconds)
+        return True
+
+    def evaluate_symbol(self, **kwargs):
+        self.symbol_calls.append(kwargs)
+        result = {"status": "hold", "symbol": kwargs["symbol"], "decision": "HOLD"}
+        self.results.append(result)
+        return result
+
+    def close(self):
+        self.closed = True
+        return True
+
+
+class FakeWebSocket:
+    def __init__(self):
+        self.stopped = threading.Event()
+        self.started = threading.Event()
+        self.on_gap = None
+
+    def start(self):
+        self.started.set()
+        self.stopped.wait(2)
+
+    def run_forever(self):
+        self.started.set()
+        self.stopped.wait(2)
+
+    def stop(self):
+        self.stopped.set()
+        return {"status": "stopping"}
+
+
+def test_runtime_runs_one_paper_only_cycle_and_shuts_down_all_workers():
+    config = PaperRuntimeConfig(
+        symbols=("BTCUSDT", "SOLUSDT"),
+        execute=False,
+        scan_interval_seconds=60,
+    )
+    depth = FakeWebSocket()
+    ticker = FakeWebSocket()
+    service = FakeService(depth)
+
+    runtime = PaperTradingRuntime(
+        config,
+        service=service,
+        depth_websocket=depth,
+        ticker_websocket=ticker,
+    )
+    result = runtime.run(max_cycles=1)
+
+    assert result["status"] == "stopped"
+    assert result["shutdown_clean"] is True
+    assert result["execute_enabled"] is False
+    assert result["cycles"] == 1
+    assert [call["symbol"] for call in service.symbol_calls] == [
+        "BTCUSDT", "SOLUSDT"
+    ]
+    assert [call["is_altcoin"] for call in service.symbol_calls] == [
+        False, True
+    ]
+    assert all(call["execute"] is False for call in service.symbol_calls)
+    assert service.guard_intervals == [5.0]
+    assert service.closed is True
+    assert depth.stopped.is_set()
+    assert ticker.stopped.is_set()
+    assert depth.on_gap == service.handle_market_data_gap
+
+
+def test_runtime_fails_closed_before_starting_market_data_if_account_not_ready():
+    config = PaperRuntimeConfig(symbols=("BTCUSDT",))
+    depth = FakeWebSocket()
+    ticker = FakeWebSocket()
+    service = FakeService(
+        depth,
+        readiness={
+            "status": "reconciliation_required",
+            "reason": "存在未终结订单",
+        },
+    )
+    runtime = PaperTradingRuntime(
+        config,
+        service=service,
+        depth_websocket=depth,
+        ticker_websocket=ticker,
+    )
+
+    result = runtime.run(max_cycles=1)
+
+    assert result["status"] == "reconciliation_required"
+    assert result["shutdown_clean"] is True
+    assert service.symbol_calls == []
+    assert service.guard_intervals == []
+    assert service.closed is True
+    assert not depth.started.is_set()
+    assert not ticker.started.is_set()
+
+
+def test_runtime_rejects_invalid_cycle_limit():
+    config = PaperRuntimeConfig(symbols=("BTCUSDT",))
+    depth = FakeWebSocket()
+    ticker = FakeWebSocket()
+    runtime = PaperTradingRuntime(
+        config,
+        service=FakeService(depth),
+        depth_websocket=depth,
+        ticker_websocket=ticker,
+    )
+    with pytest.raises(ValueError, match="正整数"):
+        runtime.run(max_cycles=0)
