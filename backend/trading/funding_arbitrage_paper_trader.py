@@ -343,7 +343,11 @@ class FundingArbitragePaperTrader:
                 return self._reject("开仓手续费超过模拟账户余额")
 
             before = self._capture_mutable_state()
+            position_id = (
+                f"{symbol.strip().upper()}:{timestamp_ms}:{len(self.history) + 1}"
+            )
             self.position = {
+                "position_id": position_id,
                 "symbol": symbol.strip().upper(),
                 "direction": direction,
                 "spot_side": spot_side,
@@ -651,8 +655,9 @@ class FundingArbitragePaperTrader:
                             "idempotent_replay": True,
                         }
                 return self._reject("当前没有可平仓的套利仓位")
-            position_identity = (
-                f"{self.position['symbol']}:{self.position['opened_at_ms']}"
+            position_identity = self.position.get(
+                "position_id",
+                f"{self.position['symbol']}:{self.position['opened_at_ms']}",
             )
             close_event_id = (
                 f"close:{position_identity}:{timestamp_ms}:{reason.strip()}"
