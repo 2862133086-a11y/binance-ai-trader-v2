@@ -7,12 +7,24 @@ from __future__ import annotations
 
 import math
 
+from backend.security.runtime_mode import enforce_paper_only_mode
+from backend.trading.funding_arbitrage_paper_trader import FundingArbitragePaperTrader
 from backend.market_data.funding_arbitrage_history_store import (
     FundingArbitrageHistoryStore,
 )
 from backend.market_data.funding_arbitrage_market_data import (
     get_historical_funding_settlement_events,
 )
+
+
+
+def _finite_number(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(float(value))
+    except (TypeError, ValueError, OverflowError):
+        return False
 
 
 class FundingArbitragePaperSettlementScheduler:
@@ -27,10 +39,8 @@ class FundingArbitragePaperSettlementScheduler:
         clock=None,
         max_events_per_cycle=50,
     ):
-        if not callable(getattr(paper_trader, "get_state", None)) or not callable(
-            getattr(paper_trader, "settle_funding", None)
-        ):
-            raise ValueError("paper_trader必须提供模拟账户状态和结算方法")
+        if not isinstance(paper_trader, FundingArbitragePaperTrader):
+            raise ValueError("只允许FundingArbitragePaperTrader独立模拟账户")
         if not isinstance(history_store, FundingArbitrageHistoryStore):
             raise ValueError("history_store必须是FundingArbitrageHistoryStore")
         if (
@@ -39,10 +49,13 @@ class FundingArbitragePaperSettlementScheduler:
             or not 1 <= max_events_per_cycle <= 50
         ):
             raise ValueError("max_events_per_cycle必须在1到50之间")
+        enforce_paper_only_mode()
         self.paper_trader = paper_trader
         self.history_store = history_store
         self.event_fetcher = event_fetcher or get_historical_funding_settlement_events
         self.clock = clock or __import__("time").time_ns
+        if not callable(self.event_fetcher) or not callable(self.clock):
+            raise ValueError("event_fetcher和clock必须可调用")
         self.max_events_per_cycle = max_events_per_cycle
 
     def run_once(self):
@@ -50,9 +63,13 @@ class FundingArbitragePaperSettlementScheduler:
             state = self.paper_trader.get_state()
         except Exception as error:
             return self._result("error", f"读取模拟账户失败：{type(error).__name__}")
-        position = state.get("position") if isinstance(state, dict) else None
-        if not isinstance(position, dict):
+        if not isinstance(state, dict):
+            return self._result("reconciliation_required", "模拟账户状态格式无效")
+        position = state.get("position")
+        if position is None:
             return self._result("no_position", "当前没有待结算套利持仓")
+        if not isinstance(position, dict):
+            return self._result("reconciliation_required", "模拟持仓快照格式无效")
         symbol = position.get("symbol")
         cursor = position.get("last_accounting_timestamp_ms")
         if (
@@ -65,10 +82,12 @@ class FundingArbitragePaperSettlementScheduler:
             return self._result("reconciliation_required", "持仓交易对或会计游标无效")
         try:
             now_value = self.clock()
-            now_ms = now_value // 1_000_000 if now_value > 10**15 else now_value
         except Exception as error:
             return self._result("error", f"读取调度时钟失败：{type(error).__name__}")
-        if isinstance(now_ms, bool) or not isinstance(now_ms, int) or now_ms <= cursor:
+        if isinstance(now_value, bool) or not isinstance(now_value, int) or now_value <= 0:
+            return self._result("error", "调度时钟必须返回正整数毫秒或纳秒")
+        now_ms = now_value // 1_000_000 if now_value > 10**15 else now_value
+        if now_ms <= cursor:
             return self._result("waiting", "尚未到达新的结算时间窗口")
 
         try:
@@ -114,18 +133,19 @@ class FundingArbitragePaperSettlementScheduler:
                 or not isinstance(timestamp, int)
                 or timestamp <= previous_timestamp
                 or timestamp > now_ms
-                or isinstance(rate, bool)
-                or not isinstance(rate, (int, float))
-                or not math.isfinite(float(rate))
+                or not _finite_number(rate)
                 or abs(float(rate)) > 0.05
-                or isinstance(mark, bool)
-                or not isinstance(mark, (int, float))
-                or not math.isfinite(float(mark))
+                or not _finite_number(mark)
                 or mark <= 0
-                or isinstance(spot, bool)
-                or not isinstance(spot, (int, float))
-                or not math.isfinite(float(spot))
+                or not _finite_number(spot)
                 or spot <= 0
+                or isinstance(event.get("spot_price_timestamp_ms"), bool)
+                or not isinstance(event.get("spot_price_timestamp_ms"), int)
+                or event.get("spot_price_timestamp_ms") <= 0
+                or event.get("spot_price_timestamp_ms") >= timestamp
+                or timestamp - event.get("spot_price_timestamp_ms") > 60_000
+                or not isinstance(event.get("spot_price_source"), str)
+                or not event.get("spot_price_source").strip()
             ):
                 return self._result(
                     "reconciliation_required",
@@ -151,9 +171,14 @@ class FundingArbitragePaperSettlementScheduler:
         if len(stored) != len(normalized):
             return self._result("reconciliation_required", "归档事件数量与本轮获取数量不一致")
 
+        if not isinstance(stored, list) or len(stored) != len(normalized):
+            return self._result("reconciliation_required", "归档事件数量与本轮获取数量不一致")
+
         results = []
         for event in stored:
-            event_id = event["funding_event_id"]
+            event_id = event.get("funding_event_id") if isinstance(event, dict) else None
+            if not isinstance(event_id, str) or not event_id:
+                return self._result("reconciliation_required", "归档事件缺少稳定资金费事件ID")
             try:
                 result = self.paper_trader.settle_funding(
                     funding_rate=event["funding_rate"],
@@ -181,13 +206,22 @@ class FundingArbitragePaperSettlementScheduler:
                 )
             results.append(result)
 
+        try:
+            updated_account = self.paper_trader.get_state()
+        except Exception as error:
+            return self._result(
+                "reconciliation_required",
+                f"结算后模拟账户快照不可读取：{type(error).__name__}",
+                settled=results,
+                automatic_retry_allowed=False,
+            )
         return self._result(
             "settled",
             "已将全部已归档结算事件记入独立模拟账本",
             symbol=symbol.strip().upper(),
             count=len(results),
             settlements=results,
-            account=self.paper_trader.get_state(),
+            account=updated_account,
         )
 
     @staticmethod
