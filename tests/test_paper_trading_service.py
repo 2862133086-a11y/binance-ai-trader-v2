@@ -1794,3 +1794,71 @@ def test_close_waits_for_inflight_heartbeat_before_releasing_lease(tmp_path, mon
             close_thread.join(timeout=3)
         if service._account_lease_acquired:
             service.close()
+
+
+def test_partial_close_cancel_preserves_fill_replay_and_rejects_new_late_fill(tmp_path):
+    service, trader, store = make_store_backed_service(tmp_path)
+    trader.open_position(
+        symbol="BTCUSDT", side="long", quantity=0.1,
+        entry_price=100, stop_loss=95,
+    )
+    registered = service.register_partial_close_order(0.05)
+    first = service.apply_close_fill(
+        registered["order_id"], 0.02, 110,
+        expected_order_version=registered["version"],
+        event_id="close-cancel-replay-fill",
+    )
+    assert first["status"] == "partially_closed"
+    assert first["order"].status == "PARTIALLY_FILLED"
+
+    pending = service.request_order_cancel(
+        registered["order_id"],
+        event_id="close-cancel-replay-request",
+        expected_order_version=first["order"].version,
+    )
+    assert pending["status"] == "cancel_pending"
+    cancelled = service.confirm_order_cancel(
+        registered["order_id"],
+        event_id="close-cancel-replay-confirm",
+        expected_order_version=pending["version"],
+    )
+    assert cancelled["status"] == "cancelled"
+    assert cancelled["filled_quantity"] == pytest.approx(0.02)
+    assert cancelled["remaining_quantity"] == pytest.approx(0.03)
+    assert trader.position.close_order_id is None
+
+    before = (
+        trader.balance,
+        trader.position.quantity,
+        trader.position.realized_gross_pnl,
+        trader.position.realized_exit_fee,
+    )
+    replay = service.apply_close_fill(
+        registered["order_id"], 0.02, 110,
+        expected_order_version=cancelled["version"],
+        event_id="close-cancel-replay-fill",
+    )
+    assert replay["status"] == "duplicate"
+    assert (
+        trader.balance,
+        trader.position.quantity,
+        trader.position.realized_gross_pnl,
+        trader.position.realized_exit_fee,
+    ) == before
+
+    late = service.apply_close_fill(
+        registered["order_id"], 0.01, 111,
+        expected_order_version=cancelled["version"],
+        event_id="close-cancel-new-late-fill",
+    )
+    assert late["status"] == "rejected"
+    assert store.get_order(registered["order_id"]).status == "CANCELLED"
+    assert (
+        trader.balance,
+        trader.position.quantity,
+        trader.position.realized_gross_pnl,
+        trader.position.realized_exit_fee,
+    ) == before
+
+    next_order = service.register_partial_close_order(0.08)
+    assert next_order["status"] == "submitted"
