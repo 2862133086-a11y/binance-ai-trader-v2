@@ -34,6 +34,15 @@ def _parser() -> argparse.ArgumentParser:
     restore.add_argument("--backup", required=True, help="已验证的备份文件路径")
     restore.add_argument("--destination", required=True, help="新数据库路径，不允许覆盖")
 
+    pause = commands.add_parser("pause", help="紧急暂停账户新开仓，不影响平仓")
+    pause.add_argument("--database", required=True, help="模拟账户SQLite数据库路径")
+    pause.add_argument("--account-key", required=True, help="模拟账户标识")
+    pause.add_argument("--reason", default="operator emergency pause", help="暂停原因")
+
+    resume = commands.add_parser("resume", help="恢复账户新开仓；有效租约存在时会拒绝")
+    resume.add_argument("--database", required=True, help="模拟账户SQLite数据库路径")
+    resume.add_argument("--account-key", required=True, help="模拟账户标识")
+
     return parser
 
 
@@ -47,6 +56,34 @@ def main(argv: Sequence[str] | None = None) -> int:
             result = PaperOrderStateStore(database).backup_to(args.output)
         elif args.command == "verify":
             result = PaperOrderStateStore.verify_backup(args.backup)
+        elif args.command == "pause":
+            if not Path(args.database).is_file():
+                raise FileNotFoundError(f"模拟账户数据库不存在：{args.database}")
+            store = PaperOrderStateStore(args.database)
+            control = store.get_account_control(args.account_key)
+            control = store.set_account_trading_paused(
+                args.account_key, True, reason=args.reason,
+                expected_version=control["version"],
+            )
+            active_open_order_ids = []
+            for order in store.list_orders(active_only=True, account_key=args.account_key):
+                intent = store.get_order_intent(args.account_key, order.order_id)
+                if intent is not None and intent.get("intent_type") == "OPEN":
+                    active_open_order_ids.append(order.order_id)
+            result = {
+                "status": "paused", "control": control,
+                "active_open_order_ids": active_open_order_ids,
+                "note": "已有开仓订单不会自动撤销；平仓仍可执行。",
+            }
+        elif args.command == "resume":
+            if not Path(args.database).is_file():
+                raise FileNotFoundError(f"模拟账户数据库不存在：{args.database}")
+            store = PaperOrderStateStore(args.database)
+            control = store.get_account_control(args.account_key)
+            control = store.set_account_trading_paused(
+                args.account_key, False, expected_version=control["version"],
+            )
+            result = {"status": "active", "control": control}
         else:
             restored = PaperOrderStateStore.restore_to_new_path(
                 args.backup, args.destination

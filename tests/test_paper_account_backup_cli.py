@@ -43,3 +43,35 @@ def test_backup_cli_refuses_missing_source_and_existing_restore_destination(tmp_
     ]) == 2
     assert "目标文件已存在" in capsys.readouterr().err
     assert destination.read_bytes() == b"do not overwrite"
+
+
+def test_cli_emergency_pause_works_during_live_lease_but_resume_is_fenced(tmp_path, capsys):
+    database = tmp_path / "paper.sqlite3"
+    store = PaperOrderStateStore(database)
+    store.save_account_snapshot(
+        "cli-pause-account", {"balance": 200, "position": None},
+        expected_version=0,
+    )
+    assert store.acquire_account_lease(
+        "cli-pause-account", "live-worker", ttl_seconds=60,
+    )
+
+    assert main([
+        "pause", "--database", str(database),
+        "--account-key", "cli-pause-account", "--reason", "emergency stop",
+    ]) == 0
+    pause_output = capsys.readouterr().out
+    assert '"paused": true' in pause_output
+
+    assert main([
+        "resume", "--database", str(database),
+        "--account-key", "cli-pause-account",
+    ]) == 2
+    assert "租约" in capsys.readouterr().err
+
+    assert store.release_account_lease("cli-pause-account", "live-worker")
+    assert main([
+        "resume", "--database", str(database),
+        "--account-key", "cli-pause-account",
+    ]) == 0
+    assert '"paused": false' in capsys.readouterr().out
