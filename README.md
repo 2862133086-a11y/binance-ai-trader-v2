@@ -371,6 +371,12 @@ python -m backend.trading.paper_account_backup resume \
 python -m backend.trading.paper_account_backup status \
   --database data/paper_trading.sqlite3 \
   --account-key default
+
+# 紧急平掉普通模拟账户当前持仓（仅模拟账本；必须显式确认）
+python -m backend.trading.paper_account_backup emergency-close \
+  --database data/paper_trading.sqlite3 \
+  --account-key default \
+  --confirm PAPER-EMERGENCY-CLOSE
 ```
 
 恢复完成后，先检查订单恢复核对报告和账户净值，再由运维人员显式切换服务配置。恢复命令不会自动切换数据库、重放活动订单或启动交易。建议将备份复制到独立磁盘/主机，并定期执行校验；单机备份不能替代异地灾备。

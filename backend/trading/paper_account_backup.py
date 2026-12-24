@@ -10,11 +10,16 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
 from typing import Sequence
 
+from backend.market_data.binance_futures import get_futures_price
 from backend.trading.paper_order_state import PaperOrderStateStore
+from backend.trading.paper_trader import PaperTrader
+from backend.trading.paper_trading_service import PaperTradingService
+from backend.trading.trading_engine import TradingEngine
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -46,6 +51,15 @@ def _parser() -> argparse.ArgumentParser:
     status = commands.add_parser("status", help="只读查看模拟账户、活动订单和暂停审计")
     status.add_argument("--database", required=True, help="模拟账户SQLite数据库路径")
     status.add_argument("--account-key", required=True, help="模拟账户标识")
+
+    emergency_close = commands.add_parser(
+        "emergency-close", help="使用最新公开价格紧急平掉普通模拟账户当前持仓"
+    )
+    emergency_close.add_argument("--database", required=True, help="模拟账户SQLite数据库路径")
+    emergency_close.add_argument("--account-key", required=True, help="模拟账户标识")
+    emergency_close.add_argument(
+        "--confirm", required=True, help="必须精确输入 PAPER-EMERGENCY-CLOSE"
+    )
 
     return parser
 
@@ -112,6 +126,46 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "active_orders": active_orders,
                 "control_audit": store.list_account_control_events(args.account_key, limit=50),
             }
+        elif args.command == "emergency-close":
+            if args.confirm != "PAPER-EMERGENCY-CLOSE":
+                raise ValueError("紧急平仓确认口令不正确；未执行任何操作")
+            if not Path(args.database).is_file():
+                raise FileNotFoundError(f"模拟账户数据库不存在：{args.database}")
+            store = PaperOrderStateStore(args.database)
+            persisted_snapshot = store.load_account_snapshot(args.account_key)
+            if persisted_snapshot is None or not isinstance(persisted_snapshot.get("state"), dict):
+                raise ValueError("模拟账户快照不存在或格式无效")
+            persisted_config = persisted_snapshot["state"]
+            trader = PaperTrader(
+                initial_balance=persisted_config.get("initial_balance", 200.0),
+                fee_rate=persisted_config.get("fee_rate", 0.001),
+                slippage_rate=persisted_config.get("slippage_rate", 0.0005),
+                max_daily_loss_percent=persisted_config.get("max_daily_loss_percent", 0.02),
+                max_consecutive_losses=persisted_config.get("max_consecutive_losses", 3),
+                cooldown_seconds=persisted_config.get("cooldown_seconds", 300.0),
+                allow_short=persisted_config.get("allow_short", False),
+                state_store=store, account_key=args.account_key,
+            )
+            if trader.position is None:
+                raise ValueError("模拟账户当前没有持仓")
+            quote = get_futures_price(trader.position.symbol)
+            if not isinstance(quote, dict) or quote.get("status") != "success":
+                raise RuntimeError("无法获取最新公开永续价格，紧急平仓未执行")
+            try:
+                exit_price = float(quote.get("price"))
+            except (TypeError, ValueError, OverflowError) as error:
+                raise RuntimeError("公开价格格式无效，紧急平仓未执行") from error
+            if not math.isfinite(exit_price) or exit_price <= 0:
+                raise RuntimeError("公开价格无效，紧急平仓未执行")
+            engine = TradingEngine(paper_trader=trader)
+            service = PaperTradingService(
+                trading_engine=engine, order_state_store=store,
+                account_key=args.account_key, require_account_lease=True,
+            )
+            try:
+                result = service.close_position(exit_price, reason="emergency")
+            finally:
+                service.close()
         else:
             restored = PaperOrderStateStore.restore_to_new_path(
                 args.backup, args.destination
