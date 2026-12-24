@@ -130,3 +130,6 @@ python -m backend.market_data.funding_arbitrage_history_cli \
 ### 套利双腿订单簿深度
 
 `get_funding_arbitrage_order_book(symbol, market_type="spot"|"perpetual", limit=100)` 分别读取币安现货或U本位永续公开深度，验证更新编号、买卖盘顺序、价格数量和交叉盘口。返回的 `timestamp_ms` 是本机收到响应的时间，不是交易所逐笔事件时间；必须配合双腿快照年龄限制使用。接口只读公开市场，不需要API密钥，也不代表订单簿一定能在实际下单时保持不变。
+
+
+`get_funding_arbitrage_order_books(symbol, limit=100, max_receive_skew_ms=1500)` 并行获取两条腿盘口，任一端点失败、交易对不一致、时间戳无效或本机接收时间偏差超限时，整体返回错误，避免将不完整或不同步的两腿快照交给模拟撮合。
