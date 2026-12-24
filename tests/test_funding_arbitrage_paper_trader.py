@@ -290,6 +290,85 @@ def test_settlement_rejects_duplicate_timestamp_without_mutation():
     assert trader.balance == before
 
 
+def test_borrow_rate_interval_schedule_prices_each_contiguous_segment():
+    trader = make_trader(spot_borrow_available=True)
+    opened = trader.open_position(
+        candidate(rate=-0.001), timestamp_ms=1_000,
+        spot_reference_price=100_000, perpetual_reference_price=100_000,
+    )
+    assert opened["status"] == "opened"
+    quantity = trader.position["spot_quantity"]
+    first_end = 3_601_000
+    final_end = 10_801_000
+    result = trader.settle_funding(
+        funding_rate=-0.001,
+        mark_price=100_000,
+        spot_price=100_000,
+        timestamp_ms=final_end,
+        spot_borrow_rate_intervals=[
+            {"start_time_ms": 1_000, "end_time_ms": first_end, "rate_per_hour": 0.00001},
+            {"start_time_ms": first_end, "end_time_ms": final_end, "rate_per_hour": 0.00003},
+        ],
+    )
+    expected = quantity * 100_000 * (0.00001 * 1 + 0.00003 * 2)
+    assert result["status"] == "settled"
+    assert result["borrow_cost_usdt"] == pytest.approx(expected)
+    assert trader.position["spot_borrow_rate_per_hour"] == pytest.approx(0.00003)
+    events = trader.position["borrow_rate_events"][-2:]
+    assert events[0]["end_time_ms"] == events[1]["start_time_ms"]
+    assert sum(item["borrow_cost_usdt"] for item in events) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize(
+    "intervals",
+    [
+        [{"start_time_ms": 1_001, "end_time_ms": 10_801_000, "rate_per_hour": 0.00001}],
+        [
+            {"start_time_ms": 1_000, "end_time_ms": 3_601_000, "rate_per_hour": 0.00001},
+            {"start_time_ms": 3_600_999, "end_time_ms": 10_801_000, "rate_per_hour": 0.00003},
+        ],
+        [{"start_time_ms": 1_000, "end_time_ms": 3_601_000, "rate_per_hour": 0.00001}],
+    ],
+)
+def test_borrow_rate_interval_schedule_rejects_gaps_overlaps_or_incomplete_coverage(intervals):
+    trader = make_trader(spot_borrow_available=True)
+    trader.open_position(
+        candidate(rate=-0.001), timestamp_ms=1_000,
+        spot_reference_price=100_000, perpetual_reference_price=100_000,
+    )
+    balance_before = trader.balance
+    result = trader.settle_funding(
+        funding_rate=-0.001,
+        mark_price=100_000,
+        spot_price=100_000,
+        timestamp_ms=10_801_000,
+        spot_borrow_rate_intervals=intervals,
+    )
+    assert result["status"] == "rejected"
+    assert trader.balance == balance_before
+    assert trader.position["funding_events"] == 0
+    assert trader.position["last_accounting_timestamp_ms"] == 1_000
+
+
+def test_borrow_rate_interval_schedule_rejects_mixed_scalar_rate():
+    trader = make_trader(spot_borrow_available=True)
+    trader.open_position(
+        candidate(rate=-0.001), timestamp_ms=1_000,
+        spot_reference_price=100_000, perpetual_reference_price=100_000,
+    )
+    result = trader.settle_funding(
+        funding_rate=-0.001,
+        mark_price=100_000,
+        spot_price=100_000,
+        timestamp_ms=3_601_000,
+        effective_spot_borrow_rate_per_hour=0.00001,
+        spot_borrow_rate_intervals=[
+            {"start_time_ms": 1_000, "end_time_ms": 3_601_000, "rate_per_hour": 0.00001},
+        ],
+    )
+    assert result["status"] == "rejected"
+
+
 def test_funding_event_id_prevents_duplicate_settlement_even_with_new_processing_timestamp():
     trader = make_trader()
     trader.open_position(candidate(), timestamp_ms=1_000, spot_reference_price=100_000, perpetual_reference_price=100_000)
