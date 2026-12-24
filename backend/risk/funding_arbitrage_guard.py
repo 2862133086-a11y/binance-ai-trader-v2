@@ -67,9 +67,11 @@ def assess_funding_arbitrage_risk(
     if not _positive(spot_price) or not _positive(perpetual_price):
         return {"status": "invalid", "decision": "PAUSE_AND_REFRESH",
                 "reasons": ["现货或永续价格无效"]}
-    if not _positive(margin_equity_usdt) or not _positive(maintenance_margin_usdt):
+    if not _positive(maintenance_margin_usdt):
         return {"status": "invalid", "decision": "PAUSE_AND_REFRESH",
-                "reasons": ["保证金权益和维持保证金必须为正数"]}
+                "reasons": ["维持保证金必须为正数"]}
+    # 保证金权益允许为零或负数：在行情新鲜且有效时应触发退出，
+    # 而不是把最危险的账户状态误判为普通输入错误。
     if not 0 < max_basis_deviation_rate <= 0.5:
         return {"status": "invalid", "decision": "PAUSE_AND_REFRESH",
                 "reasons": ["基差偏离阈值无效"]}
