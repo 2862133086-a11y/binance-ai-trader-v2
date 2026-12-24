@@ -540,3 +540,7 @@
 - [x] 补充平仓订单反向关联校验：账户持仓若记录 close_order_id，备份必须找到同账户 CLOSE intent，订单交易对/方向必须与持仓匹配，订单累计成交量必须等于持仓记录的平仓订单累计成交量；缺失关联或数量不一致均拒绝恢复。
 - [x] 新增平仓订单账本脱节备份篡改测试，覆盖开仓与平仓两个方向的持仓—订单关联。
 - [x] 开仓/平仓关联校验CI #1463成功：1883 passed；Docker构建、pip-audit及CycloneDX SBOM生成/上传全部通过：https://github.com/2862133086-a11y/binance-ai-trader-v2/actions/runs/51622539614
+
+- [x] 再收紧持仓—订单语义绑定：开仓intent中的止损、止盈、山寨币标记必须与快照持仓一致；开仓订单有成交时，其成交均价必须与持仓入场价一致。
+- [x] 平仓订单必须处于仍可成交的SUBMITTED/PARTIALLY_FILLED/CANCEL_PENDING状态，并且CLOSE intent的position_identity必须精确匹配当前持仓position_id；避免备份把另一笔持仓的平仓订单误关联进来。
+- [x] 最终代码/测试CI #1465成功：1883 passed；Docker构建、pip-audit及CycloneDX SBOM步骤通过：https://github.com/2862133086-a11y/binance-ai-trader-v2/actions/runs/51622850236
