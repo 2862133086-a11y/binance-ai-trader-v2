@@ -227,3 +227,19 @@ def test_lifecycle_runtime_can_still_monitor_risk_when_settlement_data_is_unavai
     assert result["settlement"]["status"] == "data_unavailable"
     assert result["risk"]["decision"] == "HOLD"
     assert trader.position is not None
+
+
+def test_lifecycle_runtime_exits_when_marked_equity_is_negative():
+    trader = FundingArbitragePaperTrader(initial_balance=200)
+    trader.position = position()
+    runtime, _ = make_runtime(
+        trader,
+        margin={"margin_equity_usdt": -1.0, "maintenance_margin_usdt": 5.0},
+    )
+
+    result = runtime.run_once()
+
+    assert result["status"] == "monitored"
+    assert result["risk"]["decision"] == "EXIT_REQUIRED"
+    assert "保证金权益" in " ".join(result["risk"]["reasons"])
+    assert trader.position is None
