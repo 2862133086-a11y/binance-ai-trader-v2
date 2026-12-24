@@ -258,3 +258,20 @@ def test_parallel_order_book_fetch_rejects_invalid_skew_limit():
     )
     assert result["status"] == "error"
 
+
+
+def test_snapshot_rejects_cross_source_timestamp_skew_over_ten_seconds(monkeypatch):
+    patch_responses(monkeypatch, responses(premium_time_offset_ms=-11_000))
+    result = market.get_funding_arbitrage_market_snapshot("BTCUSDT")
+    assert result["status"] == "error"
+    assert "跨来源时间差超限" in result["message"]
+
+
+def test_snapshot_exposes_source_observation_timestamps(monkeypatch):
+    patch_responses(monkeypatch, responses())
+    result = market.get_funding_arbitrage_market_snapshot("BTCUSDT")
+    assert result["status"] == "success"
+    assert result["spot_observed_at_ms"] > 0
+    assert result["perpetual_observed_at_ms"] > 0
+    assert result["source_timestamp_skew_ms"] <= 10_000
+    assert isinstance(result["basis_alerts"], list)
