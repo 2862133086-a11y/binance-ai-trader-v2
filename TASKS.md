@@ -281,10 +281,10 @@
 - [ ] 达成安全门槛后再讨论是否另行设计真实交易权限；当前不实施真实下单。
 
 ## 当前验收快照
-- 最近一次完整通过的 CI：提交 `c67bc1d9c5a5340bf6a728be66bb8b497c7eeb62`。
-- 测试：1439 passed；Docker build 与非 root/只读容器 smoke test：success（GitHub Actions run #828）。
+- 最近一次完整通过的 CI：提交 `061ccac11795aeabd6a03f00aa10bdd7a9603b42`。
+- 测试：1441 passed；Docker build 与非 root/只读容器 smoke test：success（GitHub Actions run #836）。
 - 极端空单跳空破产结果、负净值绩效统计与零余额兼容性均已纳入回归测试。
-- 永续逐仓保证金研究估算器及多空强平价、逐档连续性测试已通过；仍未接入普通模拟账户。
+- 永续逐仓保证金研究估算器支持多空强平价、逐档连续性和标记价格下的未实现盈亏/强平阈值判断；仍未接入普通模拟账户。
 - 已增加源码级 paper-only 回归守卫，阻止后端意外引入币安私有下单端点和账户凭证标记。
 - 该 SHA 的 test 与 docker-build jobs 均已 completed/success；后续新提交必须重新核验，不继承旧 SHA 的通过状态。
 - 本清单是代码结构和文档状态盘点，不代表长期运行或盈利能力已验证。
