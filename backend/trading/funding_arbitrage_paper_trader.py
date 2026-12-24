@@ -179,8 +179,10 @@ class FundingArbitragePaperTrader:
         timestamp_ms,
         spot_reference_price,
         perpetual_reference_price,
+        spot_execution_price=None,
+        perpetual_execution_price=None,
     ):
-        """根据已通过成本筛选的候选机会，模拟两腿同时开仓。"""
+        """根据候选机会开仓；可直接使用订单簿/订单回报的实际模拟成交价。"""
         with self._lock:
             if self.position is not None:
                 return self._reject("套利模拟账户已有未平仓策略")
@@ -201,6 +203,10 @@ class FundingArbitragePaperTrader:
                 perpetual_reference_price
             ):
                 return self._reject("两条腿的参考价格无效")
+            if spot_execution_price is not None and not _positive(spot_execution_price):
+                return self._reject("现货实际模拟成交价无效")
+            if perpetual_execution_price is not None and not _positive(perpetual_execution_price):
+                return self._reject("永续实际模拟成交价无效")
 
             symbol = candidate.get("symbol")
             direction = candidate.get("direction")
@@ -227,15 +233,23 @@ class FundingArbitragePaperTrader:
 
             # 采用不利成交价：买入更贵、卖出更便宜。数量按成交价反算，
             # 确保滑点后两条腿的实际名义金额仍保持对冲，而非只匹配参考价。
-            spot_entry = spot_reference_price * (
-                1 + self.slippage_rate
-                if spot_side == "long"
-                else 1 - self.slippage_rate
+            spot_entry = (
+                float(spot_execution_price)
+                if spot_execution_price is not None
+                else spot_reference_price * (
+                    1 + self.slippage_rate
+                    if spot_side == "long"
+                    else 1 - self.slippage_rate
+                )
             )
-            perp_entry = perpetual_reference_price * (
-                1 + self.slippage_rate
-                if perpetual_side == "long"
-                else 1 - self.slippage_rate
+            perp_entry = (
+                float(perpetual_execution_price)
+                if perpetual_execution_price is not None
+                else perpetual_reference_price * (
+                    1 + self.slippage_rate
+                    if perpetual_side == "long"
+                    else 1 - self.slippage_rate
+                )
             )
             spot_quantity = notional / spot_entry
             perpetual_quantity = perp_notional / perp_entry
