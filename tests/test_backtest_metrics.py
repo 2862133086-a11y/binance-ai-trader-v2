@@ -530,3 +530,15 @@ def test_all_breakeven_trades_have_zero_profit_metrics():
     assert metrics["profit_factor"] == 0
     assert metrics["average_win_loss_ratio"] == 0
     assert metrics["expectancy"] == 0
+def test_account_balance_reaches_zero():
+    """账户余额归零时，应正确计算亏损和最大回撤。"""
+    result = make_result([
+        make_trade(-200, 0),
+    ])
+
+    metrics = calculate_backtest_metrics(result)
+    assert metrics["net_profit"] == -200
+    assert metrics["total_return"] == -100
+    assert metrics["max_drawdown"] == 100
+    assert metrics["total_loss"] == 200
+    assert metrics["profit_factor"] == 0
