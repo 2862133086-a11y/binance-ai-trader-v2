@@ -325,6 +325,8 @@ class FundingArbitrageOrderStateMachine:
             if filled_quantity == 0 and average_fill_price is not None:
                 return {"status": "rejected", "reason": "零成交订单不能提供成交均价"}
 
+            previous_legs = copy.deepcopy(self.legs)
+            previous_events = copy.deepcopy(self.events)
             current.update({
                 "status": status,
                 "filled_quantity": float(filled_quantity),
@@ -344,6 +346,14 @@ class FundingArbitrageOrderStateMachine:
                 "aggregate_status": self._aggregate_status(),
             }
             self.events.append(event)
+            persistence_error = self._persist_after_update(
+                previous_legs, previous_events
+            )
+            if persistence_error is not None:
+                return {
+                    "status": "rejected",
+                    "reason": f"订单状态持久化失败并已回滚：{persistence_error}",
+                }
             return {"status": "accepted", **event}
 
     def expire_overdue(self, *, timestamp_ms):
@@ -387,5 +397,7 @@ class FundingArbitrageOrderStateMachine:
                 "legs": {name: dict(value) for name, value in self.legs.items()},
                 "event_count": len(self.events),
                 "events": [dict(event) for event in self.events],
+                "persistence_enabled": self._state_store is not None,
+                "state_version": self._state_version if self._state_store is not None else None,
                 "warning": "该状态机仅验证模拟订单事件，不代表真实交易所订单状态。",
             }
