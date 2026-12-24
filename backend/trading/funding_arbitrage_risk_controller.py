@@ -48,7 +48,15 @@ class FundingArbitrageRiskController:
         spot_borrow_available=None,
         margin_assumptions=None,
     ):
-        state = self.paper_trader.get_state()
+        try:
+            state = self.paper_trader.get_state()
+        except Exception as error:
+            return {
+                "status": "invalid",
+                "decision": "PAUSE_AND_REFRESH",
+                "reasons": [f"无法读取模拟账户状态：{type(error).__name__}"],
+                "mode": "paper_only",
+            }
         if not isinstance(state, dict):
             return {
                 "status": "invalid",
