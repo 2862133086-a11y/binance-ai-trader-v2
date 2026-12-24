@@ -1369,14 +1369,15 @@ def test_idempotent_replay_does_not_advance_stale_trader_account_version(tmp_pat
     registered = service_a.register_partial_open_order(
         "BTCUSDT", "long", 0.02, stop_loss=95,
     )
+    stale_version = trader_b._state_version
     first = service_a.apply_open_fill(
         registered["order_id"], 0.01, 100,
         expected_order_version=registered["version"],
         event_id="stale-worker-first-fill",
     )
     assert first["status"] == "partially_filled"
-    assert trader_a._state_version == 1
-    assert trader_b._state_version == 0
+    assert trader_a._state_version == stale_version + 1
+    assert trader_b._state_version == stale_version
 
     replay = service_b.apply_open_fill(
         registered["order_id"], 0.01, 100,
@@ -1385,7 +1386,7 @@ def test_idempotent_replay_does_not_advance_stale_trader_account_version(tmp_pat
     )
     assert replay["status"] == "duplicate"
     # 幂等重放不能把陈旧worker的版本号推进到新快照版本。
-    assert trader_b._state_version == 0
+    assert trader_b._state_version == stale_version
 
     stale_write = service_b.apply_open_fill(
         registered["order_id"], 0.01, 102,
