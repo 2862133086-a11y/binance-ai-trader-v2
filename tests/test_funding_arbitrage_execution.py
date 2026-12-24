@@ -2,6 +2,7 @@ import time
 
 import pytest
 
+from backend.market_data import funding_arbitrage_market_data as market
 from backend.strategy.funding_rate_arbitrage import evaluate_funding_arbitrage
 from backend.trading.funding_arbitrage_execution import FundingArbitrageExecutionCoordinator
 from backend.trading.funding_arbitrage_paper_trader import FundingArbitragePaperTrader
@@ -57,6 +58,50 @@ def depth_book(*, timestamp_ms=1_000, bid_quantity=1.0, ask_quantity=1.0):
         "bids": [["99900", str(bid_quantity)]],
         "asks": [["100100", str(ask_quantity)]],
     }
+
+
+
+def test_public_order_book_orchestrator_fetches_and_executes_paper_only(monkeypatch):
+    pair = {
+        "status": "success",
+        "symbol": "BTCUSDT",
+        "receive_skew_ms": 20,
+        "spot": depth_book(timestamp_ms=1_000),
+        "perpetual": depth_book(timestamp_ms=1_000),
+    }
+    monkeypatch.setattr(
+        market, "get_funding_arbitrage_order_books", lambda *args, **kwargs: pair
+    )
+    monkeypatch.setattr(
+        "backend.trading.funding_arbitrage_execution.time.time",
+        lambda: 1.001,
+    )
+    coordinator, trader = make_coordinator()
+    result = coordinator.execute_from_public_order_books(
+        make_candidate(),
+        limit=20,
+    )
+
+    assert result["status"] == "opened"
+    assert result["execution_source"] == "binance_public_order_books_paper_only"
+    assert result["market_data_receive_skew_ms"] == 20
+    assert result["execution_timestamp_ms"] == 1_001
+    assert trader.position is not None
+
+
+def test_public_order_book_orchestrator_fails_closed_on_data_error(monkeypatch):
+    monkeypatch.setattr(
+        market,
+        "get_funding_arbitrage_order_books",
+        lambda *args, **kwargs: {"status": "error", "message": "offline"},
+    )
+    coordinator, trader = make_coordinator()
+    result = coordinator.execute_from_public_order_books(make_candidate())
+
+    assert result["status"] == "rejected"
+    assert "同步且有效" in result["reason"]
+    assert trader.position is None
+    assert trader.balance == 200
 
 
 def test_order_book_depth_simulation_opens_with_actual_vwaps():
