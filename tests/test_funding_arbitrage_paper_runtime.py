@@ -3,7 +3,6 @@ import time
 
 import pytest
 
-from backend.strategy.funding_arbitrage_service import evaluate_funding_arbitrage_symbol
 from backend.trading.funding_arbitrage_execution import FundingArbitrageExecutionCoordinator
 from backend.trading.funding_arbitrage_paper_trader import FundingArbitragePaperTrader
 from backend.trading.funding_arbitrage_account_store import FundingArbitrageAccountStore
@@ -16,12 +15,13 @@ from backend.strategy.funding_arbitrage_paper_runtime import (
 class FakeResearchRuntime:
     def __init__(self, reports):
         self.reports = reports
+        self.status = "success"
         self.calls = 0
 
     def run_once(self):
         self.calls += 1
         return {
-            "status": "success",
+            "status": self.status,
             "mode": "research_only",
             "execution_enabled": False,
             "reports": self.reports,
@@ -30,7 +30,6 @@ class FakeResearchRuntime:
 
 def candidate():
     now = int(time.time() * 1000)
-    result = evaluate_funding_arbitrage_symbol
     # 使用与生产准入相同的输出契约构造一个已通过准入的纸面候选。
     return {
         "status": "eligible",
@@ -65,7 +64,7 @@ def make_runtime(tmp_path, reports, *, enabled=True):
 def test_paper_runtime_is_disabled_by_default_and_does_not_scan(tmp_path):
     runtime, trader, research, store = make_runtime(
         tmp_path,
-        [{"symbol": "BTCUSDT", "decision": "SIMULATED_CANDIDATE", "candidate": candidate()}],
+        [{"status": "success", "execution_enabled": False, "symbol": "BTCUSDT", "decision": "SIMULATED_CANDIDATE", "candidate": candidate()}],
         enabled=False,
     )
     result = runtime.run_once()
@@ -98,7 +97,7 @@ def test_paper_runtime_executes_only_eligible_candidate_with_public_books(tmp_pa
     )
     runtime, trader, research, store = make_runtime(
         tmp_path,
-        [{"symbol": "BTCUSDT", "decision": "SIMULATED_CANDIDATE", "candidate": candidate()}],
+        [{"status": "success", "execution_enabled": False, "symbol": "BTCUSDT", "decision": "SIMULATED_CANDIDATE", "candidate": candidate()}],
     )
     result = runtime.run_once()
     assert result["status"] == "opened"
@@ -113,7 +112,7 @@ def test_paper_runtime_executes_only_eligible_candidate_with_public_books(tmp_pa
 def test_paper_runtime_does_not_scan_or_open_second_position(tmp_path):
     runtime, trader, research, store = make_runtime(
         tmp_path,
-        [{"symbol": "BTCUSDT", "decision": "SIMULATED_CANDIDATE", "candidate": candidate()}],
+        [{"status": "success", "execution_enabled": False, "symbol": "BTCUSDT", "decision": "SIMULATED_CANDIDATE", "candidate": candidate()}],
     )
     trader.position = {"symbol": "BTCUSDT"}
     result = runtime.run_once()
@@ -147,3 +146,64 @@ def test_paper_runtime_rejects_invalid_execution_bounds():
         FundingPaperExecutionConfig(enabled=True, max_book_age_ms=0)
     with pytest.raises(ValueError):
         FundingPaperExecutionConfig(enabled=True, max_slippage_bps=101)
+
+def test_paper_runtime_rejects_partial_research_result_before_execution(tmp_path):
+    runtime, trader, research, store = make_runtime(
+        tmp_path,
+        [{"status": "success", "execution_enabled": False, "symbol": "BTCUSDT",
+          "decision": "SIMULATED_CANDIDATE", "candidate": candidate()}],
+    )
+    research.status = "partial"
+
+    result = runtime.run_once()
+
+    assert result["status"] == "error"
+    assert result["attempted"] is False
+    assert trader.position is None
+    store.close()
+
+
+def test_paper_runtime_rejects_malformed_account_snapshot(tmp_path):
+    runtime, trader, research, store = make_runtime(
+        tmp_path,
+        [{"status": "success", "execution_enabled": False, "symbol": "BTCUSDT",
+          "decision": "SIMULATED_CANDIDATE", "candidate": candidate()}],
+    )
+    trader.get_state = lambda: {
+        "balance": "200",
+        "bankrupt": False,
+        "has_open_position": False,
+    }
+
+    result = runtime.run_once()
+
+    assert result["status"] == "error"
+    assert "账户状态" in result["reason"]
+    assert research.calls == 0
+    store.close()
+
+
+def test_paper_runtime_ignores_candidate_from_non_success_report(tmp_path):
+    runtime, trader, research, store = make_runtime(
+        tmp_path,
+        [{"status": "hold", "execution_enabled": False, "symbol": "BTCUSDT",
+          "decision": "SIMULATED_CANDIDATE", "candidate": candidate()}],
+    )
+
+    result = runtime.run_once()
+
+    assert result["status"] == "no_candidate"
+    assert result["attempted"] is False
+    assert trader.position is None
+    store.close()
+
+
+def test_paper_runtime_config_requires_supported_book_age_and_allows_zero_skew():
+    with pytest.raises(ValueError, match="盘口时效"):
+        FundingPaperExecutionConfig(enabled=True, max_book_age_ms=99)
+    config = FundingPaperExecutionConfig(
+        enabled=True,
+        max_book_age_ms=100,
+        max_receive_skew_ms=0,
+    )
+    assert config.max_receive_skew_ms == 0
