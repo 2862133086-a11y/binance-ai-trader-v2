@@ -1009,6 +1009,48 @@ def make_store_backed_service(tmp_path):
     return service, trader, store
 
 
+def test_persistent_entry_pause_blocks_new_open_but_allows_close(tmp_path):
+    service, trader, store = make_store_backed_service(tmp_path)
+    paused = service.pause_new_entries("risk operator pause")
+    assert paused["status"] == "paused"
+    assert paused["control"]["paused"] is True
+
+    blocked = service.register_partial_open_order(
+        "BTCUSDT", "long", 0.02, stop_loss=90,
+    )
+    assert blocked["status"] == "rejected"
+    assert "暂停新开仓" in blocked["reason"]
+    assert store.list_orders(account_key="partial-service-test") == []
+
+    trader.open_position("BTCUSDT", "long", 0.1, 100, 90)
+    close_order = service.register_partial_close_order(0.1)
+    assert close_order["status"] == "submitted"
+
+
+def test_resume_new_entries_clears_persistent_pause_and_cas_version(tmp_path):
+    service, trader, store = make_store_backed_service(tmp_path)
+    service.pause_new_entries("test pause")
+    resumed = service.resume_new_entries()
+    assert resumed["status"] == "active"
+    assert resumed["control"]["paused"] is False
+    assert resumed["control"]["reason"] is None
+
+    registered = service.register_partial_open_order(
+        "BTCUSDT", "long", 0.02, stop_loss=90,
+    )
+    assert registered["status"] == "submitted"
+
+
+def test_pause_reports_existing_open_orders_without_auto_cancelling(tmp_path):
+    service, trader, store = make_store_backed_service(tmp_path)
+    registered = service.register_partial_open_order(
+        "BTCUSDT", "long", 0.02, stop_loss=90,
+    )
+    paused = service.pause_new_entries("operator pause")
+    assert registered["order_id"] in paused["active_open_order_ids"]
+    assert store.get_order_for_account("partial-service-test", registered["order_id"]).status == "SUBMITTED"
+
+
 def test_partial_open_registration_rejects_stale_worker_after_account_becomes_occupied(tmp_path):
     store = PaperOrderStateStore(tmp_path / "partial-open-registration-cas.sqlite3")
     stale = PaperTrader(

@@ -20,6 +20,10 @@ from pathlib import Path
 from typing import Any
 
 
+class PaperTradingPausedError(RuntimeError):
+    """普通模拟账户已暂停新开仓。"""
+
+
 class PaperOrderStatus(str, Enum):
     NEW = "NEW"
     SUBMITTED = "SUBMITTED"
@@ -154,6 +158,13 @@ class PaperOrderStateStore:
                     account_key TEXT PRIMARY KEY,
                     owner_id TEXT NOT NULL,
                     lease_until REAL NOT NULL,
+                    updated_at REAL NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS paper_account_controls (
+                    account_key TEXT PRIMARY KEY,
+                    paused INTEGER NOT NULL CHECK(paused IN (0, 1)),
+                    reason TEXT,
+                    version INTEGER NOT NULL,
                     updated_at REAL NOT NULL
                 );
             """)
@@ -342,6 +353,12 @@ class PaperOrderStateStore:
             db.execute("BEGIN IMMEDIATE")
             try:
                 self._assert_account_lease(db, key, lease_owner_id, timestamp)
+                control = db.execute(
+                    "SELECT paused FROM paper_account_controls WHERE account_key=?",
+                    (key,),
+                ).fetchone()
+                if control is not None and control["paused"]:
+                    raise PaperTradingPausedError("模拟账户已暂停新开仓")
                 self._assert_no_active_order_for_account(db, key)
                 account = db.execute(
                     "SELECT version, payload_json FROM paper_account_snapshots WHERE account_key=?",
@@ -709,6 +726,71 @@ class PaperOrderStateStore:
         with self._connect() as db:
             rows = db.execute(query, params).fetchall()
         return [self.get_order_intent(key, row["order_id"]) for row in rows]
+
+
+    def get_account_control(self, account_key: str) -> dict[str, Any]:
+        key = self._account_key(account_key)
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT * FROM paper_account_controls WHERE account_key=?",
+                (key,),
+            ).fetchone()
+        if row is None:
+            return {"account_key": key, "paused": False, "reason": None, "version": 0, "updated_at": None}
+        return {
+            "account_key": key, "paused": bool(row["paused"]),
+            "reason": row["reason"], "version": row["version"],
+            "updated_at": row["updated_at"],
+        }
+
+    def set_account_trading_paused(
+        self, account_key: str, paused: bool, *, reason: str | None = None,
+        expected_version: int, lease_owner_id: str | None = None,
+        now: float | None = None,
+    ) -> dict[str, Any]:
+        key = self._account_key(account_key)
+        if not isinstance(paused, bool):
+            raise ValueError("paused必须是bool")
+        if reason is not None and (not isinstance(reason, str) or len(reason) > 512):
+            raise ValueError("暂停原因必须是512字符以内的文本")
+        if not paused:
+            reason = None
+        if isinstance(expected_version, bool) or not isinstance(expected_version, int) or expected_version < 0:
+            raise ValueError("账户控制版本无效")
+        timestamp = time.time() if now is None else _number(now, "now", allow_zero=True)
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                self._assert_account_lease(db, key, lease_owner_id, timestamp)
+                row = db.execute(
+                    "SELECT version FROM paper_account_controls WHERE account_key=?",
+                    (key,),
+                ).fetchone()
+                actual = row["version"] if row else 0
+                if actual != expected_version:
+                    raise RuntimeError("账户暂停控制版本冲突")
+                next_version = actual + 1
+                if row is None:
+                    db.execute(
+                        """INSERT INTO paper_account_controls
+                           (account_key, paused, reason, version, updated_at)
+                           VALUES (?, ?, ?, ?, ?)""",
+                        (key, int(paused), reason, next_version, timestamp),
+                    )
+                else:
+                    changed = db.execute(
+                        """UPDATE paper_account_controls
+                           SET paused=?, reason=?, version=?, updated_at=?
+                           WHERE account_key=? AND version=?""",
+                        (int(paused), reason, next_version, timestamp, key, actual),
+                    ).rowcount
+                    if changed != 1:
+                        raise RuntimeError("账户暂停控制CAS冲突")
+                db.commit()
+            except Exception:
+                db.rollback()
+                raise
+        return self.get_account_control(key)
 
     def acquire_account_lease(
         self, account_key: str, owner_id: str, *,
