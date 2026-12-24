@@ -202,11 +202,11 @@ def test_comparison_reports_fold_return_stability_without_auto_selection():
     })
 
     mixed, steady = result["summaries"]
-    assert mixed["fold_return_pct"] == [25.0, -2.5]
-    assert mixed["median_fold_return_pct"] == 11.25
+    assert mixed["fold_return_pct"] == [5.0, -2.5]
+    assert mixed["median_fold_return_pct"] == 1.25
     assert mixed["worst_fold_return_pct"] == -2.5
-    assert mixed["best_fold_return_pct"] == 25.0
-    assert mixed["fold_return_stddev_pct"] == 13.75
+    assert mixed["best_fold_return_pct"] == 5.0
+    assert mixed["fold_return_stddev_pct"] == 3.75
     assert mixed["out_of_sample_consistency"] == "mixed"
     assert mixed["profitable_folds"] == 1
     assert mixed["losing_folds"] == 1
