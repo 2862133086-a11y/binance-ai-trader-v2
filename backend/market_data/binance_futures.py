@@ -429,18 +429,20 @@ def get_futures_leverage_context(symbol="BTCUSDT", period="5m", limit=12):
         return {"status": "error", "symbol": str(symbol).strip().upper(), "message": "杠杆背景数据结构无效"}
 
     if (
-        any(
-            isinstance(value, bool)
+        not isinstance(funding_timestamp, int)
+        or isinstance(funding_timestamp, bool)
+        or funding_timestamp <= 0
+        or not all(
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and math.isfinite(value)
             for value in (
                 first_interest,
                 latest_interest,
                 funding_rate,
-                funding_timestamp,
+                oi_change_percent,
             )
         )
-        or not isinstance(funding_timestamp, int)
-        or funding_timestamp <= 0
-        or not all(math.isfinite(value) for value in (first_interest, latest_interest, funding_rate, oi_change_percent))
         or first_interest <= 0
         or latest_interest <= 0
     ):
