@@ -367,6 +367,11 @@ def test_execute_short_requires_and_accepts_short_audit_evidence():
             "approved": True,
             "reason": ["通过专项审核"],
         },
+        "trend_direction": "bearish",
+        "structure_direction": "bearish",
+        "volume_status": "normal",
+        "atr_ratio": 0.02,
+        "has_nearby_support": False,
         "current_price": 100,
         "atr": 1,
         "stop_loss": 106.5,
@@ -860,3 +865,40 @@ def test_execute_rejects_order_book_too_old_relative_to_quote():
 
     assert result["status"] == "rejected"
     assert "相对最新报价过旧" in result["reason"]
+
+
+
+def test_execute_rejects_forged_short_approval_without_bearish_evidence():
+    engine = TradingEngine()
+    analysis = {
+        "status": "success",
+        "symbol": "BTCUSDT",
+        "decision": "SHORT",
+        "is_altcoin": False,
+        "short_approved": True,
+        "short_audit": {
+            "approved": True,
+            "reason": ["伪造通过"],
+        },
+        "trend_direction": "bullish",
+        "structure_direction": "bullish",
+        "volume_status": "normal",
+        "atr_ratio": 0.02,
+        "has_nearby_support": False,
+        "current_price": 100,
+        "atr": 1,
+        "stop_loss": 106.5,
+        "take_profit": 90,
+    }
+
+    result = engine.execute(
+        analysis,
+        entry_price=100,
+        entry_timestamp=time.time(),
+        entry_symbol="BTCUSDT",
+        order_book=make_order_book(),
+    )
+
+    assert result["status"] == "rejected"
+    assert "执行阶段" in result["reason"]
+    assert result["short_audit"]["approved"] is False
