@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -118,7 +119,7 @@ trader.apply_partial_open_fill(
         expected_order_version=1,
         event_id="os-kill-after-commit",
         stop_loss=95,
-        event_time=__import__("time").time() + 1,
+        event_time=time.time() + 1,
     )
     assert replay["status"] == "duplicate"
     assert recovered.position.quantity == pytest.approx(0.05)
