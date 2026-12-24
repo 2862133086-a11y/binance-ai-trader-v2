@@ -248,6 +248,55 @@ class FundingArbitrageHistoryStore:
             )
             return {"status": "stored", "inserted": 1}
 
+    def latest_forecast_as_of(
+        self,
+        symbol,
+        *,
+        target_funding_time_ms,
+        as_of_timestamp_ms,
+    ):
+        """读取指定结算事件在给定时点之前最新可用的预测快照。
+
+        仅返回 forecast_timestamp_ms <= as_of_timestamp_ms 且目标结算时间
+        晚于 as_of 的记录，避免回测误取入场之后才生成的预测。
+        """
+        if not _symbol(symbol):
+            raise ValueError("交易对名称无效")
+        if (
+            not _timestamp(target_funding_time_ms)
+            or not _timestamp(as_of_timestamp_ms)
+            or target_funding_time_ms <= as_of_timestamp_ms
+        ):
+            raise ValueError("预测查询时点必须早于目标结算时间")
+        with self._lock:
+            self._require_open()
+            row = self._connection.execute(
+                """
+                SELECT forecast_timestamp_ms, target_funding_time_ms,
+                       predicted_funding_rate, source
+                FROM funding_forecasts
+                WHERE symbol=?
+                  AND target_funding_time_ms=?
+                  AND forecast_timestamp_ms<=?
+                ORDER BY forecast_timestamp_ms DESC
+                LIMIT 1
+                """,
+                (
+                    symbol.strip().upper(),
+                    target_funding_time_ms,
+                    as_of_timestamp_ms,
+                ),
+            ).fetchone()
+        if row is None:
+            return None
+        return {
+            "symbol": symbol.strip().upper(),
+            "forecast_timestamp_ms": row["forecast_timestamp_ms"],
+            "target_funding_time_ms": row["target_funding_time_ms"],
+            "predicted_funding_rate": row["predicted_funding_rate"],
+            "source": row["source"],
+        }
+
     def load_settlement_events(self, symbol, *, start_time_ms, end_time_ms):
         if not _symbol(symbol):
             raise ValueError("交易对名称无效")
