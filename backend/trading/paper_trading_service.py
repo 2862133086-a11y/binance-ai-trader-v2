@@ -759,6 +759,12 @@ class PaperTradingService:
             record = self.order_state_store.get_order_intent(self.account_key, order_id)
         except ValueError as error:
             return {"status": "reconciliation_required", "reason": f"开仓intent损坏，禁止成交：{error}", "order_id": order_id}
+        except Exception as error:
+            return {
+                "status": "reconciliation_required",
+                "reason": f"开仓intent存储不可读取，禁止成交：{type(error).__name__}",
+                "order_id": order_id,
+            }
         if record is None or record["intent_type"] != "OPEN":
             return {"status": "reconciliation_required", "reason": "开仓订单缺少当前账户的持久化intent，禁止成交", "order_id": order_id}
         intent = record["payload"]
@@ -1065,6 +1071,12 @@ class PaperTradingService:
             record = self.order_state_store.get_order_intent(self.account_key, order_id)
         except ValueError as error:
             return {"status": "reconciliation_required", "reason": f"平仓intent损坏：{error}", "order_id": order_id}
+        except Exception as error:
+            return {
+                "status": "reconciliation_required",
+                "reason": f"平仓intent存储不可读取，禁止成交：{type(error).__name__}",
+                "order_id": order_id,
+            }
         if record is None or record["intent_type"] != "CLOSE":
             return {"status": "reconciliation_required", "reason": "平仓订单缺少当前账户的持久化intent", "order_id": order_id}
         intent = record["payload"]
