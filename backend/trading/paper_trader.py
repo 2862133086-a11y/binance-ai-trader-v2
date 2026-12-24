@@ -185,10 +185,7 @@ class PaperTrader:
             self.account_key = self.account_key.strip()
             snapshot = self.state_store.load_account_snapshot(self.account_key)
             if snapshot is None:
-                self._state_version = self.state_store.save_account_snapshot(
-                    self.account_key, self._export_persisted_state(),
-                    expected_version=0,
-                )
+                self._persist_state()
             else:
                 self._load_state(payload=snapshot["state"])
                 self._state_version = snapshot["version"]
