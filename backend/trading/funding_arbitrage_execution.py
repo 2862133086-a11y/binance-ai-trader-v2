@@ -236,6 +236,7 @@ class FundingArbitrageExecutionCoordinator:
                 perpetual_matched_notional = min(spot_filled, perp_filled)
                 residual_notional = abs(spot_filled - perp_filled)
             matched_notional = min(spot_matched_notional, perpetual_matched_notional)
+            scale = min(float(spot_fill_fraction), float(perpetual_fill_fraction))
             scaled_candidate = dict(candidate)
             scaled_candidate["spot_notional_usdt"] = spot_matched_notional
             scaled_candidate["perpetual_notional_usdt"] = perpetual_matched_notional
