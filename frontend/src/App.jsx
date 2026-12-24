@@ -61,19 +61,22 @@ export default function App() {
   const [account, setAccount] = useState(null);
   const [health, setHealth] = useState(null);
   const [orders, setOrders] = useState([]);
+  const [review, setReview] = useState(null);
 
   const loadDashboard = useCallback(async (token, signal) => {
     const headers = signal ? { signal } : {};
-    const [runtimeData, accountData, healthData, orderData] = await Promise.all([
+    const [runtimeData, accountData, healthData, orderData, reviewData] = await Promise.all([
       request("/api/v1/runtime/status", token, headers),
       request("/api/v1/paper/account", token, headers),
       request("/api/v1/market-data/health", token, headers),
       request("/api/v1/paper/orders", token, headers),
+      request("/api/v1/paper/review", token, headers),
     ]);
     setRuntime(runtimeData);
     setAccount(accountData);
     setHealth(healthData);
     setOrders(Array.isArray(orderData.orders) ? orderData.orders.slice(-50).reverse() : []);
+    setReview(reviewData);
     setConnected(true);
     setError("");
   }, []);
@@ -149,6 +152,7 @@ export default function App() {
     setAccount(null);
     setHealth(null);
     setOrders([]);
+    setReview(null);
     setReadKey("");
     setAdminKey("");
     setNotice("");
@@ -282,6 +286,26 @@ export default function App() {
               </div>
             </div>
             <p className="hint">暂停不会自动撤销已有订单或平仓。恢复操作必须使用独立管理员密钥。</p>
+          </Panel>
+
+          <Panel title="证据化交易复盘" className="review-panel">
+            <div className="review-summary">
+              <div><span>已平仓交易</span><strong>{review?.total_trades ?? 0}</strong></div>
+              <div><span>净盈亏</span><strong>{formatNumber(review?.summary?.net_pnl)} USDT</strong></div>
+              <div><span>平均R倍数</span><strong>{formatNumber(review?.summary?.average_r_multiple, 3)}</strong></div>
+              <div><span>累计手续费</span><strong>{formatNumber(review?.summary?.fees)} USDT</strong></div>
+            </div>
+            {(review?.findings || []).length ? (
+              <div className="finding-list">
+                {review.findings.map((finding) => (
+                  <article key={finding.finding_id}>
+                    <strong>{finding.statement}</strong>
+                    <span>样本 {finding.sample_size} · 证据 {finding.evidence_refs.join(", ")}</span>
+                  </article>
+                ))}
+              </div>
+            ) : <p className="empty">当前样本尚未形成满足最小样本数的亏损聚类。</p>}
+            <p className="hint">报告只总结已平仓交易证据并提出待验证假设，不推断因果，也不会自动修改策略。</p>
           </Panel>
 
           <Panel title="最近模拟订单">
