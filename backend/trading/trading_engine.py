@@ -161,6 +161,42 @@ class TradingEngine:
         self._analysis_use_lock = threading.Lock()
         self._consumed_analysis_signatures = OrderedDict()
 
+    def apply_strategy_parameters(self, parameters):
+        """应用注册表中经人工批准的信号参数；不允许修改风控/账户边界。"""
+        allowed = {
+            "trend_short_period", "trend_long_period", "atr_period",
+            "volume_period", "atr_multiplier",
+            "min_risk_reward_ratio", "min_altcoin_risk_reward_ratio",
+        }
+        if not isinstance(parameters, dict):
+            raise ValueError("策略参数必须是字典")
+        unknown = set(parameters) - allowed
+        if unknown:
+            raise ValueError(
+                "策略参数包含禁止修改的字段：" + ",".join(sorted(unknown))
+            )
+        current = {
+            name: getattr(self, name)
+            for name in allowed
+        }
+        merged = {**current, **parameters}
+        validated = TradingEngine(
+            paper_trader=self.paper_trader,
+            **merged,
+            max_market_data_delay=self.max_market_data_delay,
+            max_entry_deviation_atr=self.max_entry_deviation_atr,
+        )
+        for name in allowed:
+            setattr(self, name, getattr(validated, name))
+        return {
+            "status": "applied",
+            "parameters": {
+                name: getattr(self, name)
+                for name in sorted(allowed)
+            },
+            "risk_controls_mutable": False,
+        }
+
     def _analysis_signature(self, analysis):
         """对本引擎生成的分析结果签名，防止执行前被调用方篡改。"""
         if not isinstance(analysis, dict):
