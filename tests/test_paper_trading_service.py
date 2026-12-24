@@ -2273,3 +2273,53 @@ def test_reconciliation_report_returns_unknown_when_order_ledger_is_unavailable(
     assert report["items"] == []
     assert "人工核对" in report["warning"]
 
+def test_open_fill_fails_closed_when_intent_storage_is_unavailable(tmp_path, monkeypatch):
+    service, trader, store = make_store_backed_service(tmp_path)
+    registered = service.register_partial_open_order(
+        "BTCUSDT", "long", 0.02, stop_loss=95,
+    )
+
+    def unavailable_intent(_account_key, _order_id):
+        raise OSError("simulated intent database read failure")
+
+    monkeypatch.setattr(store, "get_order_intent", unavailable_intent)
+    result = service.apply_open_fill(
+        registered["order_id"], 0.01, 100,
+        expected_order_version=registered["version"],
+        event_id="open-fill-intent-unavailable",
+    )
+
+    assert result["status"] == "reconciliation_required"
+    assert "OSError" in result["reason"]
+    assert trader.position is None
+    assert trader.balance == 200
+    current = store.get_order(registered["order_id"])
+    assert current.status == "SUBMITTED"
+    assert current.filled_quantity == 0
+
+
+def test_close_fill_fails_closed_when_intent_storage_is_unavailable(tmp_path, monkeypatch):
+    service, trader, store = make_store_backed_service(tmp_path)
+    trader.open_position("BTCUSDT", "long", 0.1, 100, 90)
+    registered = service.register_partial_close_order(0.1)
+    original_quantity = trader.position.quantity
+    original_balance = trader.balance
+
+    def unavailable_intent(_account_key, _order_id):
+        raise OSError("simulated close intent database read failure")
+
+    monkeypatch.setattr(store, "get_order_intent", unavailable_intent)
+    result = service.apply_close_fill(
+        registered["order_id"], 0.04, 110,
+        expected_order_version=registered["version"],
+        event_id="close-fill-intent-unavailable",
+    )
+
+    assert result["status"] == "reconciliation_required"
+    assert "OSError" in result["reason"]
+    assert trader.position.quantity == original_quantity
+    assert trader.balance == original_balance
+    current = store.get_order(registered["order_id"])
+    assert current.status == "SUBMITTED"
+    assert current.filled_quantity == 0
+
