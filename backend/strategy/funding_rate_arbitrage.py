@@ -135,7 +135,7 @@ def evaluate_funding_arbitrage(
     if predicted_funding_events is None:
         if funding_events > 1:
             return _reject(
-                "持有期覆盖多次资金费结算，必须提供每次结算对应的入场预测快照"
+                "持有期覆盖多次资金费结算，必须提供每次结算对应的逐次预测快照；不能重复外推下一期费率"
             )
         forecast_events = [{
             "funding_time_ms": expected_funding_times[0],
