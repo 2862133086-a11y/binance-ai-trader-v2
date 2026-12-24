@@ -85,7 +85,7 @@ def get_historical_funding_settlement_events(
         if len(funding_payload) > limit:
             raise ValueError("历史资金费率返回数量超过请求上限")
 
-        records = []
+        validated_funding = []
         previous_time = 0
         for index, item in enumerate(funding_payload):
             if not isinstance(item, dict) or item.get("symbol") != symbol:
@@ -105,7 +105,15 @@ def get_historical_funding_settlement_events(
                 raise ValueError(f"第{index}条实际资金费率无效")
             if not _finite_positive(mark_price):
                 raise ValueError(f"第{index}条资金费标记价格无效")
+            validated_funding.append(
+                (timestamp, float(rate), float(mark_price))
+            )
+            previous_time = timestamp
 
+        # 先验证整批资金费事件的顺序和范围，再请求现货K线，
+        # 避免无效批次触发多余公共API请求。
+        records = []
+        for index, (timestamp, rate, mark_price) in enumerate(validated_funding):
             candle_start = timestamp - 60_000
             candle_end = timestamp - 1
             spot_query = urlencode({
@@ -143,13 +151,12 @@ def get_historical_funding_settlement_events(
 
             records.append({
                 "timestamp_ms": timestamp,
-                "funding_rate": float(rate),
-                "mark_price": float(mark_price),
+                "funding_rate": rate,
+                "mark_price": mark_price,
                 "spot_price": spot_close,
                 "spot_price_timestamp_ms": candle_close,
                 "spot_price_source": "binance_spot_1m_previous_closed_candle",
             })
-            previous_time = timestamp
 
         return {
             "status": "success",
