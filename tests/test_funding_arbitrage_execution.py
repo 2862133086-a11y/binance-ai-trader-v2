@@ -141,6 +141,46 @@ def test_order_book_depth_imbalance_triggers_emergency_unwind():
     assert trader.position is None
 
 
+def test_residual_cost_and_emergency_close_failure_reports_open_position(monkeypatch):
+    """尾差成本记账与紧急平仓都失败时，不得谎报已退出。"""
+    coordinator, trader = make_coordinator()
+    monkeypatch.setattr(
+        trader,
+        "record_execution_adjustment_cost",
+        lambda *args, **kwargs: {
+            "status": "rejected",
+            "reason": "forced residual ledger failure",
+        },
+    )
+    monkeypatch.setattr(
+        trader,
+        "close_position",
+        lambda *args, **kwargs: {
+            "status": "rejected",
+            "reason": "forced emergency close failure",
+        },
+    )
+
+    result = coordinator.execute_open(
+        make_candidate(),
+        timestamp_ms=1_000,
+        spot_reference_price=100_000,
+        perpetual_reference_price=100_000,
+        spot_fill_fraction=1,
+        perpetual_fill_fraction=1,
+        spot_execution_price=100_000,
+        perpetual_execution_price=100_000,
+        spot_filled_quantity=0.0008,
+        perpetual_filled_quantity=0.000796,
+    )
+
+    assert result["status"] == "emergency_unwind_failed"
+    assert result["position_opened"] is True
+    assert result["unwind_status"] == "rejected"
+    assert result["account_state"]["has_open_position"] is True
+    assert trader.position is not None
+
+
 def test_order_book_invalid_leg_rejects_both_before_paper_execution():
     coordinator, trader = make_coordinator()
     invalid_perpetual = depth_book(timestamp_ms=1)
