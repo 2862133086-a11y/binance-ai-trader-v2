@@ -481,3 +481,8 @@ sudo journalctl -u binance-paper-runtime -f
 - `POST /api/v1/paper/pause`、`POST /api/v1/paper/resume`：需要独立 `PAPER_ADMIN_KEY` 和 `X-Operator-ID`；暂停只阻止新开仓，不会自动撤销订单或平仓。
 
 API不提供真实下单接口，OpenAPI文档默认关闭。未配置密钥或未注入PaperTradingService时，受保护路由失败关闭。
+
+
+### React监控控制台
+
+`frontend/`提供React模拟交易仪表盘：只读API密钥用于查看账户/行情/订单，独立管理员密钥用于暂停或恢复新开仓；凭证仅保留在页面内存中。开发、构建和部署说明见 [frontend/README.md](frontend/README.md)。前端CI单独执行依赖审计与生产构建。
