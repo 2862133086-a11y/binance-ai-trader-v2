@@ -114,6 +114,9 @@ def assess_funding_arbitrage_risk(
     if position["spot_side"] not in ("long", "short") or position["perpetual_side"] not in ("long", "short"):
         return {"status": "invalid", "decision": "PAUSE_AND_REFRESH",
                 "reasons": ["持仓方向无效"]}
+    if position["spot_side"] == position["perpetual_side"]:
+        return {"status": "invalid", "decision": "PAUSE_AND_REFRESH",
+                "reasons": ["套利两腿必须方向相反，拒绝方向性裸露仓位"]}
     values = [position[k] for k in (
         "spot_quantity", "perpetual_quantity",
         "spot_entry_price", "perpetual_entry_price",
