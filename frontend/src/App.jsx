@@ -62,21 +62,25 @@ export default function App() {
   const [health, setHealth] = useState(null);
   const [orders, setOrders] = useState([]);
   const [review, setReview] = useState(null);
+  const [reviewError, setReviewError] = useState("");
 
   const loadDashboard = useCallback(async (token, signal) => {
     const headers = signal ? { signal } : {};
-    const [runtimeData, accountData, healthData, orderData, reviewData] = await Promise.all([
+    const [runtimeData, accountData, healthData, orderData, reviewResult] = await Promise.all([
       request("/api/v1/runtime/status", token, headers),
       request("/api/v1/paper/account", token, headers),
       request("/api/v1/market-data/health", token, headers),
       request("/api/v1/paper/orders", token, headers),
-      request("/api/v1/paper/review", token, headers),
+      request("/api/v1/paper/review", token, headers)
+        .then((data) => ({ data }))
+        .catch((error) => ({ error })),
     ]);
     setRuntime(runtimeData);
     setAccount(accountData);
     setHealth(healthData);
     setOrders(Array.isArray(orderData.orders) ? orderData.orders.slice(-50).reverse() : []);
-    setReview(reviewData);
+    setReview(reviewResult.data || null);
+    setReviewError(reviewResult.error?.message || "");
     setConnected(true);
     setError("");
   }, []);
@@ -153,6 +157,7 @@ export default function App() {
     setHealth(null);
     setOrders([]);
     setReview(null);
+    setReviewError("");
     setReadKey("");
     setAdminKey("");
     setNotice("");
@@ -295,7 +300,9 @@ export default function App() {
               <div><span>平均R倍数</span><strong>{formatNumber(review?.summary?.average_r_multiple, 3)}</strong></div>
               <div><span>累计手续费</span><strong>{formatNumber(review?.summary?.fees)} USDT</strong></div>
             </div>
-            {(review?.findings || []).length ? (
+            {reviewError ? (
+              <p className="empty">复盘暂不可用：{reviewError}。账户和行情监控仍可独立使用。</p>
+            ) : (review?.findings || []).length ? (
               <div className="finding-list">
                 {review.findings.map((finding) => (
                   <article key={finding.finding_id}>
