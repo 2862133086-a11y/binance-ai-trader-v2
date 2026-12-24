@@ -226,6 +226,45 @@ class BacktestEngine:
 
             candles.append(normalized)
 
+        has_timestamps = [
+            "open_time" in candle or "close_time" in candle
+            for candle in candles
+        ]
+
+        if any(has_timestamps):
+            if not all(
+                "open_time" in candle and "close_time" in candle
+                for candle in candles
+            ):
+                raise ValueError("回测K线时间戳必须完整提供")
+
+            durations = [
+                candle["close_time"] - candle["open_time"] + 1
+                for candle in candles
+            ]
+
+            if any(duration <= 0 for duration in durations):
+                raise ValueError("回测K线时间区间无效")
+
+            expected_duration = durations[0]
+
+            if any(
+                duration != expected_duration
+                for duration in durations
+            ):
+                raise ValueError("回测K线周期长度不一致")
+
+            for index in range(1, len(candles)):
+                expected_open_time = (
+                    candles[index - 1]["open_time"]
+                    + expected_duration
+                )
+
+                if candles[index]["open_time"] != expected_open_time:
+                    raise ValueError(
+                        f"回测K线时间不连续：第{index + 1}根K线"
+                    )
+
         return candles
 
     def _get_signal(self, strategy, history):
