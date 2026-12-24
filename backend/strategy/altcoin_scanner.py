@@ -4,6 +4,8 @@
 本模块只产生研究预警，不调用TradingEngine，也不执行交易。
 """
 
+import argparse
+import json
 import math
 
 from backend.market_data.binance_futures import get_futures_24h_tickers
@@ -413,3 +415,37 @@ class AltcoinAnomalyScanner:
             "alerts": alerts,
             "short_executable": False,
         }
+
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="币安USDT山寨币公开行情异动扫描（只研究，不交易）"
+    )
+    parser.add_argument("--interval", default="5m")
+    parser.add_argument("--limit", type=int, default=100)
+    parser.add_argument("--max-symbols", type=int, default=20)
+    parser.add_argument(
+        "--min-quote-volume",
+        type=float,
+        default=5_000_000,
+    )
+    args = parser.parse_args()
+
+    result = AltcoinAnomalyScanner().scan_market(
+        interval=args.interval,
+        limit=args.limit,
+        max_symbols=args.max_symbols,
+        min_quote_volume=args.min_quote_volume,
+    )
+    print(
+        json.dumps(
+            result,
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
+
+
+if __name__ == "__main__":
+    main()
