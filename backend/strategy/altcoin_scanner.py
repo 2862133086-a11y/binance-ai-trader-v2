@@ -6,6 +6,7 @@
 
 import math
 
+from backend.market_data.binance_futures import get_futures_24h_tickers
 from backend.market_data.kline_provider import BinanceKlineProvider
 from backend.strategy.altcoin_anomaly import analyze_altcoin_anomaly
 
@@ -14,11 +15,24 @@ class AltcoinAnomalyScanner:
     """按用户提供的山寨币观察名单顺序扫描，避免并发压垮公开行情接口。"""
 
     MAX_SYMBOLS_PER_SCAN = 50
+    EXCLUDED_BASE_ASSETS = {
+        "BTC",
+        "ETH",
+        "USDC",
+        "FDUSD",
+        "TUSD",
+        "BUSD",
+        "DAI",
+        "USDP",
+        "USDE",
+        "USTC",
+    }
 
     def __init__(
         self,
         kline_provider=None,
         alert_score_threshold=60.0,
+        ticker_source=None,
     ):
         if kline_provider is None:
             kline_provider = BinanceKlineProvider()
@@ -36,8 +50,14 @@ class AltcoinAnomalyScanner:
         ):
             raise ValueError("alert_score_threshold必须在0到100之间")
 
+        if ticker_source is None:
+            ticker_source = get_futures_24h_tickers
+        if not callable(ticker_source):
+            raise ValueError("ticker_source必须可调用")
+
         self.kline_provider = kline_provider
         self.alert_score_threshold = float(alert_score_threshold)
+        self.ticker_source = ticker_source
 
     @staticmethod
     def _validate_symbol(symbol):
@@ -123,6 +143,196 @@ class AltcoinAnomalyScanner:
         )
         analysis["short_executable"] = False
         return analysis
+
+    def scan_market(
+        self,
+        interval="5m",
+        limit=100,
+        max_symbols=50,
+        min_quote_volume=5_000_000,
+        **analyzer_options,
+    ):
+        """从币安24小时统计筛选高流动性USDT山寨币，再顺序扫描。
+
+        只使用公开市场统计和已收盘K线；不会连接账户或执行交易。
+        默认排除BTC、ETH和常见稳定币，流动性门槛与扫描数量可配置。
+        """
+        if (
+            isinstance(max_symbols, bool)
+            or not isinstance(max_symbols, int)
+            or not 1 <= max_symbols <= self.MAX_SYMBOLS_PER_SCAN
+        ):
+            return {
+                "status": "error",
+                "scanned": 0,
+                "results": [],
+                "alerts": [],
+                "reason": (
+                    f"max_symbols必须是1到{self.MAX_SYMBOLS_PER_SCAN}之间的整数"
+                ),
+            }
+
+        if (
+            isinstance(min_quote_volume, bool)
+            or not isinstance(min_quote_volume, (int, float))
+            or not math.isfinite(min_quote_volume)
+            or min_quote_volume < 0
+        ):
+            return {
+                "status": "error",
+                "scanned": 0,
+                "results": [],
+                "alerts": [],
+                "reason": "min_quote_volume必须是有限非负数字",
+            }
+
+        try:
+            market_data = self.ticker_source()
+        except Exception as error:
+            return {
+                "status": "error",
+                "scanned": 0,
+                "results": [],
+                "alerts": [],
+                "reason": f"24小时市场统计获取失败：{error}",
+            }
+
+        if (
+            not isinstance(market_data, dict)
+            or market_data.get("status") != "success"
+            or not isinstance(market_data.get("data"), list)
+        ):
+            return {
+                "status": "error",
+                "scanned": 0,
+                "results": [],
+                "alerts": [],
+                "reason": (
+                    market_data.get("message", "24小时市场统计格式无效")
+                    if isinstance(market_data, dict)
+                    else "24小时市场统计格式无效"
+                ),
+            }
+
+        candidates = []
+        seen = set()
+        for item in market_data["data"]:
+            if not isinstance(item, dict):
+                return {
+                    "status": "error",
+                    "scanned": 0,
+                    "results": [],
+                    "alerts": [],
+                    "reason": "24小时市场统计包含无效记录",
+                }
+
+            symbol = item.get("symbol")
+            if not isinstance(symbol, str):
+                return {
+                    "status": "error",
+                    "scanned": 0,
+                    "results": [],
+                    "alerts": [],
+                    "reason": "24小时市场统计缺少交易对",
+                }
+
+            symbol = symbol.strip().upper()
+            if not symbol.endswith("USDT"):
+                continue
+
+            try:
+                symbol = self._validate_symbol(symbol)
+            except ValueError:
+                return {
+                    "status": "error",
+                    "scanned": 0,
+                    "results": [],
+                    "alerts": [],
+                    "reason": "24小时市场统计包含无效USDT交易对",
+                }
+
+            base_asset = symbol[:-4]
+            if base_asset in self.EXCLUDED_BASE_ASSETS:
+                continue
+
+            quote_volume = item.get("quote_volume")
+            price_change_percent = item.get("price_change_percent")
+            last_price = item.get("last_price")
+            if not all(
+                isinstance(value, (int, float))
+                and not isinstance(value, bool)
+                and math.isfinite(value)
+                for value in (
+                    quote_volume,
+                    price_change_percent,
+                    last_price,
+                )
+            ) or quote_volume < 0 or last_price <= 0:
+                return {
+                    "status": "error",
+                    "scanned": 0,
+                    "results": [],
+                    "alerts": [],
+                    "reason": f"{symbol}的市场统计数值无效",
+                }
+
+            if (
+                symbol in seen
+                or quote_volume < min_quote_volume
+            ):
+                continue
+
+            seen.add(symbol)
+            candidates.append({
+                "symbol": symbol,
+                "quote_volume": float(quote_volume),
+                "price_change_percent": float(
+                    price_change_percent
+                ),
+                "last_price": float(last_price),
+            })
+
+        candidates.sort(
+            key=lambda item: item["quote_volume"],
+            reverse=True,
+        )
+        selected = candidates[:max_symbols]
+
+        if not selected:
+            return {
+                "status": "success",
+                "scanned": 0,
+                "candidate_count": 0,
+                "error_count": 0,
+                "results": [],
+                "alerts": [],
+                "short_executable": False,
+            }
+
+        result = self.scan_symbols(
+            [item["symbol"] for item in selected],
+            interval=interval,
+            limit=limit,
+            **analyzer_options,
+        )
+        context_by_symbol = {
+            item["symbol"]: item
+            for item in selected
+        }
+        for item in result["results"]:
+            item["market_context"] = context_by_symbol.get(
+                item.get("symbol")
+            )
+
+        return {
+            **result,
+            "candidate_count": len(candidates),
+            "selected_symbols": [
+                item["symbol"]
+                for item in selected
+            ],
+            "short_executable": False,
+        }
 
     def scan_symbols(
         self,
