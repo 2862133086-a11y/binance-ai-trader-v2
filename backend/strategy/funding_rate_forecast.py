@@ -110,8 +110,8 @@ def predict_next_funding_rate_ewma(
 
     decay = math.log(2.0) / float(half_life_periods)
     weights = [
-        math.exp(-decay * (len(rates) - 1 - index))
-        for index in range(len(rates))
+        math.exp(-decay * ((latest_timestamp - timestamp) / interval_ms))
+        for timestamp, _ in normalized
     ]
     weight_sum = math.fsum(weights)
     if not math.isfinite(weight_sum) or weight_sum <= 0:
