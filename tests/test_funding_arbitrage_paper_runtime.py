@@ -551,7 +551,14 @@ def test_paper_margin_provider_fails_closed_on_invalid_position_fields():
 
     with pytest.raises(ValueError, match="方向无效"):
         provider(
-            {"spot_side": "unknown"},
+            {
+                "spot_side": "unknown",
+                "perpetual_side": "short",
+                "spot_quantity": 0.1,
+                "perpetual_quantity": 0.1,
+                "spot_entry_price": 100.0,
+                "perpetual_entry_price": 101.0,
+            },
             {"balance": 200.0},
             {"spot_price": 100.0, "perpetual_mark_price": 101.0},
         )
