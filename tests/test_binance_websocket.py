@@ -995,3 +995,22 @@ def test_rest_reconciliation_failure_keeps_ticker_quarantined(monkeypatch):
     client.on_message(None, make_message("BTCUSDT", "92000", 1760000002000))
     assert client.market_data_cache.get_latest_price("BTCUSDT") is None
     assert "btcusdt" in client.gap_pending
+
+
+def test_socket_loop_exit_without_close_callback_quarantines_cached_price(monkeypatch):
+    client = BinanceFuturesWebSocket(symbols=["BTCUSDT"])
+    allow_timestamp(monkeypatch)
+    client.on_message(None, make_message("BTCUSDT", "90000", 1760000000000))
+    assert client.market_data_cache.get_latest_price("BTCUSDT") == 90000
+
+    fake_ws = Mock()
+    fake_ws.run_forever.side_effect = lambda **kwargs: setattr(client, "running", False)
+    monkeypatch.setattr(
+        "backend.market_data.binance_websocket.websocket.WebSocketApp",
+        lambda url, **kwargs: fake_ws,
+    )
+
+    client.start()
+
+    assert client.market_data_cache.get_latest_price("BTCUSDT") is None
+    assert "btcusdt" in client.gap_pending
