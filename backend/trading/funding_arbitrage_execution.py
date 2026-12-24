@@ -320,6 +320,11 @@ class FundingArbitrageExecutionCoordinator:
             or spot_fraction > 1.05
             or perp_fraction > 1.05
         ):
+            if spot_filled_notional > 0 or perp_filled_notional > 0:
+                return self._book_order_state_unwind(
+                    state, timestamp_ms=timestamp_ms,
+                    reason="order_state_fill_exceeds_candidate_size",
+                )
             return self._reject("订单状态机成交名义金额与候选规模严重不符")
         spot_fraction = min(1.0, spot_fraction)
         perp_fraction = min(1.0, perp_fraction)
