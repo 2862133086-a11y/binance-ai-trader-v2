@@ -5,6 +5,7 @@
 """
 import math
 import threading
+import time
 
 from backend.trading.funding_arbitrage_order_state import (
     FundingArbitrageOrderStateMachine,
@@ -356,6 +357,50 @@ class FundingArbitrageExecutionCoordinator:
             self.events.append(event)
         return event
 
+
+
+    def execute_from_public_order_books(
+        self,
+        candidate,
+        *,
+        limit=100,
+        max_receive_skew_ms=1500,
+        max_book_age_ms=1500,
+        max_slippage_bps=25.0,
+        max_levels=100,
+    ):
+        """拉取并行现货/永续公开盘口后，只执行纸面深度撮合。"""
+        from backend.market_data.funding_arbitrage_market_data import (
+            get_funding_arbitrage_order_books,
+        )
+
+        symbol = candidate.get("symbol") if isinstance(candidate, dict) else None
+        books = get_funding_arbitrage_order_books(
+            symbol,
+            limit=limit,
+            max_receive_skew_ms=max_receive_skew_ms,
+        )
+        if books.get("status") != "success":
+            return {
+                **self._reject("无法取得同步且有效的现货/永续公开盘口"),
+                "market_data": books,
+            }
+        execution_time_ms = int(time.time() * 1000)
+        result = self.execute_from_order_books(
+            candidate,
+            timestamp_ms=execution_time_ms,
+            spot_order_book=books["spot"],
+            perpetual_order_book=books["perpetual"],
+            max_book_age_ms=max_book_age_ms,
+            max_slippage_bps=max_slippage_bps,
+            max_levels=max_levels,
+        )
+        return {
+            **result,
+            "market_data_receive_skew_ms": books["receive_skew_ms"],
+            "execution_timestamp_ms": execution_time_ms,
+            "execution_source": "binance_public_order_books_paper_only",
+        }
 
     def execute_from_order_books(
         self,
