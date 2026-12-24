@@ -331,8 +331,8 @@ def test_funding_event_ledger_rolls_back_when_snapshot_persistence_fails():
 
         def save_snapshot(self, account_key, state, *, expected_version):
             self.calls += 1
-            if self.calls == 1:
-                return 1
+            if self.calls <= 2:
+                return self.calls
             raise RuntimeError("disk unavailable")
 
     store = FailingStore()
