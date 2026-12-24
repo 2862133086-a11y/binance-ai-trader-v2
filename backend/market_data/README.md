@@ -147,6 +147,11 @@ python -m backend.market_data.funding_arbitrage_history_cli \
 该命令只访问币安公开行情，不需要 API 密钥或账户权限；支持50至200个事件的有界分页。达到上限时会返回 `next_start_time_ms`，可从该游标继续下载；任何中途网络/数据错误都会丢弃本次未完成批次，不报告为完整成功。数据库文件应放在持久化数据卷中。
 
 
+
+### 永续 diff depth 本地订单簿同步
+
+`FuturesOrderBookSynchronizer` 维护 U 本位永续 diff depth 的本地订单簿。启动时先调用 `add_event` 缓冲 WebSocket 深度事件，再将 REST 深度快照传给 `load_snapshot`；首个衔接事件按 `U <= lastUpdateId + 1 <= u` 校验，后续事件按 `pu == previous_u` 校验。数量为零的档位会删除，价格档位使用 Decimal 精度维护。序列断档、缓冲溢出或快照无法衔接时立即清空可信簿并拒绝输出，必须重新获取 REST 快照。该类目前是独立数据同步组件，尚未接入 WebSocket 客户端自动订阅/快照调度，也不直接驱动交易策略或模拟成交。
+
 ### 套利双腿订单簿深度
 
 `get_funding_arbitrage_order_book(symbol, market_type="spot"|"perpetual", limit=100)` 分别读取币安现货或U本位永续公开深度，验证更新编号、买卖盘顺序、价格数量和交叉盘口。返回的 `timestamp_ms` 是本机收到响应的时间，不是交易所逐笔事件时间；必须配合双腿快照年龄限制使用。接口只读公开市场，不需要API密钥，也不代表订单簿一定能在实际下单时保持不变。
