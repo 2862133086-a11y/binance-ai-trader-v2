@@ -190,6 +190,7 @@ def evaluate_funding_arbitrage(
         "trading_fees_usdt": round(total_trading_fees, 8),
         "estimated_slippage_usdt": round(total_slippage, 8),
         "spot_borrow_cost_usdt": round(borrow_cost, 8),
+        "spot_borrow_rate_per_hour": float(spot_borrow_rate_per_hour),
         "basis_risk_reserve_usdt": round(basis_risk_reserve, 8),
         "expected_net_profit_usdt": round(expected_net_profit, 8),
         "expected_net_return_percent": round(
