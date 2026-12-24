@@ -50,6 +50,14 @@ class MarketDataCache:
         with self._lock:
             self.latest_prices[symbol] = price
 
+    def invalidate_price(self, symbol):
+        """使指定交易对的最新价格失效，但保留历史 K 线。"""
+        if not isinstance(symbol, str) or not symbol.strip():
+            raise ValueError("symbol 必须是非空字符串")
+        symbol = symbol.strip().upper()
+        with self._lock:
+            self.latest_prices.pop(symbol, None)
+
     def get_latest_price(self, symbol):
         """获取指定币种的最新价格。"""
 
