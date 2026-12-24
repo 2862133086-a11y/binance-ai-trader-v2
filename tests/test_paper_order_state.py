@@ -1339,6 +1339,8 @@ def test_backup_rejects_position_detached_from_open_order_ledger(tmp_path):
                 "position": {
                     "symbol": "BTCUSDT", "side": "long",
                     "quantity": 0.1, "realized_quantity": 0,
+                    "is_altcoin": False, "stop_loss": 90,
+                    "take_profit": None, "entry_price": 100,
                     "entry_order_id": "position-open-order",
                     "close_order_id": None,
                     "close_order_filled_quantity": 0,
@@ -1347,7 +1349,7 @@ def test_backup_rejects_position_detached_from_open_order_ledger(tmp_path):
         )
         db.commit()
 
-    with pytest.raises(ValueError, match="备份持仓与开仓订单/intent累计成交量不一致"):
+    with pytest.raises(ValueError, match="备份持仓与开仓订单/intent成交参数不一致"):
         PaperOrderStateStore.verify_backup(backup)
 
 
@@ -1381,6 +1383,7 @@ def test_backup_rejects_position_detached_from_close_order_fill_ledger(tmp_path)
             (json.dumps({
                 "balance": 199,
                 "position": {
+                    "position_id": "position-identity",
                     "symbol": "BTCUSDT", "side": "long",
                     "quantity": 0.05, "realized_quantity": 0.05,
                     "entry_order_id": None,
@@ -1391,5 +1394,5 @@ def test_backup_rejects_position_detached_from_close_order_fill_ledger(tmp_path)
         )
         db.commit()
 
-    with pytest.raises(ValueError, match="备份持仓与平仓订单/intent累计成交量不一致"):
+    with pytest.raises(ValueError, match="备份持仓与平仓订单/intent身份或累计成交量不一致"):
         PaperOrderStateStore.verify_backup(backup)
