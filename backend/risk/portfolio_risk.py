@@ -29,6 +29,7 @@ class PortfolioRiskLimits:
     max_single_symbol_exposure_fraction: float = 0.20
     max_altcoin_exposure_fraction: float = 0.05
     max_portfolio_risk_fraction: float = 0.005
+    max_altcoin_stop_risk_fraction: float = 0.0025
     max_correlated_exposure_fraction: float = 0.20
     correlation_threshold: float = 0.80
 
@@ -44,6 +45,7 @@ class PortfolioRiskLimits:
             "max_single_symbol_exposure_fraction",
             "max_altcoin_exposure_fraction",
             "max_portfolio_risk_fraction",
+            "max_altcoin_stop_risk_fraction",
             "max_correlated_exposure_fraction",
         ):
             value = _number(getattr(self, name), name, positive=True)
@@ -163,6 +165,13 @@ class PortfolioRiskManager:
             breaches.append("gross_exposure_limit")
         if risk_fraction > limits.max_portfolio_risk_fraction:
             breaches.append("portfolio_stop_risk_limit")
+        for item in normalized:
+            if (
+                item["is_altcoin"]
+                and item["planned_stop_risk_usdt"] / equity
+                > limits.max_altcoin_stop_risk_fraction
+            ):
+                breaches.append(f"altcoin_stop_risk_limit:{item['symbol']}")
         if altcoin_fraction > limits.max_altcoin_exposure_fraction:
             breaches.append("altcoin_exposure_limit")
 
@@ -256,6 +265,7 @@ class PortfolioRiskManager:
                 "max_single_symbol_exposure_fraction": limits.max_single_symbol_exposure_fraction,
                 "max_altcoin_exposure_fraction": limits.max_altcoin_exposure_fraction,
                 "max_portfolio_risk_fraction": limits.max_portfolio_risk_fraction,
+                "max_altcoin_stop_risk_fraction": limits.max_altcoin_stop_risk_fraction,
                 "max_correlated_exposure_fraction": limits.max_correlated_exposure_fraction,
                 "correlation_threshold": limits.correlation_threshold,
             },
