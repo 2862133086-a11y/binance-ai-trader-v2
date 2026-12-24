@@ -237,6 +237,21 @@ class TradingEngine:
 
         side = decision["decision"].lower()
         current_price = liquidity["latest_close"]
+        take_profit = decision.get("liquidity_target")
+
+        if (
+            not _valid_number(take_profit)
+            or take_profit <= 0
+            or (
+                side == "long"
+                and take_profit <= current_price
+            )
+            or (
+                side == "short"
+                and take_profit >= current_price
+            )
+        ):
+            return _hold(symbol, "缺少有效且方向正确的止盈目标")
 
         if side == "long":
             structure_price = liquidity.get("nearest_sell_side")
@@ -300,6 +315,7 @@ class TradingEngine:
             "volume_status": volume.get("status"),
             "liquidity_target": decision.get("liquidity_target"),
             "stop_loss": stop["stop_loss"],
+            "take_profit": take_profit,
             "risk_distance": stop["risk_distance"],
             "atr_multiplier": self.atr_multiplier,
             "is_altcoin": is_altcoin,
@@ -406,10 +422,16 @@ class TradingEngine:
         current_price = analysis.get("current_price")
         atr = analysis.get("atr")
         stop_loss = analysis.get("stop_loss")
+        take_profit = analysis.get("take_profit")
 
         if not all(
             _valid_number(value) and value > 0
-            for value in (current_price, atr, stop_loss)
+            for value in (
+                current_price,
+                atr,
+                stop_loss,
+                take_profit,
+            )
         ):
             return {
                 "status": "rejected",
@@ -553,6 +575,7 @@ class TradingEngine:
                 stop_loss=stop_loss,
                 is_altcoin=is_altcoin,
                 short_approved=short_approved,
+                take_profit=take_profit,
             )
 
         except (ArithmeticError, TypeError, ValueError) as error:
@@ -568,6 +591,7 @@ class TradingEngine:
             "quantity": position.quantity,
             "entry_price": position.entry_price,
             "stop_loss": position.stop_loss,
+            "take_profit": position.take_profit,
             "risk_amount": sized["risk_amount"],
             "position_value": sized["position_value"],
             "is_altcoin": position.is_altcoin,
