@@ -31,6 +31,20 @@ class FundingArbitrageExecutionCoordinator:
     ):
         """按两腿模拟成交比例开仓；不平衡成交会模拟紧急撤退。"""
         with self._lock:
+            if (
+                isinstance(timestamp_ms, bool)
+                or not isinstance(timestamp_ms, int)
+                or timestamp_ms <= 0
+            ):
+                return self._reject("模拟成交时间戳无效")
+            for price in (spot_reference_price, perpetual_reference_price):
+                if (
+                    isinstance(price, bool)
+                    or not isinstance(price, (int, float))
+                    or not math.isfinite(float(price))
+                    or price <= 0
+                ):
+                    return self._reject("两腿参考价格必须为有限正数")
             fractions = (spot_fill_fraction, perpetual_fill_fraction)
             if any(
                 isinstance(value, bool)
@@ -74,13 +88,20 @@ class FundingArbitrageExecutionCoordinator:
                     (spot_filled + perp_filled)
                     * (2 * fee_rate + 2 * slippage_rate)
                 )
+                ledger_result = self.paper_trader.record_standalone_execution_cost(
+                    emergency_cost,
+                    reason="unhedged_partial_fill_emergency_unwind",
+                    timestamp_ms=timestamp_ms,
+                )
                 event = {
-                    "status": "emergency_unwind",
+                    "status": "emergency_unwind" if ledger_result.get("status") == "recorded" else "emergency_unwind_accounting_failed",
                     "reason": "双腿未成交或成交偏差超过阈值，模拟撤退已成交敞口",
                     "spot_filled_usdt": round(spot_filled, 8),
                     "perpetual_filled_usdt": round(perp_filled, 8),
                     "leg_mismatch_percent": round(mismatch * 100, 8),
                     "estimated_emergency_cost_usdt": round(emergency_cost, 8),
+                    "ledger_cost_booked_usdt": ledger_result.get("amount_usdt", 0.0),
+                    "ledger_result": ledger_result,
                     "position_opened": False,
                     "mode": "paper_only",
                 }
