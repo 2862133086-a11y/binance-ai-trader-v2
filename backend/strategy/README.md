@@ -183,3 +183,17 @@ TradingEngine会将已收盘K线交给无未来数据的市场环境分类器，
 流动性扫单/假突破研究
 
 `liquidity_sweep.py`使用当前K线之前已经确认的摆动高低点，检测上破后收回或下破后收回，并结合影线比例和放量条件输出研究标签。它不会把尚未确认的摆动点用于当前信号，也不会生成可执行订单。当前参数为研究初值，需通过独立历史样本验证误报率和收益分布。
+
+
+策略注册表命令行
+
+使用 `python -m backend.strategy.registry_cli --database data/strategy_registry.sqlite3` 管理策略候选和实验。候选配置从JSON文件读取；晋级必须提供具名审批人、理由及当前激活版本CAS；回滚必须指定当前版本和目标历史版本。示例：
+
+```bash
+python -m backend.strategy.registry_cli candidate --strategy-id trend --config-json candidate.json --created-by researcher
+python -m backend.strategy.registry_cli list --strategy-id trend
+python -m backend.strategy.registry_cli promote --strategy-id trend --version 2 --approved-by operator --expected-active-version 1 --reason "manual review passed"
+python -m backend.strategy.registry_cli rollback --strategy-id trend --version 1 --approved-by operator --expected-active-version 2 --reason "performance regression"
+```
+
+命令只修改策略注册表，不会在运行中的PaperTradingRuntime热加载参数；激活新版本后需按部署流程受控重启模拟运行器。CLI不会连接实盘账户。
