@@ -1666,6 +1666,55 @@ class PaperTradingService:
             data.get("timestamp"),
         )
 
+    def handle_market_data_gap(self, data):
+        """行情流断线/缺口时，用公开REST报价保护已有模拟持仓。
+
+        只管理已经存在且交易对匹配的持仓；不因恢复行情而开新仓。
+        REST失败、过期或重复报价均拒绝，等待下一次安全行情。
+        """
+        if not isinstance(data, dict):
+            return {"status": "rejected", "reason": "行情缺口通知格式无效"}
+        symbol = data.get("symbol")
+        if not isinstance(symbol, str) or not symbol.strip():
+            return {"status": "rejected", "reason": "行情缺口通知缺少交易对"}
+        symbol = symbol.strip().upper()
+        trader = self.trading_engine.paper_trader
+        position = trader.position
+        if position is None:
+            return {"status": "ignored", "reason": "模拟账户当前没有持仓"}
+        if getattr(position, "symbol", None) != symbol:
+            return {"status": "ignored", "reason": "行情缺口与当前持仓交易对不匹配"}
+        try:
+            quote = self.price_source(symbol)
+        except Exception as error:
+            return {
+                "status": "reconciliation_required",
+                "reason": f"行情中断期间REST保护报价失败：{type(error).__name__}",
+                "symbol": symbol,
+            }
+        if (
+            not isinstance(quote, dict)
+            or quote.get("status") != "success"
+            or quote.get("symbol") != symbol
+            or not validate_market_data(
+                {"price": quote.get("price"), "timestamp": quote.get("timestamp")},
+                max_delay=self.trading_engine.max_market_data_delay,
+            )
+        ):
+            return {
+                "status": "reconciliation_required",
+                "reason": "行情中断期间REST保护报价无效或已过期",
+                "symbol": symbol,
+            }
+        result = self.update_price(
+            quote["symbol"], quote["price"], quote["timestamp"],
+        )
+        return {
+            **result,
+            "source": "public_rest_gap_protection",
+            "symbol": symbol,
+        }
+
     def create_websocket(
         self,
         symbols,
@@ -1676,6 +1725,7 @@ class PaperTradingService:
         return BinanceFuturesWebSocket(
             symbols=symbols,
             on_price=self.handle_websocket_price,
+            on_gap=self.handle_market_data_gap,
             anomaly_threshold_pct=anomaly_threshold_pct,
         )
 
