@@ -348,10 +348,12 @@ def test_recovered_persisted_order_state_can_open_paper_position():
             store, "BTCUSDT-restored-order"
         )
         coordinator, trader = make_coordinator()
+        candidate_result = make_candidate()
+        execution_time = max(int(time.time() * 1000), now + 5)
         result = coordinator.execute_from_order_state(
-            make_candidate(),
+            candidate_result,
             recovered,
-            timestamp_ms=now + 5,
+            timestamp_ms=execution_time,
             spot_reference_price=100_000,
             perpetual_reference_price=100_000,
         )
