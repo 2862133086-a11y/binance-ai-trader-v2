@@ -503,6 +503,7 @@ class FundingArbitragePaperTrader:
             if not all(math.isfinite(value) for value in values):
                 return self._reject("平仓盈亏计算溢出")
 
+            before = self._capture_mutable_state()
             # 结算时资金费及既往借币成本已经入账，余额只再扣除平仓
             # 价格损益、开仓手续费（此前已扣）、平仓手续费和最后一段借币成本。
             self.balance += gross_pnl - closing_fees - final_borrow_cost
@@ -524,6 +525,9 @@ class FundingArbitragePaperTrader:
             }
             self.history.append(record)
             self.position = None
+            persistence_error = self._persist_mutation(before)
+            if persistence_error is not None:
+                return self._reject(f"模拟平仓持久化失败并已回滚：{persistence_error}")
             return {"status": "closed", **record}
 
     def get_state(self, *, spot_price=None, perpetual_price=None):
@@ -535,6 +539,8 @@ class FundingArbitragePaperTrader:
                 "balance": round(self.balance, 8),
                 "closed_trades": len(self.history),
                 "execution_event_count": len(self.execution_events),
+                "persistence_enabled": self._state_store is not None,
+                "state_version": self._state_version if self._state_store is not None else None,
                 "has_open_position": self.position is not None,
                 "position": None,
             }
