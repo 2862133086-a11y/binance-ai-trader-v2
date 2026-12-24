@@ -545,3 +545,22 @@ def test_get_futures_leverage_context_fails_closed_when_source_unavailable():
 
     assert result["status"] == "error"
     assert "OI unavailable" in result["message"]
+
+
+
+def test_get_futures_funding_rate_rejects_mismatched_symbol():
+    response_data = [{
+        "symbol": "ETHUSDT",
+        "fundingTime": 2000,
+        "fundingRate": "0.0006",
+        "markPrice": "3000",
+    }]
+
+    with patch(
+        "backend.market_data.binance_futures.urlopen",
+        return_value=FakeResponse(response_data),
+    ):
+        result = get_futures_funding_rate("BTCUSDT")
+
+    assert result["status"] == "error"
+    assert result["data"] == []
