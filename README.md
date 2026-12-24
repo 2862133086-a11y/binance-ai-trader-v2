@@ -333,3 +333,28 @@ PAPER_REQUIRE_ACCOUNT_LEASE=true
 启用后，PaperTradingService会获取账户租约，并由后台守护心跳在线程空闲期间按租约TTL约三分之一的间隔自动续租；每次账户写入前仍会主动续租，SQLite写事务还会再次核验租约owner和有效期，避免租约检查与提交之间被其他实例接管。租约默认有效期为60秒，可在构造PaperTradingService时通过`account_lease_ttl_seconds`调整。调用`service.close()`会先停止心跳线程，再释放租约；心跳续租失败时服务会永久进入fail-closed状态，不会自动抢回租约。
 
 租约丢失后旧实例会拒绝继续写入，不会自动抢回租约。服务空闲超过租约期限后，其他实例可以接管；旧实例下一次写操作会失败。生产部署应统一通过PaperTradingService操作账户，不要绕过服务直接调用PaperTrader或无账户归属的旧式订单写入接口。该保护仍属于模拟账户基础设施，不代表实盘交易已获准。
+
+
+### 普通模拟账户备份、校验与恢复
+
+账户数据库支持SQLite在线备份；备份文件会校验数据库完整性、外键、账户快照JSON和订单intent哈希。恢复只能写入**全新路径**，不会覆盖当前数据库；如果备份中仍有有效账户租约，恢复会被拒绝。
+
+在仓库根目录执行：
+
+```bash
+# 在线备份（目标文件必须不存在）
+python -m backend.trading.paper_account_backup backup \
+  --database data/paper_trading.sqlite3 \
+  --output backups/paper-$(date +%Y%m%d-%H%M%S).sqlite3
+
+# 独立校验备份
+python -m backend.trading.paper_account_backup verify \
+  --backup backups/paper-YYYYMMDD-HHMMSS.sqlite3
+
+# 恢复到新的数据库路径（先停止旧服务，并确认租约已过期）
+python -m backend.trading.paper_account_backup restore \
+  --backup backups/paper-YYYYMMDD-HHMMSS.sqlite3 \
+  --destination data/paper_trading-restored.sqlite3
+```
+
+恢复完成后，先检查订单恢复核对报告和账户净值，再由运维人员显式切换服务配置。恢复命令不会自动切换数据库、重放活动订单或启动交易。建议将备份复制到独立磁盘/主机，并定期执行校验；单机备份不能替代异地灾备。
