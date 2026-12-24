@@ -154,10 +154,11 @@ class FundingArbitragePaperRuntime:
         self.config = config
         self.research_runtime = research_runtime
         self.coordinator = coordinator
-        if settlement_scheduler is not None and not callable(
-            getattr(settlement_scheduler, "run_once", None)
-        ):
-            raise ValueError("settlement_scheduler必须提供run_once")
+        if settlement_scheduler is not None:
+            if not callable(getattr(settlement_scheduler, "run_once", None)):
+                raise ValueError("settlement_scheduler必须提供run_once")
+            if getattr(settlement_scheduler, "paper_trader", None) is not coordinator.paper_trader:
+                raise ValueError("结算调度器必须绑定同一个资金费率模拟账户")
         self.paper_trader = coordinator.paper_trader
         self.settlement_scheduler = settlement_scheduler
         self._settlement_halted = False
