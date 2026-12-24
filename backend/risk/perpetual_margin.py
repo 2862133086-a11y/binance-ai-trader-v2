@@ -45,6 +45,8 @@ def _validate_tiers(tiers):
             return None, "档位上限、初始保证金率或维持保证金参数无效"
         if cap is None and index != len(tiers) - 1:
             return None, "只有最后一档允许max_notional为None"
+        if mmr * previous_cap + 1e-10 < deduction:
+            return None, "档位维护保证金扣减额超过档位起点维护保证金"
         if cap is not None and mmr * cap + 1e-10 < deduction:
             return None, "档位维护保证金扣减额超过档位边界维护保证金"
         parsed.append({
@@ -152,10 +154,11 @@ def calculate_isolated_liquidation(
             return _reject("空仓强平价不高于入场价，逐仓缓冲不足")
 
         distance = abs(entry_price - liquidation_price) / entry_price
+        coverage_denominator = maintenance + fee_buffer
         current_maintenance_coverage = (
-            current_equity / (maintenance + fee_buffer)
-            if maintenance + fee_buffer > 0
-            else math.inf
+            current_equity / coverage_denominator
+            if coverage_denominator > 0
+            else None
         )
         return {
             "status": "success",
