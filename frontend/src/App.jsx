@@ -128,6 +128,11 @@ export default function App() {
   );
 
   const adminAction = async (action) => {
+    if (action === "emergency-close" && !window.confirm(
+      "确认使用最新有效公开行情，对当前持仓执行模拟紧急平仓？此操作不可撤销。",
+    )) {
+      return;
+    }
     if (!adminKey.trim() || !operatorId.trim()) {
       setError("需要管理员密钥和操作员标识");
       return;
@@ -136,19 +141,30 @@ export default function App() {
     setError("");
     setNotice("");
     try {
+      const body = action === "pause"
+        ? { reason: "dashboard manual pause" }
+        : action === "emergency-close"
+          ? { reason: "dashboard emergency close" }
+          : null;
       const result = await request(
         `/api/v1/paper/${action}`,
         adminKey.trim(),
         {
           method: "POST",
           headers: { "X-Operator-ID": operatorId.trim() },
-          ...(action === "pause" ? {
-            body: JSON.stringify({ reason: "dashboard manual pause" }),
-          } : {}),
+          ...(body ? { body: JSON.stringify(body) } : {}),
         },
       );
-      setNotice(action === "pause" ? "已暂停新开仓" : "已恢复新开仓");
       await loadDashboard(readKey);
+      if (action === "pause") {
+        setNotice("已暂停新开仓");
+      } else if (action === "resume") {
+        setNotice("已恢复新开仓");
+      } else if (result.status === "closed") {
+        setNotice("模拟紧急平仓已完成");
+      } else {
+        setError(result.reason || "模拟紧急平仓未能安全完成，请人工核对");
+      }
       return result;
     } catch (cause) {
       setError(cause.message || "管理员操作失败");
@@ -297,9 +313,16 @@ export default function App() {
               <div className="admin-buttons">
                 <button className="button-danger" disabled={busy} onClick={() => adminAction("pause")}>暂停新开仓</button>
                 <button className="button-secondary" disabled={busy} onClick={() => adminAction("resume")}>恢复新开仓</button>
+                <button
+                  className="button-danger"
+                  disabled={busy || !accountPosition}
+                  onClick={() => adminAction("emergency-close")}
+                >
+                  紧急平仓（仅模拟）
+                </button>
               </div>
             </div>
-            <p className="hint">暂停不会自动撤销已有订单或平仓。恢复操作必须使用独立管理员密钥。</p>
+            <p className="hint">暂停不会自动撤销已有订单或平仓。紧急平仓仅使用新鲜有效公开REST报价执行模拟平仓；行情无效、过期或不可用时拒绝操作。所有管理操作记录操作员标识。</p>
           </Panel>
 
           <Panel title="证据化交易复盘" className="review-panel">
