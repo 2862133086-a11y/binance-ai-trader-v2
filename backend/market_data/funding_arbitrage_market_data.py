@@ -44,6 +44,129 @@ def _finite_number(value):
     return math.isfinite(number)
 
 
+def get_historical_funding_settlement_events(
+    symbol,
+    *,
+    start_time_ms,
+    end_time_ms,
+    limit=50,
+):
+    """下载历史实际资金费事件，并匹配结算前最后一根已收盘现货1m K线。
+
+    每个资金费事件单独请求其前一分钟现货K线，确保 spot_price 的
+    close_time 严格早于资金费结算时间，不把结算后的价格泄漏进回测。
+    为控制公共API请求量，单次最多下载50个结算事件。
+    """
+    if not isinstance(symbol, str):
+        return {"status": "error", "message": "交易对必须是字符串", "data": []}
+    symbol = symbol.strip().upper()
+    if not symbol or not symbol.isalnum() or len(symbol) > 30:
+        return {"status": "error", "symbol": symbol, "message": "交易对格式无效", "data": []}
+    if any(
+        isinstance(value, bool) or not isinstance(value, int) or value <= 0
+        for value in (start_time_ms, end_time_ms)
+    ) or start_time_ms >= end_time_ms:
+        return {"status": "error", "symbol": symbol, "message": "历史查询时间范围无效", "data": []}
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 50:
+        return {"status": "error", "symbol": symbol, "message": "单次结算事件数量必须在1到50之间", "data": []}
+
+    try:
+        query = urlencode({
+            "symbol": symbol,
+            "startTime": start_time_ms,
+            "endTime": end_time_ms,
+            "limit": limit,
+        })
+        funding_payload = _get_json(
+            f"{FUTURES_BASE_URL}/fapi/v1/fundingRate?{query}"
+        )
+        if not isinstance(funding_payload, list) or not funding_payload:
+            raise ValueError("历史资金费率数据为空或格式无效")
+        if len(funding_payload) > limit:
+            raise ValueError("历史资金费率返回数量超过请求上限")
+
+        records = []
+        previous_time = 0
+        for index, item in enumerate(funding_payload):
+            if not isinstance(item, dict) or item.get("symbol") != symbol:
+                raise ValueError(f"第{index}条资金费率记录格式或交易对无效")
+            timestamp = item.get("fundingTime")
+            rate = item.get("fundingRate")
+            mark_price = item.get("markPrice")
+            if (
+                isinstance(timestamp, bool)
+                or not isinstance(timestamp, int)
+                or timestamp <= previous_time
+                or timestamp < start_time_ms
+                or timestamp > end_time_ms
+            ):
+                raise ValueError(f"第{index}条资金费结算时间无效、越界或未排序")
+            if not _finite_number(rate) or abs(float(rate)) > 0.05:
+                raise ValueError(f"第{index}条实际资金费率无效")
+            if not _finite_positive(mark_price):
+                raise ValueError(f"第{index}条资金费标记价格无效")
+
+            candle_start = timestamp - 60_000
+            candle_end = timestamp - 1
+            spot_query = urlencode({
+                "symbol": symbol,
+                "interval": "1m",
+                "startTime": candle_start,
+                "endTime": candle_end,
+                "limit": 1,
+            })
+            candles = _get_json(
+                f"{SPOT_BASE_URL}/api/v3/klines?{spot_query}"
+            )
+            if not isinstance(candles, list) or len(candles) != 1:
+                raise ValueError(f"第{index}条资金费事件缺少唯一的结算前现货1m K线")
+            candle = candles[0]
+            if not isinstance(candle, list) or len(candle) < 7:
+                raise ValueError(f"第{index}条结算前现货K线格式无效")
+            if any(isinstance(candle[field], bool) for field in (0, 4, 6)):
+                raise ValueError(f"第{index}条结算前现货K线包含布尔值")
+            candle_open = int(candle[0])
+            spot_close = float(candle[4])
+            candle_close = int(candle[6])
+            if (
+                candle_open != candle_start
+                or candle_close != candle_end
+                or not _finite_positive(spot_close)
+            ):
+                raise ValueError(f"第{index}条结算前现货K线时间或收盘价无效")
+
+            records.append({
+                "timestamp_ms": timestamp,
+                "funding_rate": float(rate),
+                "mark_price": float(mark_price),
+                "spot_price": spot_close,
+                "spot_price_timestamp_ms": candle_close,
+                "spot_price_source": "binance_spot_1m_previous_closed_candle",
+            })
+            previous_time = timestamp
+
+        return {
+            "status": "success",
+            "symbol": symbol,
+            "count": len(records),
+            "data": records,
+            "warning": (
+                "现货价格使用结算前最后一根已收盘1分钟K线收盘价，"
+                "是历史回测代理值，不是交易所资金费结算时的精确现货成交价。"
+            ),
+        }
+    except HTTPError as error:
+        message = f"币安公开接口HTTP错误：{error.code}"
+    except URLError as error:
+        message = f"币安公开接口网络错误：{error.reason}"
+    except (ValueError, TypeError, KeyError, OverflowError) as error:
+        message = f"历史资金费事件数据无效：{error}"
+    except Exception as error:
+        message = f"历史资金费事件获取失败：{error}"
+
+    return {"status": "error", "symbol": symbol, "message": message, "data": []}
+
+
 def get_funding_arbitrage_market_snapshot(symbol):
     """获取单个交易对的现货/永续市场快照和下一次结算时间。
 
