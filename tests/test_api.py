@@ -20,7 +20,8 @@ class FakeService:
                     "balance": 200.0,
                     "has_open_position": False,
                     "bankrupt": False,
-                }
+                },
+                history=[],
             )
         )
         self.order_state_store = SimpleNamespace(
@@ -186,3 +187,16 @@ def test_api_serializes_actual_paper_trader_dataclass_position():
     assert payload["position"]["symbol"] == "BTCUSDT"
     assert payload["trading_paused"] is True
     assert payload["history_count"] == 1
+
+
+def test_api_exposes_evidence_review_report_without_mutating_strategy():
+    service = FakeService()
+    client = TestClient(create_app(
+        service=service, api_key=READ_KEY, admin_key=ADMIN_KEY,
+    ))
+    response = client.get("/api/v1/paper/review", headers=auth(READ_KEY))
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["total_trades"] == 0
+    assert payload["strategy_change_recommended"] is False
+    assert payload["automatic_strategy_update"] is False
