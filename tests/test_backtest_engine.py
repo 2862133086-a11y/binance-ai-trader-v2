@@ -784,3 +784,81 @@ def test_backtest_rejects_gapped_or_inconsistent_timestamps(
 
     with pytest.raises(ValueError, match=expected_message):
         engine.run(candles, lambda history: "hold")
+
+
+
+def test_backtest_rechecks_minimum_reward_ratio_at_actual_gap_fill():
+    engine = BacktestEngine(
+        initial_balance=200,
+        fee_rate=0,
+        slippage_rate=0,
+        min_risk_reward_ratio=1.5,
+    )
+    prices = [
+        make_candle(100, 101, 99, 100),
+        make_candle(104, 111, 103, 110),
+        make_candle(110, 112, 109, 111),
+    ]
+
+    def strategy(history):
+        if len(history) == 1:
+            return {
+                "signal": "long",
+                "stop_loss": 95,
+                "take_profit": 110,
+                "risk_reward_ratio": 2.0,
+            }
+        return "hold"
+
+    result = engine.run(prices, strategy)
+
+    # 信号生成时RR为2，但跳空后的实际入场价使RR低于1.5。
+    assert result["total_trades"] == 0
+    assert result["final_balance"] == 200
+
+
+def test_backtest_applies_stricter_altcoin_reward_threshold():
+    prices = [
+        make_candle(100, 101, 99, 100),
+        make_candle(100, 110, 99, 109),
+        make_candle(109, 111, 108, 110),
+    ]
+
+    def strategy(history):
+        if len(history) == 1:
+            return {
+                "signal": "long",
+                "stop_loss": 95,
+                "take_profit": 109,
+                "is_altcoin": True,
+            }
+        return "hold"
+
+    engine = BacktestEngine(
+        initial_balance=200,
+        fee_rate=0,
+        slippage_rate=0,
+    )
+    result = engine.run(prices, strategy)
+
+    # 实际RR为1.8，普通币门槛1.5可接受，山寨币门槛2.0拒绝。
+    assert result["total_trades"] == 0
+    assert result["final_balance"] == 200
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"min_risk_reward_ratio": 0},
+        {"min_risk_reward_ratio": float("nan")},
+        {"min_altcoin_risk_reward_ratio": float("inf")},
+        {
+            "min_risk_reward_ratio": 2.0,
+            "min_altcoin_risk_reward_ratio": 1.5,
+        },
+        {"min_risk_reward_ratio": True},
+    ],
+)
+def test_backtest_rejects_invalid_reward_threshold_configuration(kwargs):
+    with pytest.raises(ValueError, match="风险收益比"):
+        BacktestEngine(**kwargs)
