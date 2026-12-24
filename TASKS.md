@@ -263,8 +263,8 @@
 - [ ] 达成安全门槛后再讨论是否另行设计真实交易权限；当前不实施真实下单。
 
 ## 当前验收快照
-- 最近一次完整通过的 CI：提交 `99210f4f52551df0d30b4ee44a5e241e38b48589`。
-- 测试：1320 passed；Docker build 与非 root/只读容器 smoke test：success。
+- 最近一次完整通过的 CI：提交 `9c944df15fe6ac24ebcf259354e95e45d4eecfd8`。
+- 测试：1322 passed；Docker build 与非 root/只读容器 smoke test：success。
 - 该 SHA 的 test 与 docker-build jobs 均已 completed/success；后续新提交必须重新核验，不继承旧 SHA 的通过状态。
 - 本清单是代码结构和文档状态盘点，不代表长期运行或盈利能力已验证。
 
