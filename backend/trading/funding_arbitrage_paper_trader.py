@@ -558,7 +558,12 @@ class FundingArbitragePaperTrader:
         """由调用方报告借币召回后，模拟立即平掉现货空头和永续对冲腿。"""
         with self._lock:
             if self.position is None:
-                return self._reject("当前没有待处理的套利仓位")
+                return self.close_position(
+                    timestamp_ms=timestamp_ms,
+                    spot_reference_price=spot_reference_price,
+                    perpetual_reference_price=perpetual_reference_price,
+                    reason="spot_borrow_recall",
+                )
             if self.position.get("spot_side") != "short":
                 return self._reject("当前套利仓位没有现货借币空头")
             return self.close_position(
@@ -578,20 +583,30 @@ class FundingArbitragePaperTrader:
     ):
         """以两条腿均可成交为前提原子平仓；任一报价无效则不改变仓位。"""
         with self._lock:
-            if self.position is None:
-                return self._reject("当前没有可平仓的套利仓位")
             if (
                 isinstance(timestamp_ms, bool)
                 or not isinstance(timestamp_ms, int)
-                or timestamp_ms <= self.position["last_accounting_timestamp_ms"]
+                or timestamp_ms <= 0
             ):
+                return self._reject("平仓时间戳重复、倒退或无效")
+            if not isinstance(reason, str) or not reason.strip():
+                return self._reject("平仓原因无效")
+            close_event_id = f"close:{timestamp_ms}:{reason.strip()}"
+            for record in reversed(self.history):
+                if record.get("close_event_id") == close_event_id:
+                    return {
+                        "status": "closed",
+                        **copy.deepcopy(record),
+                        "idempotent_replay": True,
+                    }
+            if self.position is None:
+                return self._reject("当前没有可平仓的套利仓位")
+            if timestamp_ms <= self.position["last_accounting_timestamp_ms"]:
                 return self._reject("平仓时间戳重复、倒退或无效")
             if not _positive(spot_reference_price) or not _positive(
                 perpetual_reference_price
             ):
                 return self._reject("两条腿平仓参考价格无效")
-            if not isinstance(reason, str) or not reason.strip():
-                return self._reject("平仓原因无效")
 
             position = self.position
             spot_exit = spot_reference_price * (
@@ -664,6 +679,7 @@ class FundingArbitragePaperTrader:
                 **position,
                 "closed_at_ms": timestamp_ms,
                 "close_reason": reason.strip(),
+                "close_event_id": close_event_id,
                 "spot_exit_price": spot_exit,
                 "perpetual_exit_price": perp_exit,
                 "spot_gross_pnl_usdt": round(spot_pnl, 8),
