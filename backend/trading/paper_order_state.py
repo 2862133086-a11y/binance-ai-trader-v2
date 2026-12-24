@@ -446,23 +446,32 @@ class PaperOrderStateStore:
     @staticmethod
     def _assert_no_active_order_for_account(
         db: sqlite3.Connection, account_key: str | None,
+        account_state: dict[str, Any] | None = None,
     ) -> None:
-        """单账户只允许一个活动订单；legacy orphan按保守策略阻塞所有账户。"""
+        """单账户只允许一个活动订单；仅允许快照显式绑定的唯一平仓订单更新持仓。"""
         if account_key is None:
             return
         key = PaperOrderStateStore._account_key(account_key)
-        row = db.execute(
+        rows = db.execute(
             """SELECT o.order_id FROM paper_orders o
                LEFT JOIN paper_order_intents i ON i.order_id=o.order_id
                WHERE o.status NOT IN ('FILLED', 'CANCELLED', 'REJECTED', 'EXPIRED')
                  AND (i.account_key=? OR i.account_key IS NULL)
-               LIMIT 1""",
+               ORDER BY o.created_at, o.order_id LIMIT 2""",
             (key,),
-        ).fetchone()
-        if row is not None:
-            raise RuntimeError(
-                f"账户存在未终结订单{row['order_id']}，禁止注册新的模拟订单"
-            )
+        ).fetchall()
+        if not rows:
+            return
+        position = account_state.get("position") if isinstance(account_state, dict) else None
+        if (
+            len(rows) == 1
+            and isinstance(position, dict)
+            and position.get("close_order_id") == rows[0]["order_id"]
+        ):
+            return
+        raise RuntimeError(
+            f"账户存在未终结订单{rows[0]['order_id']}，禁止注册新的模拟订单或改写快照"
+        )
 
     @staticmethod
     def _assert_account_lease(
@@ -540,7 +549,7 @@ class PaperOrderStateStore:
             db.execute("BEGIN IMMEDIATE")
             try:
                 self._assert_account_lease(db, key, lease_owner_id, now)
-                self._assert_no_active_order_for_account(db, key)
+                self._assert_no_active_order_for_account(db, key, json.loads(payload))
                 row = db.execute(
                     "SELECT version FROM paper_account_snapshots WHERE account_key=?",
                     (key,),
