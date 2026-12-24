@@ -384,6 +384,25 @@ def test_funding_event_id_prevents_duplicate_settlement_even_with_new_processing
     assert trader.position["funding_events"] == 1
 
 
+def test_invalid_settlement_does_not_mutate_legacy_position_snapshot():
+    trader = make_trader()
+    trader.open_position(
+        candidate(), timestamp_ms=1_000,
+        spot_reference_price=100_000, perpetual_reference_price=100_000,
+    )
+    trader.position.pop("settled_funding_event_ids")
+    balance_before = trader.balance
+    result = trader.settle_funding(
+        funding_rate=float("nan"),
+        mark_price=100_000,
+        timestamp_ms=8 * 60 * 60 * 1000,
+        funding_event_id="BTCUSDT:funding:28800000",
+    )
+    assert result["status"] == "rejected"
+    assert trader.balance == balance_before
+    assert "settled_funding_event_ids" not in trader.position
+
+
 def test_funding_event_idempotency_survives_restart(tmp_path):
     store = FundingArbitrageAccountStore(str(tmp_path / "funding-event.sqlite3"))
     try:
