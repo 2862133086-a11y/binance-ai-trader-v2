@@ -116,3 +116,23 @@ def test_first_event_after_snapshot_uses_update_range_not_previous_event_id():
     result = book.add_event(event(100, 102, 99, [["100.00", "1"]]))
     assert result["status"] == "updated"
     assert book.snapshot()["last_update_id"] == 102
+
+
+def test_crossed_snapshot_is_rejected_and_book_stays_unavailable():
+    book = FuturesOrderBookSynchronizer("BTCUSDT")
+    crossed = {
+        "lastUpdateId": 10,
+        "bids": [["102", "1"]],
+        "asks": [["101", "1"]],
+    }
+    result = book.load_snapshot(crossed)
+    assert result["status"] == "gap"
+    assert book.snapshot()["status"] == "error"
+
+
+def test_crossed_diff_update_invalidates_previously_synchronized_book():
+    book = FuturesOrderBookSynchronizer("BTCUSDT")
+    book.load_snapshot(snapshot())
+    result = book.add_event(event(101, 102, 100, [["102", "1"]]))
+    assert result["status"] == "gap"
+    assert book.snapshot()["status"] == "error"
