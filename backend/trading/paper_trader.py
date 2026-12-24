@@ -322,6 +322,7 @@ class PaperTrader:
                         fill_price=paper_order_partial_fill_price,
                         event_id=paper_order_event_id,
                         event_time=paper_order_event_time,
+                        lease_owner_id=self.account_lease_owner_id,
                     )
                     if not result.get("idempotent_replay", False):
                         self._state_version = result["account_version"]
