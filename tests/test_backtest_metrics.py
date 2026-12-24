@@ -790,3 +790,23 @@ def test_equity_curve_gradually_recovers_after_drawdown():
     assert metrics["net_profit"] == 0
     assert metrics["max_drawdown"] == 20
     assert metrics["total_return"] == 0
+def test_equity_curve_partially_recovers_after_drawdown():
+    """资金曲线下跌后部分恢复，最大回撤应保持不变。"""
+    result = make_result(
+        trades=[
+            make_trade(-40, 160),
+            make_trade(10, 170),
+            make_trade(10, 180),
+            make_trade(10, 190),
+        ],
+        initial_balance=200,
+    )
+
+    result["equity_curve"] = [200, 160, 170, 180, 190]
+
+    metrics = calculate_backtest_metrics(result)
+
+    assert metrics["total_trades"] == 4
+    assert metrics["net_profit"] == -10
+    assert metrics["max_drawdown"] == 20
+    assert metrics["total_return"] == -5
