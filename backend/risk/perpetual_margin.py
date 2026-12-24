@@ -47,6 +47,20 @@ def _validate_tiers(tiers):
             return None, "只有最后一档允许max_notional为None"
         if mmr * previous_cap + 1e-10 < deduction:
             return None, "档位维护保证金扣减额超过档位起点维护保证金"
+        if index > 0:
+            previous = parsed[-1]
+            previous_maintenance = (
+                previous["maintenance_margin_rate"] * previous_cap
+                - previous["maintenance_amount"]
+            )
+            current_maintenance = mmr * previous_cap - deduction
+            if not math.isclose(
+                previous_maintenance,
+                current_maintenance,
+                rel_tol=1e-8,
+                abs_tol=1e-8,
+            ):
+                return None, "相邻保证金档位的维持保证金公式不连续"
         if cap is not None and mmr * cap + 1e-10 < deduction:
             return None, "档位维护保证金扣减额超过档位边界维护保证金"
         parsed.append({
