@@ -128,3 +128,24 @@ def test_rejects_unrepresentable_intermediate_values():
     )
 
     assert result["status"] == "rejected"
+
+
+def test_rejects_discontinuous_maintenance_tier_schedule():
+    discontinuous = [
+        {
+            "max_notional": 10_000,
+            "initial_margin_rate": 0.10,
+            "maintenance_margin_rate": 0.005,
+            "maintenance_amount": 0,
+        },
+        {
+            "max_notional": None,
+            "initial_margin_rate": 0.20,
+            "maintenance_margin_rate": 0.01,
+            "maintenance_amount": 20,
+        },
+    ]
+    result = calculate(side="short", entry_price=10_000, tiers=discontinuous)
+
+    assert result["status"] == "rejected"
+    assert "不连续" in result["reason"]
