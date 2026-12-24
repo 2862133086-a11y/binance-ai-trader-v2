@@ -31,6 +31,7 @@ def signal(**overrides):
                 "timestamp_ms": NEXT_FUNDING,
                 "funding_rate": 0.001,
                 "mark_price": 100_000.0,
+                "spot_price": 100_000.0,
             }
         ],
     }
@@ -90,6 +91,7 @@ def test_backtest_rejects_overlapping_or_unsorted_trades():
             "timestamp_ms": ENTRY + 3_601_000,
             "funding_rate": 0.001,
             "mark_price": 100_000.0,
+            "spot_price": 100_000.0,
         }],
     )
     with pytest.raises(ValueError, match="不得重叠"):
@@ -111,6 +113,7 @@ def test_backtest_does_not_use_actual_rate_to_make_entry_decision():
             "timestamp_ms": NEXT_FUNDING,
             "funding_rate": 0.01,
             "mark_price": 100_000.0,
+            "spot_price": 100_000.0,
         }],
     )])
     assert result["closed_trades"] == 0
