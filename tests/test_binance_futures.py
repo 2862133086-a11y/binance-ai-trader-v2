@@ -7,6 +7,7 @@ from urllib.error import URLError, HTTPError
 from backend.market_data.binance_futures import (
     get_futures_price,
     get_futures_order_book,
+    get_futures_24h_tickers,
 )
 
 
@@ -251,3 +252,72 @@ def test_get_futures_price_rejects_boolean_price():
         result = get_futures_price("BTCUSDT")
 
     assert result["status"] == "error"
+
+
+
+def test_get_futures_24h_tickers_success():
+    response_data = [
+        {
+            "symbol": "BTCUSDT",
+            "priceChangePercent": "2.5",
+            "quoteVolume": "100000000",
+            "lastPrice": "95000",
+        },
+        {
+            "symbol": "ETHBTC",
+            "priceChangePercent": "1.0",
+            "quoteVolume": "1000",
+            "lastPrice": "0.05",
+        },
+    ]
+
+    with patch(
+        "backend.market_data.binance_futures.urlopen",
+        return_value=FakeResponse(response_data),
+    ):
+        result = get_futures_24h_tickers()
+
+    assert result["status"] == "success"
+    assert result["count"] == 1
+    assert result["data"][0]["symbol"] == "BTCUSDT"
+    assert result["data"][0]["quote_volume"] == 100000000
+
+
+def test_get_futures_24h_tickers_rejects_boolean_market_values():
+    response_data = [{
+        "symbol": "BTCUSDT",
+        "priceChangePercent": True,
+        "quoteVolume": "100000000",
+        "lastPrice": "95000",
+    }]
+
+    with patch(
+        "backend.market_data.binance_futures.urlopen",
+        return_value=FakeResponse(response_data),
+    ):
+        result = get_futures_24h_tickers()
+
+    assert result["status"] == "error"
+    assert result["data"] == []
+
+
+def test_get_futures_24h_tickers_rejects_non_list_response():
+    with patch(
+        "backend.market_data.binance_futures.urlopen",
+        return_value=FakeResponse({"symbol": "BTCUSDT"}),
+    ):
+        result = get_futures_24h_tickers()
+
+    assert result["status"] == "error"
+    assert result["data"] == []
+
+
+def test_get_futures_24h_tickers_handles_network_error():
+    with patch(
+        "backend.market_data.binance_futures.urlopen",
+        side_effect=URLError("connection failed"),
+    ):
+        result = get_futures_24h_tickers()
+
+    assert result["status"] == "error"
+    assert result["data"] == []
