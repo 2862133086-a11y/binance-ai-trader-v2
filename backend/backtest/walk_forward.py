@@ -111,5 +111,6 @@ def run_walk_forward(
         "warmup_candles": warmup_candles,
         "test_candles": test_candles,
         "step_candles": step_candles,
+        "engine_config": dict(engine_config),
         "folds": folds,
     }
