@@ -93,7 +93,7 @@ def test_builder_skips_when_no_asof_forecast_or_forecast_is_stale():
     try:
         result = build(store, max_forecast_age_ms=500)
         assert result["status"] == "skipped"
-        assert "没有可用" in result["reason"]
+        assert "新鲜预测快照" in result["reason"]
     finally:
         store.close()
 
