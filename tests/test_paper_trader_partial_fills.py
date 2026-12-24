@@ -1,0 +1,133 @@
+import pytest
+
+from backend.trading.paper_order_state import PaperOrderStateStore
+from backend.trading.paper_trader import PaperTrader
+
+
+def make_trader(tmp_path, **kwargs):
+    store = PaperOrderStateStore(tmp_path / "paper.sqlite3")
+    trader = PaperTrader(
+        initial_balance=200,
+        state_store=store,
+        account_key="partial-open",
+        fee_rate=0.001,
+        slippage_rate=0.001,
+        **kwargs,
+    )
+    return store, trader
+
+
+def submit_order(store, order_id="open-partial", quantity=0.2):
+    store.register_order(order_id, "BTCUSDT", "BUY", quantity, created_at=1)
+    return store.apply_event(
+        order_id,
+        event_id=f"{order_id}:submitted",
+        status="SUBMITTED",
+        expected_version=0,
+        event_time=2,
+    )
+
+
+def fill(trader, *, order_id="open-partial", qty=0.05, price=100, version=1, event_id="fill-1", event_time=3):
+    return trader.apply_partial_open_fill(
+        order_id,
+        qty,
+        price,
+        expected_order_version=version,
+        event_id=event_id,
+        stop_loss=95,
+        event_time=event_time,
+    )
+
+
+def test_partial_open_fills_accumulate_actual_quantity_weighted_price_and_fees(tmp_path):
+    store, trader = make_trader(tmp_path)
+    submit_order(store)
+
+    first = fill(trader)
+    assert first["status"] == "partially_filled"
+    assert first["order"].filled_quantity == pytest.approx(0.05)
+    assert trader.position.quantity == pytest.approx(0.05)
+    assert trader.position.entry_price == pytest.approx(100.1)
+    assert trader.balance == pytest.approx(200 - 100.1 * 0.05 * 0.001)
+
+    second = fill(
+        trader,
+        qty=0.05,
+        price=102,
+        version=2,
+        event_id="fill-2",
+        event_time=4,
+    )
+    expected_second_execution = 102 * 1.001
+    expected_average = (100.1 * 0.05 + expected_second_execution * 0.05) / 0.1
+    expected_fees = (100.1 * 0.05 + expected_second_execution * 0.05) * 0.001
+    assert second["order"].filled_quantity == pytest.approx(0.1)
+    assert second["order"].average_fill_price == pytest.approx(expected_average)
+    assert trader.position.quantity == pytest.approx(0.1)
+    assert trader.position.entry_price == pytest.approx(expected_average)
+    assert trader.position.entry_fee == pytest.approx(expected_fees)
+    assert trader.balance == pytest.approx(200 - expected_fees)
+    assert trader.position.entry_order_id == "open-partial"
+
+
+def test_partial_open_fill_replay_after_restart_does_not_double_count(tmp_path):
+    store, trader = make_trader(tmp_path)
+    submit_order(store)
+    fill(trader, qty=0.05, price=100, version=1, event_id="crash-fill", event_time=3)
+
+    recovered = PaperTrader(
+        initial_balance=200,
+        state_store=store,
+        account_key="partial-open",
+        fee_rate=0.001,
+        slippage_rate=0.001,
+    )
+    before_balance = recovered.balance
+    before_quantity = recovered.position.quantity
+    replay = fill(
+        recovered,
+        qty=0.05,
+        price=100,
+        version=1,
+        event_id="crash-fill",
+        event_time=4,
+    )
+    assert replay["status"] == "duplicate"
+    assert recovered.balance == pytest.approx(before_balance)
+    assert recovered.position.quantity == pytest.approx(before_quantity)
+    assert store.get_order("open-partial").filled_quantity == pytest.approx(0.05)
+
+
+def test_partial_open_fill_database_failure_keeps_memory_unchanged(tmp_path, monkeypatch):
+    store, trader = make_trader(tmp_path)
+    submit_order(store)
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("simulated sqlite failure")
+
+    monkeypatch.setattr(store, "commit_account_partial_fill", fail)
+    with pytest.raises(RuntimeError, match="SQLite事务提交失败"):
+        fill(trader)
+    assert trader.balance == pytest.approx(200)
+    assert trader.position is None
+    order = store.get_order("open-partial")
+    assert order.status == "SUBMITTED"
+    assert order.filled_quantity == 0
+
+
+def test_partial_open_fill_rejects_overfill_and_unrelated_existing_position(tmp_path):
+    store, trader = make_trader(tmp_path)
+    submit_order(store, quantity=0.05)
+    with pytest.raises(ValueError, match="超过订单剩余数量"):
+        fill(trader, qty=0.06)
+
+    trader.open_position(
+        symbol="ETHUSDT",
+        side="long",
+        quantity=0.01,
+        entry_price=100,
+        stop_loss=95,
+    )
+    with pytest.raises(ValueError, match="不属于该开仓订单"):
+        fill(trader, qty=0.01)
