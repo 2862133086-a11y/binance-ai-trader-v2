@@ -66,6 +66,7 @@ def test_funding_research_runtime_persists_forecast_and_opportunity(tmp_path):
     assert result["status"] == "success"
     assert result["eligible_candidates"] == 1
     assert calls and calls[0][0] == "BTCUSDT"
+    assert result["reports"][0]["candidate"]["decision"] == "SIMULATED_CANDIDATE"
     stored = store.load_opportunity_snapshots(
         "BTCUSDT", start_time_ms=now_ms, end_time_ms=now_ms,
     )
