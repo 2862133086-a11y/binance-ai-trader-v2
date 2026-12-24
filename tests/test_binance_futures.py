@@ -336,7 +336,7 @@ def test_get_futures_open_interest_history_success():
             "sumOpenInterestValue": "100000",
         },
         {
-            "timestamp": 2000,
+            "timestamp": int(time.time() * 1000),
             "sumOpenInterest": "110",
             "sumOpenInterestValue": "110000",
         },
@@ -356,7 +356,7 @@ def test_get_futures_open_interest_history_success():
 def test_get_futures_open_interest_history_rejects_out_of_order_data():
     response_data = [
         {
-            "timestamp": 2000,
+            "timestamp": int(time.time() * 1000),
             "sumOpenInterest": "100",
             "sumOpenInterestValue": "100000",
         },
@@ -385,7 +385,7 @@ def test_get_futures_open_interest_history_rejects_boolean_values():
             "sumOpenInterestValue": "100000",
         },
         {
-            "timestamp": 2000,
+            "timestamp": int(time.time() * 1000),
             "sumOpenInterest": "110",
             "sumOpenInterestValue": "110000",
         },
@@ -474,7 +474,7 @@ def test_get_futures_leverage_context_detects_crowded_long_context():
             "status": "success",
             "latest": {
                 "funding_rate": 0.0006,
-                "timestamp": 2000,
+                "timestamp": int(time.time() * 1000),
             },
         },
     ):
@@ -510,7 +510,7 @@ def test_get_futures_leverage_context_detects_short_crowding():
             "status": "success",
             "latest": {
                 "funding_rate": -0.0006,
-                "timestamp": 2000,
+                "timestamp": int(time.time() * 1000),
             },
         },
     ):
@@ -543,7 +543,7 @@ def test_get_futures_leverage_context_detects_open_interest_falling():
             "status": "success",
             "latest": {
                 "funding_rate": 0,
-                "timestamp": 2000,
+                "timestamp": int(time.time() * 1000),
             },
         },
     ):
@@ -583,3 +583,95 @@ def test_get_futures_funding_rate_rejects_mismatched_symbol():
 
     assert result["status"] == "error"
     assert result["data"] == []
+
+
+def test_get_futures_leverage_context_rejects_stale_funding_timestamp():
+    with patch(
+        "backend.market_data.binance_futures.get_futures_open_interest_history",
+        return_value={
+            "status": "success",
+            "symbol": "BTCUSDT",
+            "period": "5m",
+            "data": [
+                {
+                    "open_interest": 100,
+                    "timestamp": int(time.time() * 1000) - 300_000,
+                },
+                {
+                    "open_interest": 106,
+                    "timestamp": int(time.time() * 1000),
+                },
+            ],
+        },
+    ), patch(
+        "backend.market_data.binance_futures.get_futures_funding_rate",
+        return_value={
+            "status": "success",
+            "latest": {
+                "funding_rate": 0.0006,
+                "timestamp": int(time.time() * 1000) - 25 * 60 * 60 * 1000,
+            },
+        },
+    ):
+        result = get_futures_leverage_context("BTCUSDT")
+
+    assert result["status"] == "error"
+    assert "指标计算无效" in result["message"]
+
+
+def test_get_futures_leverage_context_rejects_gapped_open_interest_series():
+    now = int(time.time() * 1000)
+    with patch(
+        "backend.market_data.binance_futures.get_futures_open_interest_history",
+        return_value={
+            "status": "success",
+            "symbol": "BTCUSDT",
+            "period": "5m",
+            "data": [
+                {"open_interest": 100, "timestamp": now - 2 * 60 * 60 * 1000},
+                {"open_interest": 106, "timestamp": now},
+            ],
+        },
+    ), patch(
+        "backend.market_data.binance_futures.get_futures_funding_rate",
+        return_value={
+            "status": "success",
+            "latest": {
+                "funding_rate": 0.0006,
+                "timestamp": now,
+            },
+        },
+    ):
+        result = get_futures_leverage_context("BTCUSDT")
+
+    assert result["status"] == "error"
+    assert "时间序列存在缺口" in result["message"]
+
+
+def test_get_futures_leverage_context_rejects_future_funding_timestamp():
+    now = int(time.time() * 1000)
+    with patch(
+        "backend.market_data.binance_futures.get_futures_open_interest_history",
+        return_value={
+            "status": "success",
+            "symbol": "BTCUSDT",
+            "period": "5m",
+            "data": [
+                {"open_interest": 100, "timestamp": now - 300_000},
+                {"open_interest": 106, "timestamp": now},
+            ],
+        },
+    ), patch(
+        "backend.market_data.binance_futures.get_futures_funding_rate",
+        return_value={
+            "status": "success",
+            "latest": {
+                "funding_rate": 0.0006,
+                "timestamp": now + 120_000,
+            },
+        },
+    ):
+        result = get_futures_leverage_context("BTCUSDT")
+
+    assert result["status"] == "error"
+    assert "指标计算无效" in result["message"]
