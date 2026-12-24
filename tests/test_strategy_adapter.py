@@ -103,6 +103,8 @@ def test_backtest_engine_runs_shared_rule_strategy():
         initial_balance=200,
         fee_rate=0,
         slippage_rate=0,
+        min_risk_reward_ratio=0.1,
+        min_altcoin_risk_reward_ratio=0.1,
     )
 
     def strategy(history):
