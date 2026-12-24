@@ -100,6 +100,8 @@ def test_walk_forward_does_not_trade_during_warmup():
             "initial_balance": 200,
             "fee_rate": 0,
             "slippage_rate": 0,
+            "min_risk_reward_ratio": 1.0,
+            "min_altcoin_risk_reward_ratio": 1.0,
         },
     )
 
