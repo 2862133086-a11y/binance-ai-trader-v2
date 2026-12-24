@@ -161,7 +161,9 @@ class PaperOrderStateStore:
         return PaperOrder(**dict(row))
 
     def register_order(self, order_id: str, symbol: str, side: str, quantity: float,
-                     *, created_at: float | None = None) -> PaperOrder:
+                     *, created_at: float | None = None,
+                     account_key: str | None = None,
+                     lease_owner_id: str | None = None) -> PaperOrder:
         if not isinstance(order_id, str) or not order_id.strip():
             raise ValueError("order_id 不能为空")
         if not isinstance(symbol, str) or not symbol or symbol != symbol.upper():
@@ -173,6 +175,7 @@ class PaperOrderStateStore:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
+                self._assert_account_lease(db, account_key, lease_owner_id, timestamp)
                 db.execute(
                     """INSERT INTO paper_orders
                     (order_id, symbol, side, quantity, status, filled_quantity,
@@ -231,6 +234,7 @@ class PaperOrderStateStore:
     def register_order_with_intent(
         self, order_id: str, symbol: str, side: str, quantity: float,
         *, account_key: str, intent: dict[str, Any], created_at: float | None = None,
+        lease_owner_id: str | None = None,
     ) -> PaperOrder:
         """在同一事务内创建NEW订单及不可变交易intent，避免无参数订单孤儿化。"""
         key, kind = self._validate_order_intent(account_key, intent)
@@ -252,6 +256,7 @@ class PaperOrderStateStore:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
+                self._assert_account_lease(db, key, lease_owner_id, timestamp)
                 db.execute(
                     """INSERT INTO paper_orders
                     (order_id, symbol, side, quantity, status, filled_quantity,
@@ -427,6 +432,35 @@ class PaperOrderStateStore:
         return value.strip()
 
     @staticmethod
+    def _assert_account_lease(
+        db: sqlite3.Connection, account_key: str | None,
+        owner_id: str | None, timestamp: float,
+    ) -> None:
+        """在同一写事务内校验租约owner，避免预检查后租约被抢占的TOCTOU窗口。"""
+        current_time = time.time()
+        if account_key is None:
+            active = db.execute(
+                "SELECT 1 FROM paper_account_leases WHERE lease_until>? LIMIT 1",
+                (current_time,),
+            ).fetchone()
+            if active is not None:
+                raise RuntimeError("账户租约启用时，订单写入必须提供account_key和owner_id")
+            if owner_id is not None:
+                raise RuntimeError("未提供account_key，无法验证账户租约")
+            return
+        key = PaperOrderStateStore._account_key(account_key)
+        row = db.execute(
+            "SELECT owner_id, lease_until FROM paper_account_leases WHERE account_key=?",
+            (key,),
+        ).fetchone()
+        if row is None:
+            if owner_id is not None:
+                raise RuntimeError("账户租约不存在，拒绝写入")
+            return
+        if row["lease_until"] <= current_time or owner_id != row["owner_id"]:
+            raise RuntimeError("账户租约已过期或owner不匹配，拒绝写入")
+
+    @staticmethod
     def _account_payload(state: dict[str, Any]) -> str:
         if not isinstance(state, dict):
             raise ValueError("模拟账户快照必须是对象")
@@ -461,7 +495,8 @@ class PaperOrderStateStore:
         }
 
     def save_account_snapshot(
-        self, account_key: str, state: dict[str, Any], *, expected_version: int
+        self, account_key: str, state: dict[str, Any], *, expected_version: int,
+        lease_owner_id: str | None = None
     ) -> int:
         key = self._account_key(account_key)
         if isinstance(expected_version, bool) or not isinstance(expected_version, int) or expected_version < 0:
@@ -471,6 +506,7 @@ class PaperOrderStateStore:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
+                self._assert_account_lease(db, key, lease_owner_id, now)
                 row = db.execute(
                     "SELECT version FROM paper_account_snapshots WHERE account_key=?",
                     (key,),
@@ -507,6 +543,7 @@ class PaperOrderStateStore:
         average_fill_price: float,
         event_id: str,
         event_time: float | None = None,
+        lease_owner_id: str | None = None,
     ) -> dict[str, Any]:
         """同一SQLite事务内提交账户快照、订单FILLED状态和成交事件。"""
         key = self._account_key(account_key)
@@ -532,6 +569,7 @@ class PaperOrderStateStore:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
+                self._assert_account_lease(db, key, lease_owner_id, timestamp)
                 prior = db.execute(
                     "SELECT payload_hash, order_id FROM paper_order_events WHERE event_id=?",
                     (event_id,),
@@ -627,6 +665,7 @@ class PaperOrderStateStore:
         fill_price: float,
         event_id: str,
         event_time: float | None = None,
+        lease_owner_id: str | None = None,
     ) -> dict[str, Any]:
         """同一SQLite事务内提交账户快照与一笔增量成交，保证账户/订单不会分叉。"""
         key = self._account_key(account_key)
@@ -656,6 +695,7 @@ class PaperOrderStateStore:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
+                self._assert_account_lease(db, key, lease_owner_id, timestamp)
                 prior = db.execute(
                     "SELECT payload_hash, order_id FROM paper_order_events WHERE event_id=?",
                     (event_id,),
@@ -773,6 +813,7 @@ class PaperOrderStateStore:
         expected_order_version: int,
         event_id: str,
         event_time: float | None = None,
+        lease_owner_id: str | None = None,
     ) -> dict[str, Any]:
         """同一SQLite事务提交账户快照、撤单终态和撤单事件。"""
         key = self._account_key(account_key)
@@ -794,6 +835,7 @@ class PaperOrderStateStore:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
+                self._assert_account_lease(db, key, lease_owner_id, timestamp)
                 prior = db.execute(
                     "SELECT payload_hash, order_id FROM paper_order_events WHERE event_id=?",
                     (event_id,),
@@ -932,6 +974,8 @@ class PaperOrderStateStore:
         fill_price: float,
         expected_version: int,
         event_time: float | None = None,
+        account_key: str | None = None,
+        lease_owner_id: str | None = None,
     ) -> PaperOrder:
         """原子累计单笔增量成交，按成交量加权更新均价；支持撤单等待期间迟到成交。"""
         if not isinstance(event_id, str) or not event_id.strip():
@@ -961,6 +1005,7 @@ class PaperOrderStateStore:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
+                self._assert_account_lease(db, account_key, lease_owner_id, timestamp)
                 prior = db.execute(
                     "SELECT payload_hash FROM paper_order_events WHERE event_id=?",
                     (event_id,),
@@ -1057,7 +1102,9 @@ class PaperOrderStateStore:
                     average_fill_price: float | None = None,
                     rejection_reason: str | None = None,
                     expected_version: int | None = None,
-                    event_time: float | None = None) -> PaperOrder:
+                    event_time: float | None = None,
+                    account_key: str | None = None,
+                    lease_owner_id: str | None = None) -> PaperOrder:
         if not isinstance(event_id, str) or not event_id.strip():
             raise ValueError("event_id 不能为空")
         target = status.value if isinstance(status, PaperOrderStatus) else status
@@ -1070,6 +1117,7 @@ class PaperOrderStateStore:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
+                self._assert_account_lease(db, account_key, lease_owner_id, timestamp)
                 row = db.execute("SELECT * FROM paper_orders WHERE order_id = ?", (order_id,)).fetchone()
                 if row is None:
                     raise KeyError(f"订单不存在：{order_id}")
@@ -1154,7 +1202,9 @@ class PaperOrderStateStore:
                 raise
 
     def expire_order(self, order_id: str, *, event_id: str, now: float | None = None,
-                     timeout_seconds: float = 30.0) -> PaperOrder:
+                     timeout_seconds: float = 30.0,
+                     account_key: str | None = None,
+                     lease_owner_id: str | None = None) -> PaperOrder:
         timeout = _number(timeout_seconds, "timeout_seconds")
         current_time = time.time() if now is None else _number(now, "now", allow_zero=True)
         order = self.get_order(order_id)
@@ -1170,6 +1220,8 @@ class PaperOrderStateStore:
             average_fill_price=order.average_fill_price,
             event_time=max(current_time, order.updated_at),
             expected_version=order.version,
+            account_key=account_key,
+            lease_owner_id=lease_owner_id,
         )
 
     def get_recovery_status(self, order_id: str) -> dict:

@@ -124,6 +124,7 @@ class PaperTrader:
     state_file: str | None = None
     state_store: object | None = None
     account_key: str = "paper-main"
+    account_lease_owner_id: str | None = None
     cooldown_seconds: float = 300.0
     # 完整保证金/强平模型完成前，普通模拟账户默认禁止做空。
     allow_short: bool = False
@@ -149,6 +150,11 @@ class PaperTrader:
 
         if not isinstance(self.allow_short, bool):
             raise ValueError("allow_short 必须是布尔值")
+        if self.account_lease_owner_id is not None and (
+            not isinstance(self.account_lease_owner_id, str)
+            or not self.account_lease_owner_id.strip()
+        ):
+            raise ValueError("account_lease_owner_id无效")
 
         if (
             not _valid_number(self.cooldown_seconds)
@@ -300,6 +306,7 @@ class PaperTrader:
                         expected_order_version=paper_order_version,
                         event_id=paper_order_event_id,
                         event_time=paper_order_event_time,
+                        lease_owner_id=self.account_lease_owner_id,
                     )
                     if not result.get("idempotent_replay", False):
                         self._state_version = result["account_version"]
@@ -315,6 +322,7 @@ class PaperTrader:
                         fill_price=paper_order_partial_fill_price,
                         event_id=paper_order_event_id,
                         event_time=paper_order_event_time,
+                        lease_owner_id=self.account_lease_owner_id,
                     )
                     if not result.get("idempotent_replay", False):
                         self._state_version = result["account_version"]
@@ -330,6 +338,7 @@ class PaperTrader:
                         average_fill_price=paper_order_fill_price,
                         event_id=paper_order_event_id,
                         event_time=time.time(),
+                        lease_owner_id=self.account_lease_owner_id,
                     )
                     if not result.get("idempotent_replay", False):
                         self._state_version = result["account_version"]
@@ -339,6 +348,7 @@ class PaperTrader:
                         self.account_key,
                         payload,
                         expected_version=self._state_version,
+                        lease_owner_id=self.account_lease_owner_id,
                     )
             except Exception as error:
                 raise RuntimeError(f"模拟账户SQLite事务提交失败：{error}") from error
