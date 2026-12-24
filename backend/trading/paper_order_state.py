@@ -148,6 +148,12 @@ class PaperOrderStateStore:
                 );
                 CREATE INDEX IF NOT EXISTS idx_paper_order_intents_account
                     ON paper_order_intents(account_key, intent_type, created_at);
+                CREATE TABLE IF NOT EXISTS paper_account_leases (
+                    account_key TEXT PRIMARY KEY,
+                    owner_id TEXT NOT NULL,
+                    lease_until REAL NOT NULL,
+                    updated_at REAL NOT NULL
+                );
             """)
 
     @staticmethod
@@ -312,6 +318,85 @@ class PaperOrderStateStore:
         with self._connect() as db:
             rows = db.execute(query, params).fetchall()
         return [self.get_order_intent(key, row["order_id"]) for row in rows]
+
+    def acquire_account_lease(
+        self, account_key: str, owner_id: str, *,
+        ttl_seconds: float = 60.0, now: float | None = None,
+    ) -> bool:
+        """原子获取账户租约；未过期的其他owner不可抢占。"""
+        key = self._account_key(account_key)
+        if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id.strip()) > 128:
+            raise ValueError("owner_id必须是1到128个字符")
+        ttl = _number(ttl_seconds, "ttl_seconds")
+        if not 5 <= ttl <= 3600:
+            raise ValueError("ttl_seconds必须在5到3600秒之间")
+        timestamp = time.time() if now is None else _number(now, "now", allow_zero=True)
+        owner = owner_id.strip()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                row = db.execute(
+                    "SELECT owner_id, lease_until FROM paper_account_leases WHERE account_key=?",
+                    (key,),
+                ).fetchone()
+                if row is not None and row["lease_until"] > timestamp and row["owner_id"] != owner:
+                    db.commit()
+                    return False
+                until = timestamp + ttl
+                db.execute(
+                    """INSERT INTO paper_account_leases(account_key, owner_id, lease_until, updated_at)
+                       VALUES (?, ?, ?, ?)
+                       ON CONFLICT(account_key) DO UPDATE SET
+                       owner_id=excluded.owner_id, lease_until=excluded.lease_until,
+                       updated_at=excluded.updated_at""",
+                    (key, owner, until, timestamp),
+                )
+                db.commit()
+                return True
+            except Exception:
+                db.rollback()
+                raise
+
+    def renew_account_lease(
+        self, account_key: str, owner_id: str, *,
+        ttl_seconds: float = 60.0, now: float | None = None,
+    ) -> bool:
+        """仅允许当前未过期owner续租；租约丢失后旧worker不能自行复活。"""
+        key = self._account_key(account_key)
+        if not isinstance(owner_id, str) or not owner_id.strip():
+            raise ValueError("owner_id无效")
+        ttl = _number(ttl_seconds, "ttl_seconds")
+        if not 5 <= ttl <= 3600:
+            raise ValueError("ttl_seconds必须在5到3600秒之间")
+        timestamp = time.time() if now is None else _number(now, "now", allow_zero=True)
+        with self._connect() as db:
+            changed = db.execute(
+                """UPDATE paper_account_leases SET lease_until=?, updated_at=?
+                   WHERE account_key=? AND owner_id=? AND lease_until>?""",
+                (timestamp + ttl, timestamp, key, owner_id.strip(), timestamp),
+            ).rowcount
+        return changed == 1
+
+    def release_account_lease(self, account_key: str, owner_id: str) -> bool:
+        """仅允许租约owner释放，不影响其他worker已接管的租约。"""
+        key = self._account_key(account_key)
+        if not isinstance(owner_id, str) or not owner_id.strip():
+            raise ValueError("owner_id无效")
+        with self._connect() as db:
+            changed = db.execute(
+                "DELETE FROM paper_account_leases WHERE account_key=? AND owner_id=?",
+                (key, owner_id.strip()),
+            ).rowcount
+        return changed == 1
+
+    def get_account_lease(self, account_key: str) -> dict[str, Any] | None:
+        key = self._account_key(account_key)
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT account_key, owner_id, lease_until, updated_at FROM paper_account_leases WHERE account_key=?",
+                (key,),
+            ).fetchone()
+        return dict(row) if row is not None else None
 
     def get_order(self, order_id: str) -> PaperOrder | None:
         with self._connect() as db:

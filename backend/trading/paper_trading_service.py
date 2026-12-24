@@ -56,6 +56,8 @@ class PaperTradingService:
         max_altcoin_price_jump_pct=0.03,
         order_state_store=None,
         account_key=None,
+        require_account_lease=None,
+        account_lease_ttl_seconds=60.0,
     ):
         self.kline_provider = (
             kline_provider
@@ -86,6 +88,28 @@ class PaperTradingService:
         ):
             raise ValueError("account_key 无效")
         self.account_key = self.account_key.strip()
+        if require_account_lease is None:
+            require_account_lease = os.getenv("PAPER_REQUIRE_ACCOUNT_LEASE", "false").strip().lower() in {"1", "true", "yes", "on"}
+        if not isinstance(require_account_lease, bool):
+            raise ValueError("require_account_lease必须是布尔值")
+        if (
+            isinstance(account_lease_ttl_seconds, bool)
+            or not isinstance(account_lease_ttl_seconds, (int, float))
+            or not math.isfinite(float(account_lease_ttl_seconds))
+            or not 5 <= float(account_lease_ttl_seconds) <= 3600
+        ):
+            raise ValueError("account_lease_ttl_seconds必须在5到3600秒之间")
+        self.require_account_lease = require_account_lease
+        self.account_lease_ttl_seconds = float(account_lease_ttl_seconds)
+        self.account_lease_owner_id = uuid.uuid4().hex
+        self._account_lease_acquired = (
+            self.order_state_store.acquire_account_lease(
+                self.account_key,
+                self.account_lease_owner_id,
+                ttl_seconds=self.account_lease_ttl_seconds,
+            )
+            if self.require_account_lease else True
+        )
 
         if trading_engine is None:
             self.trading_engine = TradingEngine(
@@ -167,6 +191,46 @@ class PaperTradingService:
         if not callable(self.order_book_source):
             raise ValueError("order_book_source 必须可调用")
 
+    def _account_lease_guard(self):
+        """每次账户写操作前续租；租约过期或被接管后fail closed。"""
+        if not self.require_account_lease:
+            return None
+        if not self._account_lease_acquired:
+            return {
+                "status": "reconciliation_required",
+                "reason": "当前模拟账户租约未获取，禁止写入",
+                "account_key": self.account_key,
+            }
+        try:
+            renewed = self.order_state_store.renew_account_lease(
+                self.account_key,
+                self.account_lease_owner_id,
+                ttl_seconds=self.account_lease_ttl_seconds,
+            )
+        except (ValueError, RuntimeError) as error:
+            renewed = False
+            detail = str(error)
+        else:
+            detail = "租约已过期或已被其他服务实例接管"
+        if not renewed:
+            self._account_lease_acquired = False
+            return {
+                "status": "reconciliation_required",
+                "reason": f"模拟账户租约丢失，拒绝继续写入：{detail}",
+                "account_key": self.account_key,
+            }
+        return None
+
+    def close(self):
+        """释放本服务持有的模拟账户租约；不修改账户、订单或持仓。"""
+        if not self.require_account_lease or not self._account_lease_acquired:
+            return False
+        released = self.order_state_store.release_account_lease(
+            self.account_key, self.account_lease_owner_id
+        )
+        self._account_lease_acquired = False
+        return released
+
     def evaluate_symbol(
         self,
         symbol,
@@ -176,6 +240,10 @@ class PaperTradingService:
         execute=False,
     ):
         """获取已收盘K线并分析；execute=True时只执行模拟交易。"""
+        if execute:
+            lease_error = self._account_lease_guard()
+            if lease_error is not None:
+                return lease_error
 
         if not isinstance(symbol, str) or not symbol.strip():
             return {
@@ -450,6 +518,9 @@ class PaperTradingService:
         is_altcoin=False, short_approved=False,
     ):
         """注册并持久化开仓intent；所有成交回报均以此intent为唯一参数来源。"""
+        lease_error = self._account_lease_guard()
+        if lease_error is not None:
+            return lease_error
         trader = self.trading_engine.paper_trader
         if trader.state_store is not self.order_state_store:
             return {"status": "rejected", "reason": "部分成交要求账户与订单共享同一SQLite存储"}
@@ -530,6 +601,9 @@ class PaperTradingService:
         event_time=None,
     ):
         """将一笔模拟撮合增量成交原子记入订单和普通模拟账户。"""
+        lease_error = self._account_lease_guard()
+        if lease_error is not None:
+            return lease_error
         trader = self.trading_engine.paper_trader
         if trader.state_store is not self.order_state_store:
             return {"status": "rejected", "reason": "账户与订单未共享同一SQLite存储"}
@@ -590,6 +664,9 @@ class PaperTradingService:
 
     def request_order_cancel(self, order_id, *, event_id, expected_order_version):
         """请求撤销未成交余量；不回滚已记账成交。"""
+        lease_error = self._account_lease_guard()
+        if lease_error is not None:
+            return lease_error
         order = self.order_state_store.get_order(order_id)
         if order is None:
             return {"status": "rejected", "reason": "订单不存在"}
@@ -615,6 +692,9 @@ class PaperTradingService:
 
     def confirm_order_cancel(self, order_id, *, event_id, expected_order_version):
         """原子确认撤销剩余量，并同步持久化平仓订单解绑。"""
+        lease_error = self._account_lease_guard()
+        if lease_error is not None:
+            return lease_error
         order = self.order_state_store.get_order(order_id)
         if order is None:
             return {"status": "rejected", "reason": "订单不存在"}
@@ -676,6 +756,9 @@ class PaperTradingService:
 
     def register_partial_close_order(self, quantity=None, *, reason="manual"):
         """注册并绑定部分平仓纸面订单；不向交易所发送任何请求。"""
+        lease_error = self._account_lease_guard()
+        if lease_error is not None:
+            return lease_error
         trader = self.trading_engine.paper_trader
         position = trader.position
         if position is None:
@@ -770,6 +853,9 @@ class PaperTradingService:
         expected_order_version, event_id, reason="manual", event_time=None,
     ):
         """将部分或全部平仓增量成交原子写入普通模拟账户。"""
+        lease_error = self._account_lease_guard()
+        if lease_error is not None:
+            return lease_error
         trader = self.trading_engine.paper_trader
         if trader.state_store is not self.order_state_store:
             return {"status": "rejected", "reason": "账户与订单未共享同一SQLite存储"}
@@ -868,6 +954,9 @@ class PaperTradingService:
 
     def close_position(self, exit_price, reason="manual"):
         """通过服务层手动平仓；共享SQLite时账户与平仓订单原子提交。"""
+        lease_error = self._account_lease_guard()
+        if lease_error is not None:
+            return lease_error
         trader = self.trading_engine.paper_trader
         if trader.position is None:
             return {"status": "rejected", "reason": "当前没有持仓"}
@@ -923,6 +1012,9 @@ class PaperTradingService:
 
     def update_price(self, symbol, price, timestamp):
         """校验新鲜行情后推送给模拟账户，监控止损和止盈。"""
+        lease_error = self._account_lease_guard()
+        if lease_error is not None:
+            return lease_error
 
         if not self.market_data_monitor.check({
             "symbol": symbol,

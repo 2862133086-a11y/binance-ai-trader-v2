@@ -561,3 +561,23 @@ def test_commit_account_cancel_rolls_back_on_stale_account_version(tmp_path):
         )
     assert store.get_order(order.order_id).status == "CANCEL_PENDING"
     assert store.load_account_snapshot("paper-main")["state"]["balance"] == 200
+
+
+def test_account_lease_excludes_other_workers_and_allows_expired_takeover(tmp_path):
+    store = make_store(tmp_path)
+    assert store.acquire_account_lease("paper-main", "worker-a", ttl_seconds=5, now=10)
+    assert store.acquire_account_lease("paper-main", "worker-b", ttl_seconds=5, now=12) is False
+    assert store.renew_account_lease("paper-main", "worker-a", ttl_seconds=5, now=14)
+    assert store.get_account_lease("paper-main")["owner_id"] == "worker-a"
+    assert store.acquire_account_lease("paper-main", "worker-b", ttl_seconds=5, now=20)
+    assert store.renew_account_lease("paper-main", "worker-a", ttl_seconds=5, now=21) is False
+    assert store.release_account_lease("paper-main", "worker-a") is False
+    assert store.release_account_lease("paper-main", "worker-b") is True
+    assert store.get_account_lease("paper-main") is None
+
+
+def test_account_lease_release_is_owner_scoped(tmp_path):
+    store = make_store(tmp_path)
+    assert store.acquire_account_lease("paper-main", "owner-a", now=100)
+    assert store.release_account_lease("paper-main", "owner-b") is False
+    assert store.get_account_lease("paper-main")["owner_id"] == "owner-a"
