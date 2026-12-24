@@ -39,6 +39,38 @@ def make_pump_klines():
     return candles
 
 
+def make_early_watch_klines():
+    candles = [
+        {
+            "open": 100,
+            "high": 101,
+            "low": 99,
+            "close": 100,
+            "volume": 100,
+        }
+        for _ in range(21)
+    ]
+    previous_close = 100
+    for close in range(101, 112):
+        candles.append({
+            "open": previous_close,
+            "high": close + 1,
+            "low": previous_close - 1,
+            "close": close,
+            "volume": 250,
+        })
+        previous_close = close
+
+    candles.append({
+        "open": 111,
+        "high": 112,
+        "low": 109,
+        "close": 110,
+        "volume": 250,
+    })
+    return candles
+
+
 def make_scanner(monkeypatch, results=None):
     provider = BinanceKlineProvider()
     results = results or {}
@@ -167,3 +199,29 @@ def test_scanner_rejects_invalid_alert_threshold(threshold):
         AltcoinAnomalyScanner(
             alert_score_threshold=threshold
         )
+
+
+
+def test_scanner_alerts_on_early_watch_before_full_pump():
+    provider = BinanceKlineProvider()
+    monkeypatch_results = {
+        "EARLYUSDT": {
+            "status": "success",
+            "symbol": "EARLYUSDT",
+            "data": make_early_watch_klines(),
+        },
+    }
+
+    def fake_fetch(symbol, **kwargs):
+        return monkeypatch_results[symbol]
+
+    provider.fetch_and_cache = fake_fetch
+    scanner = AltcoinAnomalyScanner(kline_provider=provider)
+
+    result = scanner.scan_symbol("EARLYUSDT")
+
+    assert result["status"] == "success"
+    assert result["stage"] == "early_watch"
+    assert result["alert"] is True
+    assert result["pump_detected"] is False
+    assert result["short_executable"] is False
