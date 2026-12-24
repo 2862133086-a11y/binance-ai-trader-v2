@@ -1653,3 +1653,61 @@ def test_default_service_take_profit_atomically_fills_close_order_and_persists_i
     assert [event["to_status"] for event in store.list_events(order.order_id)] == [
         "SUBMITTED", "FILLED"
     ]
+
+
+@pytest.mark.parametrize(
+    "reason,market_price",
+    [
+        ("stop_loss", 106),
+        ("take_profit", 89),
+    ],
+)
+def test_default_service_short_exit_atomically_fills_buy_order(tmp_path, reason, market_price):
+    account_key = f"short-close-{reason}"
+    store = PaperOrderStateStore(tmp_path / f"{account_key}.sqlite3")
+    trader = PaperTrader(
+        initial_balance=200,
+        fee_rate=0,
+        slippage_rate=0,
+        allow_short=True,
+        state_store=store,
+        account_key=account_key,
+    )
+    engine = TradingEngine(paper_trader=trader)
+    service = PaperTradingService(
+        trading_engine=engine,
+        order_state_store=store,
+        account_key=account_key,
+    )
+    trader.open_position(
+        symbol="BTCUSDT",
+        side="short",
+        quantity=0.1,
+        entry_price=100,
+        stop_loss=105,
+        take_profit=90,
+        short_approved=True,
+    )
+
+    result = service.update_price(
+        "BTCUSDT",
+        market_price,
+        int(time.time() * 1000),
+    )
+
+    assert result["status"] == "closed"
+    assert result["trade"]["reason"] == reason
+    order = store.get_order(result["order_id"])
+    assert order.status == "FILLED"
+    assert order.side == "BUY"
+    assert order.filled_quantity == 0.1
+    assert order.average_fill_price == result["trade"]["exit_price"]
+    intent = store.get_order_intent(account_key, result["order_id"])
+    assert intent["intent_type"] == "CLOSE"
+    assert intent["payload"]["side"] == "short"
+    assert intent["payload"]["reason"] == reason
+    assert trader.position is None
+    assert store.load_account_snapshot(account_key)["state"]["position"] is None
+    assert [event["to_status"] for event in store.list_events(order.order_id)] == [
+        "SUBMITTED", "FILLED"
+    ]
