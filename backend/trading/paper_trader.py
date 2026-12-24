@@ -285,7 +285,10 @@ class PaperTrader:
             ("max_daily_loss_percent", self.max_daily_loss_percent),
             ("cooldown_seconds", self.cooldown_seconds),
         ):
-            stored = payload.get(key)
+            stored = payload.get(
+                key,
+                expected if key == "cooldown_seconds" else None,
+            )
             if (
                 not _valid_number(stored)
                 or not math.isclose(
