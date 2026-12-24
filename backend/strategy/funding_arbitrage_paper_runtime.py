@@ -160,6 +160,19 @@ class FundingArbitragePaperRuntime:
         ):
             return self._error("模拟账户状态缺少有效余额、破产或持仓标记")
         if bankrupt or balance <= 0:
+            if has_open_position:
+                self._settlement_halted = True
+                self.stop_event.set()
+                return {
+                    "status": "reconciliation_required",
+                    "mode": "paper_only",
+                    "paper_execution_enabled": True,
+                    "live_trading_enabled": False,
+                    "attempted": False,
+                    "reason": "模拟账户权益耗尽但仍有套利持仓，停止运行并要求人工处置",
+                    "automatic_retry_allowed": False,
+                    "account": account,
+                }
             return {
                 "status": "blocked",
                 "mode": "paper_only",
@@ -286,15 +299,18 @@ class FundingArbitragePaperRuntime:
                         "automatic_retry_allowed": False,
                     }
                 if updated_bankrupt or updated_balance <= 0:
+                    self._settlement_halted = True
+                    self.stop_event.set()
                     return {
-                        "status": "blocked",
+                        "status": "reconciliation_required",
                         "mode": "paper_only",
                         "paper_execution_enabled": True,
                         "live_trading_enabled": False,
                         "attempted": False,
-                        "reason": "资金费结算后模拟账户权益耗尽，禁止开新仓",
+                        "reason": "资金费结算后模拟账户权益耗尽且持仓仍存在，停止运行并要求人工处置",
                         "settlement": settlement,
                         "account": account,
+                        "automatic_retry_allowed": False,
                     }
             return {
                 "status": "position_active",
