@@ -1,0 +1,305 @@
+import time
+
+import pytest
+
+import backend.trading.trading_engine as trading_engine_module
+from backend.trading.paper_trader import PaperTrader
+from backend.trading.trading_engine import TradingEngine
+
+
+def make_klines(close_time=None):
+    if close_time is None:
+        close_time = int(time.time() * 1000) - 1000
+
+    return [{
+        "open_time": close_time - 299999,
+        "close_time": close_time,
+        "open": 100,
+        "high": 101,
+        "low": 99,
+        "close": 100,
+        "volume": 1000,
+    }]
+
+
+def patch_analysis(monkeypatch, decision="LONG", atr_ratio=0.01):
+    class ValidChecker:
+        def __init__(self, interval):
+            self.interval = interval
+
+        def check(self, klines, current_time=None):
+            return {"valid": True, "errors": []}
+
+    monkeypatch.setattr(
+        trading_engine_module,
+        "KlineIntegrityChecker",
+        ValidChecker,
+    )
+    monkeypatch.setattr(
+        trading_engine_module,
+        "analyze_trend",
+        lambda *args, **kwargs: {
+            "direction": "bearish" if decision == "SHORT" else "bullish",
+        },
+    )
+    monkeypatch.setattr(
+        trading_engine_module,
+        "analyze_atr",
+        lambda *args, **kwargs: {
+            "status": "success",
+            "atr": 1,
+            "atr_ratio": atr_ratio,
+        },
+    )
+    monkeypatch.setattr(
+        trading_engine_module,
+        "analyze_market_structure",
+        lambda *args, **kwargs: {
+            "direction": "bearish" if decision == "SHORT" else "bullish",
+            "swing_highs": [],
+            "swing_lows": [],
+        },
+    )
+    monkeypatch.setattr(
+        trading_engine_module,
+        "analyze_liquidity",
+        lambda *args, **kwargs: {
+            "status": "success",
+            "latest_close": 100,
+            "buy_side_liquidity": [105, 110],
+            "sell_side_liquidity": [95, 90],
+            "nearest_buy_side": 105,
+            "nearest_sell_side": 95,
+        },
+    )
+    monkeypatch.setattr(
+        trading_engine_module,
+        "analyze_volume",
+        lambda *args, **kwargs: {"status": "normal"},
+    )
+    monkeypatch.setattr(
+        trading_engine_module,
+        "make_decision",
+        lambda *args, **kwargs: {
+            "decision": decision,
+            "reasons": ["测试信号"],
+            "liquidity_target": 105 if decision == "LONG" else 95,
+        },
+    )
+
+
+def test_analyze_generates_long_with_dynamic_stop(monkeypatch):
+    patch_analysis(monkeypatch)
+    trader = PaperTrader(fee_rate=0, slippage_rate=0)
+    engine = TradingEngine(paper_trader=trader)
+
+    result = engine.analyze(
+        "BTCUSDT",
+        make_klines(),
+    )
+
+    assert result["status"] == "success"
+    assert result["decision"] == "LONG"
+    assert result["stop_loss"] == pytest.approx(93.5)
+    assert result["short_approved"] is False
+    assert trader.position is None
+
+
+def test_analyze_short_runs_separate_short_guard(monkeypatch):
+    patch_analysis(monkeypatch, decision="SHORT")
+    trader = PaperTrader(fee_rate=0, slippage_rate=0)
+    engine = TradingEngine(paper_trader=trader)
+
+    result = engine.analyze(
+        "BTCUSDT",
+        make_klines(),
+    )
+
+    assert result["status"] == "success"
+    assert result["decision"] == "SHORT"
+    assert result["stop_loss"] == pytest.approx(106.5)
+    assert result["short_approved"] is True
+    assert trader.position is None
+
+
+def test_altcoin_short_is_rejected_above_three_percent_atr(monkeypatch):
+    patch_analysis(
+        monkeypatch,
+        decision="SHORT",
+        atr_ratio=0.04,
+    )
+    engine = TradingEngine()
+
+    result = engine.analyze(
+        "DOGEUSDT",
+        make_klines(),
+        is_altcoin=True,
+    )
+
+    assert result["status"] == "hold"
+    assert result["decision"] == "HOLD"
+    assert "做空专项审核未通过" in result["reasons"][0]
+
+
+def test_analyze_rejects_stale_latest_kline():
+    engine = TradingEngine(max_market_data_delay=30)
+    stale_close_time = int(time.time() * 1000) - 600_000
+
+    result = engine.analyze(
+        "BTCUSDT",
+        make_klines(stale_close_time),
+        interval="5m",
+    )
+
+    assert result["status"] == "hold"
+    assert "已过期" in result["reasons"][0]
+
+
+def test_execute_opens_only_simulated_position():
+    trader = PaperTrader(fee_rate=0, slippage_rate=0)
+    engine = TradingEngine(paper_trader=trader)
+    analysis = {
+        "status": "success",
+        "symbol": "BTCUSDT",
+        "decision": "LONG",
+        "is_altcoin": False,
+        "short_approved": False,
+        "current_price": 100,
+        "atr": 1,
+        "stop_loss": 93.5,
+    }
+
+    result = engine.execute(
+        analysis,
+        entry_price=100.05,
+        entry_timestamp=time.time(),
+    )
+
+    assert result["status"] == "executed"
+    assert trader.position is not None
+    assert trader.position.symbol == "BTCUSDT"
+    assert trader.position.side == "long"
+
+
+def test_execute_enforces_altcoin_position_and_risk_limits():
+    trader = PaperTrader(fee_rate=0, slippage_rate=0)
+    engine = TradingEngine(paper_trader=trader)
+    analysis = {
+        "status": "success",
+        "symbol": "DOGEUSDT",
+        "decision": "LONG",
+        "is_altcoin": True,
+        "short_approved": False,
+        "current_price": 100,
+        "atr": 1,
+        "stop_loss": 90,
+    }
+
+    result = engine.execute(
+        analysis,
+        entry_price=100,
+        entry_timestamp=time.time(),
+    )
+
+    assert result["status"] == "executed"
+    assert result["position_value"] <= 10
+    assert result["risk_amount"] <= 0.5
+
+
+def test_execute_rejects_stale_quote():
+    engine = TradingEngine()
+    analysis = {
+        "status": "success",
+        "symbol": "BTCUSDT",
+        "decision": "LONG",
+        "is_altcoin": False,
+        "short_approved": False,
+        "current_price": 100,
+        "atr": 1,
+        "stop_loss": 95,
+    }
+
+    result = engine.execute(
+        analysis,
+        entry_price=100,
+        entry_timestamp=time.time() - 60,
+    )
+
+    assert result["status"] == "rejected"
+    assert "过期" in result["reason"]
+
+
+def test_execute_rejects_entry_price_far_from_analysis():
+    engine = TradingEngine()
+    analysis = {
+        "status": "success",
+        "symbol": "BTCUSDT",
+        "decision": "LONG",
+        "is_altcoin": False,
+        "short_approved": False,
+        "current_price": 100,
+        "atr": 1,
+        "stop_loss": 95,
+    }
+
+    result = engine.execute(
+        analysis,
+        entry_price=101,
+        entry_timestamp=time.time(),
+    )
+
+    assert result["status"] == "rejected"
+    assert "偏离" in result["reason"]
+
+
+def test_execute_rejects_short_without_short_approval():
+    engine = TradingEngine()
+    analysis = {
+        "status": "success",
+        "symbol": "BTCUSDT",
+        "decision": "SHORT",
+        "is_altcoin": False,
+        "short_approved": False,
+        "current_price": 100,
+        "atr": 1,
+        "stop_loss": 105,
+    }
+
+    result = engine.execute(
+        analysis,
+        entry_price=100,
+        entry_timestamp=time.time(),
+    )
+
+    assert result["status"] == "rejected"
+    assert "专项审核" in result["reason"]
+
+
+def test_execute_rejects_invalid_market_timestamp():
+    engine = TradingEngine()
+    analysis = {
+        "status": "success",
+        "symbol": "BTCUSDT",
+        "decision": "LONG",
+        "is_altcoin": False,
+        "short_approved": False,
+        "current_price": 100,
+        "atr": 1,
+        "stop_loss": 95,
+    }
+
+    result = engine.execute(
+        analysis,
+        entry_price=100,
+        entry_timestamp=True,
+    )
+
+    assert result["status"] == "rejected"
+
+
+def test_invalid_engine_configuration_is_rejected():
+    with pytest.raises(ValueError):
+        TradingEngine(trend_short_period=50, trend_long_period=20)
+
+    with pytest.raises(ValueError):
+        TradingEngine(max_entry_deviation_atr=0)
