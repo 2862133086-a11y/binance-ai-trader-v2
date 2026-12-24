@@ -70,3 +70,13 @@ def test_funding_arbitrage_paper_trader_constructor_rejects_live_mode(monkeypatc
     monkeypatch.setenv("LIVE_TRADING_ENABLED", "true")
     with pytest.raises(RuntimeError, match="禁止"):
         FundingArbitragePaperTrader()
+
+
+
+def test_runtime_mode_logs_explicit_paper_status(caplog):
+    import logging
+
+    with caplog.at_level(logging.INFO, logger="backend.security.runtime_mode"):
+        assert enforce_paper_only_mode({}) == "paper"
+    assert "PAPER" in caplog.text
+    assert "实盘交易已禁用" in caplog.text
