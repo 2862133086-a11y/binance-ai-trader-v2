@@ -7,11 +7,12 @@ import math
 
 
 def _finite(value):
-    return (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and math.isfinite(float(value))
-    )
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(float(value))
+    except (OverflowError, TypeError, ValueError):
+        return False
 
 
 def estimate_funding_arbitrage_margin(
@@ -94,8 +95,21 @@ def estimate_funding_arbitrage_margin(
     required_equity = (
         spot_collateral + perpetual_initial_margin + additional_buffer
     )
+    if not all(
+        math.isfinite(value)
+        for value in (
+            spot_collateral,
+            perpetual_initial_margin,
+            maintenance_margin,
+            additional_buffer,
+            required_equity,
+        )
+    ):
+        return {"status": "rejected", "reason": "保证金需求计算溢出"}
     free_equity = float(account_equity_usdt) - required_equity
     coverage = float(account_equity_usdt) / maintenance_margin
+    if not math.isfinite(free_equity) or not math.isfinite(coverage):
+        return {"status": "rejected", "reason": "保证金权益或覆盖倍数计算溢出"}
     if free_equity < 0:
         decision = "INSUFFICIENT_INITIAL_MARGIN"
     elif coverage < minimum_maintenance_coverage:
