@@ -633,3 +633,22 @@ def test_profit_ratios_overflow_are_rejected():
 
     with pytest.raises(ValueError):
         calculate_backtest_metrics(result)
+def test_equity_curve_final_balance_mismatch_is_rejected():
+    """没有提供最终余额时，也应检查资金曲线末尾是否一致。"""
+    result = make_result(
+        trades=[
+            make_trade(
+                10,
+                210,
+                gross_pnl=10,
+                fees=0,
+            ),
+        ],
+        initial_balance=200,
+    )
+
+    result["equity_curve"] = [200, 215]
+    result.pop("final_balance", None)
+
+    with pytest.raises(ValueError):
+        calculate_backtest_metrics(result)
