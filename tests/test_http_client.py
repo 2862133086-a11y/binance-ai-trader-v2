@@ -206,3 +206,10 @@ def test_request_json_charges_weight_before_each_attempt():
     assert result == {"ok": True}
     assert budget.weights == [20]
     assert budget.statuses == [200]
+
+
+def test_weight_estimator_accepts_urllib_request_object():
+    from urllib.request import Request
+
+    request = Request("https://fapi.binance.com/fapi/v1/klines?symbol=BTCUSDT&limit=1000")
+    assert estimate_binance_request_weight(request) == 5
