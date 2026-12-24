@@ -173,3 +173,6 @@ trader = FundingArbitragePaperTrader(
 
 
 风险控制器可接收外部确认的 `spot_borrow_available` 状态。若现货空头持仓的借币状态变为不可用/召回，且两腿行情时间戳与价格均有效，会触发模拟强制平仓；若行情过期或无效，则暂停并要求刷新，不会用旧报价强行平仓。该状态必须由外部借币数据源提供，当前项目尚未接入币安实时借币额度和召回推送。
+
+
+若需要从公开市场数据直接走完整的**纸面撮合**链路，可调用 `FundingArbitrageExecutionCoordinator.execute_from_public_order_books(candidate, ...)`。该方法先并行获取币安现货和永续订单簿，校验双腿接收时间偏差，再以本机当前时间检查快照新鲜度，最后进行静态深度撮合并把结果交给 PaperTrader。任何一腿数据失败或过期都会拒绝开仓。该入口不提交真实订单，不连接用户账户；静态深度撮合仍不等同真实成交。
