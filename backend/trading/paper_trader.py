@@ -124,10 +124,11 @@ class PaperTrader:
     state_file: str | None = None
     state_store: object | None = None
     account_key: str = "paper-main"
-    account_lease_owner_id: str | None = None
     cooldown_seconds: float = 300.0
     # 完整保证金/强平模型完成前，普通模拟账户默认禁止做空。
     allow_short: bool = False
+    # 保持在新增字段末尾，避免改变既有位置参数顺序。
+    account_lease_owner_id: str | None = None
 
     balance: float = field(init=False)
     bankrupt: bool = field(default=False, init=False)

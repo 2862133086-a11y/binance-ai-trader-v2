@@ -445,3 +445,10 @@
 - [x] 启用租约时，未绑定账户的旧式订单写入路径被拒绝，避免绕过账户隔离。
 - [x] 增加错误owner事务回滚、未绑定订单拒绝和租约被接管后的旧worker写入阻断测试。
 - [~] 租约仍为显式可选配置；上线部署需启用PAPER_REQUIRE_ACCOUNT_LEASE并统一通过PaperTradingService。
+
+
+## 2026-12-24 账户租约兼容性与过期时间防绕过
+- [x] 将PaperTrader新增租约owner字段移至dataclass末尾，保持原有位置参数顺序兼容。
+- [x] 租约有效性使用SQLite事务执行时的真实当前时间核验，不信任调用方提供的历史订单/事件时间。
+- [x] 增加过期租约不能通过伪造旧event_time写入的回归测试。
+- [x] README记录PAPER_REQUIRE_ACCOUNT_LEASE启用方式、60秒默认TTL和旧worker失去租约后的行为。
