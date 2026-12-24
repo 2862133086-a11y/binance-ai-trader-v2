@@ -120,6 +120,7 @@ def test_analyze_generates_long_with_dynamic_stop(monkeypatch):
     assert result["status"] == "success"
     assert result["decision"] == "LONG"
     assert result["stop_loss"] == pytest.approx(93.5)
+    assert result["take_profit"] == 105
     assert result["short_approved"] is False
     assert trader.position is None
 
@@ -137,6 +138,7 @@ def test_analyze_short_runs_separate_short_guard(monkeypatch):
     assert result["status"] == "success"
     assert result["decision"] == "SHORT"
     assert result["stop_loss"] == pytest.approx(106.5)
+    assert result["take_profit"] == 95
     assert result["short_approved"] is True
     assert trader.position is None
 
@@ -191,6 +193,7 @@ def test_execute_opens_only_simulated_position():
         "current_price": 100,
         "atr": 1,
         "stop_loss": 93.5,
+        "take_profit": 110,
     }
 
     result = engine.execute(
@@ -219,6 +222,7 @@ def test_execute_enforces_altcoin_position_and_risk_limits():
         "current_price": 100,
         "atr": 1,
         "stop_loss": 90,
+        "take_profit": 110,
     }
 
     result = engine.execute(
@@ -245,6 +249,7 @@ def test_execute_rejects_stale_quote():
         "current_price": 100,
         "atr": 1,
         "stop_loss": 95,
+        "take_profit": 110,
     }
 
     result = engine.execute(
@@ -270,6 +275,7 @@ def test_execute_rejects_entry_price_far_from_analysis():
         "current_price": 100,
         "atr": 1,
         "stop_loss": 95,
+        "take_profit": 110,
     }
 
     result = engine.execute(
@@ -296,6 +302,7 @@ def test_execute_rejects_short_without_short_approval():
         "current_price": 100,
         "atr": 1,
         "stop_loss": 105,
+        "take_profit": 95,
     }
 
     result = engine.execute(
@@ -321,6 +328,7 @@ def test_execute_rejects_invalid_market_timestamp():
         "current_price": 100,
         "atr": 1,
         "stop_loss": 95,
+        "take_profit": 110,
     }
 
     result = engine.execute(
@@ -358,6 +366,7 @@ def test_execute_short_requires_and_accepts_short_audit_evidence():
         "current_price": 100,
         "atr": 1,
         "stop_loss": 106.5,
+        "take_profit": 95,
     }
 
     result = engine.execute(
@@ -383,6 +392,7 @@ def test_execute_rejects_quote_for_different_symbol():
         "current_price": 100,
         "atr": 1,
         "stop_loss": 95,
+        "take_profit": 110,
     }
 
     result = engine.execute(
@@ -522,6 +532,7 @@ def test_execute_rejects_missing_order_book():
         "current_price": 100,
         "atr": 1,
         "stop_loss": 95,
+        "take_profit": 110,
     }
 
     result = engine.execute(
@@ -547,6 +558,7 @@ def test_execute_rejects_stale_order_book():
         "current_price": 100,
         "atr": 1,
         "stop_loss": 95,
+        "take_profit": 110,
     }
     book = make_order_book()
     book["timestamp"] = int((time.time() - 60) * 1000)
@@ -574,6 +586,7 @@ def test_execute_rejects_order_book_with_excessive_spread():
         "current_price": 100,
         "atr": 1,
         "stop_loss": 95,
+        "take_profit": 110,
     }
     book = make_order_book()
     book["bids"] = [["99", "1000"]]
@@ -606,6 +619,7 @@ def test_execute_uses_order_book_estimated_fill_as_entry_reference():
         "current_price": 100,
         "atr": 1,
         "stop_loss": 95,
+        "take_profit": 110,
     }
     book = make_order_book()
     book["asks"] = [
@@ -636,6 +650,7 @@ def test_execute_rejects_quote_far_from_order_book_mid():
         "current_price": 100,
         "atr": 10,
         "stop_loss": 95,
+        "take_profit": 110,
     }
 
     result = engine.execute(
