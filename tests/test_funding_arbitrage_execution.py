@@ -157,6 +157,29 @@ def test_order_book_invalid_leg_rejects_both_before_paper_execution():
     assert trader.balance == 200
 
 
+
+def test_filled_legs_are_unwound_when_paper_account_rejects_borrow_side():
+    coordinator, trader = make_coordinator()
+    rejected_candidate = make_candidate()
+    rejected_candidate["direction"] = "spot_short_perpetual_long"
+
+    result = coordinator.execute_open(
+        rejected_candidate,
+        timestamp_ms=1_000,
+        spot_reference_price=100_000,
+        perpetual_reference_price=100_000,
+        spot_fill_fraction=1,
+        perpetual_fill_fraction=1,
+    )
+
+    assert result["status"] == "emergency_unwind"
+    assert "借币" in result["reason"]
+    assert result["position_opened"] is False
+    assert result["ledger_result"]["status"] == "recorded"
+    assert trader.position is None
+    assert trader.balance < 200
+    assert trader.get_state()["execution_event_count"] == 1
+
 def test_balanced_partial_fills_open_scaled_paper_position():
     coordinator, trader = make_coordinator()
     result = execute(coordinator, 0.5, 0.5)
