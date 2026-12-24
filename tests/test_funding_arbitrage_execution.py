@@ -130,11 +130,14 @@ def test_small_leg_residual_is_not_left_unreported():
 
 
 def test_single_leg_emergency_cost_includes_entry_and_exit():
-    coordinator, _ = make_coordinator()
+    coordinator, trader = make_coordinator()
     result = execute(coordinator, 1.0, 0.0)
 
     expected = 80 * (2 * 0.0002 + 2 * 0.0001)
     assert result["estimated_emergency_cost_usdt"] == expected
+    assert result["ledger_cost_booked_usdt"] == expected
+    assert trader.balance == 200 - expected
+    assert trader.get_state()["execution_event_count"] == 1
 
 def test_invalid_execution_timestamp_does_not_charge_emergency_cost():
     coordinator, trader = make_coordinator()
@@ -164,4 +167,3 @@ def test_unhedged_candidate_above_account_limit_is_rejected_without_debit():
     assert result["status"] == "rejected"
     assert trader.balance == 200
     assert trader.get_state()["execution_event_count"] == 0
-
