@@ -11,6 +11,7 @@ import time
 import websocket
 
 from .order_book_sync import FuturesOrderBookSynchronizer
+from .data_validator import validate_timestamp
 
 
 BASE_URL = "wss://fstream.binance.com/stream"
@@ -167,6 +168,17 @@ class BinanceFuturesDepthWebSocket:
         synchronizer = self.synchronizers.get(symbol)
         if synchronizer is None:
             return {"status": "ignored", "message": "未订阅该交易对"}
+
+        if not validate_timestamp(event.get("E"), max_delay=30):
+            result = synchronizer.invalidate("深度事件时间戳无效、位于未来或超过30秒未更新")
+            self._notify_gap({
+                "symbol": symbol,
+                "status": "stale_depth_event",
+                "message": result.get("message"),
+                "requires_new_snapshot": True,
+            })
+            self._schedule_snapshot(symbol, "stale_depth_event")
+            return result
 
         result = synchronizer.add_event(event)
         if result.get("status") == "updated":
