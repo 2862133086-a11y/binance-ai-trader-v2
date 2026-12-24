@@ -93,6 +93,56 @@ def test_open_rejects_notional_above_account_cap():
     assert trader.position is None
 
 
+
+def test_borrow_recall_forces_paper_close_of_both_hedged_legs():
+    trader = make_trader(
+        spot_borrow_available=True,
+        spot_borrow_rate_per_hour=0.00001,
+    )
+    opened = trader.open_position(
+        candidate(rate=-0.001),
+        timestamp_ms=1_000,
+        spot_reference_price=100_000,
+        perpetual_reference_price=100_000,
+    )
+    assert opened["status"] == "opened"
+
+    closed = trader.handle_spot_borrow_recall(
+        timestamp_ms=2_000,
+        spot_reference_price=100_100,
+        perpetual_reference_price=100_100,
+    )
+
+    assert closed["status"] == "closed"
+    assert closed["close_reason"] == "spot_borrow_recall"
+    assert trader.position is None
+    assert trader.history[-1]["close_reason"] == "spot_borrow_recall"
+
+
+def test_borrow_recall_rejects_non_borrowed_or_missing_position():
+    trader = make_trader()
+    no_position = trader.handle_spot_borrow_recall(
+        timestamp_ms=1_000,
+        spot_reference_price=100_000,
+        perpetual_reference_price=100_000,
+    )
+    assert no_position["status"] == "rejected"
+
+    trader.open_position(
+        candidate(),
+        timestamp_ms=1_000,
+        spot_reference_price=100_000,
+        perpetual_reference_price=100_000,
+    )
+    not_borrowed = trader.handle_spot_borrow_recall(
+        timestamp_ms=2_000,
+        spot_reference_price=100_000,
+        perpetual_reference_price=100_000,
+    )
+    assert not_borrowed["status"] == "rejected"
+    assert trader.position is not None
+
+
 def test_negative_funding_requires_borrow_confirmation():
     trader = make_trader()
     result = trader.open_position(
