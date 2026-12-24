@@ -295,3 +295,28 @@ def test_systemd_unit_uses_hardened_paper_only_service_defaults():
     assert "StateDirectory=binance-ai-trader" in unit
     assert "Restart=on-failure" in unit
     assert "/opt/binance-ai-trader-v2/.venv/bin/python -m backend.trading.paper_runtime" in unit
+
+
+def test_runtime_config_defaults_and_overrides_higher_timeframe_confirmations():
+    five_minute = PaperRuntimeConfig.from_env(valid_environment())
+    assert five_minute.confirmation_intervals == ("15m", "1h")
+
+    fifteen_minute = PaperRuntimeConfig.from_env(
+        valid_environment(PAPER_RUNTIME_KLINE_INTERVAL="15m")
+    )
+    assert fifteen_minute.confirmation_intervals == ("1h", "4h")
+
+    one_hour = PaperRuntimeConfig.from_env(
+        valid_environment(PAPER_RUNTIME_KLINE_INTERVAL="1h")
+    )
+    assert one_hour.confirmation_intervals == ("4h", "1d")
+
+    custom = PaperRuntimeConfig.from_env(
+        valid_environment(PAPER_RUNTIME_CONFIRMATION_INTERVALS="1h")
+    )
+    assert custom.confirmation_intervals == ("1h",)
+
+    with pytest.raises(ValueError, match="更高周期"):
+        PaperRuntimeConfig.from_env(
+            valid_environment(PAPER_RUNTIME_CONFIRMATION_INTERVALS="1m")
+        )
