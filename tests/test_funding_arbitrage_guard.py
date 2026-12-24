@@ -70,7 +70,8 @@ def test_maximum_holding_time_requires_exit():
 
 
 def test_maximum_loss_requires_exit():
-    result = assess(max_loss_usdt=0.01)
+    losing_position = position(funding_income_usdt=0.0, opening_fees_usdt=0.1)
+    result = assess(losing_position, max_loss_usdt=0.01)
     assert result["decision"] == "EXIT_REQUIRED"
     assert any("最大亏损" in reason for reason in result["reasons"])
 
