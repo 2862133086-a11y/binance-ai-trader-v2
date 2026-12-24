@@ -148,6 +148,29 @@ python -m backend.market_data.funding_arbitrage_history_cli \
 
 
 
+
+
+
+### 永续 diff depth WebSocket 自动协调
+
+`BinanceFuturesDepthWebSocket` 将 `@depth@100ms` 增量流、本地 `FuturesOrderBookSynchronizer` 和公开 REST 1000 档快照协调起来。连接打开后后台获取快照，WebSocket 事件在快照到达前先进入有界缓冲；序列断档、缓冲溢出或快照衔接失败时，本地簿不可读取并安排后台重新取快照。恢复成功后才通过 `on_book` 发布可信簿。调用方通过 `run_forever()` 运行连接，通过 `stop()` 停止。回调可能在 WebSocket 线程或快照工作线程执行，应快速返回并将重计算交给应用自己的任务队列。该组件仅提供公开行情，不下单，也不自动把深度数据接入策略或模拟撮合。
+
+示例：
+
+```python
+from backend.market_data.binance_depth_websocket import BinanceFuturesDepthWebSocket
+
+client = BinanceFuturesDepthWebSocket(
+    ["BTCUSDT"],
+    on_book=lambda book: print(book["last_update_id"], book["bids"][:3]),
+    on_gap=lambda event: print("订单簿恢复事件：", event),
+)
+try:
+    client.run_forever()
+finally:
+    client.stop()
+```
+
 ### 永续 diff depth 本地订单簿同步
 
 `FuturesOrderBookSynchronizer` 维护 U 本位永续 diff depth 的本地订单簿。启动时先调用 `add_event` 缓冲 WebSocket 深度事件，再将 REST 深度快照传给 `load_snapshot`；首个衔接事件按 `U <= lastUpdateId + 1 <= u` 校验，后续事件按 `pu == previous_u` 校验。数量为零的档位会删除，价格档位使用 Decimal 精度维护。序列断档、缓冲溢出、交叉盘口或快照无法衔接时立即清空可信簿并拒绝输出，必须重新获取 REST 快照。内部状态由可重入锁保护，允许 WebSocket 事件与后台快照恢复线程安全交互。该类目前是独立数据同步组件，尚未接入 WebSocket 客户端自动订阅/快照调度，也不直接驱动交易策略或模拟成交。
