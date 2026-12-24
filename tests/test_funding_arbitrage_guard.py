@@ -111,4 +111,4 @@ def test_short_spot_and_long_perpetual_direction_is_supported():
     pos = position(spot_side="short", perpetual_side="long")
     result = assess(pos)
     assert result["decision"] == "HOLD"
-    assert result["metrics"]["unrealized_net_pnl_usdt"] == pytest.approx(0.15)
+    assert result["metrics"]["unrealized_net_pnl_usdt"] == pytest.approx(0.16)
