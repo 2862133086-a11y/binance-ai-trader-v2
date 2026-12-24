@@ -290,6 +290,9 @@ def main(argv=None):
     finally:
         for signum, handler in previous_handlers.items():
             signal.signal(signum, handler)
+        close_store = getattr(scheduler.store, "close", None)
+        if callable(close_store):
+            close_store()
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0 if result.get("status") == "stopped" else 1
 
