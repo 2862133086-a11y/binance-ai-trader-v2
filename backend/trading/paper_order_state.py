@@ -533,6 +533,7 @@ class PaperOrderStateStore:
         path = Path(backup_path)
         if not path.is_file():
             raise FileNotFoundError(f"备份文件不存在：{path}")
+        connection = None
         try:
             connection = sqlite3.connect(
                 f"file:{path.resolve()}?mode=ro", uri=True, timeout=10
@@ -583,9 +584,11 @@ class PaperOrderStateStore:
                 "intent_count": len(intents),
                 "event_count": connection.execute("SELECT COUNT(*) FROM paper_order_events").fetchone()[0],
             }
-            connection.close()
         except (sqlite3.DatabaseError, json.JSONDecodeError) as error:
             raise ValueError(f"备份文件无法读取或结构损坏：{error}") from error
+        finally:
+            if connection is not None:
+                connection.close()
         digest = hashlib.sha256()
         with path.open("rb") as stream:
             for chunk in iter(lambda: stream.read(1024 * 1024), b""):
@@ -603,11 +606,11 @@ class PaperOrderStateStore:
             raise ValueError("内存数据库不能执行持久化备份")
         if not source.is_file():
             raise FileNotFoundError(f"源数据库不存在：{source}")
+        if destination.exists():
+            raise FileExistsError(f"目标文件已存在，拒绝覆盖：{destination}")
         if source.resolve() == destination.resolve():
             raise ValueError("源数据库与目标文件不能相同")
         destination.parent.mkdir(parents=True, exist_ok=True)
-        if destination.exists():
-            raise FileExistsError(f"目标文件已存在，拒绝覆盖：{destination}")
         fd, temporary_name = tempfile.mkstemp(
             prefix=f".{destination.name}.", suffix=".tmp", dir=str(destination.parent)
         )
