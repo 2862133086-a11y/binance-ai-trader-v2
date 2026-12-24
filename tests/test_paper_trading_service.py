@@ -1027,6 +1027,18 @@ def test_persistent_entry_pause_blocks_new_open_but_allows_close(tmp_path):
     assert close_order["status"] == "submitted"
 
 
+def test_full_strategy_execution_is_rejected_while_account_entry_pause_is_active(tmp_path):
+    service, trader, store = make_store_backed_service(tmp_path)
+    service.pause_new_entries("operator emergency pause")
+
+    result = service.evaluate_symbol("BTCUSDT", execute=True)
+
+    assert result["status"] == "rejected"
+    assert result["stage"] == "account_pause"
+    assert "暂停新开仓" in result["reason"]
+    assert store.list_orders(account_key="partial-service-test") == []
+
+
 def test_resume_new_entries_clears_persistent_pause_and_cas_version(tmp_path):
     service, trader, store = make_store_backed_service(tmp_path)
     service.pause_new_entries("test pause")
