@@ -359,6 +359,18 @@ def calculate_backtest_metrics(result):
 
     max_drawdown = calculate_max_drawdown(equity_curve)
 
+    # 无论是否提供 final_balance，都检查资金曲线最终余额。
+    if not _valid_number(equity_curve[-1]):
+        raise ValueError("资金曲线最终余额无效")
+
+    if not math.isclose(
+        float(equity_curve[-1]),
+        previous_balance,
+        rel_tol=1e-8,
+        abs_tol=1e-7,
+    ):
+        raise ValueError("资金曲线最终余额与交易记录不一致")
+
     final_balance = result.get("final_balance")
 
     if final_balance is not None:
