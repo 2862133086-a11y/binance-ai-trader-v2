@@ -149,3 +149,35 @@ def test_lifecycle_runtime_rejects_scheduler_bound_to_another_account():
         assert "同一个模拟账户" in str(error)
     else:
         raise AssertionError("must reject cross-account settlement scheduler")
+
+
+def test_lifecycle_runtime_reads_clock_after_market_quotes():
+    trader = FundingArbitragePaperTrader(initial_balance=200)
+    trader.position = position()
+    calls = []
+    scheduler = FakeSettlementScheduler(trader)
+
+    def fetch_market(symbol):
+        calls.append("market")
+        return snapshot(spot_time=2_000, perp_time=2_000)
+
+    def read_clock():
+        calls.append("clock")
+        return 2_001
+
+    runtime = FundingArbitragePositionLifecycleRuntime(
+        trader,
+        scheduler,
+        FundingArbitrageRiskController(trader),
+        market_snapshot_fetcher=fetch_market,
+        margin_provider=lambda *args: {
+            "margin_equity_usdt": 200.0,
+            "maintenance_margin_usdt": 5.0,
+        },
+        clock=read_clock,
+    )
+
+    result = runtime.run_once()
+
+    assert result["status"] == "monitored"
+    assert calls == ["market", "clock"]
