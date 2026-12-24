@@ -36,6 +36,7 @@ def run_monte_carlo(
     simulations=2000,
     method="bootstrap",
     seed=42,
+    block_size=5,
 ):
     """对历史单笔净收益率执行 Bootstrap 或不放回顺序扰动。
 
@@ -52,8 +53,16 @@ def run_monte_carlo(
         raise ValueError("simulations必须是整数")
     if not 100 <= simulations <= 100000:
         raise ValueError("simulations必须在100到100000之间")
-    if method not in ("bootstrap", "shuffle"):
-        raise ValueError("method必须是bootstrap或shuffle")
+    if method not in ("bootstrap", "shuffle", "block_bootstrap"):
+        raise ValueError("method必须是bootstrap、shuffle或block_bootstrap")
+    if (
+        isinstance(block_size, bool)
+        or not isinstance(block_size, int)
+        or block_size <= 0
+    ):
+        raise ValueError("block_size必须是正整数")
+    if method == "block_bootstrap" and block_size > len(trade_returns):
+        raise ValueError("block_bootstrap的block_size不能超过样本数量")
     if isinstance(seed, bool) or not isinstance(seed, int):
         raise ValueError("seed必须是整数")
     if not all(_valid_number(value) for value in trade_returns):
@@ -66,11 +75,19 @@ def run_monte_carlo(
     bankrupt_count = 0
 
     for _ in range(simulations):
-        sequence = (
-            [rng.choice(returns) for _ in returns]
-            if method == "bootstrap"
-            else rng.sample(returns, len(returns))
-        )
+        if method == "bootstrap":
+            sequence = [rng.choice(returns) for _ in returns]
+        elif method == "shuffle":
+            sequence = rng.sample(returns, len(returns))
+        else:
+            sequence = []
+            while len(sequence) < len(returns):
+                start = rng.randrange(len(returns))
+                sequence.extend(
+                    returns[(start + offset) % len(returns)]
+                    for offset in range(block_size)
+                )
+            sequence = sequence[:len(returns)]
         equity = float(initial_balance)
         peak = equity
         max_drawdown = 0.0
