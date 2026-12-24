@@ -577,3 +577,9 @@
 - [x] 新增KlineArchiveStore：spot/futures分市场归档，按交易对/周期/开盘时间唯一定位；重复写入幂等，内容冲突整批回滚；SHA-256校验、覆盖范围查询、缺失周期检测；支持自然月1M周期。
 - [x] 新增kline_archive_cli：按市场、交易对、周期和时间范围下载公开历史K线并归档；空区间不创建伪数据。
 - [x] 新增归档幂等、冲突回滚、缺失周期、哈希损坏和月K线边界测试。
+
+### 2026-12-25 流动性扫单与假突破研究信号
+
+- [x] 新增 `backend/strategy/liquidity_sweep.py`：仅使用当前K线之前已确认的摆动高低点，识别上破后收回/下破后收回、影线比例和放量同时满足的流动性扫单形态。
+- [x] 输出bearish_sweep/bullish_sweep/ambiguous_sweep/none及摆动点确认位置、成交量倍数、影线比例；显式标记lookahead_safe=true、executable_signal=false。
+- [x] TradingEngine把扫单结果作为分析上下文，不把研究标签直接变成交易指令；仍需策略专项审核、独立样本标注和回测校准。
