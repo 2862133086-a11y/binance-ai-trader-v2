@@ -134,6 +134,9 @@ def test_recovery_never_auto_submits_new_order_without_valid_intent(tmp_path):
     assert status["recovery_action"] == "manual_review"
     assert status["intent_valid"] is False
     assert status["automatic_resubmit_allowed"] is False
+    store.apply_event(
+        "legacy-new", event_id="legacy-cancel", status="CANCELLED", event_time=2,
+    )
 
     register_account_open_order(
         store, "valid-new", "BTCUSDT", 1, "recovery-account",
