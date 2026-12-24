@@ -1,0 +1,172 @@
+"""资金费率套利模拟账户的SQLite快照存储。
+
+使用版本号进行乐观并发控制；每次账户变更以单个SQLite事务持久化。
+不保存交易所API密钥，也不具备真实下单能力。
+"""
+import json
+import os
+import sqlite3
+import threading
+import time
+
+
+class FundingArbitrageAccountStore:
+    def __init__(self, database_path, *, timeout_seconds=5.0):
+        if not isinstance(database_path, str) or not database_path.strip():
+            raise ValueError("模拟账户数据库路径无效")
+        if (
+            isinstance(timeout_seconds, bool)
+            or not isinstance(timeout_seconds, (int, float))
+            or timeout_seconds <= 0
+            or timeout_seconds > 60
+        ):
+            raise ValueError("SQLite超时参数无效")
+        self.database_path = (
+            ":memory:" if database_path == ":memory:"
+            else os.path.abspath(database_path)
+        )
+        if self.database_path != ":memory:":
+            os.makedirs(os.path.dirname(self.database_path), exist_ok=True)
+        self._lock = threading.RLock()
+        self._closed = False
+        self._connection = sqlite3.connect(
+            self.database_path,
+            timeout=float(timeout_seconds),
+            isolation_level=None,
+            check_same_thread=False,
+        )
+        self._connection.row_factory = sqlite3.Row
+        self._connection.execute("PRAGMA journal_mode=WAL")
+        self._connection.execute("PRAGMA synchronous=FULL")
+        self._connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS funding_arbitrage_paper_accounts (
+                account_key TEXT PRIMARY KEY,
+                version INTEGER NOT NULL,
+                payload_json TEXT NOT NULL,
+                updated_at_ms INTEGER NOT NULL
+            )
+            """
+        )
+
+    @staticmethod
+    def _account_key(value):
+        return (
+            isinstance(value, str)
+            and bool(value.strip())
+            and len(value.strip()) <= 128
+        )
+
+    def _require_open(self):
+        if self._closed:
+            raise RuntimeError("模拟账户数据库已关闭")
+
+    def load_snapshot(self, account_key):
+        if not self._account_key(account_key):
+            raise ValueError("模拟账户标识无效")
+        with self._lock:
+            self._require_open()
+            row = self._connection.execute(
+                """
+                SELECT version, payload_json, updated_at_ms
+                FROM funding_arbitrage_paper_accounts
+                WHERE account_key=?
+                """,
+                (account_key.strip(),),
+            ).fetchone()
+        if row is None:
+            return None
+        try:
+            payload = json.loads(row["payload_json"])
+        except (TypeError, ValueError) as exc:
+            raise ValueError("模拟账户持久化数据损坏") from exc
+        if not isinstance(payload, dict):
+            raise ValueError("模拟账户持久化数据格式无效")
+        return {
+            "account_key": account_key.strip(),
+            "version": row["version"],
+            "updated_at_ms": row["updated_at_ms"],
+            "state": payload,
+        }
+
+    def save_snapshot(self, account_key, state, *, expected_version):
+        if not self._account_key(account_key):
+            raise ValueError("模拟账户标识无效")
+        if not isinstance(state, dict):
+            raise ValueError("模拟账户快照必须为对象")
+        if (
+            isinstance(expected_version, bool)
+            or not isinstance(expected_version, int)
+            or expected_version < 0
+        ):
+            raise ValueError("模拟账户版本号无效")
+        try:
+            payload = json.dumps(
+                state,
+                ensure_ascii=False,
+                allow_nan=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("模拟账户快照不可序列化") from exc
+
+        now_ms = int(time.time() * 1000)
+        with self._lock:
+            self._require_open()
+            connection = self._connection
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                row = connection.execute(
+                    """
+                    SELECT version
+                    FROM funding_arbitrage_paper_accounts
+                    WHERE account_key=?
+                    """,
+                    (account_key.strip(),),
+                ).fetchone()
+                if row is None:
+                    if expected_version != 0:
+                        raise RuntimeError("模拟账户版本冲突：账户快照已被其他进程创建")
+                    new_version = 1
+                    connection.execute(
+                        """
+                        INSERT INTO funding_arbitrage_paper_accounts (
+                            account_key, version, payload_json, updated_at_ms
+                        ) VALUES (?, ?, ?, ?)
+                        """,
+                        (account_key.strip(), new_version, payload, now_ms),
+                    )
+                else:
+                    if row["version"] != expected_version:
+                        raise RuntimeError("模拟账户版本冲突：请重新加载最新账户快照")
+                    new_version = row["version"] + 1
+                    connection.execute(
+                        """
+                        UPDATE funding_arbitrage_paper_accounts
+                        SET version=?, payload_json=?, updated_at_ms=?
+                        WHERE account_key=?
+                        """,
+                        (new_version, payload, now_ms, account_key.strip()),
+                    )
+                connection.execute("COMMIT")
+                return new_version
+            except Exception:
+                if connection.in_transaction:
+                    connection.execute("ROLLBACK")
+                raise
+
+    def __enter__(self):
+        with self._lock:
+            self._require_open()
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        self.close()
+        return False
+
+    def close(self):
+        with self._lock:
+            if not self._closed:
+                self._connection.close()
+                self._closed = True
