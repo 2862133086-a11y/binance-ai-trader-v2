@@ -28,6 +28,7 @@ class BinanceFuturesDepthWebSocket:
         on_gap=None,
         max_buffer=1000,
         snapshot_retries=2,
+        max_book_age_ms=5000,
         websocket_app_factory=None,
     ):
         if not isinstance(symbols, (list, tuple)) or not symbols:
@@ -41,6 +42,8 @@ class BinanceFuturesDepthWebSocket:
                 normalized.append(symbol)
         if isinstance(snapshot_retries, bool) or not isinstance(snapshot_retries, int) or not 0 <= snapshot_retries <= 5:
             raise ValueError("snapshot_retries 必须是 0 到 5 之间的整数")
+        if isinstance(max_book_age_ms, bool) or not isinstance(max_book_age_ms, int) or not 100 <= max_book_age_ms <= 60_000:
+            raise ValueError("max_book_age_ms 必须是 100 到 60000 毫秒之间的整数")
         if on_book is not None and not callable(on_book):
             raise ValueError("on_book 必须是可调用对象")
         if on_gap is not None and not callable(on_gap):
@@ -57,6 +60,7 @@ class BinanceFuturesDepthWebSocket:
         self.on_book = on_book
         self.on_gap = on_gap
         self.snapshot_retries = snapshot_retries
+        self.max_book_age_ms = max_book_age_ms
         self.websocket_app_factory = websocket_app_factory or websocket.WebSocketApp
 
         self._lock = threading.RLock()
@@ -218,6 +222,38 @@ class BinanceFuturesDepthWebSocket:
             })
             self._schedule_snapshot(symbol, "sequence_gap")
         return result
+
+    def get_book(self, symbol, *, max_age_ms=None):
+        if not isinstance(symbol, str):
+            return {"status": "error", "message": "symbol 必须是字符串"}
+        normalized = symbol.strip().upper()
+        synchronizer = self.synchronizers.get(normalized)
+        if synchronizer is None:
+            return {"status": "error", "message": "未订阅该交易对"}
+        threshold = self.max_book_age_ms if max_age_ms is None else max_age_ms
+        if isinstance(threshold, bool) or not isinstance(threshold, int) or not 100 <= threshold <= 60_000:
+            return {"status": "error", "message": "max_age_ms 必须是 100 到 60000 毫秒之间的整数"}
+        book = synchronizer.snapshot()
+        if book.get("status") != "success":
+            return book
+        if book["age_ms"] > threshold:
+            synchronizer.invalidate("本地订单簿超过最大允许新鲜度，已隔离")
+            self._notify_gap({
+                "symbol": normalized,
+                "status": "stale_order_book",
+                "age_ms": book["age_ms"],
+                "max_age_ms": threshold,
+                "requires_new_snapshot": True,
+            })
+            if self.connected:
+                self._schedule_snapshot(normalized, "stale_order_book")
+            return {
+                "status": "stale",
+                "message": "本地订单簿已过期并被隔离，等待 REST 快照恢复",
+                "age_ms": book["age_ms"],
+                "synchronized": False,
+            }
+        return book
 
     def on_message(self, ws, message):
         self.handle_message(message)
