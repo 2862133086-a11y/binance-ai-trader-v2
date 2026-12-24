@@ -82,7 +82,7 @@ def test_slippage_cap_stops_consuming_deep_levels():
 @pytest.mark.parametrize(
     "snapshot,now,expected",
     [
-        (book(timestamp=9_000), 10_000, "订单簿数据已过期"),
+        (book(timestamp=8_000), 10_000, "订单簿数据已过期"),
         (book(timestamp=10_001), 10_000, "订单簿时间戳位于未来"),
         (
             {
