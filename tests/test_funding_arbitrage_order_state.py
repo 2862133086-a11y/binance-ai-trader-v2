@@ -147,3 +147,10 @@ def test_one_leg_rejected_without_fills_requires_cancelling_counter_leg():
 
     assert result["aggregate_status"] == "CANCEL_OTHER_LEG_REQUIRED"
 
+def test_order_cannot_be_marked_expired_before_timeout():
+    machine = make_machine(max_age=100)
+    update(machine, "spot", "SUBMITTED", 0, None, 1_001)
+    result = update(machine, "spot", "EXPIRED", 0, None, 1_050)
+    assert result["status"] == "rejected"
+    assert "尚未超过" in result["reason"]
+
