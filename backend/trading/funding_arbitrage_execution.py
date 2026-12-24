@@ -192,6 +192,48 @@ class FundingArbitrageExecutionCoordinator:
             self.events.append(event)
             return event
 
+    def _book_order_state_unwind(self, state, *, timestamp_ms, reason):
+        """对状态机中已成交但无法安全接管的两腿记入紧急退出成本。"""
+        if (
+            isinstance(timestamp_ms, bool)
+            or not isinstance(timestamp_ms, int)
+            or timestamp_ms <= 0
+        ):
+            return self._reject("紧急退出记账时间戳无效")
+        spot_leg = state["legs"]["spot"]
+        perp_leg = state["legs"]["perpetual"]
+        spot_filled = (
+            spot_leg["filled_quantity"] * spot_leg["average_fill_price"]
+            if spot_leg["filled_quantity"] > 0 else 0.0
+        )
+        perp_filled = (
+            perp_leg["filled_quantity"] * perp_leg["average_fill_price"]
+            if perp_leg["filled_quantity"] > 0 else 0.0
+        )
+        if not math.isfinite(spot_filled + perp_filled):
+            return self._reject("状态机成交名义金额计算溢出")
+        emergency_cost = (spot_filled + perp_filled) * (
+            2 * self.paper_trader.fee_rate
+            + 2 * self.paper_trader.slippage_rate
+        )
+        ledger = self.paper_trader.record_standalone_execution_cost(
+            emergency_cost, reason=reason, timestamp_ms=timestamp_ms
+        )
+        event = {
+            "status": "emergency_unwind" if ledger.get("status") == "recorded" else "emergency_unwind_accounting_failed",
+            "source": "order_state_machine",
+            "reason": reason,
+            "spot_filled_usdt": round(spot_filled, 8),
+            "perpetual_filled_usdt": round(perp_filled, 8),
+            "estimated_emergency_cost_usdt": round(emergency_cost, 8),
+            "ledger_result": ledger,
+            "position_opened": False,
+            "mode": "paper_only",
+        }
+        with self._lock:
+            self.events.append(event)
+        return event
+
     def execute_from_order_state(
         self,
         candidate,
@@ -206,6 +248,11 @@ class FundingArbitrageExecutionCoordinator:
             return self._reject("订单状态机类型无效")
         state = order_state_machine.get_state()
         if not isinstance(candidate, dict) or candidate.get("symbol") != state.get("symbol"):
+            if any(leg["filled_quantity"] > 0 for leg in state["legs"].values()):
+                return self._book_order_state_unwind(
+                    state, timestamp_ms=timestamp_ms,
+                    reason="order_state_candidate_symbol_mismatch",
+                )
             return self._reject("订单状态机与套利候选交易对不匹配")
         if (
             isinstance(timestamp_ms, bool)
@@ -225,6 +272,11 @@ class FundingArbitrageExecutionCoordinator:
             state["legs"]["spot"]["side"],
             state["legs"]["perpetual"]["side"],
         ) != expected_sides:
+            if any(leg["filled_quantity"] > 0 for leg in state["legs"].values()):
+                return self._book_order_state_unwind(
+                    state, timestamp_ms=timestamp_ms,
+                    reason="order_state_candidate_direction_mismatch",
+                )
             return self._reject("模拟订单双腿方向与套利候选不匹配")
 
         latest_order_update = max(
@@ -245,6 +297,11 @@ class FundingArbitrageExecutionCoordinator:
             not _positive(spot_target)
             or not _positive(perp_target)
         ):
+            if any(leg["filled_quantity"] > 0 for leg in state["legs"].values()):
+                return self._book_order_state_unwind(
+                    state, timestamp_ms=timestamp_ms,
+                    reason="order_state_candidate_notional_invalid",
+                )
             return self._reject("候选双腿名义金额无效")
 
         spot_filled_notional = (
@@ -284,31 +341,12 @@ class FundingArbitrageExecutionCoordinator:
             if opened.get("status") != "rejected":
                 return opened
             # 订单已经全部成交但模拟账户拒绝接管时，必须记账模拟紧急退出成本。
-            emergency_cost = (
-                spot_filled_notional + perp_filled_notional
-            ) * (
-                2 * self.paper_trader.fee_rate
-                + 2 * self.paper_trader.slippage_rate
-            )
-            ledger = self.paper_trader.record_standalone_execution_cost(
-                emergency_cost,
-                reason="filled_orders_rejected_by_paper_account",
+            return self._book_order_state_unwind(
+                state,
                 timestamp_ms=timestamp_ms,
+                reason="filled_orders_rejected_by_paper_account: "
+                + opened.get("reason", "模拟账户拒绝接管已成交双腿"),
             )
-            event = {
-                "status": "emergency_unwind" if ledger.get("status") == "recorded" else "emergency_unwind_accounting_failed",
-                "source": "order_state_machine",
-                "reason": opened.get("reason", "模拟账户拒绝接管已成交双腿"),
-                "spot_filled_usdt": round(spot_filled_notional, 8),
-                "perpetual_filled_usdt": round(perp_filled_notional, 8),
-                "estimated_emergency_cost_usdt": round(emergency_cost, 8),
-                "ledger_result": ledger,
-                "position_opened": False,
-                "mode": "paper_only",
-            }
-            with self._lock:
-                self.events.append(event)
-            return event
 
         if aggregate == "CLOSED_NO_FILL":
             event = {
@@ -323,30 +361,11 @@ class FundingArbitrageExecutionCoordinator:
             return event
 
         if aggregate == "EMERGENCY_UNWIND_REQUIRED":
-            emergency_cost = (
-                spot_filled_notional + perp_filled_notional
-            ) * (
-                2 * self.paper_trader.fee_rate
-                + 2 * self.paper_trader.slippage_rate
-            )
-            ledger = self.paper_trader.record_standalone_execution_cost(
-                emergency_cost,
-                reason="order_state_machine_unhedged_emergency_unwind",
+            return self._book_order_state_unwind(
+                state,
                 timestamp_ms=timestamp_ms,
+                reason="order_state_machine_unhedged_emergency_unwind",
             )
-            event = {
-                "status": "emergency_unwind" if ledger.get("status") == "recorded" else "emergency_unwind_accounting_failed",
-                "source": "order_state_machine",
-                "spot_filled_usdt": round(spot_filled_notional, 8),
-                "perpetual_filled_usdt": round(perp_filled_notional, 8),
-                "estimated_emergency_cost_usdt": round(emergency_cost, 8),
-                "ledger_result": ledger,
-                "position_opened": False,
-                "mode": "paper_only",
-            }
-            with self._lock:
-                self.events.append(event)
-            return event
 
         if aggregate in {"CANCEL_OTHER_LEG_REQUIRED", "HEDGE_INCOMPLETE"}:
             status = "cancel_other_leg_required"
