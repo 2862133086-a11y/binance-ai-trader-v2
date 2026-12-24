@@ -127,3 +127,127 @@ def test_backtest_resets_before_running():
     assert first["total_trades"] == 1
     assert second["total_trades"] == 1
     assert second["initial_balance"] == 200
+
+
+
+def test_long_gap_through_stop_executes_at_gap_open():
+    """持仓后向下跳空穿越止损，应按跳空开盘价成交。"""
+    engine = BacktestEngine(
+        initial_balance=200,
+        fee_rate=0,
+        slippage_rate=0,
+    )
+    prices = [
+        make_candle(100, 101, 99, 100),
+        make_candle(100, 103, 99, 102),
+        make_candle(80, 82, 75, 78),
+    ]
+
+    def strategy(history):
+        if len(history) == 1:
+            return {"signal": "long", "stop_loss": 95}
+        return "hold"
+
+    result = engine.run(prices, strategy)
+
+    assert result["total_trades"] == 1
+    assert result["trades"][0]["reason"] == "stop_loss"
+    assert result["trades"][0]["reference_exit_price"] == 80
+    assert result["trades"][0]["exit_price"] == 80
+
+
+def test_short_gap_through_stop_executes_at_gap_open():
+    """持仓后向上跳空穿越空单止损，应按跳空开盘价成交。"""
+    engine = BacktestEngine(
+        initial_balance=200,
+        fee_rate=0,
+        slippage_rate=0,
+        allow_short=True,
+    )
+    prices = [
+        make_candle(100, 101, 99, 100),
+        make_candle(100, 102, 98, 99),
+        make_candle(120, 125, 118, 122),
+    ]
+
+    def strategy(history):
+        if len(history) == 1:
+            return {
+                "signal": "short",
+                "stop_loss": 105,
+                "short_approved": True,
+            }
+        return "hold"
+
+    result = engine.run(prices, strategy)
+
+    assert result["total_trades"] == 1
+    assert result["trades"][0]["side"] == "short"
+    assert result["trades"][0]["reason"] == "stop_loss"
+    assert result["trades"][0]["reference_exit_price"] == 120
+    assert result["trades"][0]["exit_price"] == 120
+
+
+def test_short_requires_explicit_approval_even_when_enabled():
+    """开启做空功能后，单笔信号仍必须明确通过做空审核。"""
+    engine = BacktestEngine(
+        initial_balance=200,
+        allow_short=True,
+    )
+    prices = [
+        make_candle(100, 101, 99, 100),
+        make_candle(100, 102, 98, 99),
+    ]
+
+    def strategy(history):
+        if len(history) == 1:
+            return {"signal": "short", "stop_loss": 105}
+        return "hold"
+
+    result = engine.run(prices, strategy)
+
+    assert result["total_trades"] == 0
+
+
+def test_strategy_only_receives_history_available_at_signal_time():
+    """策略每次只能看到当前及之前已经收盘的价格。"""
+    engine = BacktestEngine(
+        initial_balance=200,
+        fee_rate=0,
+        slippage_rate=0,
+    )
+    prices = [
+        make_candle(100, 101, 99, 100),
+        make_candle(100, 103, 99, 102),
+        make_candle(102, 105, 101, 104),
+        make_candle(104, 106, 103, 105),
+    ]
+    observed_histories = []
+
+    def strategy(history):
+        observed_histories.append(list(history))
+        return "hold"
+
+    engine.run(prices, strategy)
+
+    assert observed_histories == [
+        [100.0],
+        [100.0, 102.0],
+        [100.0, 102.0, 104.0],
+    ]
+
+
+def test_invalid_ohlc_relationship_is_rejected():
+    """最高价或最低价与开收盘价矛盾时拒绝回测。"""
+    engine = BacktestEngine()
+    prices = [
+        make_candle(100, 99, 98, 100),
+        make_candle(100, 102, 99, 101),
+    ]
+
+    try:
+        engine.run(prices, lambda history: "hold")
+    except ValueError as error:
+        assert "最高价无效" in str(error)
+    else:
+        raise AssertionError("无效OHLC数据未被拒绝")
