@@ -134,11 +134,12 @@ def test_monitor_can_run_without_persistence():
     ],
 )
 def test_monitor_rejects_invalid_configuration(kwargs):
+    config = {"max_iterations": 1}
+    config.update(kwargs)
     with pytest.raises(ValueError):
         run_monitor(
             scanner=make_scanner(),
-            max_iterations=1,
-            **kwargs,
+            **config,
         )
 
 
