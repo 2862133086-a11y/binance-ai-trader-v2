@@ -231,3 +231,32 @@ def test_explicit_stop_invalidates_synchronized_depth_book():
     client.synchronizers["BTCUSDT"].load_snapshot(rest_snapshot())
     assert client.stop()["status"] == "stopping"
     assert client.synchronizers["BTCUSDT"].snapshot()["status"] == "error"
+
+
+def test_get_book_fails_closed_on_stale_data_and_schedules_snapshot():
+    import time
+
+    gaps = []
+    client = BinanceFuturesDepthWebSocket(
+        ["BTCUSDT"],
+        snapshot_fetcher=lambda symbol: rest_snapshot(200),
+        on_gap=gaps.append,
+        max_book_age_ms=100,
+        snapshot_retries=0,
+    )
+    client.synchronizers["BTCUSDT"].load_snapshot(rest_snapshot(100))
+    client.connected = True
+    time.sleep(0.11)
+    stale = client.get_book("BTCUSDT")
+    assert stale["status"] == "stale"
+    assert gaps[-1]["status"] == "stale_order_book"
+    join_workers(client)
+    assert client.get_book("BTCUSDT")["last_update_id"] == 200
+
+
+def test_get_book_rejects_invalid_age_threshold():
+    client = BinanceFuturesDepthWebSocket(
+        ["BTCUSDT"],
+        snapshot_fetcher=lambda symbol: rest_snapshot(),
+    )
+    assert client.get_book("BTCUSDT", max_age_ms=True)["status"] == "error"
