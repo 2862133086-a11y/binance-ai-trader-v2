@@ -309,3 +309,105 @@ def get_funding_arbitrage_market_snapshot(symbol):
         "symbol": symbol,
         "message": message,
     }
+
+def get_historical_funding_settlement_events_paginated(
+    symbol,
+    *,
+    start_time_ms,
+    end_time_ms,
+    page_size=50,
+    max_events=100,
+):
+    """分页读取历史资金费结算事件；任何中途数据错误都不返回不完整成功集。"""
+    if (
+        isinstance(start_time_ms, bool)
+        or not isinstance(start_time_ms, int)
+        or start_time_ms <= 0
+        or isinstance(end_time_ms, bool)
+        or not isinstance(end_time_ms, int)
+        or end_time_ms <= start_time_ms
+    ):
+        return {"status": "error", "symbol": symbol, "message": "历史资金费率分页时间范围无效"}
+    if (
+        isinstance(page_size, bool)
+        or not isinstance(page_size, int)
+        or not 1 <= page_size <= 50
+    ):
+        return {"status": "error", "symbol": symbol, "message": "历史资金费率分页大小必须为1至50"}
+    if (
+        isinstance(max_events, bool)
+        or not isinstance(max_events, int)
+        or not page_size <= max_events <= 200
+    ):
+        return {"status": "error", "symbol": symbol, "message": "历史资金费率最大事件数必须不小于分页大小且不超过200"}
+
+    normalized_symbol = symbol.strip().upper() if isinstance(symbol, str) else symbol
+    cursor = start_time_ms
+    events = []
+    while cursor < end_time_ms and len(events) < max_events:
+        page_limit = min(page_size, max_events - len(events))
+        page = get_historical_funding_settlement_events(
+            normalized_symbol,
+            start_time_ms=cursor,
+            end_time_ms=end_time_ms,
+            limit=page_limit,
+            allow_empty=True,
+        )
+        if not isinstance(page, dict):
+            return {"status": "error", "symbol": normalized_symbol, "message": "历史资金费率分页响应格式无效"}
+        if page.get("status") == "empty":
+            break
+        if page.get("status") != "success" or not isinstance(page.get("data"), list):
+            return {
+                "status": "error",
+                "symbol": normalized_symbol,
+                "message": page.get("message", "历史资金费率分页获取失败"),
+                "data": [],
+            }
+        batch = page["data"]
+        if not batch:
+            break
+        previous = cursor - 1
+        for index, event in enumerate(batch):
+            timestamp = event.get("timestamp_ms") if isinstance(event, dict) else None
+            if (
+                isinstance(timestamp, bool)
+                or not isinstance(timestamp, int)
+                or timestamp <= previous
+                or timestamp < cursor
+                or timestamp > end_time_ms
+            ):
+                return {
+                    "status": "error",
+                    "symbol": normalized_symbol,
+                    "message": f"第{index}条分页资金费事件时间无效、重复或越界",
+                    "data": [],
+                }
+            previous = timestamp
+        events.extend(batch)
+        if len(batch) < page_limit:
+            break
+        next_cursor = batch[-1]["timestamp_ms"] + 1
+        if next_cursor <= cursor:
+            return {
+                "status": "error",
+                "symbol": normalized_symbol,
+                "message": "历史资金费率分页游标未向前推进",
+                "data": [],
+            }
+        cursor = next_cursor
+
+    has_more = cursor < end_time_ms and len(events) >= max_events
+    return {
+        "status": "partial" if has_more else "success",
+        "symbol": normalized_symbol,
+        "data": events,
+        "downloaded_events": len(events),
+        "next_start_time_ms": cursor if has_more else None,
+        "has_more": has_more,
+        "warning": (
+            "达到本次最大事件数上限；请从 next_start_time_ms 继续下载。"
+            if has_more else None
+        ),
+    }
+
