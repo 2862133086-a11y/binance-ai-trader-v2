@@ -278,3 +278,24 @@ def test_standalone_emergency_cost_cannot_overdraw_paper_balance():
     assert trader.balance == 200
     assert trader.get_state()["execution_event_count"] == 0
 
+def test_standalone_emergency_cost_can_be_booked_while_another_position_is_open():
+    trader = make_trader()
+    opened = trader.open_position(
+        candidate(), timestamp_ms=1_000,
+        spot_reference_price=100_000, perpetual_reference_price=100_000,
+    )
+    assert opened["status"] == "opened"
+    before = trader.balance
+    position_before = dict(trader.position)
+
+    result = trader.record_standalone_execution_cost(
+        0.1,
+        reason="separate_unhedged_order",
+        timestamp_ms=1_001,
+    )
+
+    assert result["status"] == "recorded"
+    assert trader.balance == before - 0.1
+    assert trader.position == position_before
+    assert trader.get_state()["execution_event_count"] == 1
+
