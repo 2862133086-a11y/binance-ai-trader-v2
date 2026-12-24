@@ -128,6 +128,7 @@ class BacktestEngine:
         """重置回测状态。"""
 
         self.balance = self.initial_balance
+        self.bankrupt = False
         self.trades = []
         self.equity_curve = [self.initial_balance]
 
@@ -535,6 +536,7 @@ class BacktestEngine:
         # 账户净值归零或为负后，run() 会停止所有后续开仓。
         # 保留原始计算精度，避免多笔交易累计舍入误差。
         self.balance = new_balance
+        self.bankrupt = self.balance <= 0
 
         self.trades.append({
             "index": index,
@@ -554,6 +556,7 @@ class BacktestEngine:
             "fees": total_fees,
             "net_pnl": net_pnl,
             "balance": self.balance,
+            "bankrupt": self.bankrupt,
             "reason": reason,
             "is_altcoin": position.get("is_altcoin", False),
         })
@@ -791,7 +794,7 @@ class BacktestEngine:
                 self.balance - self.initial_balance,
                 8,
             ),
-            "bankrupt": self.balance < 0,
+            "bankrupt": self.bankrupt,
             "total_trades": len(self.trades),
             "trades": self.trades,
             "equity_curve": self.equity_curve,
