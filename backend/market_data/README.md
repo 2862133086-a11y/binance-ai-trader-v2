@@ -212,3 +212,8 @@ python -m backend.market_data.kline_archive_runtime
 ```
 
 运行器只保留最近一轮报告，长期运行不会无限累积历史结果。单机SQLite适合本地研究归档，不等于异地备份或多主机分布式归档。
+
+
+跨来源现货/永续报价监控
+
+`cross_source_monitor.py`对比现货报价本地接收时间与永续交易所事件时间，默认最大时间差10秒；超限时资金费率套利市场快照直接失败关闭。基差超过5%会产生basis_deviation告警，但不直接视为套利机会或下单信号。由于现货ticker端点不提供同类事件时间，spot_observed_at_ms是本地接收时间近似值，不等同于交易所原始事件时间。
