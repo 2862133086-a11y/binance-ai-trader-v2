@@ -225,7 +225,7 @@ class FundingArbitragePositionLifecycleRuntime:
             self._finite(value)
             for key, value in margin_context.items()
             if key in {"margin_equity_usdt", "maintenance_margin_usdt"}
-        ) or margin_context["margin_equity_usdt"] < 0 or margin_context["maintenance_margin_usdt"] <= 0:
+        ) or margin_context["maintenance_margin_usdt"] <= 0:
             return self._result(
                 "reconciliation_required",
                 "保证金权益或维持保证金数值无效",
