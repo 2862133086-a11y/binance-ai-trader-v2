@@ -1,0 +1,205 @@
+"""持续运行的山寨币公开行情研究监控器。
+
+只扫描公开市场数据并将结果写入本地JSONL日志，不执行交易。
+"""
+
+import argparse
+from datetime import datetime, timezone
+import json
+import math
+from pathlib import Path
+import signal
+import threading
+
+from backend.strategy.altcoin_scanner import AltcoinAnomalyScanner
+
+
+def run_monitor(
+    scanner=None,
+    interval_seconds=300,
+    max_symbols=20,
+    min_quote_volume=5_000_000,
+    interval="5m",
+    limit=100,
+    output_path="data/altcoin_scan_history.jsonl",
+    max_iterations=None,
+    stop_event=None,
+    wait_fn=None,
+):
+    """按固定间隔扫描并追加保存结果，支持停止信号和有限迭代测试。"""
+    if scanner is None:
+        scanner = AltcoinAnomalyScanner()
+    if not isinstance(scanner, AltcoinAnomalyScanner):
+        raise ValueError("scanner必须是AltcoinAnomalyScanner实例")
+
+    if (
+        isinstance(interval_seconds, bool)
+        or not isinstance(interval_seconds, (int, float))
+        or not math.isfinite(interval_seconds)
+        or interval_seconds < 60
+    ):
+        raise ValueError("interval_seconds必须是至少60秒的有限数字")
+
+    if (
+        isinstance(max_symbols, bool)
+        or not isinstance(max_symbols, int)
+        or not 1 <= max_symbols <= scanner.MAX_SYMBOLS_PER_SCAN
+    ):
+        raise ValueError("max_symbols超出允许范围")
+
+    if (
+        isinstance(min_quote_volume, bool)
+        or not isinstance(min_quote_volume, (int, float))
+        or not math.isfinite(min_quote_volume)
+        or min_quote_volume < 0
+    ):
+        raise ValueError("min_quote_volume必须是有限非负数字")
+
+    if (
+        max_iterations is not None
+        and (
+            isinstance(max_iterations, bool)
+            or not isinstance(max_iterations, int)
+            or max_iterations <= 0
+        )
+    ):
+        raise ValueError("max_iterations必须是正整数或None")
+
+    if stop_event is None:
+        stop_event = threading.Event()
+    if wait_fn is None:
+        wait_fn = stop_event.wait
+    if not callable(wait_fn):
+        raise ValueError("wait_fn必须可调用")
+
+    output_file = Path(output_path) if output_path is not None else None
+    if output_file is not None:
+        output_file.parent.mkdir(parents=True, exist_ok=True)
+
+    iterations = 0
+    last_result = None
+
+    while not stop_event.is_set():
+        if (
+            max_iterations is not None
+            and iterations >= max_iterations
+        ):
+            break
+
+        try:
+            result = scanner.scan_market(
+                interval=interval,
+                limit=limit,
+                max_symbols=max_symbols,
+                min_quote_volume=min_quote_volume,
+            )
+        except Exception as error:
+            result = {
+                "status": "error",
+                "reason": f"扫描器异常：{error}",
+                "alerts": [],
+                "short_executable": False,
+            }
+
+        record = {
+            "scanned_at": datetime.now(timezone.utc).isoformat(),
+            "iteration": iterations + 1,
+            "result": result,
+        }
+
+        if output_file is not None:
+            try:
+                encoded = json.dumps(
+                    record,
+                    ensure_ascii=False,
+                    allow_nan=False,
+                    separators=(",", ":"),
+                )
+                with output_file.open("a", encoding="utf-8") as file:
+                    file.write(encoded + "\n")
+                    file.flush()
+            except (OSError, TypeError, ValueError, OverflowError) as error:
+                raise RuntimeError(
+                    f"扫描结果持久化失败，监控器已停止：{error}"
+                ) from None
+
+        iterations += 1
+        last_result = result
+
+        if (
+            max_iterations is not None
+            and iterations >= max_iterations
+        ):
+            break
+
+        if wait_fn(float(interval_seconds)):
+            break
+
+    return {
+        "status": "stopped",
+        "iterations": iterations,
+        "last_result": last_result,
+        "output_path": str(output_file) if output_file else None,
+        "trading_enabled": False,
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="持续扫描币安USDT山寨币异动（仅公开行情研究，不交易）"
+    )
+    parser.add_argument("--interval", default="5m")
+    parser.add_argument("--limit", type=int, default=100)
+    parser.add_argument("--max-symbols", type=int, default=20)
+    parser.add_argument(
+        "--min-quote-volume",
+        type=float,
+        default=5_000_000,
+    )
+    parser.add_argument(
+        "--interval-seconds",
+        type=int,
+        default=300,
+        help="每轮扫描间隔，最少60秒",
+    )
+    parser.add_argument(
+        "--output",
+        default="data/altcoin_scan_history.jsonl",
+    )
+    parser.add_argument(
+        "--once",
+        action="store_true",
+        help="只扫描一轮后退出",
+    )
+    args = parser.parse_args()
+
+    stop_event = threading.Event()
+
+    def request_stop(signum, frame):
+        stop_event.set()
+
+    signal.signal(signal.SIGINT, request_stop)
+    if hasattr(signal, "SIGTERM"):
+        signal.signal(signal.SIGTERM, request_stop)
+
+    result = run_monitor(
+        interval_seconds=args.interval_seconds,
+        max_symbols=args.max_symbols,
+        min_quote_volume=args.min_quote_volume,
+        interval=args.interval,
+        limit=args.limit,
+        output_path=args.output,
+        max_iterations=1 if args.once else None,
+        stop_event=stop_event,
+    )
+    print(
+        json.dumps(
+            result,
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
+
+
+if __name__ == "__main__":
+    main()
