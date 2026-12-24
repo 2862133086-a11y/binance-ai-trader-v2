@@ -452,7 +452,7 @@ def calculate_backtest_metrics(result):
         ):
             raise ValueError("资金曲线最终余额不一致")
 
-        if bankrupt != (float(final_balance) <= 0):
+        if bankrupt != (float(final_balance) < 0):
             raise ValueError("破产标记与最终账户余额不一致")
 
     return {
