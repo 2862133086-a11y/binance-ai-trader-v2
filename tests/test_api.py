@@ -200,3 +200,34 @@ def test_api_exposes_evidence_review_report_without_mutating_strategy():
     assert payload["total_trades"] == 0
     assert payload["strategy_change_recommended"] is False
     assert payload["automatic_strategy_update"] is False
+
+
+def test_api_exposes_funding_research_opportunities_read_only(tmp_path):
+    from backend.market_data.funding_arbitrage_history_store import (
+        FundingArbitrageHistoryStore,
+    )
+
+    store = FundingArbitrageHistoryStore(tmp_path / "funding.sqlite3")
+    now_ms = 1_800_000_000_000
+    store.record_opportunity_snapshot(
+        symbol="BTCUSDT",
+        evaluated_at_ms=now_ms,
+        target_funding_time_ms=now_ms + 8 * 3_600_000,
+        payload={
+            "evaluation": {"decision": "HOLD"},
+            "execution_enabled": False,
+        },
+    )
+    client = TestClient(create_app(
+        service=FakeService(),
+        funding_history_store=store,
+        api_key=READ_KEY,
+        admin_key=ADMIN_KEY,
+    ))
+    response = client.get(
+        "/api/v1/funding-arbitrage/opportunities",
+        headers=auth(READ_KEY),
+    )
+    assert response.status_code == 200
+    assert response.json()["count"] == 0
+    store.close()
