@@ -367,6 +367,13 @@ def get_historical_funding_settlement_events_paginated(
         batch = page["data"]
         if not batch:
             break
+        if len(batch) > page_limit:
+            return {
+                "status": "error",
+                "symbol": normalized_symbol,
+                "message": "历史资金费率分页响应超过请求数量上限",
+                "data": [],
+            }
         previous = cursor - 1
         for index, event in enumerate(batch):
             timestamp = event.get("timestamp_ms") if isinstance(event, dict) else None
