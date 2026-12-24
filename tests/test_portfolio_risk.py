@@ -36,10 +36,11 @@ def test_portfolio_risk_enforces_single_position_and_stop_budget():
 def test_portfolio_risk_limits_altcoin_and_unapproved_shorts():
     manager = PortfolioRiskManager()
     altcoin = manager.evaluate(
-        [position("DOGEUSDT", is_altcoin=True, qty=0.2)],
+        [position("DOGEUSDT", is_altcoin=True, qty=0.6)],
         account_equity=200,
     )
     assert "altcoin_exposure_limit" in altcoin["breaches"]
+    assert "altcoin_stop_risk_limit:DOGEUSDT" in altcoin["breaches"]
 
     short = manager.evaluate(
         [position("BTCUSDT", side="short", entry=100, stop=101)],
