@@ -33,7 +33,7 @@
 - [x] 容器非 root、只读根文件系统等基础加固。
 - [x] Docker smoke test 工作流。
 - [x] 本地数据和模拟账户文件加入忽略规则。
-- [x] 最近一次完整通过的 CI：SHA `99210f4f52551df0d30b4ee44a5e241e38b48589`，1320 项测试通过，Docker build 与只读/非 root smoke test 通过；后续新提交仍需重新验收。
+- [x] 最近一次完整通过的 CI：SHA `9c944df15fe6ac24ebcf259354e95e45d4eecfd8`，1322 项测试通过，Docker build 与只读/非 root smoke test 通过；后续新提交仍需重新验收。
 - [ ] 依赖锁定、可复现构建和哈希校验。
 - [ ] lint、格式检查、静态类型检查纳入 CI。
 - [ ] 覆盖率报告和关键风控路径覆盖率门槛。
@@ -251,7 +251,7 @@
 ## 12. 部署、长期运行与最终验收
 - [x] Docker Compose 只读公开行情监控器部署配置。
 - [x] 基础容器安全配置和 smoke test 工作流。
-- [x] 最近一次完整通过的 CI（SHA `99210f4f`）Docker build 与非 root/只读容器 smoke test 成功；其后 CLI 空页处理修复仍在 CI 中。
+- [x] 最近一次完整通过的 CI（SHA `9c944df1`）Docker build 与非 root/只读容器 smoke test 成功。
 - [ ] 独立 Linux 主机实际部署。
 - [ ] 数周公开行情稳定性测试。
 - [ ] 数周模拟交易验证，不使用真实资金。
