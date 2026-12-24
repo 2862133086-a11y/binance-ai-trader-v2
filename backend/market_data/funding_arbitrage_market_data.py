@@ -419,3 +419,86 @@ def get_historical_funding_settlement_events_paginated(
         ),
     }
 
+
+def get_funding_arbitrage_order_book(symbol, *, market_type, limit=100):
+    """获取现货或U本位永续公开深度；timestamp_ms是本机接收时间。"""
+    if not isinstance(symbol, str):
+        return {"status": "error", "message": "交易对必须是字符串"}
+    normalized_symbol = symbol.strip().upper()
+    if (
+        not normalized_symbol
+        or not normalized_symbol.isalnum()
+        or len(normalized_symbol) > 30
+    ):
+        return {"status": "error", "symbol": normalized_symbol, "message": "交易对格式无效"}
+    if market_type not in {"spot", "perpetual"}:
+        return {"status": "error", "symbol": normalized_symbol, "message": "市场类型必须为spot或perpetual"}
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit not in {
+        5, 10, 20, 50, 100, 500, 1000
+    }:
+        return {"status": "error", "symbol": normalized_symbol, "message": "订单簿档位数量无效"}
+
+    base_url = SPOT_BASE_URL if market_type == "spot" else FUTURES_BASE_URL
+    endpoint = "/api/v3/depth" if market_type == "spot" else "/fapi/v1/depth"
+    query = urlencode({"symbol": normalized_symbol, "limit": limit})
+    try:
+        payload = _get_json(f"{base_url}{endpoint}?{query}")
+        if not isinstance(payload, dict):
+            raise ValueError("订单簿响应格式无效")
+        update_id = payload.get("lastUpdateId")
+        if (
+            isinstance(update_id, bool)
+            or not isinstance(update_id, int)
+            or update_id < 0
+        ):
+            raise ValueError("订单簿更新编号无效")
+        parsed_sides = {}
+        for side in ("bids", "asks"):
+            levels = payload.get(side)
+            if not isinstance(levels, list) or not levels or len(levels) > limit:
+                raise ValueError(f"{side}深度为空或数量越界")
+            parsed = []
+            previous_price = None
+            for index, level in enumerate(levels):
+                if not isinstance(level, (list, tuple)) or len(level) != 2:
+                    raise ValueError(f"{side}第{index}档格式无效")
+                price, quantity = level
+                if not _finite_positive(price) or not _finite_positive(quantity):
+                    raise ValueError(f"{side}第{index}档价格或数量无效")
+                price_value = float(price)
+                if previous_price is not None:
+                    if side == "bids" and price_value >= previous_price:
+                        raise ValueError("买盘价格排序无效")
+                    if side == "asks" and price_value <= previous_price:
+                        raise ValueError("卖盘价格排序无效")
+                parsed.append([str(price), str(quantity)])
+                previous_price = price_value
+            parsed_sides[side] = parsed
+        if float(parsed_sides["bids"][0][0]) >= float(parsed_sides["asks"][0][0]):
+            raise ValueError("订单簿交叉或锁定")
+        received_at_ms = int(time.time() * 1000)
+        return {
+            "status": "success",
+            "symbol": normalized_symbol,
+            "market_type": market_type,
+            "last_update_id": update_id,
+            "timestamp_ms": received_at_ms,
+            "timestamp_semantics": "local_receive_time_not_exchange_event_time",
+            "bids": parsed_sides["bids"],
+            "asks": parsed_sides["asks"],
+            "source": "binance_public_order_book_depth",
+        }
+    except HTTPError as error:
+        message = f"币安公开接口HTTP错误：{error.code}"
+    except URLError as error:
+        message = f"币安公开接口网络错误：{error.reason}"
+    except (ValueError, TypeError, KeyError, OverflowError) as error:
+        message = f"订单簿数据处理失败：{error}"
+    except Exception as error:
+        message = f"订单簿公开接口未知错误：{error}"
+    return {
+        "status": "error",
+        "symbol": normalized_symbol,
+        "market_type": market_type,
+        "message": message,
+    }
