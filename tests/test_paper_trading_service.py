@@ -754,6 +754,7 @@ def test_service_uses_shared_sqlite_transaction_for_open_order_and_account(monke
         kline_provider=provider,
         trading_engine=engine,
         order_state_store=store,
+        account_key="service-paper",
         price_source=lambda symbol: {
             "status": "success", "symbol": symbol, "price": price,
             "timestamp": int(time.time() * 1000),
@@ -797,6 +798,7 @@ def test_service_atomic_open_failure_keeps_order_submitted_and_account_flat(monk
         kline_provider=provider,
         trading_engine=engine,
         order_state_store=store,
+        account_key="service-failure",
         price_source=lambda symbol: {
             "status": "success", "symbol": symbol, "price": price,
             "timestamp": int(time.time() * 1000),
@@ -1877,6 +1879,8 @@ def test_service_cannot_cancel_another_accounts_order(tmp_path):
         expected_order_version=registered["version"],
     )
     assert pending["status"] == "cancel_pending"
+    other_snapshot_before = store.load_account_snapshot("other-account")
+    assert other_snapshot_before is not None
 
     blocked = other.confirm_order_cancel(
         registered["order_id"],
@@ -1886,4 +1890,4 @@ def test_service_cannot_cancel_another_accounts_order(tmp_path):
     assert blocked["status"] == "reconciliation_required"
     assert "跨账户" in blocked["reason"]
     assert store.get_order(registered["order_id"]).status == "CANCEL_PENDING"
-    assert store.load_account_snapshot("other-account") is None
+    assert store.load_account_snapshot("other-account") == other_snapshot_before

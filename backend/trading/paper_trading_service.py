@@ -132,6 +132,11 @@ class PaperTradingService:
                 raise ValueError(
                     "注入的 PaperTrader 与 PaperTradingService 必须共享同一个 state_store 实例"
                 )
+            if (
+                injected_store is self.order_state_store
+                and getattr(injected_trader, "account_key", self.account_key) != self.account_key
+            ):
+                raise ValueError("注入的PaperTrader与PaperTradingService必须使用相同account_key")
             if self.require_account_lease and injected_store is not self.order_state_store:
                 raise ValueError("启用账户租约时，注入的PaperTrader必须共享同一SQLite存储")
             if self.require_account_lease and self._account_lease_acquired:
