@@ -919,3 +919,79 @@ def test_reconcile_from_public_rest_rejects_mismatched_symbol(monkeypatch):
                 "price": 3000, "timestamp": 1760000000000,
             },
         )
+
+
+def test_disconnect_quarantines_all_ticker_prices_until_rest_reconciliation(monkeypatch):
+    client = BinanceFuturesWebSocket(symbols=["BTCUSDT", "ETHUSDT"])
+    callback = Mock()
+    gap_callback = Mock()
+    client.on_price = callback
+    client.on_gap = gap_callback
+    allow_timestamp(monkeypatch)
+    base = 1760000000000
+
+    client.on_message(None, make_message("BTCUSDT", "90000", base))
+    client.on_message(None, make_message("ETHUSDT", "3000", base + 1))
+    assert client.market_data_cache.get_latest_price("BTCUSDT") == 90000
+    assert client.market_data_cache.get_latest_price("ETHUSDT") == 3000
+
+    client.on_close(None, 1006, "network lost")
+
+    assert client.connected is False
+    assert client.market_data_cache.get_latest_price("BTCUSDT") is None
+    assert client.market_data_cache.get_latest_price("ETHUSDT") is None
+    assert client.gap_pending == {"btcusdt", "ethusdt"}
+    assert gap_callback.call_count == 2
+    assert all(
+        item.args[0]["requires_rest_reconciliation"] is True
+        for item in gap_callback.call_args_list
+    )
+
+    # Reconnected stream ticks are not trusted until each symbol is reconciled.
+    client.on_open(None)
+    client.on_message(None, make_message("BTCUSDT", "91000", base + 2000))
+    assert client.market_data_cache.get_latest_price("BTCUSDT") is None
+    assert callback.call_args_list[-1].args[0]["status"] == "gap_pending"
+
+    client.reconcile_symbol("BTCUSDT", "90500", base + 2500)
+    assert client.market_data_cache.get_latest_price("BTCUSDT") == 90500
+    assert "btcusdt" not in client.gap_pending
+    assert "ethusdt" in client.gap_pending
+
+
+def test_websocket_error_invalidates_only_latest_price_not_historical_klines(monkeypatch):
+    cache = MarketDataCache()
+    client = BinanceFuturesWebSocket(
+        symbols=["BTCUSDT"], market_data_cache=cache,
+    )
+    allow_timestamp(monkeypatch)
+    client.on_message(None, make_message("BTCUSDT", "90000", 1760000000000))
+    cache.add_kline("BTCUSDT", {
+        "open": 1, "high": 2, "low": 1, "close": 2,
+        "volume": 10, "open_time": 1760000000000,
+        "close_time": 1760000000999, "interval": "1m",
+    })
+    assert cache.get_latest_price("BTCUSDT") == 90000
+
+    client.on_error(None, RuntimeError("connection reset"))
+
+    assert cache.get_latest_price("BTCUSDT") is None
+    assert len(cache.get_klines("BTCUSDT", interval="1m")) == 1
+    assert "btcusdt" in client.gap_pending
+
+
+def test_rest_reconciliation_failure_keeps_ticker_quarantined(monkeypatch):
+    client = BinanceFuturesWebSocket(symbols=["BTCUSDT"])
+    allow_timestamp(monkeypatch)
+    client.on_message(None, make_message("BTCUSDT", "90000", 1760000000000))
+    client.on_close(None, 1006, "disconnect")
+
+    try:
+        client.reconcile_symbol("BTCUSDT", "91000", 1)
+        assert False, "过期 REST 快照必须被拒绝"
+    except ValueError:
+        pass
+
+    client.on_message(None, make_message("BTCUSDT", "92000", 1760000002000))
+    assert client.market_data_cache.get_latest_price("BTCUSDT") is None
+    assert "btcusdt" in client.gap_pending
