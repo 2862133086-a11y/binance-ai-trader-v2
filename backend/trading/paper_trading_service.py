@@ -1733,6 +1733,71 @@ class PaperTradingService:
             result["order_id"] = order_context["order_id"]
         return result
 
+    def emergency_close_position(self, *, reason, actor):
+        """使用新鲜公开REST报价执行人工紧急模拟平仓；不连接真实账户。"""
+        lease_error = self._account_lease_guard()
+        if lease_error is not None:
+            return lease_error
+        if not isinstance(actor, str) or not actor.strip() or len(actor.strip()) > 128:
+            return {"status": "rejected", "reason": "操作员标识无效"}
+        if not isinstance(reason, str) or not reason.strip() or len(reason.strip()) > 256:
+            return {"status": "rejected", "reason": "紧急平仓原因无效"}
+
+        trader = self.trading_engine.paper_trader
+        position = trader.position
+        if position is None:
+            return {"status": "rejected", "reason": "当前没有模拟持仓"}
+        try:
+            quote = self.price_source(position.symbol)
+        except Exception as error:
+            return {
+                "status": "reconciliation_required",
+                "reason": f"紧急平仓无法取得公开REST报价：{type(error).__name__}",
+                "symbol": position.symbol,
+                "position_unchanged": True,
+                "mode": "paper_only",
+            }
+        if (
+            not isinstance(quote, dict)
+            or quote.get("status") != "success"
+            or quote.get("symbol") != position.symbol
+            or not _valid_positive_finite_number(quote.get("price"))
+            or not validate_market_data(
+                {"price": quote.get("price"), "timestamp": quote.get("timestamp")},
+                max_delay=self.trading_engine.max_market_data_delay,
+            )
+        ):
+            return {
+                "status": "reconciliation_required",
+                "reason": "紧急平仓报价无效、过期或交易对不匹配；未提交模拟平仓",
+                "symbol": position.symbol,
+                "position_unchanged": True,
+                "mode": "paper_only",
+            }
+
+        audit_reason = f"emergency_close:{actor.strip()}:{reason.strip()}"
+        try:
+            result = self.close_position(
+                float(quote["price"]),
+                reason=audit_reason,
+            )
+        except Exception as error:
+            return {
+                "status": "reconciliation_required",
+                "reason": f"紧急模拟平仓结果未知：{type(error).__name__}",
+                "symbol": position.symbol,
+                "position_unchanged": self.trading_engine.paper_trader.position is not None,
+                "mode": "paper_only",
+            }
+        return {
+            **result,
+            "operator_id": actor.strip(),
+            "source": "fresh_public_rest_quote",
+            "quote_timestamp": quote["timestamp"],
+            "reference_price": float(quote["price"]),
+            "mode": "paper_only",
+        }
+
     def update_price(self, symbol, price, timestamp):
         """校验新鲜行情后推送给模拟账户，监控止损和止盈。"""
         lease_error = self._account_lease_guard()
