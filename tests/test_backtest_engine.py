@@ -618,3 +618,97 @@ def test_backtest_rejects_take_profit_on_wrong_side():
     result = engine.run(prices, strategy)
 
     assert result["total_trades"] == 0
+
+
+def test_strategy_receives_only_closed_ohlcv_history_without_future_data():
+    engine = BacktestEngine(
+        initial_balance=200,
+        fee_rate=0,
+        slippage_rate=0,
+    )
+    prices = [
+        {
+            **make_candle(100, 101, 99, 100),
+            "volume": 10,
+            "open_time": 1000,
+            "close_time": 1999,
+        },
+        {
+            **make_candle(100, 102, 99, 101),
+            "volume": 20,
+            "open_time": 2000,
+            "close_time": 2999,
+        },
+        {
+            **make_candle(101, 103, 100, 102),
+            "volume": 30,
+            "open_time": 3000,
+            "close_time": 3999,
+        },
+    ]
+    observed = []
+
+    def strategy(history):
+        observed.append((
+            list(history),
+            [dict(candle) for candle in history.klines],
+        ))
+        return "hold"
+
+    engine.run(prices, strategy)
+
+    assert len(observed) == 2
+    assert observed[0][0] == [100]
+    assert len(observed[0][1]) == 1
+    assert observed[0][1][0]["volume"] == 10
+    assert observed[0][1][0]["close_time"] == 1999
+    assert observed[1][0] == [100, 101]
+    assert len(observed[1][1]) == 2
+    assert observed[1][1][-1]["close"] == 101
+
+
+def test_strategy_cannot_mutate_backtest_candles_through_history():
+    engine = BacktestEngine(
+        initial_balance=200,
+        fee_rate=0,
+        slippage_rate=0,
+    )
+    prices = [
+        {
+            **make_candle(100, 101, 99, 100),
+            "volume": 10,
+        },
+        {
+            **make_candle(100, 102, 99, 101),
+            "volume": 20,
+        },
+        {
+            **make_candle(101, 103, 100, 102),
+            "volume": 30,
+        },
+    ]
+
+    def strategy(history):
+        history.klines[0]["close"] = 999
+        return "hold"
+
+    result = engine.run(prices, strategy)
+
+    assert result["final_balance"] == 200
+
+
+def test_backtest_rejects_invalid_optional_volume():
+    engine = BacktestEngine()
+    prices = [
+        {
+            **make_candle(100, 101, 99, 100),
+            "volume": -1,
+        },
+        {
+            **make_candle(100, 102, 99, 101),
+            "volume": 10,
+        },
+    ]
+
+    with pytest.raises(ValueError, match="volume"):
+        engine.run(prices, lambda history: "hold")
