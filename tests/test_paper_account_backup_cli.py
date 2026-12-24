@@ -204,6 +204,68 @@ def test_cli_emergency_pause_works_during_live_lease_but_resume_is_fenced(tmp_pa
 
 
 
+def _create_backup_with_open_intent(tmp_path):
+    import sqlite3
+
+    database = tmp_path / "intent-source.sqlite3"
+    store = PaperOrderStateStore(database)
+    store.register_order_with_intent(
+        "backup-intent", "BTCUSDT", "BUY", 1,
+        account_key="backup-account",
+        intent={
+            "intent_type": "OPEN", "symbol": "BTCUSDT", "side": "long",
+            "quantity": 1, "stop_loss": 90, "take_profit": None,
+            "is_altcoin": False, "short_approved": False,
+        },
+        created_at=1,
+    )
+    backup = tmp_path / "intent-backup.sqlite3"
+    store.backup_to(backup)
+    return backup
+
+
+def test_backup_verification_rejects_semantically_invalid_intent_with_valid_hash(tmp_path):
+    import hashlib
+    import json
+    import sqlite3
+    import pytest
+
+    backup = _create_backup_with_open_intent(tmp_path)
+    with sqlite3.connect(backup) as connection:
+        payload = json.loads(connection.execute(
+            "SELECT payload_json FROM paper_order_intents WHERE order_id=?",
+            ("backup-intent",),
+        ).fetchone()[0])
+        payload["stop_loss"] = "not-a-number"
+        encoded = json.dumps(
+            payload, ensure_ascii=False, allow_nan=False,
+            sort_keys=True, separators=(",", ":"),
+        )
+        digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+        connection.execute(
+            "UPDATE paper_order_intents SET payload_json=?, payload_hash=? WHERE order_id=?",
+            (encoded, digest, "backup-intent"),
+        )
+
+    with pytest.raises(ValueError, match="intent|数值"):
+        PaperOrderStateStore.verify_backup(backup)
+
+
+def test_backup_verification_rejects_order_intent_binding_mismatch(tmp_path):
+    import sqlite3
+    import pytest
+
+    backup = _create_backup_with_open_intent(tmp_path)
+    with sqlite3.connect(backup) as connection:
+        connection.execute(
+            "UPDATE paper_orders SET quantity=? WHERE order_id=?",
+            (2, "backup-intent"),
+        )
+
+    with pytest.raises(ValueError, match="订单与持久化intent不一致"):
+        PaperOrderStateStore.verify_backup(backup)
+
+
 def test_backup_verification_rejects_non_finite_snapshot_json(tmp_path):
     import sqlite3
     import pytest
