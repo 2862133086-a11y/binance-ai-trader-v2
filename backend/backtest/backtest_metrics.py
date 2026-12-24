@@ -152,6 +152,17 @@ def calculate_backtest_metrics(result):
                 f"第{index + 1}笔交易手续费不能为负数"
             )
 
+        # 验证毛盈亏减去手续费是否等于净盈亏。
+        if not math.isclose(
+            gross_pnl - fees,
+            pnl,
+            rel_tol=1e-8,
+            abs_tol=1e-7,
+        ):
+            raise ValueError(
+                f"第{index + 1}笔交易毛盈亏、手续费与净盈亏不一致"
+            )
+
         expected_balance = previous_balance + pnl
 
         if not math.isfinite(expected_balance):
