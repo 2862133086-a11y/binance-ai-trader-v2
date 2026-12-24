@@ -798,6 +798,12 @@ class PaperTradingService:
             )
         except (ValueError, RuntimeError) as error:
             return {"status": "rejected", "reason": str(error), "order_id": order_id}
+        except Exception as error:
+            return {
+                "status": "reconciliation_required",
+                "reason": f"开仓成交幂等记录不可读取，禁止成交：{type(error).__name__}",
+                "order_id": order_id,
+            }
         if replay is not None:
             return {
                 "status": "duplicate", "order": replay["order"],
@@ -1110,6 +1116,12 @@ class PaperTradingService:
             )
         except (ValueError, RuntimeError) as error:
             return {"status": "rejected", "reason": str(error), "order_id": order_id}
+        except Exception as error:
+            return {
+                "status": "reconciliation_required",
+                "reason": f"平仓成交幂等记录不可读取，禁止成交：{type(error).__name__}",
+                "order_id": order_id,
+            }
         if replay is not None:
             return {
                 "status": "duplicate", "order": replay["order"],
