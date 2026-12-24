@@ -82,6 +82,27 @@ class FundingArbitragePositionLifecycleRuntime:
                 "reason": f"结算调度异常：{type(error).__name__}",
                 "automatic_retry_allowed": False,
             }
+        if not isinstance(settlement, dict):
+            settlement = {
+                "status": "reconciliation_required",
+                "reason": "结算调度返回格式无效",
+                "automatic_retry_allowed": False,
+            }
+        elif settlement.get("status") not in {
+            "settled",
+            "no_new_events",
+            "waiting",
+            "data_unavailable",
+            "no_position",
+            "error",
+            "reconciliation_required",
+        }:
+            settlement = {
+                "status": "reconciliation_required",
+                "reason": "结算调度返回未知状态",
+                "automatic_retry_allowed": False,
+                "raw_result": settlement,
+            }
 
         # 结算完成后重新读取账户，避免把旧的会计游标或已关闭持仓用于监控。
         try:
@@ -111,6 +132,13 @@ class FundingArbitragePositionLifecycleRuntime:
                 "reconciliation_required",
                 "结算后持仓身份发生变化，停止本轮风险评估",
                 settlement=settlement,
+            )
+        if settlement.get("status") == "no_position":
+            return self._result(
+                "reconciliation_required",
+                "结算调度报告无持仓，但账户仍存在持仓",
+                settlement=settlement,
+                automatic_retry_allowed=False,
             )
 
         try:
