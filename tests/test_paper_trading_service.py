@@ -3418,3 +3418,66 @@ def test_execution_readiness_rejects_semantically_corrupt_account_snapshot(tmp_p
     assert readiness["status"] == "reconciliation_required"
     assert "语义校验失败" in readiness["reason"]
     assert trader.position is None
+
+
+
+def test_open_partial_fill_racing_cancel_request_is_preserved_before_cancel_terminal(tmp_path):
+    service, trader, store = make_store_backed_service(tmp_path)
+    registered = service.register_partial_open_order(
+        "BTCUSDT", "long", 0.02, stop_loss=95,
+    )
+    pending = service.request_order_cancel(
+        registered["order_id"], event_id="open-cancel-request-race",
+        expected_order_version=registered["version"],
+    )
+    assert pending["status"] == "cancel_pending"
+
+    # A fill acknowledged while cancellation is pending remains a valid fill.
+    filled = service.apply_open_fill(
+        registered["order_id"], 0.01, 100,
+        expected_order_version=pending["version"],
+        event_id="open-fill-during-cancel",
+    )
+    assert filled["status"] == "partially_filled"
+    assert filled["order"].status == "CANCEL_PENDING"
+    assert trader.position.quantity == pytest.approx(0.01)
+
+    cancelled = service.confirm_order_cancel(
+        registered["order_id"], event_id="open-cancel-confirm-race",
+        expected_order_version=filled["order"].version,
+    )
+    assert cancelled["status"] == "cancelled"
+    persisted = store.load_account_snapshot("partial-service-test")
+    order = store.get_order(registered["order_id"])
+    assert order.status == "CANCELLED"
+    assert order.filled_quantity == pytest.approx(0.01)
+    assert persisted["state"]["position"]["quantity"] == pytest.approx(0.01)
+    assert trader.position.quantity == pytest.approx(0.01)
+
+
+def test_fill_after_confirmed_cancel_is_rejected_without_account_mutation(tmp_path):
+    service, trader, store = make_store_backed_service(tmp_path)
+    registered = service.register_partial_open_order(
+        "BTCUSDT", "long", 0.02, stop_loss=95,
+    )
+    pending = service.request_order_cancel(
+        registered["order_id"], event_id="open-cancel-request-first",
+        expected_order_version=registered["version"],
+    )
+    cancelled = service.confirm_order_cancel(
+        registered["order_id"], event_id="open-cancel-confirm-first",
+        expected_order_version=pending["version"],
+    )
+    assert cancelled["status"] == "cancelled"
+    before = store.load_account_snapshot("partial-service-test")
+
+    late_fill = service.apply_open_fill(
+        registered["order_id"], 0.01, 100,
+        expected_order_version=cancelled["version"],
+        event_id="open-late-fill-after-cancel",
+    )
+    assert late_fill["status"] == "rejected"
+    assert store.get_order(registered["order_id"]).status == "CANCELLED"
+    assert store.get_order(registered["order_id"]).filled_quantity == 0
+    assert store.load_account_snapshot("partial-service-test") == before
+    assert trader.position is None
