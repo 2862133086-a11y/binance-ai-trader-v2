@@ -140,6 +140,7 @@ def test_negative_funding_pays_long_perpetual_leg():
     result = trader.settle_funding(
         funding_rate=-0.001,
         mark_price=100_000,
+        spot_price=99_000,
         timestamp_ms=8 * 60 * 60 * 1000,
     )
     assert result["status"] == "settled"
@@ -244,3 +245,24 @@ def test_invalid_account_configuration_is_rejected():
 
     with pytest.raises(ValueError):
         FundingArbitragePaperTrader(initial_balance=0)
+
+def test_negative_funding_settlement_requires_spot_price_for_borrow_cost():
+    trader = make_trader(
+        spot_borrow_available=True,
+        spot_borrow_rate_per_hour=0.00001,
+    )
+    trader.open_position(
+        candidate(rate=-0.001), timestamp_ms=1_000,
+        spot_reference_price=100_000, perpetual_reference_price=100_000,
+    )
+    before = trader.balance
+    result = trader.settle_funding(
+        funding_rate=-0.001,
+        mark_price=100_000,
+        timestamp_ms=8 * 60 * 60 * 1000,
+    )
+
+    assert result["status"] == "rejected"
+    assert trader.balance == before
+    assert trader.position["funding_events"] == 0
+
