@@ -797,3 +797,36 @@ def test_execute_rechecks_risk_reward_after_order_book_fill():
     assert result["status"] == "rejected"
     assert "实际风险收益比" in result["reason"]
     assert trader.position is None
+
+
+
+def test_execute_rechecks_reward_ratio_after_simulated_entry_slippage():
+    trader = PaperTrader(
+        fee_rate=0,
+        slippage_rate=0.01,
+    )
+    engine = TradingEngine(paper_trader=trader)
+    analysis = {
+        "status": "success",
+        "symbol": "BTCUSDT",
+        "decision": "LONG",
+        "is_altcoin": False,
+        "short_approved": False,
+        "current_price": 100,
+        "atr": 1,
+        "stop_loss": 95,
+        "take_profit": 108,
+    }
+
+    result = engine.execute(
+        analysis,
+        entry_price=100,
+        entry_timestamp=time.time(),
+        entry_symbol="BTCUSDT",
+        order_book=make_order_book(),
+    )
+
+    # 参考价RR约1.6，但开仓滑点后实际RR明显低于1.5。
+    assert result["status"] == "rejected"
+    assert "实际风险收益比" in result["reason"]
+    assert trader.position is None
