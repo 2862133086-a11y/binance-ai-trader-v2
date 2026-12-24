@@ -261,9 +261,31 @@ class FundingArbitrageExecutionCoordinator:
                 perpetual_execution_price=perpetual_execution_price,
             )
             if result.get("status") != "opened":
+                # 两腿已模拟成交但账户拒绝接管时，不能只返回rejected：
+                # 必须将已成交敞口按往返费用/滑点估算紧急退出并记入独立流水。
+                emergency_cost = (
+                    (spot_filled + perp_filled)
+                    * (
+                        2 * self.paper_trader.fee_rate
+                        + 2 * self.paper_trader.slippage_rate
+                    )
+                )
+                ledger = self.paper_trader.record_standalone_execution_cost(
+                    emergency_cost,
+                    reason="filled_legs_rejected_by_paper_account",
+                    timestamp_ms=timestamp_ms,
+                )
                 event = {
-                    "status": "rejected",
-                    "reason": result.get("reason", "模拟账户拒绝开仓"),
+                    "status": (
+                        "emergency_unwind"
+                        if ledger.get("status") == "recorded"
+                        else "emergency_unwind_accounting_failed"
+                    ),
+                    "reason": result.get("reason", "模拟账户拒绝接管已成交双腿"),
+                    "spot_filled_usdt": round(spot_filled, 8),
+                    "perpetual_filled_usdt": round(perp_filled, 8),
+                    "estimated_emergency_cost_usdt": round(emergency_cost, 8),
+                    "ledger_result": ledger,
                     "position_opened": False,
                     "mode": "paper_only",
                 }
