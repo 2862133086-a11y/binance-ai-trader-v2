@@ -124,6 +124,11 @@ def evaluate_funding_arbitrage(
 
     if funding_events <= 0:
         return _reject("计划持有期内没有资金费结算，不能构成资金费套利")
+    if funding_events > 1:
+        return _reject(
+            "当前仅支持下一次结算的单期预测；持有期覆盖多次结算时，"
+            "必须先接入逐次预测快照，不能重复外推下一期费率"
+        )
 
     if predicted_funding_rate > 0:
         direction = "spot_long_perpetual_short"
