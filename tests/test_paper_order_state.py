@@ -128,3 +128,19 @@ def test_rejection_requires_reason_and_zero_fill(tmp_path):
     rejected = store.apply_event("o-9", event_id="r2", status="REJECTED", rejection_reason="paper risk check failed", event_time=3)
     assert rejected.status == "REJECTED"
     assert rejected.rejection_reason == "paper risk check failed"
+
+
+
+def test_list_orders_filters_unresolved_orders_and_is_deterministic(tmp_path):
+    store = make_store(tmp_path)
+    store.register_order("z-order", "BTCUSDT", "BUY", 1, created_at=2)
+    store.register_order("a-order", "ETHUSDT", "SELL", 2, created_at=1)
+    store.apply_event("z-order", event_id="zs", status="SUBMITTED", event_time=3)
+    store.apply_event("a-order", event_id="as", status="SUBMITTED", event_time=3)
+    store.apply_event("a-order", event_id="ar", status="REJECTED", rejection_reason="risk rejected", event_time=4)
+
+    assert [item.order_id for item in store.list_orders()] == ["a-order", "z-order"]
+    assert [item.order_id for item in store.list_orders(active_only=True)] == ["z-order"]
+    assert store.list_orders(active_only=True, limit=1)[0].order_id == "z-order"
+    with pytest.raises(ValueError, match="limit"):
+        store.list_orders(limit=0)

@@ -171,6 +171,22 @@ class PaperOrderStateStore:
             row = db.execute("SELECT * FROM paper_orders WHERE order_id = ?", (order_id,)).fetchone()
         return self._from_row(row) if row else None
 
+    def list_orders(self, *, active_only: bool = False, limit: int = 500) -> list[PaperOrder]:
+        """按创建时间列出订单；active_only 仅返回需要恢复核对的非终态订单。"""
+        if not isinstance(active_only, bool):
+            raise ValueError("active_only 必须是布尔值")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 5000:
+            raise ValueError("limit 必须是 1 到 5000 之间的整数")
+        query = "SELECT * FROM paper_orders"
+        params = ()
+        if active_only:
+            query += " WHERE status NOT IN ('FILLED', 'CANCELLED', 'REJECTED', 'EXPIRED')"
+        query += " ORDER BY created_at, order_id LIMIT ?"
+        params = (limit,)
+        with self._connect() as db:
+            rows = db.execute(query, params).fetchall()
+        return [self._from_row(row) for row in rows]
+
     def list_events(self, order_id: str) -> list[dict]:
         with self._connect() as db:
             rows = db.execute(
