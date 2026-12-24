@@ -583,6 +583,10 @@ class PaperOrderStateStore:
                 "order_count": connection.execute("SELECT COUNT(*) FROM paper_orders").fetchone()[0],
                 "intent_count": len(intents),
                 "event_count": connection.execute("SELECT COUNT(*) FROM paper_order_events").fetchone()[0],
+                "active_lease_count": connection.execute(
+                    "SELECT COUNT(*) FROM paper_account_leases WHERE lease_until > ?",
+                    (time.time(),),
+                ).fetchone()[0],
             }
         except (sqlite3.DatabaseError, json.JSONDecodeError) as error:
             raise ValueError(f"备份文件无法读取或结构损坏：{error}") from error
@@ -656,7 +660,9 @@ class PaperOrderStateStore:
     @classmethod
     def restore_to_new_path(cls, backup_path: str | Path, destination_path: str | Path):
         """只恢复到全新路径，绝不覆盖现有/正在运行的账户数据库。"""
-        cls.verify_backup(backup_path)
+        report = cls.verify_backup(backup_path)
+        if report["active_lease_count"]:
+            raise RuntimeError("备份仍包含有效账户租约，停止原服务并等待租约过期后再恢复")
         destination = cls._copy_database_atomically(backup_path, destination_path)
         cls.verify_backup(destination)
         return cls(destination)

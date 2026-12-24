@@ -815,6 +815,26 @@ def test_paper_account_backup_verify_and_restore_to_new_path(tmp_path):
     assert restored.get_order_intent("backup-account", "backup-order")["intent_type"] == "OPEN"
 
 
+def test_restore_refuses_backup_with_live_account_lease(tmp_path):
+    store = PaperOrderStateStore(tmp_path / "leased-source.sqlite3")
+    store.save_account_snapshot(
+        "leased-account", {"balance": 200, "position": None},
+        expected_version=0,
+    )
+    assert store.acquire_account_lease(
+        "leased-account", "active-worker", ttl_seconds=60,
+    )
+    backup_path = tmp_path / "leased-backup.sqlite3"
+    store.backup_to(backup_path)
+
+    report = PaperOrderStateStore.verify_backup(backup_path)
+    assert report["active_lease_count"] == 1
+    with pytest.raises(RuntimeError, match="有效账户租约"):
+        PaperOrderStateStore.restore_to_new_path(
+            backup_path, tmp_path / "restored-leased.sqlite3",
+        )
+
+
 def test_paper_account_backup_refuses_overwrite_and_detects_corruption(tmp_path):
     store = PaperOrderStateStore(tmp_path / "paper-source.sqlite3")
     backup_path = tmp_path / "paper-backup.sqlite3"
