@@ -1040,6 +1040,8 @@ def test_account_lease_allows_only_one_simultaneous_multiprocess_owner(tmp_path)
 
     context = multiprocessing.get_context("spawn")
     database = str(tmp_path / "multiprocess-leases.sqlite3")
+    # Initialize schema and WAL once before worker processes race on the lease.
+    PaperOrderStateStore(database)
     barrier = context.Barrier(2)
     results = context.Queue()
     workers = [
