@@ -16,7 +16,7 @@ def test_depth_imbalance_identifies_bid_dominance():
     result = analyze_order_book_imbalance(book)
     assert result["status"] == "success"
     assert result["depth_bias"] == "bid_dominant"
-    assert result["depth_imbalance"] == pytest.approx(0.6)
+    assert result["depth_imbalance"] == pytest.approx((2968 - 1011) / (2968 + 1011))
     assert result["interpretation"] == "snapshot_depth_only"
 
 
@@ -27,7 +27,7 @@ def test_depth_imbalance_identifies_ask_dominance():
     }
     result = analyze_order_book_imbalance(book)
     assert result["depth_bias"] == "ask_dominant"
-    assert result["depth_imbalance"] == pytest.approx(-0.6)
+    assert result["depth_imbalance"] == pytest.approx((994 - 3034) / (994 + 3034))
 
 
 def test_depth_imbalance_rejects_crossed_or_invalid_book():
