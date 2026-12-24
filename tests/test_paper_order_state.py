@@ -185,6 +185,23 @@ def test_list_orders_filters_unresolved_orders_and_is_deterministic(tmp_path):
 
 
 
+def test_account_snapshot_load_rejects_non_finite_json(tmp_path):
+    import sqlite3
+
+    database = tmp_path / "corrupt-snapshot.sqlite3"
+    store = make_store(tmp_path)
+    store.save_account_snapshot(
+        "corrupt-load", {"balance": 200.0, "position": None}, expected_version=0,
+    )
+    with sqlite3.connect(database) as connection:
+        connection.execute(
+            "UPDATE paper_account_snapshots SET payload_json=? WHERE account_key=?",
+            ('{"balance":NaN,"position":null}', "corrupt-load"),
+        )
+    with pytest.raises(ValueError, match="模拟账户快照损坏"):
+        store.load_account_snapshot("corrupt-load")
+
+
 def test_account_snapshot_uses_versioned_sqlite_storage(tmp_path):
     store = make_store(tmp_path)
     assert store.load_account_snapshot("paper-main") is None
