@@ -40,6 +40,7 @@ def test_backtest_long_trade():
 
     assert result["total_trades"] == 1
     assert result["trades"][0]["side"] == "long"
+    assert result["trades"][0]["entry_index"] == 1
     assert result["trades"][0]["reason"] == "end_of_data"
     assert result["final_balance"] > 200
 
