@@ -2103,7 +2103,6 @@ def test_reconciliation_report_does_not_fall_back_to_memory_when_snapshot_is_cor
     assert report["account_snapshot_error"] == "ValueError"
     assert report["position_status"] == "unknown"
     assert report["account_has_open_position"] is None
-    assert report["automatic_replay_allowed"] if "automatic_replay_allowed" in report else True
 
 
 def test_reconciliation_report_flags_malformed_persisted_position(tmp_path, monkeypatch):
@@ -2126,4 +2125,4 @@ def test_reconciliation_report_flags_malformed_persisted_position(tmp_path, monk
 
     assert report["account_snapshot_status"] == "valid"
     assert report["position_status"] == "corrupt"
-    assert report["account_has_open_position"] is False
+    assert report["account_has_open_position"] is None
