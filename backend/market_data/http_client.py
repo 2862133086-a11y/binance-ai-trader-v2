@@ -1,6 +1,7 @@
 """公开行情 HTTP 请求的统一有界重试策略。"""
 
 import json
+from email.utils import parsedate_to_datetime
 import math
 import time
 from urllib.error import HTTPError, URLError
@@ -38,7 +39,11 @@ def request_json(url, *, timeout, opener, max_retries=MAX_RETRIES,
                 try:
                     delay = float(retry_after)
                 except (TypeError, ValueError, OverflowError):
-                    delay = base * (2 ** attempt)
+                    try:
+                        retry_at = parsedate_to_datetime(retry_after)
+                        delay = max(0.0, retry_at.timestamp() - time.time())
+                    except (TypeError, ValueError, OverflowError):
+                        raise error
                 if not math.isfinite(delay) or delay < 0 or delay > MAX_RETRY_AFTER_SECONDS:
                     raise
             else:
