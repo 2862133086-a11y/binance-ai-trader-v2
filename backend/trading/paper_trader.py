@@ -1034,7 +1034,7 @@ class PaperTrader:
                 history=[*self.history, result],
                 bankrupt=new_bankrupt,
             )
-        except ValueError:
+        except (ValueError, RuntimeError):
             self.account_risk_manager.restore(previous_risk_state)
             self.last_stop_loss_timestamp = (
                 previous_stop_loss_timestamp
