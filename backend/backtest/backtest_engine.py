@@ -245,6 +245,20 @@ class BacktestEngine:
         if side == "short" and stop_loss <= entry_price:
             return None
 
+        take_profit = signal.get("take_profit")
+
+        if take_profit is not None:
+            if not _valid_number(take_profit) or take_profit <= 0:
+                return None
+
+            take_profit = float(take_profit)
+
+            if side == "long" and take_profit <= entry_price:
+                return None
+
+            if side == "short" and take_profit >= entry_price:
+                return None
+
         if side == "short":
             if not self.allow_short:
                 return None
@@ -313,6 +327,7 @@ class BacktestEngine:
             "entry_price": entry_price,
             "reference_entry_price": reference_price,
             "stop_loss": stop_loss,
+            "take_profit": take_profit,
             "quantity": quantity,
             "entry_fee": entry_fee,
             "risk_amount": sized["risk_amount"],
@@ -389,6 +404,7 @@ class BacktestEngine:
             "exit_price": exit_price,
             "reference_exit_price": reference_exit_price,
             "stop_loss": position["stop_loss"],
+            "take_profit": position.get("take_profit"),
             "quantity": position["quantity"],
             "risk_amount": position["risk_amount"],
             "gross_pnl": gross_pnl,
@@ -495,15 +511,19 @@ class BacktestEngine:
 
             stopped_out = False
 
-            # 检查当前K线是否触发止损。
+            # 同一根K线同时触及止损和止盈时，保守地假设止损先成交。
             if position is not None:
-
                 stop_loss = position["stop_loss"]
+                take_profit = position.get("take_profit")
 
                 if position["side"] == "long":
-                    triggered = candle["low"] <= stop_loss
+                    stop_triggered = candle["low"] <= stop_loss
+                    take_profit_triggered = (
+                        take_profit is not None
+                        and candle["high"] >= take_profit
+                    )
 
-                    if triggered:
+                    if stop_triggered:
                         reference_exit = min(
                             candle["open"],
                             stop_loss,
@@ -519,10 +539,29 @@ class BacktestEngine:
                         position = None
                         stopped_out = True
 
-                else:
-                    triggered = candle["high"] >= stop_loss
+                    elif take_profit_triggered:
+                        reference_exit = max(
+                            candle["open"],
+                            take_profit,
+                        )
 
-                    if triggered:
+                        self._close_position(
+                            position,
+                            reference_exit,
+                            index,
+                            "take_profit",
+                        )
+
+                        position = None
+
+                else:
+                    stop_triggered = candle["high"] >= stop_loss
+                    take_profit_triggered = (
+                        take_profit is not None
+                        and candle["low"] <= take_profit
+                    )
+
+                    if stop_triggered:
                         reference_exit = max(
                             candle["open"],
                             stop_loss,
@@ -537,6 +576,21 @@ class BacktestEngine:
 
                         position = None
                         stopped_out = True
+
+                    elif take_profit_triggered:
+                        reference_exit = min(
+                            candle["open"],
+                            take_profit,
+                        )
+
+                        self._close_position(
+                            position,
+                            reference_exit,
+                            index,
+                            "take_profit",
+                        )
+
+                        position = None
 
             # 止损后观察下一根完整K线。
             if stopped_out:
