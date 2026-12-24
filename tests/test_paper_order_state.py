@@ -650,3 +650,30 @@ def test_account_lease_fences_atomic_partial_fill_commit(tmp_path):
         )
     assert store.get_order(order.order_id).filled_quantity == 0
     assert store.load_account_snapshot("lease-fill")["state"]["balance"] == 200
+
+
+def test_expired_lease_cannot_be_bypassed_with_old_event_timestamp(tmp_path):
+    store = make_store(tmp_path)
+    now = time.time()
+    assert store.acquire_account_lease(
+        "expired-fence", "owner-a", ttl_seconds=5, now=now - 20,
+    )
+    order = store.register_order_with_intent(
+        "expired-lease-order", "BTCUSDT", "BUY", 1,
+        account_key="expired-fence",
+        intent={
+            "intent_type": "OPEN", "symbol": "BTCUSDT", "side": "long",
+            "quantity": 1, "stop_loss": 90, "take_profit": None,
+            "is_altcoin": False, "short_approved": False,
+        },
+        lease_owner_id="owner-a",
+        created_at=1,
+    )
+    with pytest.raises(RuntimeError, match="owner不匹配"):
+        store.apply_event(
+            order.order_id, event_id="expired-lease-old-event",
+            status="SUBMITTED", expected_version=0,
+            event_time=2, account_key="expired-fence",
+            lease_owner_id="owner-a",
+        )
+    assert store.get_order(order.order_id).status == "NEW"

@@ -321,3 +321,15 @@ docker compose down
 监控器默认每5分钟筛选并扫描最多20个高流动性USDT山寨币，结果写入 `data/altcoin_scan_history.jsonl`，日志按50MB上限轮转并保留3份备份。可在 `docker-compose.yml` 中调整周期、扫描数量和成交额门槛。
 
 该容器不需要币安API密钥，不读取账户，不会下单。真实行情连通性仍需通过公开API smoke test 或手动扫描工作流验证。
+
+
+### 普通模拟账户多实例保护（可选）
+普通模拟账户默认仍采用单服务实例部署。需要启用SQLite账户租约时，可设置：
+
+```bash
+PAPER_REQUIRE_ACCOUNT_LEASE=true
+```
+
+启用后，PaperTradingService会获取账户租约，并在每次写入前续租；SQLite写事务还会再次核验租约owner和有效期，避免租约检查与提交之间被其他实例接管。租约默认有效期为60秒，可在构造PaperTradingService时通过`account_lease_ttl_seconds`调整。
+
+租约丢失后旧实例会拒绝继续写入，不会自动抢回租约。服务空闲超过租约期限后，其他实例可以接管；旧实例下一次写操作会失败。生产部署应统一通过PaperTradingService操作账户，不要绕过服务直接调用PaperTrader或无账户归属的旧式订单写入接口。该保护仍属于模拟账户基础设施，不代表实盘交易已获准。
