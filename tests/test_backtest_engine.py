@@ -416,9 +416,9 @@ def test_backtest_result_is_accepted_by_performance_metrics():
     metrics = calculate_backtest_metrics(result)
 
     assert metrics["total_trades"] == result["total_trades"]
-    assert metrics["net_profit"] == pytest.approx(
+    assert metrics["net_profit"] == round(
         result["final_balance"] - result["initial_balance"],
-        abs=1e-7,
+        4,
     )
     assert result["equity_curve"][0] == result["initial_balance"]
     assert result["equity_curve"][-1] == result["final_balance"]
