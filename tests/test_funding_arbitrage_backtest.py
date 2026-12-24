@@ -115,3 +115,30 @@ def test_backtest_does_not_use_actual_rate_to_make_entry_decision():
     )])
     assert result["closed_trades"] == 0
     assert result["skipped_signals"] == 1
+
+def test_negative_funding_backtest_requires_spot_prices_for_borrow_cost():
+    negative = signal(
+        predicted_funding_rate=-0.001,
+        spot_borrow_available=True,
+        spot_borrow_rate_per_hour=0.00001,
+        actual_funding_events=[{
+            "timestamp_ms": NEXT_FUNDING,
+            "funding_rate": -0.001,
+            "mark_price": 100_000.0,
+            "spot_price": 99_000.0,
+        }],
+    )
+    result = run([negative])
+    assert result["closed_trades"] == 1
+    assert result["trades"][0]["borrow_cost_usdt"] > 0
+
+
+def test_negative_funding_backtest_rejects_missing_spot_settlement_price():
+    negative = signal(
+        predicted_funding_rate=-0.001,
+        spot_borrow_available=True,
+        spot_borrow_rate_per_hour=0.00001,
+    )
+    with pytest.raises(ValueError, match="缺少有效现货价格"):
+        run([negative])
+
