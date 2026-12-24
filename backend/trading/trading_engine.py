@@ -149,6 +149,56 @@ class TradingEngine:
         self.min_altcoin_risk_reward_ratio = float(
             min_altcoin_risk_reward_ratio
         )
+        self._analysis_secret = secrets.token_bytes(32)
+
+    def _analysis_signature(self, analysis):
+        """对本引擎生成的分析结果签名，防止执行前被调用方篡改。"""
+        if not isinstance(analysis, dict):
+            return None
+
+        payload = {
+            key: value
+            for key, value in analysis.items()
+            if key != "_execution_signature"
+        }
+        try:
+            encoded = json.dumps(
+                payload,
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+                allow_nan=False,
+            ).encode("utf-8")
+        except (TypeError, ValueError, OverflowError):
+            return None
+
+        return hmac.new(
+            self._analysis_secret,
+            encoded,
+            hashlib.sha256,
+        ).hexdigest()
+
+    def _seal_analysis(self, analysis):
+        """为当前引擎生成的分析结果附加内部执行签名。"""
+        signature = self._analysis_signature(analysis)
+        if signature is None:
+            raise ValueError("分析结果无法签名")
+        analysis["_execution_signature"] = signature
+        return analysis
+
+    def _verify_analysis(self, analysis):
+        if not isinstance(analysis, dict):
+            return False
+
+        provided = analysis.get("_execution_signature")
+        if not isinstance(provided, str):
+            return False
+
+        expected = self._analysis_signature(analysis)
+        if expected is None:
+            return False
+
+        return hmac.compare_digest(provided, expected)
 
     def analyze(
         self,
@@ -364,7 +414,7 @@ class TradingEngine:
                 f"风险收益比{risk_reward_ratio:.3f}低于最低要求{minimum_ratio:.3f}",
             )
 
-        return {
+        result = {
             "status": "success",
             "symbol": symbol,
             "decision": decision["decision"],
@@ -388,6 +438,7 @@ class TradingEngine:
             "short_approved": short_approved,
             "short_audit": short_audit,
         }
+        return self._seal_analysis(result)
 
     def execute(
         self,
@@ -407,6 +458,12 @@ class TradingEngine:
             return {
                 "status": "rejected",
                 "reason": "分析结果格式无效",
+            }
+
+        if not self._verify_analysis(analysis):
+            return {
+                "status": "rejected",
+                "reason": "分析结果未由当前交易引擎签发或内容已被修改",
             }
 
         if analysis.get("status") != "success":
