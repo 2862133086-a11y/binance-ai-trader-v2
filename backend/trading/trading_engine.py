@@ -66,6 +66,8 @@ class TradingEngine:
         atr_multiplier=1.5,
         max_market_data_delay=30,
         max_entry_deviation_atr=0.5,
+        min_risk_reward_ratio=1.5,
+        min_altcoin_risk_reward_ratio=2.0,
     ):
         if paper_trader is None:
             paper_trader = PaperTrader()
@@ -106,6 +108,15 @@ class TradingEngine:
         ):
             raise ValueError("最大入场偏离ATR倍数必须是有限正数")
 
+        if (
+            not _valid_number(min_risk_reward_ratio)
+            or min_risk_reward_ratio <= 0
+            or not _valid_number(min_altcoin_risk_reward_ratio)
+            or min_altcoin_risk_reward_ratio <= 0
+            or min_altcoin_risk_reward_ratio < min_risk_reward_ratio
+        ):
+            raise ValueError("风险收益比阈值无效，山寨币阈值不得低于普通币")
+
         self.paper_trader = paper_trader
         self.trend_short_period = trend_short_period
         self.trend_long_period = trend_long_period
@@ -115,6 +126,10 @@ class TradingEngine:
         self.max_market_data_delay = float(max_market_data_delay)
         self.max_entry_deviation_atr = float(
             max_entry_deviation_atr
+        )
+        self.min_risk_reward_ratio = float(min_risk_reward_ratio)
+        self.min_altcoin_risk_reward_ratio = float(
+            min_altcoin_risk_reward_ratio
         )
 
     def analyze(
@@ -290,6 +305,18 @@ class TradingEngine:
 
         if not _valid_number(risk_reward_ratio):
             return _hold(symbol, "风险收益比计算无效")
+
+        minimum_ratio = (
+            self.min_altcoin_risk_reward_ratio
+            if is_altcoin
+            else self.min_risk_reward_ratio
+        )
+
+        if risk_reward_ratio < minimum_ratio:
+            return _hold(
+                symbol,
+                f"风险收益比{risk_reward_ratio:.3f}低于最低要求{minimum_ratio:.3f}",
+            )
 
         short_approved = False
         short_audit = None
@@ -618,6 +645,21 @@ class TradingEngine:
                 return {
                     "status": "rejected",
                     "reason": "实际风险收益比计算无效",
+                }
+
+            minimum_ratio = (
+                self.min_altcoin_risk_reward_ratio
+                if is_altcoin
+                else self.min_risk_reward_ratio
+            )
+
+            if execution_risk_reward_ratio < minimum_ratio:
+                return {
+                    "status": "rejected",
+                    "reason": (
+                        f"实际风险收益比{execution_risk_reward_ratio:.3f}"
+                        f"低于最低要求{minimum_ratio:.3f}"
+                    ),
                 }
 
             position = self.paper_trader.open_position(
