@@ -387,9 +387,13 @@ class PaperOrderStateStore:
                 )
                 db.execute(
                     """INSERT INTO paper_order_intents
-                       (order_id, account_key, intent_type, payload_json, payload_hash, created_at)
-                       VALUES (?, ?, 'CLOSE', ?, ?, ?)""",
-                    (order_id.strip(), key, intent_payload, intent_digest, timestamp),
+                       (order_id, account_key, intent_type, schema_version,
+                        payload_json, payload_hash, created_at, updated_at)
+                       VALUES (?, ?, 'CLOSE', 1, ?, ?, ?, ?)""",
+                    (
+                        order_id.strip(), key, intent_payload, intent_digest,
+                        timestamp, timestamp,
+                    ),
                 )
                 db.execute(
                     """INSERT INTO paper_order_events
