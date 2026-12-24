@@ -586,3 +586,62 @@ def test_execute_rejects_order_book_with_excessive_spread():
 
     assert result["status"] == "rejected"
     assert "订单簿风险审核" in result["reason"]
+
+
+def test_execute_uses_order_book_estimated_fill_as_entry_reference():
+    trader = PaperTrader(
+        fee_rate=0,
+        slippage_rate=0,
+    )
+    engine = TradingEngine(paper_trader=trader)
+    analysis = {
+        "status": "success",
+        "symbol": "BTCUSDT",
+        "decision": "LONG",
+        "is_altcoin": False,
+        "short_approved": False,
+        "current_price": 100,
+        "atr": 1,
+        "stop_loss": 95,
+    }
+    book = make_order_book()
+    book["asks"] = [
+        ["100.01", "0.1"],
+        ["100.10", "1000"],
+    ]
+
+    result = engine.execute(
+        analysis,
+        entry_price=100,
+        entry_timestamp=time.time(),
+        entry_symbol="BTCUSDT",
+        order_book=book,
+    )
+
+    assert result["status"] == "executed"
+    assert result["entry_price"] == pytest.approx(100.055)
+
+
+def test_execute_rejects_quote_far_from_order_book_mid():
+    engine = TradingEngine()
+    analysis = {
+        "status": "success",
+        "symbol": "BTCUSDT",
+        "decision": "LONG",
+        "is_altcoin": False,
+        "short_approved": False,
+        "current_price": 100,
+        "atr": 10,
+        "stop_loss": 95,
+    }
+
+    result = engine.execute(
+        analysis,
+        entry_price=100.6,
+        entry_timestamp=time.time(),
+        entry_symbol="BTCUSDT",
+        order_book=make_order_book(),
+    )
+
+    assert result["status"] == "rejected"
+    assert "订单簿中间价" in result["reason"]
