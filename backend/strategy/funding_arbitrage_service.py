@@ -192,6 +192,8 @@ def evaluate_funding_arbitrage_symbol(
         **result,
         "mode": "research_only",
         "forecast_source": forecast_source,
+        "forecast_timestamp_ms": forecast_time,
+        "forecast_target_funding_time_ms": forecast_target_time,
         "market_snapshot_timestamp_ms": now_ms,
         "funding_interval_source": snapshot["funding_interval_source"],
         "observed_last_funding_rate": snapshot["observed_last_funding_rate"],
