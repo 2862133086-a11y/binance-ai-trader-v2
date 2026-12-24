@@ -179,6 +179,16 @@ class PaperOrderStateStore:
                     created_at REAL NOT NULL,
                     UNIQUE(account_key, version)
                 );
+                CREATE TRIGGER IF NOT EXISTS paper_account_control_events_no_update
+                BEFORE UPDATE ON paper_account_control_events
+                BEGIN
+                    SELECT RAISE(ABORT, 'account control audit events are immutable');
+                END;
+                CREATE TRIGGER IF NOT EXISTS paper_account_control_events_no_delete
+                BEFORE DELETE ON paper_account_control_events
+                BEGIN
+                    SELECT RAISE(ABORT, 'account control audit events are immutable');
+                END;
             """)
 
     @staticmethod
@@ -607,11 +617,16 @@ class PaperOrderStateStore:
                 digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
                 if digest != row["payload_hash"]:
                     raise ValueError("订单intent哈希校验失败")
+            control_event_count = (
+                connection.execute("SELECT COUNT(*) FROM paper_account_control_events").fetchone()[0]
+                if "paper_account_control_events" in tables else 0
+            )
             counts = {
                 "account_count": len(accounts),
                 "order_count": connection.execute("SELECT COUNT(*) FROM paper_orders").fetchone()[0],
                 "intent_count": len(intents),
                 "event_count": connection.execute("SELECT COUNT(*) FROM paper_order_events").fetchone()[0],
+                "control_event_count": control_event_count,
                 "active_lease_count": connection.execute(
                     "SELECT COUNT(*) FROM paper_account_leases WHERE lease_until > ?",
                     (time.time(),),

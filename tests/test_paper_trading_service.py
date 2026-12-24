@@ -1009,6 +1009,27 @@ def make_store_backed_service(tmp_path):
     return service, trader, store
 
 
+def test_account_control_audit_events_are_immutable(tmp_path):
+    import sqlite3
+
+    service, trader, store = make_store_backed_service(tmp_path)
+    service.pause_new_entries("immutable audit")
+    event = store.list_account_control_events("partial-service-test")[0]
+
+    with store._connect() as db:
+        with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+            db.execute(
+                "UPDATE paper_account_control_events SET reason='tampered' WHERE event_id=?",
+                (event["event_id"],),
+            )
+        with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+            db.execute(
+                "DELETE FROM paper_account_control_events WHERE event_id=?",
+                (event["event_id"],),
+            )
+    assert store.list_account_control_events("partial-service-test")[0]["reason"] == "immutable audit"
+
+
 def test_pause_and_resume_write_account_scoped_append_only_audit_events(tmp_path):
     service, trader, store = make_store_backed_service(tmp_path)
     service.pause_new_entries("audit pause")
