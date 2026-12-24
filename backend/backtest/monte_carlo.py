@@ -112,3 +112,74 @@ def run_monte_carlo(
         "median_max_drawdown": round(_percentile(drawdown_sorted, 0.50), 4),
         "p95_max_drawdown": round(_percentile(drawdown_sorted, 0.95), 4),
     }
+
+
+def extract_trade_returns(backtest_result):
+    """从BacktestEngine结果提取逐笔账户净收益率，供Monte Carlo直接使用。
+
+    每笔收益率以该笔交易前的账户余额为分母，必须使用净盈亏，
+    因此手续费和滑点已通过回测净盈亏反映。交易余额链不一致时拒绝。
+    """
+    if not isinstance(backtest_result, dict):
+        raise ValueError("backtest_result必须是字典")
+    initial = backtest_result.get("initial_balance")
+    trades = backtest_result.get("trades")
+    if not _valid_number(initial) or initial <= 0:
+        raise ValueError("回测初始资金无效")
+    if not isinstance(trades, list):
+        raise ValueError("回测交易记录必须是列表")
+
+    previous_balance = float(initial)
+    returns = []
+    bankrupt_seen = False
+
+    for index, trade in enumerate(trades):
+        if not isinstance(trade, dict):
+            raise ValueError(f"第{index + 1}笔交易记录格式无效")
+        pnl = trade.get("net_pnl")
+        balance = trade.get("balance")
+        gross = trade.get("gross_pnl")
+        fees = trade.get("fees")
+        bankrupt = trade.get("bankrupt", False)
+
+        if not all(_valid_number(v) for v in (pnl, balance, gross, fees)):
+            raise ValueError(f"第{index + 1}笔交易盈亏或余额无效")
+        if fees < 0 or not isinstance(bankrupt, bool):
+            raise ValueError(f"第{index + 1}笔交易费用或破产标记无效")
+        if bankrupt_seen:
+            raise ValueError("账户破产后不应再有后续交易")
+        if previous_balance <= 0:
+            raise ValueError("交易前账户余额必须大于零")
+        if not math.isclose(
+            float(gross) - float(fees),
+            float(pnl),
+            rel_tol=1e-8,
+            abs_tol=1e-7,
+        ):
+            raise ValueError(f"第{index + 1}笔交易净盈亏与费用不一致")
+        expected_balance = previous_balance + float(pnl)
+        if not math.isfinite(expected_balance) or not math.isclose(
+            float(balance),
+            expected_balance,
+            rel_tol=1e-8,
+            abs_tol=1e-7,
+        ):
+            raise ValueError(f"第{index + 1}笔交易余额链不一致")
+        if bankrupt != (float(balance) <= 0):
+            raise ValueError(f"第{index + 1}笔交易破产标记不一致")
+
+        returns.append(float(pnl) / previous_balance)
+        previous_balance = float(balance)
+        bankrupt_seen = bankrupt
+
+    final_balance = backtest_result.get("final_balance")
+    if final_balance is not None:
+        if not _valid_number(final_balance) or not math.isclose(
+            float(final_balance),
+            previous_balance,
+            rel_tol=1e-8,
+            abs_tol=1e-7,
+        ):
+            raise ValueError("回测最终余额与交易记录不一致")
+
+    return returns
