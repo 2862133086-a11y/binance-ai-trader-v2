@@ -169,3 +169,23 @@ def test_monitor_stops_if_report_contains_non_finite_values(tmp_path):
             max_iterations=1,
             output_path=tmp_path / "alerts.jsonl",
         )
+
+
+
+def test_monitor_reports_progress_after_each_scan():
+    scanner = make_scanner()
+    progress = []
+
+    result = run_monitor(
+        scanner=scanner,
+        interval_seconds=60,
+        max_iterations=2,
+        output_path=None,
+        wait_fn=lambda seconds: False,
+        progress_fn=progress.append,
+    )
+
+    assert result["iterations"] == 2
+    assert len(progress) == 2
+    assert progress[0]["iteration"] == 1
+    assert progress[1]["iteration"] == 2
