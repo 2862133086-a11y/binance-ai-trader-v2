@@ -2463,3 +2463,74 @@ def test_close_fill_requires_reconciliation_when_replay_ledger_is_inconsistent(t
     assert trader.balance == original_balance
     assert store.get_order(registered["order_id"]).filled_quantity == 0
 
+
+
+def test_duplicate_open_fill_refreshes_stale_worker_account_snapshot(tmp_path):
+    service, trader, store = make_store_backed_service(tmp_path)
+    stale_trader = PaperTrader(
+        initial_balance=200, fee_rate=0, slippage_rate=0,
+        state_store=store, account_key="partial-service-test",
+    )
+    stale_service = PaperTradingService(
+        trading_engine=TradingEngine(paper_trader=stale_trader),
+        order_state_store=store,
+        account_key="partial-service-test",
+    )
+    registered = service.register_partial_open_order(
+        "BTCUSDT", "long", 0.02, stop_loss=95,
+    )
+
+    first = service.apply_open_fill(
+        registered["order_id"], 0.01, 100,
+        expected_order_version=registered["version"],
+        event_id="duplicate-open-refresh-snapshot",
+    )
+    assert first["status"] == "partially_filled"
+    assert stale_trader.position is None
+
+    replay = stale_service.apply_open_fill(
+        registered["order_id"], 0.01, 100,
+        expected_order_version=registered["version"],
+        event_id="duplicate-open-refresh-snapshot",
+    )
+
+    assert replay["status"] == "duplicate"
+    assert stale_trader.position is not None
+    assert stale_trader.position.quantity == pytest.approx(0.01)
+    assert stale_trader.balance == pytest.approx(trader.balance)
+    assert stale_trader._state_version == replay["account_version"]
+
+
+def test_duplicate_close_fill_refreshes_stale_worker_account_snapshot(tmp_path):
+    service, trader, store = make_store_backed_service(tmp_path)
+    stale_trader = PaperTrader(
+        initial_balance=200, fee_rate=0, slippage_rate=0,
+        state_store=store, account_key="partial-service-test",
+    )
+    stale_service = PaperTradingService(
+        trading_engine=TradingEngine(paper_trader=stale_trader),
+        order_state_store=store,
+        account_key="partial-service-test",
+    )
+    trader.open_position("BTCUSDT", "long", 0.1, 100, 90)
+    registered = service.register_partial_close_order(0.1)
+
+    first = service.apply_close_fill(
+        registered["order_id"], 0.04, 110,
+        expected_order_version=registered["version"],
+        event_id="duplicate-close-refresh-snapshot",
+    )
+    assert first["status"] == "partially_filled"
+    assert stale_trader.position is None
+
+    replay = stale_service.apply_close_fill(
+        registered["order_id"], 0.04, 110,
+        expected_order_version=registered["version"],
+        event_id="duplicate-close-refresh-snapshot",
+    )
+
+    assert replay["status"] == "duplicate"
+    assert stale_trader.position is not None
+    assert stale_trader.position.quantity == pytest.approx(0.06)
+    assert stale_trader.balance == pytest.approx(trader.balance)
+    assert stale_trader._state_version == replay["account_version"]
