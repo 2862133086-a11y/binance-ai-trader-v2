@@ -1,0 +1,196 @@
+"""将策略注册表版本、同一数据集哈希和Walk-forward对比串成实验流水线。
+
+只登记实验结果，不自动选择策略、不晋级、不部署。
+"""
+
+import hashlib
+import json
+import math
+import statistics
+import uuid
+
+from backend.backtest.strategy_lab import run_strategy_experiments
+from backend.market_data.data_validator import validate_kline
+from backend.market_data.kline_integrity_checker import KlineIntegrityChecker
+
+
+def _dataset_digest(prices, metadata):
+    try:
+        canonical = json.dumps(
+            {"metadata": metadata, "klines": prices},
+            ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"), allow_nan=False,
+        )
+    except (TypeError, ValueError, OverflowError) as error:
+        raise ValueError(f"回测数据集无法规范化：{error}") from None
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _aggregate_metrics(walk_forward_result):
+    folds = walk_forward_result["folds"]
+    metrics = [fold["metrics"] for fold in folds]
+    returns = [float(item["total_return"]) for item in metrics]
+    drawdowns = [float(item["max_drawdown"]) for item in metrics]
+    win_rates = [float(item["win_rate"]) for item in metrics]
+    profit_factors = [
+        float(item["profit_factor"])
+        for item in metrics
+        if isinstance(item.get("profit_factor"), (int, float))
+        and not isinstance(item.get("profit_factor"), bool)
+        and math.isfinite(float(item["profit_factor"]))
+    ]
+    return {
+        "fold_count": len(folds),
+        "total_trades": sum(int(item["total_trades"]) for item in metrics),
+        "bankrupt_folds": sum(bool(item["bankrupt"]) for item in metrics),
+        "mean_total_return_pct": round(statistics.fmean(returns), 6),
+        "median_total_return_pct": round(statistics.median(returns), 6),
+        "worst_total_return_pct": round(min(returns), 6),
+        "mean_max_drawdown_pct": round(statistics.fmean(drawdowns), 6),
+        "worst_max_drawdown_pct": round(max(drawdowns), 6),
+        "mean_win_rate_pct": round(statistics.fmean(win_rates), 6),
+        "mean_finite_profit_factor": (
+            round(statistics.fmean(profit_factors), 6)
+            if profit_factors else None
+        ),
+        "infinite_profit_factor_folds": sum(
+            item.get("profit_factor") == "infinity" for item in metrics
+        ),
+    }
+
+
+def run_registered_strategy_experiments(
+    *,
+    registry,
+    strategy_id,
+    versions,
+    prices,
+    dataset_metadata,
+    strategy_builder,
+    created_by,
+    warmup_candles=100,
+    test_candles=500,
+    step_candles=None,
+    engine_config=None,
+    minimum_folds=3,
+):
+    """对注册表中的多个不可变版本使用同一数据和切分执行样本外实验。"""
+    if registry is None or not callable(getattr(registry, "get_version", None)):
+        raise ValueError("registry必须是StrategyRegistry")
+    if (
+        not isinstance(versions, (list, tuple))
+        or len(versions) < 2
+        or len(set(versions)) != len(versions)
+        or any(
+            isinstance(version, bool) or not isinstance(version, int) or version <= 0
+            for version in versions
+        )
+    ):
+        raise ValueError("versions必须包含至少两个唯一正整数版本")
+    if not callable(strategy_builder):
+        raise ValueError("strategy_builder必须可调用")
+    if not isinstance(created_by, str) or not created_by.strip():
+        raise ValueError("created_by必须是非空字符串")
+    if (
+        isinstance(minimum_folds, bool)
+        or not isinstance(minimum_folds, int)
+        or minimum_folds < 2
+    ):
+        raise ValueError("minimum_folds必须至少为2")
+    if not isinstance(dataset_metadata, dict):
+        raise ValueError("dataset_metadata必须是对象")
+    if (
+        dataset_metadata.get("market") not in {"spot", "futures"}
+        or not isinstance(dataset_metadata.get("symbol"), str)
+        or not dataset_metadata["symbol"].strip()
+        or not isinstance(dataset_metadata.get("interval"), str)
+    ):
+        raise ValueError("dataset_metadata必须包含market/symbol/interval")
+    if not isinstance(prices, list) or len(prices) < 3:
+        raise ValueError("prices必须是至少3根K线的列表")
+    for index, candle in enumerate(prices):
+        if not validate_kline(candle):
+            raise ValueError(f"第{index + 1}根回测K线无效")
+    interval = dataset_metadata["interval"]
+    if interval != "1M":
+        integrity = KlineIntegrityChecker(interval).check(
+            prices,
+            current_time=prices[-1]["close_time"] + 1,
+        )
+        if not integrity.get("valid"):
+            raise ValueError("回测数据集未通过K线连续性检查")
+    else:
+        for previous, current in zip(prices, prices[1:]):
+            if current["open_time"] <= previous["open_time"]:
+                raise ValueError("月K线开盘时间必须严格递增")
+
+    data_hash = _dataset_digest(prices, dataset_metadata)
+    configs = {}
+    factories = {}
+    for version in versions:
+        record = registry.get_version(strategy_id, version)
+        if record is None:
+            raise ValueError(f"策略版本不存在：{version}")
+        config = record["config"]
+        if not isinstance(config, dict):
+            raise ValueError(f"策略版本配置无效：{version}")
+        configs[version] = config
+        factories[f"version_{version}"] = (
+            lambda config=config: strategy_builder(config)
+        )
+
+    result = run_strategy_experiments(
+        prices=prices,
+        strategy_factories=factories,
+        warmup_candles=warmup_candles,
+        test_candles=test_candles,
+        step_candles=step_candles,
+        engine_config=engine_config or {},
+    )
+    experiment_names = list(result["experiments"])
+    if not experiment_names:
+        raise ValueError("实验未产生有效结果")
+    fold_counts = {
+        item["total_folds"]
+        for item in result["experiments"].values()
+    }
+    if len(fold_counts) != 1 or next(iter(fold_counts)) < minimum_folds:
+        raise ValueError("Walk-forward样本外折数不足或各版本切分不一致")
+
+    run_id = uuid.uuid4().hex
+    records = []
+    for version in versions:
+        name = f"version_{version}"
+        metrics = _aggregate_metrics(result["experiments"][name])
+        metrics.update({
+            "experiment_run_id": run_id,
+            "strategy_id": strategy_id,
+            "strategy_version": version,
+            "dataset_metadata": dataset_metadata,
+            "comparison": result["comparison"].get(name),
+            "selected_strategy": None,
+            "deployment_authorized": False,
+        })
+        stored = registry.record_experiment(
+            strategy_id,
+            version,
+            data_hash,
+            metrics,
+            created_by=created_by,
+            notes=f"walk-forward run {run_id}",
+        )
+        records.append(stored)
+
+    return {
+        "status": "success",
+        "experiment_run_id": run_id,
+        "strategy_id": strategy_id,
+        "versions": list(versions),
+        "dataset_sha256": data_hash,
+        "dataset_metadata": dataset_metadata,
+        "experiments": result["experiments"],
+        "comparison": result["comparison"],
+        "registry_records": records,
+        "selected_strategy": None,
+        "deployment_authorized": False,
+    }
