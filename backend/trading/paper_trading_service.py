@@ -598,6 +598,13 @@ class PaperTradingService:
                 order_book=order_book,
                 order_registered_callback=register_paper_order,
             )
+        except PaperTradingPausedError as error:
+            return {
+                "status": "rejected",
+                "reason": str(error),
+                "stage": "account_pause",
+                "analysis": analysis,
+            }
         except RuntimeError as error:
             order_id = order_context.get("order_id")
             if order_id is None:
