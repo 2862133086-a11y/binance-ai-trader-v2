@@ -171,6 +171,8 @@ def test_multi_settlement_requires_and_uses_each_asof_forecast():
     result = evaluate_funding_arbitrage(**make_args(
         next_funding_time_ms=next_time,
         holding_period_hours=18,
+        now_ms=now,
+        data_timestamp_ms=now,
         predicted_funding_events=schedule,
     ))
 
