@@ -346,3 +346,74 @@ def test_result_contains_expected_fields():
         "stop_distance",
         "is_altcoin",
     }
+
+@pytest.mark.parametrize("direction,stop_loss", [("long", 95), ("short", 105)])
+def test_fee_and_slippage_reduce_position_size(direction, stop_loss):
+    base = calculate_position_size(
+        account_balance=200,
+        entry_price=100,
+        stop_loss=stop_loss,
+        direction=direction,
+    )
+    with_costs = calculate_position_size(
+        account_balance=200,
+        entry_price=100,
+        stop_loss=stop_loss,
+        direction=direction,
+        fee_rate=0.001,
+        slippage_rate=0.0005,
+    )
+
+    assert with_costs["quantity"] < base["quantity"]
+    assert with_costs["risk_amount"] <= 1
+    assert with_costs["position_value"] <= 40
+
+
+def test_altcoin_cost_adjusted_risk_stays_within_quarter_percent():
+    result = calculate_position_size(
+        account_balance=200,
+        entry_price=100,
+        stop_loss=95,
+        direction="long",
+        is_altcoin=True,
+        fee_rate=0.001,
+        slippage_rate=0.0005,
+    )
+
+    assert result["risk_amount"] <= 0.5
+    assert result["risk_percent"] <= 0.0025
+    assert result["position_value"] <= 10
+
+
+def test_slippage_requires_direction():
+    with pytest.raises(ValueError):
+        calculate_position_size(
+            account_balance=200,
+            entry_price=100,
+            stop_loss=95,
+            slippage_rate=0.001,
+        )
+
+
+@pytest.mark.parametrize("fee_rate", [-0.001, 0.0101, float("nan")])
+def test_rejects_invalid_fee_rate(fee_rate):
+    with pytest.raises(ValueError):
+        calculate_position_size(
+            account_balance=200,
+            entry_price=100,
+            stop_loss=95,
+            direction="long",
+            fee_rate=fee_rate,
+        )
+
+
+@pytest.mark.parametrize("slippage_rate", [-0.001, 0.0201, float("inf")])
+def test_rejects_invalid_slippage_rate(slippage_rate):
+    with pytest.raises(ValueError):
+        calculate_position_size(
+            account_balance=200,
+            entry_price=100,
+            stop_loss=95,
+            direction="long",
+            slippage_rate=slippage_rate,
+        )
