@@ -4,6 +4,7 @@
 import json
 import math
 from urllib.request import urlopen
+from backend.market_data.http_client import request_json
 from urllib.parse import urlencode
 from urllib.error import URLError, HTTPError
 
@@ -35,10 +36,7 @@ def get_ticker(symbol="BTCUSDT"):
     url = f"{BASE_URL}/api/v3/ticker/price?{params}"
 
     try:
-        with urlopen(url, timeout=REQUEST_TIMEOUT) as response:
-            data = json.loads(
-                response.read().decode("utf-8")
-            )
+        data = request_json(url, timeout=REQUEST_TIMEOUT, opener=urlopen)
 
         if not isinstance(data, dict):
             raise ValueError("行情接口返回的数据格式错误")
