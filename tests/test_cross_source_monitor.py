@@ -40,3 +40,16 @@ def test_cross_source_monitor_rejects_symbol_and_timestamp_mismatch():
             quote("BTCUSDT", 100, 10_000),
             quote("BTCUSDT", 100, True),
         )
+
+
+def test_cross_source_monitor_rejects_malformed_symbols_and_numeric_overflow():
+    with pytest.raises(ValueError, match="交易对无效"):
+        compare_cross_source_quotes(
+            quote("BTC/USDT", 100, 10_000),
+            quote("BTCUSDT", 100, 10_000),
+        )
+    with pytest.raises(ValueError, match="价格必须是正有限数"):
+        compare_cross_source_quotes(
+            quote("BTCUSDT", 10 ** 10_000, 10_000),
+            quote("BTCUSDT", 100, 10_000),
+        )
