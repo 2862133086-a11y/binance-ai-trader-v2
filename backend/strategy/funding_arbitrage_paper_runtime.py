@@ -5,7 +5,9 @@
 """
 from __future__ import annotations
 
+import math
 import os
+import signal
 import threading
 from dataclasses import dataclass
 
@@ -40,13 +42,14 @@ class FundingPaperExecutionConfig:
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
                 raise ValueError(f"{name}必须是正整数")
-        if self.max_book_age_ms > 10_000 or self.max_receive_skew_ms > 10_000:
-            raise ValueError("盘口时效与接收偏差上限不能超过10000毫秒")
+        if not 100 <= self.max_book_age_ms <= 10_000 or not 0 <= self.max_receive_skew_ms <= 10_000:
+            raise ValueError("盘口时效必须在100到10000毫秒，接收偏差必须在0到10000毫秒")
         if self.max_levels > 1000:
             raise ValueError("max_levels不能超过1000")
         if (
             isinstance(self.max_slippage_bps, bool)
             or not isinstance(self.max_slippage_bps, (int, float))
+            or not math.isfinite(float(self.max_slippage_bps))
             or not 0 < self.max_slippage_bps <= 100
         ):
             raise ValueError("max_slippage_bps必须大于0且不超过100")
@@ -109,7 +112,18 @@ class FundingArbitragePaperRuntime:
             return self._error(f"读取模拟账户失败：{type(error).__name__}")
         if not isinstance(account, dict):
             return self._error("模拟账户状态格式无效")
-        if account.get("bankrupt") is True or account.get("balance", 0) <= 0:
+        balance = account.get("balance")
+        bankrupt = account.get("bankrupt")
+        has_open_position = account.get("has_open_position")
+        if (
+            isinstance(balance, bool)
+            or not isinstance(balance, (int, float))
+            or not math.isfinite(float(balance))
+            or not isinstance(bankrupt, bool)
+            or not isinstance(has_open_position, bool)
+        ):
+            return self._error("模拟账户状态缺少有效余额、破产或持仓标记")
+        if bankrupt or balance <= 0:
             return {
                 "status": "blocked",
                 "mode": "paper_only",
@@ -118,7 +132,7 @@ class FundingArbitragePaperRuntime:
                 "attempted": False,
                 "reason": "模拟账户已破产或权益耗尽，禁止开新仓",
             }
-        if account.get("has_open_position") is True:
+        if has_open_position is True:
             return {
                 "status": "position_active",
                 "mode": "paper_only",
@@ -135,6 +149,7 @@ class FundingArbitragePaperRuntime:
             return self._error(f"研究扫描异常：{type(error).__name__}")
         if (
             not isinstance(research, dict)
+            or research.get("status") != "success"
             or research.get("mode") != "research_only"
             or research.get("execution_enabled") is not False
             or not isinstance(research.get("reports"), list)
@@ -145,6 +160,8 @@ class FundingArbitragePaperRuntime:
             (
                 item for item in research["reports"]
                 if isinstance(item, dict)
+                and item.get("status") == "success"
+                and item.get("execution_enabled") is False
                 and item.get("decision") == "SIMULATED_CANDIDATE"
                 and isinstance(item.get("candidate"), dict)
             ),
@@ -189,6 +206,31 @@ class FundingArbitragePaperRuntime:
                 "automatic_retry_allowed": False,
             }
 
+        if not isinstance(execution, dict):
+            return {
+                "status": "reconciliation_required",
+                "mode": "paper_only",
+                "paper_execution_enabled": True,
+                "live_trading_enabled": False,
+                "attempted": True,
+                "symbol": candidate["symbol"],
+                "reason": "模拟执行器返回格式无效，禁止自动重试",
+                "automatic_retry_allowed": False,
+            }
+        try:
+            updated_account = self.paper_trader.get_state()
+        except Exception as error:
+            return {
+                "status": "reconciliation_required",
+                "mode": "paper_only",
+                "paper_execution_enabled": True,
+                "live_trading_enabled": False,
+                "attempted": True,
+                "symbol": candidate["symbol"],
+                "execution": execution,
+                "reason": f"执行后模拟账户快照不可读取：{type(error).__name__}",
+                "automatic_retry_allowed": False,
+            }
         return {
             "status": execution.get("status", "unknown"),
             "mode": "paper_only",
@@ -197,7 +239,7 @@ class FundingArbitragePaperRuntime:
             "attempted": True,
             "symbol": candidate["symbol"],
             "execution": execution,
-            "account": self.paper_trader.get_state(),
+            "account": updated_account,
         }
 
     @staticmethod
@@ -237,3 +279,81 @@ class FundingArbitragePaperRuntime:
 
     def stop(self):
         self.stop_event.set()
+
+def main(argv=None):
+    """启动独立资金费率研究+纸面开仓进程；研究和执行开关均需显式开启。"""
+    del argv
+    import json
+
+    history_store = None
+    account_store = None
+    previous_handlers = {}
+    try:
+        from backend.market_data.funding_arbitrage_history_store import (
+            FundingArbitrageHistoryStore,
+        )
+        from backend.strategy.funding_research_runtime import (
+            FundingResearchConfig,
+            FundingResearchRuntime,
+        )
+        from backend.trading.funding_arbitrage_account_store import (
+            FundingArbitrageAccountStore,
+        )
+
+        config = FundingPaperExecutionConfig.from_env()
+        research_config = FundingResearchConfig.from_env()
+        history_store = FundingArbitrageHistoryStore(
+            research_config.database_path
+        )
+        account_store = FundingArbitrageAccountStore(
+            os.getenv(
+                "FUNDING_PAPER_DB_PATH",
+                "data/funding_arbitrage_paper.sqlite3",
+            )
+        )
+        account_key = os.getenv(
+            "FUNDING_PAPER_ACCOUNT_KEY",
+            "funding-arbitrage-paper",
+        ).strip()
+        paper_trader = FundingArbitragePaperTrader(
+            state_store=account_store,
+            account_key=account_key,
+        )
+        research_runtime = FundingResearchRuntime(
+            research_config,
+            history_store=history_store,
+        )
+        coordinator = FundingArbitrageExecutionCoordinator(paper_trader)
+        runtime = FundingArbitragePaperRuntime(
+            config,
+            research_runtime=research_runtime,
+            coordinator=coordinator,
+        )
+
+        def request_stop(_signum, _frame):
+            runtime.stop()
+
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            previous_handlers[signum] = signal.signal(signum, request_stop)
+        result = runtime.run_forever()
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0 if result.get("status") == "stopped" else 1
+    except Exception as error:
+        print(json.dumps({
+            "status": "error",
+            "mode": "paper_only",
+            "live_trading_enabled": False,
+            "reason": f"{type(error).__name__}: {error}",
+        }, ensure_ascii=False))
+        return 2
+    finally:
+        for signum, handler in previous_handlers.items():
+            signal.signal(signum, handler)
+        if account_store is not None:
+            account_store.close()
+        if history_store is not None:
+            history_store.close()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
