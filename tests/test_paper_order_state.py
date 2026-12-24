@@ -743,3 +743,70 @@ def test_legacy_orphan_order_blocks_new_account_scoped_order_registration(tmp_pa
             "new-account-order", "ETHUSDT", "BUY", 1,
             account_key="new-account", intent=intent,
         )
+
+
+def test_account_scoped_order_mutations_reject_foreign_account_intents(tmp_path):
+    store = make_store(tmp_path)
+    intent = {
+        "intent_type": "OPEN", "symbol": "BTCUSDT", "side": "long",
+        "quantity": 1, "stop_loss": 90, "take_profit": None,
+        "is_altcoin": False, "short_approved": False,
+    }
+    order = store.register_order_with_intent(
+        "foreign-account-order", "BTCUSDT", "BUY", 1,
+        account_key="account-a", intent=intent,
+    )
+    submitted = store.apply_event(
+        order.order_id, event_id="foreign-account-submit",
+        status="SUBMITTED", expected_version=0,
+    )
+
+    for operation in ("apply_event", "apply_fill", "partial_fill", "full_fill", "cancel"):
+        if operation == "apply_event":
+            with pytest.raises(RuntimeError, match="不属于当前账户"):
+                store.apply_event(
+                    order.order_id, event_id="foreign-account-event",
+                    status="CANCEL_PENDING", expected_version=submitted.version,
+                    account_key="account-b",
+                )
+        elif operation == "apply_fill":
+            with pytest.raises(RuntimeError, match="不属于当前账户"):
+                store.apply_fill(
+                    order.order_id, event_id="foreign-account-fill",
+                    fill_quantity=0.5, fill_price=100,
+                    expected_version=submitted.version, account_key="account-b",
+                )
+        elif operation == "partial_fill":
+            with pytest.raises(RuntimeError, match="不属于当前账户"):
+                store.commit_account_partial_fill(
+                    "account-b", {"balance": 199},
+                    expected_account_version=0, order_id=order.order_id,
+                    expected_order_version=submitted.version,
+                    fill_quantity=0.5, fill_price=100,
+                    event_id="foreign-account-partial-fill",
+                )
+        elif operation == "full_fill":
+            with pytest.raises(RuntimeError, match="不属于当前账户"):
+                store.commit_account_fill(
+                    "account-b", {"balance": 199},
+                    expected_account_version=0, order_id=order.order_id,
+                    expected_order_version=submitted.version,
+                    filled_quantity=1, average_fill_price=100,
+                    event_id="foreign-account-full-fill",
+                )
+        else:
+            pending = store.apply_event(
+                order.order_id, event_id="foreign-account-owner-cancel-pending",
+                status="CANCEL_PENDING", expected_version=submitted.version,
+            )
+            with pytest.raises(RuntimeError, match="不属于当前账户"):
+                store.commit_account_cancel(
+                    "account-b", {"balance": 200},
+                    expected_account_version=0, order_id=order.order_id,
+                    expected_order_version=pending.version,
+                    event_id="foreign-account-cancel",
+                )
+            assert store.get_order(order.order_id).status == "CANCEL_PENDING"
+            break
+
+    assert store.load_account_snapshot("account-b") is None
