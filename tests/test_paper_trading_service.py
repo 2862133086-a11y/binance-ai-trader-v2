@@ -1009,6 +1009,36 @@ def make_store_backed_service(tmp_path):
     return service, trader, store
 
 
+def test_partial_open_registration_rejects_stale_worker_after_account_becomes_occupied(tmp_path):
+    store = PaperOrderStateStore(tmp_path / "partial-open-registration-cas.sqlite3")
+    stale = PaperTrader(
+        initial_balance=200, fee_rate=0, slippage_rate=0,
+        state_store=store, account_key="partial-open-cas",
+    )
+    stale_service = PaperTradingService(
+        trading_engine=TradingEngine(paper_trader=stale),
+        order_state_store=store,
+        account_key="partial-open-cas",
+    )
+    primary = PaperTrader(
+        initial_balance=200, fee_rate=0, slippage_rate=0,
+        state_store=store, account_key="partial-open-cas",
+    )
+    primary.open_position("BTCUSDT", "long", 0.1, 100, 90)
+    before = store.load_account_snapshot("partial-open-cas")
+
+    result = stale_service.register_partial_open_order(
+        "ETHUSDT", "long", 0.02, stop_loss=90,
+    )
+
+    assert result["status"] == "reconciliation_required"
+    order_id = result["order_id"]
+    assert store.get_order(order_id) is None
+    assert store.get_order_intent("partial-open-cas", order_id) is None
+    assert store.load_account_snapshot("partial-open-cas") == before
+    assert stale.position is None
+
+
 def test_service_registers_and_applies_partial_open_fills_atomically(tmp_path):
     service, trader, store = make_store_backed_service(tmp_path)
     registered = service.register_partial_open_order("BTCUSDT", "long", 0.02, stop_loss=95)
