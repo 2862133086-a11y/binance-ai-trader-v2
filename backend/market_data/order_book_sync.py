@@ -181,26 +181,34 @@ class FuturesOrderBookSynchronizer:
         self.synchronized = True
         return {"status": "synchronized", "synchronized": True, "last_update_id": self.last_update_id}
 
-    def snapshot(self, *, depth=None):
+    def snapshot(self, *, depth=None, max_age_ms=None):
         with self._lock:
-            return self._snapshot_locked(depth=depth)
+            return self._snapshot_locked(depth=depth, max_age_ms=max_age_ms)
 
-    def _snapshot_locked(self, *, depth=None):
+    def _snapshot_locked(self, *, depth=None, max_age_ms=None):
         if not self.synchronized:
             return {"status": "error", "message": "订单簿尚未同步或已因序列缺口失效", "synchronized": False}
         if depth is not None and (
             isinstance(depth, bool) or not isinstance(depth, int) or depth < 1
         ):
             return {"status": "error", "message": "depth 必须是正整数", "synchronized": True}
+        if max_age_ms is not None and (
+            isinstance(max_age_ms, bool)
+            or not isinstance(max_age_ms, int)
+            or not 100 <= max_age_ms <= 60_000
+        ):
+            return {"status": "error", "message": "max_age_ms 必须是 100 到 60000 毫秒之间的整数", "synchronized": True}
+        age_ms = max(
+            0,
+            int((time.monotonic() - self._last_update_monotonic) * 1000),
+        )
+        if max_age_ms is not None and age_ms > max_age_ms:
+            return self._invalidate("本地订单簿超过最大允许新鲜度，已隔离")
         bids = [list(self._bids[key]) for key in sorted(self._bids, reverse=True)]
         asks = [list(self._asks[key]) for key in sorted(self._asks)]
         if depth is not None:
             bids = bids[:depth]
             asks = asks[:depth]
-        age_ms = max(
-            0,
-            int((time.monotonic() - self._last_update_monotonic) * 1000),
-        )
         return {
             "status": "success",
             "symbol": self.symbol,
