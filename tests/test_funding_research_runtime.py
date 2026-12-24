@@ -42,7 +42,7 @@ def test_funding_research_runtime_persists_forecast_and_opportunity(tmp_path):
         "funding_interval_hours": 8,
         "funding_interval_source": "exchange_default_8h",
         "observed_last_funding_rate": 0.001,
-        "basis_rate": 0.001,
+        "spot_perpetual_basis_rate": 0.001,
     }
     calls = []
 
