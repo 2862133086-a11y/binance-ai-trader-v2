@@ -183,11 +183,15 @@ class FundingResearchRuntime:
                 target_time = snapshot.get("next_funding_time_ms")
                 interval_hours = snapshot.get("funding_interval_hours")
                 if (
-                    isinstance(evaluated_at, bool) or not isinstance(evaluated_at, int)
-                    or evaluated_at <= 0 or evaluated_at > now_ms + 5000
+                    snapshot.get("symbol") != symbol
+                    or isinstance(evaluated_at, bool) or not isinstance(evaluated_at, int)
+                    or evaluated_at <= 0
+                    or evaluated_at > now_ms + 1000
+                    or now_ms - evaluated_at > 5000
                     or isinstance(target_time, bool) or not isinstance(target_time, int)
                     or target_time <= evaluated_at
                     or not _finite(interval_hours) or not 0 < interval_hours <= 24
+                    or target_time - evaluated_at > float(interval_hours) * 3_600_000 + 60_000
                 ):
                     reports.append({
                         "status": "hold", "symbol": symbol,
