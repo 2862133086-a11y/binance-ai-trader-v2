@@ -22,14 +22,16 @@ def funding_record(timestamp):
 
 
 def spot_candle(timestamp, *, close_price="100005.0", open_time=None, close_time=None):
+    previous_minute_open = (timestamp // 60_000 - 1) * 60_000
+    previous_minute_close = previous_minute_open + 59_999
     return [
-        timestamp - 60_000 if open_time is None else open_time,
+        previous_minute_open if open_time is None else open_time,
         "100000.0",
         "100010.0",
         "99990.0",
         close_price,
         "12.0",
-        timestamp - 1 if close_time is None else close_time,
+        previous_minute_close if close_time is None else close_time,
     ]
 
 
@@ -140,3 +142,25 @@ def test_historical_settlement_loader_handles_network_failure(monkeypatch):
     )
     assert result["status"] == "error"
     assert "网络错误" in result["message"]
+
+def test_historical_settlement_loader_uses_previous_closed_minute_for_unaligned_time(monkeypatch):
+    start, funding_time, _ = fixture_times()
+    unaligned_funding_time = funding_time + 30_000
+    patch_payloads(monkeypatch, [
+        [funding_record(unaligned_funding_time)],
+        [spot_candle(unaligned_funding_time)],
+    ])
+
+    result = market.get_historical_funding_settlement_events(
+        "BTCUSDT",
+        start_time_ms=start,
+        end_time_ms=unaligned_funding_time,
+    )
+
+    assert result["status"] == "success"
+    event = result["data"][0]
+    assert event["spot_price_timestamp_ms"] < unaligned_funding_time
+    assert event["spot_price_timestamp_ms"] == (
+        (unaligned_funding_time // 60_000 - 1) * 60_000 + 59_999
+    )
+
