@@ -4,6 +4,9 @@
 不会连接真实账户或发送真实订单。
 """
 
+import math
+
+from backend.market_data.data_validator import validate_market_data
 from backend.market_data.binance_websocket import BinanceFuturesWebSocket
 from backend.market_data.binance_futures import (
     get_futures_order_book,
@@ -13,6 +16,25 @@ from backend.market_data.kline_provider import BinanceKlineProvider
 from backend.market_data.market_data_monitor import MarketDataMonitor
 from backend.market_data.price_anomaly import is_price_jump
 from backend.trading.trading_engine import TradingEngine
+
+
+def _timestamp_ms(value):
+    """将秒/毫秒时间戳统一为毫秒；无效值返回None。"""
+    if isinstance(value, bool):
+        return None
+
+    try:
+        timestamp = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+    if not math.isfinite(timestamp) or timestamp < 0:
+        return None
+
+    if timestamp <= 100_000_000_000:
+        timestamp *= 1000
+
+    return timestamp if math.isfinite(timestamp) else None
 
 
 class PaperTradingService:
@@ -183,7 +205,15 @@ class PaperTradingService:
                 "analysis": analysis,
             }
 
-        quote = self.price_source(symbol)
+        try:
+            quote = self.price_source(symbol)
+        except Exception as error:
+            return {
+                "status": "rejected",
+                "reason": f"最新价格接口调用失败：{error}",
+                "stage": "ticker",
+                "analysis": analysis,
+            }
 
         if not isinstance(quote, dict) or quote.get("status") != "success":
             return {
@@ -241,7 +271,15 @@ class PaperTradingService:
                 "analysis": analysis,
             }
 
-        order_book = self.order_book_source(symbol)
+        try:
+            order_book = self.order_book_source(symbol)
+        except Exception as error:
+            return {
+                "status": "rejected",
+                "reason": f"订单簿接口调用失败：{error}",
+                "stage": "order_book",
+                "analysis": analysis,
+            }
 
         if (
             not isinstance(order_book, dict)
@@ -306,16 +344,60 @@ class PaperTradingService:
                     "reason": "异常行情缺少有效交易对",
                 }
 
-            confirmation = self.price_source(symbol.strip().upper())
+            websocket_quote = {
+                "price": data.get("price"),
+                "timestamp": data.get("timestamp"),
+            }
+            if not validate_market_data(
+                websocket_quote,
+                max_delay=self.trading_engine.max_market_data_delay,
+            ):
+                return {
+                    "status": "rejected",
+                    "reason": "WebSocket异常行情无效或已过期",
+                }
+
+            try:
+                confirmation = self.price_source(
+                    symbol.strip().upper()
+                )
+            except Exception as error:
+                return {
+                    "status": "rejected",
+                    "reason": f"REST异常行情确认调用失败：{error}",
+                }
 
             if (
                 not isinstance(confirmation, dict)
                 or confirmation.get("status") != "success"
                 or confirmation.get("symbol") != symbol.strip().upper()
+                or not validate_market_data(
+                    {
+                        "price": confirmation.get("price"),
+                        "timestamp": confirmation.get("timestamp"),
+                    },
+                    max_delay=self.trading_engine.max_market_data_delay,
+                )
             ):
                 return {
                     "status": "rejected",
-                    "reason": "异常价格未能通过REST行情确认",
+                    "reason": "异常价格未能通过新鲜有效的REST行情确认",
+                }
+
+            websocket_timestamp = _timestamp_ms(
+                data.get("timestamp")
+            )
+            confirmation_timestamp = _timestamp_ms(
+                confirmation.get("timestamp")
+            )
+            if (
+                websocket_timestamp is None
+                or confirmation_timestamp is None
+                or confirmation_timestamp < websocket_timestamp
+            ):
+                return {
+                    "status": "rejected",
+                    "reason": "REST确认行情早于WebSocket异常行情，拒绝使用旧报价",
                 }
 
             try:
