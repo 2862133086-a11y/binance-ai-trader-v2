@@ -738,3 +738,110 @@ def test_paper_trader_blocks_new_positions_at_daily_loss_limit():
             entry_price=100,
             stop_loss=95,
         )
+
+
+def test_paper_trader_restores_open_position_and_balance(tmp_path):
+    state_file = tmp_path / "paper_account.json"
+    trader = PaperTrader(
+        initial_balance=200,
+        fee_rate=0,
+        slippage_rate=0,
+        state_file=state_file,
+    )
+
+    trader.open_position(
+        symbol="BTCUSDT",
+        side="long",
+        quantity=0.1,
+        entry_price=100,
+        stop_loss=95,
+    )
+
+    restored = PaperTrader(
+        initial_balance=200,
+        fee_rate=0,
+        slippage_rate=0,
+        state_file=state_file,
+    )
+
+    assert restored.balance == trader.balance
+    assert restored.position is not None
+    assert restored.position.symbol == "BTCUSDT"
+    assert restored.position.quantity == 0.1
+
+    restored.close_position(exit_price=110)
+
+    reloaded = PaperTrader(
+        initial_balance=200,
+        fee_rate=0,
+        slippage_rate=0,
+        state_file=state_file,
+    )
+
+    assert reloaded.position is None
+    assert len(reloaded.history) == 1
+    assert reloaded.balance == pytest.approx(restored.balance)
+
+
+def test_paper_trader_persists_account_risk_halt(tmp_path):
+    state_file = tmp_path / "paper_account.json"
+    trader = PaperTrader(
+        initial_balance=200,
+        fee_rate=0,
+        slippage_rate=0,
+        max_consecutive_losses=2,
+        state_file=state_file,
+    )
+
+    for _ in range(2):
+        trader.open_position(
+            symbol="BTCUSDT",
+            side="long",
+            quantity=0.1,
+            entry_price=100,
+            stop_loss=95,
+        )
+        trader.close_position(exit_price=90)
+
+    restored = PaperTrader(
+        initial_balance=200,
+        fee_rate=0,
+        slippage_rate=0,
+        max_consecutive_losses=2,
+        state_file=state_file,
+    )
+
+    with pytest.raises(ValueError, match="连续亏损"):
+        restored.open_position(
+            symbol="BTCUSDT",
+            side="long",
+            quantity=0.1,
+            entry_price=100,
+            stop_loss=95,
+        )
+
+
+def test_paper_trader_rejects_corrupted_state_file(tmp_path):
+    state_file = tmp_path / "paper_account.json"
+    state_file.write_text("{invalid json", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="状态文件无法读取"):
+        PaperTrader(state_file=state_file)
+
+
+def test_paper_trader_rejects_state_with_different_fee_config(tmp_path):
+    state_file = tmp_path / "paper_account.json"
+    PaperTrader(
+        initial_balance=200,
+        fee_rate=0,
+        slippage_rate=0,
+        state_file=state_file,
+    )
+
+    with pytest.raises(ValueError, match="fee_rate"):
+        PaperTrader(
+            initial_balance=200,
+            fee_rate=0.001,
+            slippage_rate=0,
+            state_file=state_file,
+        )
