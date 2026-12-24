@@ -21,6 +21,8 @@
 
 import math
 
+from backend.risk.position_sizer import calculate_position_size
+
 
 MAX_RISK_PERCENT = 0.005
 MAX_POSITION_PERCENT = 0.20
@@ -249,66 +251,36 @@ class BacktestEngine:
             if signal.get("short_approved") is not True:
                 return None
 
-        # 估算止损时实际可能得到的成交价格。
-        if side == "long":
-            estimated_exit = stop_loss * (
-                1 - self.slippage_rate
+        is_altcoin = signal.get("is_altcoin", False)
+        if not isinstance(is_altcoin, bool):
+            return None
+
+        try:
+            sized = calculate_position_size(
+                account_balance=self.balance,
+                entry_price=reference_price,
+                stop_loss=stop_loss,
+                risk_percent=self.risk_percent,
+                max_position_percent=self.max_position_percent,
+                is_altcoin=is_altcoin,
+                direction=side,
+                fee_rate=self.fee_rate,
+                slippage_rate=self.slippage_rate,
             )
-        else:
-            estimated_exit = stop_loss * (
-                1 + self.slippage_rate
-            )
-
-        if not _valid_number(estimated_exit) or estimated_exit <= 0:
+        except (ValueError, ArithmeticError, OverflowError):
             return None
 
-        # 每单位仓位的预计止损损失。
-        gross_risk_per_unit = abs(
-            entry_price - estimated_exit
-        )
-
-        entry_fee_per_unit = entry_price * self.fee_rate
-        exit_fee_per_unit = estimated_exit * self.fee_rate
-
-        risk_per_unit = (
-            gross_risk_per_unit
-            + entry_fee_per_unit
-            + exit_fee_per_unit
-        )
-
-        if not _valid_number(risk_per_unit) or risk_per_unit <= 0:
-            return None
-
-        # 单笔风险预算。
-        risk_amount = self.balance * self.risk_percent
-
-        quantity_by_risk = risk_amount / risk_per_unit
-
-        # 名义仓位上限。
-        position_limit = (
-            self.balance * self.max_position_percent
-        )
-
-        quantity_by_limit = position_limit / entry_price
-
-        quantity = min(
-            quantity_by_risk,
-            quantity_by_limit,
-        )
-
-        if not _valid_number(quantity) or quantity <= 0:
-            return None
-
+        quantity = sized["quantity"]
         notional = quantity * entry_price
         entry_fee = notional * self.fee_rate
 
         if not all(
-            _valid_number(v)
-            for v in (notional, entry_fee)
+            _valid_number(value)
+            for value in (quantity, notional, entry_fee)
         ):
             return None
 
-        if entry_fee >= self.balance:
+        if quantity <= 0 or entry_fee >= self.balance:
             return None
 
         return {
@@ -318,7 +290,8 @@ class BacktestEngine:
             "stop_loss": stop_loss,
             "quantity": quantity,
             "entry_fee": entry_fee,
-            "risk_amount": quantity * risk_per_unit,
+            "risk_amount": sized["risk_amount"],
+            "is_altcoin": is_altcoin,
         }
 
     def _close_position(
@@ -400,6 +373,7 @@ class BacktestEngine:
             "net_pnl": net_pnl,
             "balance": self.balance,
             "reason": reason,
+            "is_altcoin": position.get("is_altcoin", False),
         })
 
     def _calculate_equity(self, position, close_price):
