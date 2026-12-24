@@ -364,7 +364,15 @@ class FundingArbitrageHistoryStore:
             for row in rows
         ]
 
-    def load_forecast_snapshots(self, symbol, *, start_time_ms, end_time_ms):
+    def load_forecast_snapshots(
+        self,
+        symbol,
+        *,
+        start_time_ms,
+        end_time_ms,
+        target_start_time_ms=None,
+        target_end_time_ms=None,
+    ):
         if not _symbol(symbol):
             raise ValueError("交易对名称无效")
         if (
@@ -373,20 +381,33 @@ class FundingArbitrageHistoryStore:
             or start_time_ms > end_time_ms
         ):
             raise ValueError("预测快照查询时间范围无效")
+        if (target_start_time_ms is None) != (target_end_time_ms is None):
+            raise ValueError("目标结算时间筛选必须同时提供开始和结束时间")
+        if target_start_time_ms is not None and (
+            not _timestamp(target_start_time_ms)
+            or not _timestamp(target_end_time_ms)
+            or target_start_time_ms > target_end_time_ms
+        ):
+            raise ValueError("预测目标结算时间范围无效")
+
+        query = """
+            SELECT forecast_timestamp_ms, target_funding_time_ms,
+                   predicted_funding_rate, source
+            FROM funding_forecasts
+            WHERE symbol=? AND forecast_timestamp_ms>=? AND forecast_timestamp_ms<=?
+        """
+        params = [symbol.strip().upper(), start_time_ms, end_time_ms]
+        if target_start_time_ms is not None:
+            query += " AND target_funding_time_ms>=? AND target_funding_time_ms<=?"
+            params.extend([target_start_time_ms, target_end_time_ms])
+        query += " ORDER BY forecast_timestamp_ms ASC, target_funding_time_ms ASC"
+
         with self._lock:
             self._require_open()
-            rows = self._connection.execute(
-                """
-                SELECT forecast_timestamp_ms, target_funding_time_ms,
-                       predicted_funding_rate, source
-                FROM funding_forecasts
-                WHERE symbol=? AND forecast_timestamp_ms>=? AND forecast_timestamp_ms<=?
-                ORDER BY forecast_timestamp_ms ASC, target_funding_time_ms ASC
-                """,
-                (symbol.strip().upper(), start_time_ms, end_time_ms),
-            ).fetchall()
+            rows = self._connection.execute(query, tuple(params)).fetchall()
         return [
             {
+                "symbol": symbol.strip().upper(),
                 "forecast_timestamp_ms": row["forecast_timestamp_ms"],
                 "target_funding_time_ms": row["target_funding_time_ms"],
                 "predicted_funding_rate": row["predicted_funding_rate"],
