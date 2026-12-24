@@ -64,6 +64,7 @@ class FundingArbitragePaperTrader:
 
         self.initial_balance = float(initial_balance)
         self.balance = float(initial_balance)
+        self.bankrupt = False
         self.fee_rate = float(fee_rate)
         self.slippage_rate = float(slippage_rate)
         self.max_notional_percent = float(max_notional_percent)
@@ -98,6 +99,7 @@ class FundingArbitragePaperTrader:
             "config": self._config_snapshot(),
             "account": {
                 "balance": self.balance,
+                "bankrupt": self.bankrupt,
                 "position": copy.deepcopy(self.position),
                 "history": copy.deepcopy(self.history),
                 "execution_events": copy.deepcopy(self.execution_events),
@@ -124,12 +126,15 @@ class FundingArbitragePaperTrader:
         if not isinstance(account, dict):
             raise ValueError("持久化模拟账户数据格式无效")
         balance = account.get("balance")
+        bankrupt = account.get("bankrupt", False)
         position = account.get("position")
         history = account.get("history")
         events = account.get("execution_events")
         if (
             not _number(balance)
-            or balance < 0
+            or not isinstance(bankrupt, bool)
+            or (balance < 0 and not bankrupt)
+            or (bankrupt and balance >= 0)
             or (position is not None and not isinstance(position, dict))
             or not isinstance(history, list)
             or any(not isinstance(item, dict) for item in history)
@@ -138,6 +143,7 @@ class FundingArbitragePaperTrader:
         ):
             raise ValueError("持久化模拟账户数据校验失败")
         self.balance = float(balance)
+        self.bankrupt = bankrupt
         self.position = copy.deepcopy(position)
         self.history = copy.deepcopy(history)
         self.execution_events = copy.deepcopy(events)
@@ -146,6 +152,7 @@ class FundingArbitragePaperTrader:
     def _capture_mutable_state(self):
         return {
             "balance": self.balance,
+            "bankrupt": self.bankrupt,
             "position": copy.deepcopy(self.position),
             "history": copy.deepcopy(self.history),
             "execution_events": copy.deepcopy(self.execution_events),
@@ -153,6 +160,7 @@ class FundingArbitragePaperTrader:
 
     def _restore_mutable_state(self, snapshot):
         self.balance = snapshot["balance"]
+        self.bankrupt = snapshot["bankrupt"]
         self.position = copy.deepcopy(snapshot["position"])
         self.history = copy.deepcopy(snapshot["history"])
         self.execution_events = copy.deepcopy(snapshot["execution_events"])
@@ -187,6 +195,8 @@ class FundingArbitragePaperTrader:
     ):
         """根据候选机会开仓；可直接使用订单簿/订单回报的实际模拟成交价。"""
         with self._lock:
+            if self.bankrupt or self.balance <= 0:
+                return self._reject("套利模拟账户已破产或权益耗尽，禁止新开仓")
             if self.position is not None:
                 return self._reject("套利模拟账户已有未平仓策略")
             if not isinstance(candidate, dict):
@@ -398,6 +408,7 @@ class FundingArbitragePaperTrader:
                 })
             position["last_accounting_timestamp_ms"] = timestamp_ms
             self.balance += cashflow - borrow_cost
+            self.bankrupt = self.balance < 0
             persistence_error = self._persist_mutation(before)
             if persistence_error is not None:
                 return self._reject(f"资金费结算持久化失败并已回滚：{persistence_error}")
@@ -421,10 +432,9 @@ class FundingArbitragePaperTrader:
             if not isinstance(reason, str) or not reason.strip():
                 return self._reject("执行调整成本原因无效")
             amount = float(amount_usdt)
-            if amount > self.balance:
-                return self._reject("执行调整成本超过模拟账户余额")
             before = self._capture_mutable_state()
             self.balance -= amount
+            self.bankrupt = self.balance < 0
             self.position["execution_adjustment_cost_usdt"] = (
                 self.position.get("execution_adjustment_cost_usdt", 0.0) + amount
             )
@@ -455,10 +465,9 @@ class FundingArbitragePaperTrader:
             ):
                 return self._reject("独立执行成本时间戳无效")
             amount = float(amount_usdt)
-            if amount > self.balance:
-                return self._reject("独立紧急退出成本超过模拟账户余额")
             before = self._capture_mutable_state()
             self.balance -= amount
+            self.bankrupt = self.balance < 0
             event = {
                 "type": "unhedged_emergency_unwind",
                 "timestamp_ms": timestamp_ms,
@@ -581,6 +590,7 @@ class FundingArbitragePaperTrader:
             # 结算时资金费及既往借币成本已经入账，余额只再扣除平仓
             # 价格损益、开仓手续费（此前已扣）、平仓手续费和最后一段借币成本。
             self.balance += gross_pnl - closing_fees - final_borrow_cost
+            self.bankrupt = self.balance < 0
             record = {
                 **position,
                 "closed_at_ms": timestamp_ms,
@@ -611,6 +621,7 @@ class FundingArbitragePaperTrader:
                 "mode": "paper_only",
                 "initial_balance": self.initial_balance,
                 "balance": round(self.balance, 8),
+                "bankrupt": self.bankrupt,
                 "closed_trades": len(self.history),
                 "execution_event_count": len(self.execution_events),
                 "persistence_enabled": self._state_store is not None,
