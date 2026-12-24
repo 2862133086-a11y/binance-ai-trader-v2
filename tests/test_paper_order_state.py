@@ -202,6 +202,24 @@ def test_account_snapshot_load_rejects_non_finite_json(tmp_path):
         store.load_account_snapshot("corrupt-load")
 
 
+def test_account_snapshot_load_rejects_oversized_integer_json(tmp_path):
+    import sqlite3
+
+    database = tmp_path / "oversized-snapshot.sqlite3"
+    store = PaperOrderStateStore(database)
+    store.save_account_snapshot(
+        "oversized", {"balance": 200.0}, expected_version=0,
+    )
+    payload = '{"balance":' + ("9" * 400) + '}'
+    with sqlite3.connect(database) as connection:
+        connection.execute(
+            "UPDATE paper_account_snapshots SET payload_json=? WHERE account_key=?",
+            (payload, "oversized"),
+        )
+    with pytest.raises(ValueError, match="模拟账户快照损坏"):
+        store.load_account_snapshot("oversized")
+
+
 def test_account_snapshot_uses_versioned_sqlite_storage(tmp_path):
     store = make_store(tmp_path)
     assert store.load_account_snapshot("paper-main") is None
