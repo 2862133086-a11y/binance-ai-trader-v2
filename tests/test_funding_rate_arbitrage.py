@@ -63,7 +63,7 @@ def test_multiple_settlement_events_require_per_event_forecasts():
 
     assert result["status"] == "hold"
     assert result["decision"] == "HOLD"
-    assert "逐次预测快照" in result["reason"]
+    assert "每次结算对应" in result["reason"]
 
 
 def test_no_funding_event_means_hold():
@@ -143,7 +143,7 @@ def test_single_settlement_forecast_is_not_extrapolated_to_later_events():
     )
     result = evaluate_funding_arbitrage(**args)
     assert result["decision"] == "HOLD"
-    assert "不能重复外推" in result["reason"]
+    assert "必须提供每次结算" in result["reason"]
 
 def test_multi_settlement_requires_and_uses_each_asof_forecast():
     now = int(time.time() * 1000)
