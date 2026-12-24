@@ -22,6 +22,53 @@ _MARKETS = {"spot", "futures"}
 _MAX_BATCH = 100_000
 
 
+def _validate_kline_batch(interval, klines, current_time_ms):
+    if interval != "1M":
+        result = KlineIntegrityChecker(interval).check(
+            klines, current_time=current_time_ms,
+        )
+        if not result.get("valid"):
+            raise ValueError(
+                "归档K线不连续或未通过完整性检查："
+                + "；".join(result.get("errors", []))
+            )
+        return
+
+    previous_next_open = None
+    for index, candle in enumerate(klines):
+        if not isinstance(candle, dict) or not validate_kline(candle):
+            raise ValueError(f"第{index + 1}根月K线OHLCV无效")
+        open_time = candle.get("open_time")
+        close_time = candle.get("close_time")
+        if (
+            isinstance(open_time, bool) or not isinstance(open_time, int)
+            or isinstance(close_time, bool) or not isinstance(close_time, int)
+            or open_time < 0 or close_time < open_time
+        ):
+            raise ValueError(f"第{index + 1}根月K线时间戳无效")
+        current = datetime.fromtimestamp(open_time / 1000, tz=timezone.utc)
+        if (
+            current.day != 1 or current.hour != 0 or current.minute != 0
+            or current.second != 0 or current.microsecond != 0
+        ):
+            raise ValueError(f"第{index + 1}根月K线开盘时间未对齐自然月")
+        if current.month == 12:
+            next_month = datetime(
+                current.year + 1, 1, 1, tzinfo=timezone.utc,
+            )
+        else:
+            next_month = datetime(
+                current.year, current.month + 1, 1,
+                tzinfo=timezone.utc,
+            )
+        expected_close = int(next_month.timestamp() * 1000) - 1
+        if close_time != expected_close or close_time > current_time_ms:
+            raise ValueError(f"第{index + 1}根月K线收盘时间无效或尚未收盘")
+        if previous_next_open is not None and open_time != previous_next_open:
+            raise ValueError("月K线序列存在重复、倒退或缺失月份")
+        previous_next_open = int(next_month.timestamp() * 1000)
+
+
 def _canonical_candle(candle):
     if not isinstance(candle, dict) or not validate_kline(candle):
         raise ValueError("K线OHLCV结构无效")
@@ -95,7 +142,8 @@ class KlineArchiveStore:
             raise ValueError("symbol必须是规范化交易对")
         if not isinstance(interval, str):
             raise ValueError("interval无效")
-        KlineIntegrityChecker(interval)
+        if interval != "1M":
+            KlineIntegrityChecker(interval)
         return market, symbol, interval
 
     def append_klines(
@@ -123,14 +171,7 @@ class KlineArchiveStore:
 
         normalized = [_canonical_candle(item) for item in klines]
         now_ms = int(float(archived_at) * 1000)
-        integrity = KlineIntegrityChecker(interval).check(
-            klines, current_time=now_ms,
-        )
-        if not integrity.get("valid"):
-            raise ValueError(
-                "归档K线不连续或未通过完整性检查："
-                + "；".join(integrity.get("errors", []))
-            )
+        _validate_kline_batch(interval, klines, now_ms)
 
         inserted = 0
         duplicates = 0
