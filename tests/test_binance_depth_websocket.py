@@ -221,3 +221,13 @@ def test_reconnect_starts_new_snapshot_and_old_worker_cannot_overwrite_it():
     release_first.set()
     join_workers(client)
     assert client.synchronizers["BTCUSDT"].snapshot()["last_update_id"] == 200
+
+
+def test_explicit_stop_invalidates_synchronized_depth_book():
+    client = BinanceFuturesDepthWebSocket(
+        ["BTCUSDT"],
+        snapshot_fetcher=lambda symbol: rest_snapshot(),
+    )
+    client.synchronizers["BTCUSDT"].load_snapshot(rest_snapshot())
+    assert client.stop()["status"] == "stopping"
+    assert client.synchronizers["BTCUSDT"].snapshot()["status"] == "error"
