@@ -781,3 +781,81 @@ def test_anomaly_price_does_not_pollute_market_monitor():
         client.market_monitor.last_prices["BTCUSDT"]
         == 90000.0
     )
+
+
+
+def test_websocket_gap_blocks_ticks_until_rest_reconciliation(monkeypatch):
+    client = BinanceFuturesWebSocket(max_event_gap_ms=1000)
+    callback = Mock()
+    gap_callback = Mock()
+    client.on_price = callback
+    client.on_gap = gap_callback
+    allow_timestamp(monkeypatch)
+
+    base = 1760000000000
+    client.on_message(None, make_message(price="90000", timestamp=base))
+    assert client.market_data_cache.get_latest_price("BTCUSDT") == 90000
+
+    # A long event-time gap is surfaced and not trusted as a fresh cache update.
+    client.on_message(
+        None, make_message(price="91000", timestamp=base + 5000),
+    )
+    assert client.market_data_cache.get_latest_price("BTCUSDT") == 90000
+    assert callback.call_args_list[-1][0][0]["status"] == "gap"
+    gap_callback.assert_called_once()
+    assert gap_callback.call_args[0][0]["requires_rest_reconciliation"] is True
+
+    # Subsequent websocket ticks remain blocked until a REST snapshot is accepted.
+    client.on_message(
+        None, make_message(price="92000", timestamp=base + 6000),
+    )
+    assert client.market_data_cache.get_latest_price("BTCUSDT") == 90000
+    assert callback.call_args_list[-1][0][0]["status"] == "gap_pending"
+
+    reconciled = client.reconcile_symbol("BTCUSDT", "91500", base + 6500)
+    assert reconciled["status"] == "reconciled"
+    assert client.market_data_cache.get_latest_price("BTCUSDT") == 91500
+    assert "btcusdt" not in client.gap_pending
+
+    client.on_message(
+        None, make_message(price="91600", timestamp=base + 7000),
+    )
+    assert client.market_data_cache.get_latest_price("BTCUSDT") == 91600
+    assert callback.call_args_list[-1][0][0]["status"] == "success"
+
+
+def test_websocket_gap_callback_failure_does_not_restore_trust(monkeypatch):
+    client = BinanceFuturesWebSocket(max_event_gap_ms=1000)
+    client.on_gap = Mock(side_effect=RuntimeError("callback failed"))
+    allow_timestamp(monkeypatch)
+    base = 1760000000000
+
+    client.on_message(None, make_message(price="90000", timestamp=base))
+    client.on_message(
+        None, make_message(price="95000", timestamp=base + 5000),
+    )
+
+    assert client.market_data_cache.get_latest_price("BTCUSDT") == 90000
+    assert "btcusdt" in client.gap_pending
+
+
+def test_websocket_reconciliation_rejects_invalid_or_unsubscribed_data(monkeypatch):
+    import pytest
+
+    client = BinanceFuturesWebSocket(symbols=["BTCUSDT"])
+    allow_timestamp(monkeypatch)
+
+    with pytest.raises(ValueError, match="未订阅"):
+        client.reconcile_symbol("ETHUSDT", 3000, 1760000000000)
+    with pytest.raises(ValueError, match="价格无效"):
+        client.reconcile_symbol("BTCUSDT", 0, 1760000000000)
+    with pytest.raises(ValueError, match="时间戳无效"):
+        client.reconcile_symbol("BTCUSDT", 90000, True)
+
+
+def test_websocket_rejects_invalid_gap_threshold():
+    import pytest
+
+    for value in [True, 0, -1, 999, 1000.5, "5000"]:
+        with pytest.raises(ValueError):
+            BinanceFuturesWebSocket(max_event_gap_ms=value)
