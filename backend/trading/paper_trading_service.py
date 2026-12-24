@@ -6,6 +6,7 @@
 
 import math
 import os
+import threading
 import time
 import uuid
 
@@ -200,6 +201,36 @@ class PaperTradingService:
         if not callable(self.order_book_source):
             raise ValueError("order_book_source 必须可调用")
 
+        # 长时间空闲的服务也必须续租，避免租约自然过期后被第二个
+        # worker 接管；写事务仍会独立执行 SQLite fencing 校验。
+        self._lease_heartbeat_stop = threading.Event()
+        self._lease_heartbeat_thread = None
+        if self.require_account_lease and self._account_lease_acquired:
+            self._lease_heartbeat_thread = threading.Thread(
+                target=self._account_lease_heartbeat_loop,
+                name=f"paper-lease-{self.account_key}",
+                daemon=True,
+            )
+            self._lease_heartbeat_thread.start()
+
+    def _account_lease_heartbeat_loop(self):
+        """在服务空闲期间定期续租；失败后永久fail closed。"""
+        interval = max(1.0, min(self.account_lease_ttl_seconds / 3.0, 30.0))
+        while not self._lease_heartbeat_stop.wait(interval):
+            if not self._account_lease_acquired:
+                return
+            try:
+                renewed = self.order_state_store.renew_account_lease(
+                    self.account_key,
+                    self.account_lease_owner_id,
+                    ttl_seconds=self.account_lease_ttl_seconds,
+                )
+            except Exception:
+                renewed = False
+            if not renewed:
+                self._account_lease_acquired = False
+                return
+
     def _account_lease_guard(self):
         """每次账户写操作前续租；租约过期或被接管后fail closed。"""
         if not self.require_account_lease:
@@ -258,7 +289,11 @@ class PaperTradingService:
         return {"status": "refreshed", **refreshed}
 
     def close(self):
-        """释放本服务持有的模拟账户租约；不修改账户、订单或持仓。"""
+        """停止租约心跳并释放本服务租约；不修改账户、订单或持仓。"""
+        self._lease_heartbeat_stop.set()
+        heartbeat = self._lease_heartbeat_thread
+        if heartbeat is not None and heartbeat.is_alive():
+            heartbeat.join(timeout=max(1.0, min(self.account_lease_ttl_seconds, 5.0)))
         if not self.require_account_lease or not self._account_lease_acquired:
             return False
         released = self.order_state_store.release_account_lease(

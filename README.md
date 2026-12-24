@@ -330,6 +330,6 @@ docker compose down
 PAPER_REQUIRE_ACCOUNT_LEASE=true
 ```
 
-启用后，PaperTradingService会获取账户租约，并在每次写入前续租；SQLite写事务还会再次核验租约owner和有效期，避免租约检查与提交之间被其他实例接管。租约默认有效期为60秒，可在构造PaperTradingService时通过`account_lease_ttl_seconds`调整。
+启用后，PaperTradingService会获取账户租约，并由后台守护心跳在线程空闲期间按租约TTL约三分之一的间隔自动续租；每次账户写入前仍会主动续租，SQLite写事务还会再次核验租约owner和有效期，避免租约检查与提交之间被其他实例接管。租约默认有效期为60秒，可在构造PaperTradingService时通过`account_lease_ttl_seconds`调整。调用`service.close()`会先停止心跳线程，再释放租约；心跳续租失败时服务会永久进入fail-closed状态，不会自动抢回租约。
 
 租约丢失后旧实例会拒绝继续写入，不会自动抢回租约。服务空闲超过租约期限后，其他实例可以接管；旧实例下一次写操作会失败。生产部署应统一通过PaperTradingService操作账户，不要绕过服务直接调用PaperTrader或无账户归属的旧式订单写入接口。该保护仍属于模拟账户基础设施，不代表实盘交易已获准。
