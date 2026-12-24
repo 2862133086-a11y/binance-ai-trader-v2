@@ -2,6 +2,10 @@ import pytest
 
 from backend.strategy.funding_rate_forecast import (
     predict_next_funding_rate_ewma,
+    predict_and_store_next_funding_rate_ewma,
+)
+from backend.market_data.funding_arbitrage_history_store import (
+    FundingArbitrageHistoryStore,
 )
 
 
@@ -95,4 +99,31 @@ def test_ewma_baseline_does_not_extrapolate_beyond_next_settlement():
     )
     assert result["status"] == "hold"
     assert "不向后重复外推" in result["reason"]
+
+def test_ewma_forecast_is_persisted_as_an_asof_snapshot():
+    history = make_history()
+    forecast_time = history[-1]["timestamp_ms"] + 1_000
+    target_time = forecast_time + 8 * 3_600_000
+    store = FundingArbitrageHistoryStore(":memory:")
+    try:
+        result = predict_and_store_next_funding_rate_ewma(
+            store,
+            symbol="BTCUSDT",
+            history=history,
+            forecast_timestamp_ms=forecast_time,
+            target_funding_time_ms=target_time,
+            funding_interval_hours=8,
+        )
+        assert result["status"] == "success"
+        assert result["stored"]["inserted"] == 1
+        snapshot = store.latest_forecast_as_of(
+            "BTCUSDT",
+            target_funding_time_ms=target_time,
+            as_of_timestamp_ms=forecast_time,
+            max_age_ms=1_000,
+        )
+        assert snapshot["source"] == "ewma_baseline_v1"
+        assert snapshot["predicted_funding_rate"] == result["forecast"]["predicted_funding_rate"]
+    finally:
+        store.close()
 
