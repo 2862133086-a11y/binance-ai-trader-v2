@@ -22,6 +22,141 @@ def _timestamp(value):
     return isinstance(value, int) and not isinstance(value, bool) and value > 0
 
 
+def build_funding_arbitrage_backtest_signal_from_store(
+    history_store,
+    *,
+    symbol,
+    entry_timestamp_ms,
+    exit_timestamp_ms,
+    next_funding_time_ms,
+    funding_interval_hours,
+    spot_entry_price,
+    perpetual_entry_price,
+    spot_exit_price,
+    perpetual_exit_price,
+    notional_usdt,
+    basis_risk_buffer_rate,
+    fee_rate,
+    slippage_rate,
+    funding_haircut=0.5,
+    max_forecast_age_ms=None,
+    spot_borrow_confirmation=None,
+    max_borrow_confirmation_age_ms=30_000,
+):
+    """从持久化历史中组装单笔回测信号，按入场时点选取预测快照。
+
+    价格由调用方提供；预测快照和实际资金费事件从历史存储读取。
+    负费率方向必须提供入场时已确认的现货借币信息。
+    """
+    if not isinstance(symbol, str) or not symbol.strip():
+        return {"status": "error", "reason": "交易对名称无效"}
+    symbol = symbol.strip().upper()
+    if (
+        not _timestamp(entry_timestamp_ms)
+        or not _timestamp(exit_timestamp_ms)
+        or exit_timestamp_ms <= entry_timestamp_ms
+        or not _timestamp(next_funding_time_ms)
+        or next_funding_time_ms <= entry_timestamp_ms
+    ):
+        return {"status": "error", "reason": "回测信号时间顺序无效"}
+    if not _valid_number(funding_interval_hours) or not 0 < funding_interval_hours <= 24:
+        return {"status": "error", "reason": "资金费结算间隔无效"}
+    interval_ms = int(funding_interval_hours * 3_600_000)
+    if interval_ms <= 0:
+        return {"status": "error", "reason": "资金费结算间隔换算无效"}
+
+    forecast = history_store.latest_forecast_as_of(
+        symbol,
+        target_funding_time_ms=next_funding_time_ms,
+        as_of_timestamp_ms=entry_timestamp_ms,
+        max_age_ms=max_forecast_age_ms,
+    )
+    if forecast is None:
+        return {"status": "skipped", "reason": "入场时点没有可用的历史预测快照"}
+
+    holding_end = exit_timestamp_ms - 1
+    expected_times = []
+    event_time = next_funding_time_ms
+    while event_time <= holding_end:
+        expected_times.append(event_time)
+        event_time += interval_ms
+    if not expected_times:
+        return {"status": "skipped", "reason": "持有期内没有资金费结算事件"}
+
+    settlements = history_store.load_settlement_events(
+        symbol,
+        start_time_ms=next_funding_time_ms,
+        end_time_ms=holding_end,
+    )
+    if [event["timestamp_ms"] for event in settlements] != expected_times:
+        return {
+            "status": "error",
+            "reason": "历史实际资金费事件缺失或与结算计划不匹配",
+        }
+
+    borrow_available = False
+    borrow_rate = 0.0
+    if forecast["predicted_funding_rate"] < 0:
+        confirmation = spot_borrow_confirmation
+        if not isinstance(confirmation, dict):
+            return {
+                "status": "skipped",
+                "reason": "负费率方向缺少入场时的现货借币确认",
+            }
+        borrow_timestamp = confirmation.get("timestamp_ms")
+        borrow_rate_value = confirmation.get("rate_per_hour")
+        if (
+            confirmation.get("symbol") != symbol
+            or confirmation.get("available") is not True
+            or not isinstance(confirmation.get("source"), str)
+            or not confirmation["source"].strip()
+            or not _timestamp(borrow_timestamp)
+            or borrow_timestamp > entry_timestamp_ms
+            or entry_timestamp_ms - borrow_timestamp > max_borrow_confirmation_age_ms
+            or not _valid_number(borrow_rate_value)
+            or borrow_rate_value < 0
+        ):
+            return {
+                "status": "skipped",
+                "reason": "现货借币确认缺失、过期或字段无效",
+            }
+        borrow_available = True
+        borrow_rate = float(borrow_rate_value)
+
+    actual_events = [
+        {
+            "timestamp_ms": event["timestamp_ms"],
+            "funding_rate": event["funding_rate"],
+            "mark_price": event["mark_price"],
+            "spot_price": event["spot_price"],
+        }
+        for event in settlements
+    ]
+    return {
+        "status": "ready",
+        "signal": {
+            "symbol": symbol,
+            "entry_timestamp_ms": entry_timestamp_ms,
+            "exit_timestamp_ms": exit_timestamp_ms,
+            "forecast_timestamp_ms": forecast["forecast_timestamp_ms"],
+            "forecast_source": forecast["source"],
+            "spot_entry_price": spot_entry_price,
+            "perpetual_entry_price": perpetual_entry_price,
+            "spot_exit_price": spot_exit_price,
+            "perpetual_exit_price": perpetual_exit_price,
+            "predicted_funding_rate": forecast["predicted_funding_rate"],
+            "next_funding_time_ms": next_funding_time_ms,
+            "funding_interval_hours": funding_interval_hours,
+            "notional_usdt": notional_usdt,
+            "basis_risk_buffer_rate": basis_risk_buffer_rate,
+            "funding_haircut": funding_haircut,
+            "spot_borrow_available": borrow_available,
+            "spot_borrow_rate_per_hour": borrow_rate,
+            "actual_funding_events": actual_events,
+        },
+    }
+
+
 def run_funding_arbitrage_backtest(
     signals,
     *,
@@ -233,6 +368,7 @@ def run_funding_arbitrage_backtest(
             "entry_timestamp_ms": entry,
             "exit_timestamp_ms": exit_time,
             "predicted_funding_rate_at_entry": signal["predicted_funding_rate"],
+            "forecast_source": signal.get("forecast_source"),
             "actual_funding_events": closed["funding_events"],
             "funding_income_usdt": round(closed["funding_income_usdt"], 8),
             "borrow_cost_usdt": round(
