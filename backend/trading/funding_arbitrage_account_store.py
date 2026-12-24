@@ -49,6 +49,17 @@ class FundingArbitrageAccountStore:
             """
         )
 
+        self._connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS funding_arbitrage_order_states (
+                order_key TEXT PRIMARY KEY,
+                version INTEGER NOT NULL,
+                payload_json TEXT NOT NULL,
+                updated_at_ms INTEGER NOT NULL
+            )
+            """
+        )
+
     @staticmethod
     def _account_key(value):
         return (
@@ -148,6 +159,97 @@ class FundingArbitrageAccountStore:
                         WHERE account_key=?
                         """,
                         (new_version, payload, now_ms, account_key.strip()),
+                    )
+                connection.execute("COMMIT")
+                return new_version
+            except Exception:
+                if connection.in_transaction:
+                    connection.execute("ROLLBACK")
+                raise
+
+
+    def load_order_state(self, order_key):
+        if not self._account_key(order_key):
+            raise ValueError("模拟订单状态标识无效")
+        with self._lock:
+            self._require_open()
+            row = self._connection.execute(
+                """
+                SELECT version, payload_json, updated_at_ms
+                FROM funding_arbitrage_order_states
+                WHERE order_key=?
+                """,
+                (order_key.strip(),),
+            ).fetchone()
+        if row is None:
+            return None
+        try:
+            payload = json.loads(row["payload_json"])
+        except (TypeError, ValueError) as exc:
+            raise ValueError("模拟订单状态持久化数据损坏") from exc
+        if not isinstance(payload, dict):
+            raise ValueError("模拟订单状态持久化数据格式无效")
+        return {
+            "order_key": order_key.strip(),
+            "version": row["version"],
+            "updated_at_ms": row["updated_at_ms"],
+            "state": payload,
+        }
+
+    def save_order_state(self, order_key, state, *, expected_version):
+        if not self._account_key(order_key):
+            raise ValueError("模拟订单状态标识无效")
+        if not isinstance(state, dict):
+            raise ValueError("模拟订单状态快照必须为对象")
+        if (
+            isinstance(expected_version, bool)
+            or not isinstance(expected_version, int)
+            or expected_version < 0
+        ):
+            raise ValueError("模拟订单状态版本号无效")
+        try:
+            payload = json.dumps(
+                state,
+                ensure_ascii=False,
+                allow_nan=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("模拟订单状态快照不可序列化") from exc
+        now_ms = int(time.time() * 1000)
+        with self._lock:
+            self._require_open()
+            connection = self._connection
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                row = connection.execute(
+                    "SELECT version FROM funding_arbitrage_order_states WHERE order_key=?",
+                    (order_key.strip(),),
+                ).fetchone()
+                if row is None:
+                    if expected_version != 0:
+                        raise RuntimeError("模拟订单状态版本冲突：订单快照已被其他进程创建")
+                    new_version = 1
+                    connection.execute(
+                        """
+                        INSERT INTO funding_arbitrage_order_states (
+                            order_key, version, payload_json, updated_at_ms
+                        ) VALUES (?, ?, ?, ?)
+                        """,
+                        (order_key.strip(), new_version, payload, now_ms),
+                    )
+                else:
+                    if row["version"] != expected_version:
+                        raise RuntimeError("模拟订单状态版本冲突：请重新加载最新订单状态")
+                    new_version = row["version"] + 1
+                    connection.execute(
+                        """
+                        UPDATE funding_arbitrage_order_states
+                        SET version=?, payload_json=?, updated_at_ms=?
+                        WHERE order_key=?
+                        """,
+                        (new_version, payload, now_ms, order_key.strip()),
                     )
                 connection.execute("COMMIT")
                 return new_version
