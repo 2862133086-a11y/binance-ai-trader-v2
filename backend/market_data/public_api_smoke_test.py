@@ -14,6 +14,10 @@ from backend.market_data.binance_futures import (
     get_futures_order_book,
     get_futures_price,
 )
+from backend.market_data.data_validator import (
+    validate_market_data,
+    validate_timestamp,
+)
 from backend.market_data.kline_provider import BinanceKlineProvider
 
 
@@ -77,6 +81,13 @@ def run_public_api_smoke_test(
             and not isinstance(price_result.get("price"), bool)
             and math.isfinite(price_result.get("price"))
             and price_result.get("price") > 0
+            and validate_market_data(
+                {
+                    "price": price_result.get("price"),
+                    "timestamp": price_result.get("timestamp"),
+                },
+                max_delay=30,
+            )
         )
         checks["price"] = {
             "status": "success" if valid else "error",
@@ -103,6 +114,10 @@ def run_public_api_smoke_test(
             and bool(book_result.get("asks"))
             and isinstance(book_result.get("last_update_id"), int)
             and not isinstance(book_result.get("last_update_id"), bool)
+            and validate_timestamp(
+                book_result.get("timestamp"),
+                max_delay=30,
+            )
         )
         checks["order_book"] = {
             "status": "success" if valid else "error",
