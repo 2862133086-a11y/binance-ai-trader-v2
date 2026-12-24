@@ -376,6 +376,7 @@ class TradingEngine:
             "structure_direction": structure.get("direction"),
             "volume_status": volume.get("status"),
             "has_nearby_support": has_nearby_support,
+            "nearest_support": nearest_support,
             "liquidity_target": decision.get("liquidity_target"),
             "stop_loss": stop["stop_loss"],
             "take_profit": take_profit,
@@ -460,13 +461,43 @@ class TradingEngine:
 
             # 不仅信任分析阶段的布尔标记；执行阶段根据分析证据重新审核，
             # 防止调用方只伪造 short_approved=True 就绕过做空限制。
+            short_current_price = analysis.get("current_price")
+            short_atr = analysis.get("atr")
+            if (
+                not _valid_number(short_current_price)
+                or short_current_price <= 0
+                or not _valid_number(short_atr)
+                or short_atr <= 0
+            ):
+                return {
+                    "status": "rejected",
+                    "reason": "执行阶段做空价格或ATR证据无效",
+                }
+
+            nearest_support = analysis.get("nearest_support")
+            if nearest_support is None:
+                has_nearby_support = False
+            elif (
+                not _valid_number(nearest_support)
+                or nearest_support <= 0
+            ):
+                return {
+                    "status": "rejected",
+                    "reason": "执行阶段做空支撑位证据无效",
+                }
+            else:
+                has_nearby_support = (
+                    short_current_price - nearest_support
+                    <= short_atr * self.atr_multiplier
+                )
+
             execution_short_audit = check_short_permission(
                 trend_direction=analysis.get("trend_direction"),
                 structure_direction=analysis.get("structure_direction"),
                 volume_status=analysis.get("volume_status"),
-                atr_ratio=analysis.get("atr_ratio"),
+                atr_ratio=short_atr / short_current_price,
                 is_altcoin=is_altcoin,
-                has_nearby_support=analysis.get("has_nearby_support"),
+                has_nearby_support=has_nearby_support,
             )
             if not execution_short_audit["approved"]:
                 return {
