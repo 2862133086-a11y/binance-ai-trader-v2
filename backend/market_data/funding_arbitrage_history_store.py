@@ -506,3 +506,35 @@ class FundingArbitrageHistoryStore:
             }
             for row in rows
         ]
+
+
+    def load_all_opportunity_snapshots(
+        self, *, start_time_ms, end_time_ms, limit=500,
+    ):
+        if (
+            not _timestamp(start_time_ms)
+            or not _timestamp(end_time_ms)
+            or start_time_ms > end_time_ms
+        ):
+            raise ValueError("机会快照查询时间范围无效")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 5000:
+            raise ValueError("limit必须在1到5000之间")
+        with self._lock:
+            self._require_open()
+            rows = self._connection.execute(
+                """SELECT symbol, evaluated_at_ms, target_funding_time_ms,
+                          payload_json
+                   FROM funding_opportunity_snapshots
+                   WHERE evaluated_at_ms>=? AND evaluated_at_ms<=?
+                   ORDER BY evaluated_at_ms DESC, symbol LIMIT ?""",
+                (start_time_ms, end_time_ms, limit),
+            ).fetchall()
+        return [
+            {
+                "symbol": row["symbol"],
+                "evaluated_at_ms": row["evaluated_at_ms"],
+                "target_funding_time_ms": row["target_funding_time_ms"],
+                "payload": json.loads(row["payload_json"]),
+            }
+            for row in rows
+        ]
