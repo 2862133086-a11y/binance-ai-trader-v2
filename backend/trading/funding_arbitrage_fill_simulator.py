@@ -129,7 +129,7 @@ def simulate_market_order(
     impact_bps = (
         ((average_price / mid_price) - 1) * 10_000
         if average_price is not None and side == "BUY"
-        else ((mid_price / average_price) - 1) * 10_000
+        else ((mid_price - average_price) / mid_price) * 10_000
         if average_price is not None
         else None
     )
