@@ -55,7 +55,10 @@ _ALLOWED_TRANSITIONS = {
 def _number(value: Any, field: str, *, allow_zero: bool = False) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError(f"{field} 必须是有限数字")
-    result = float(value)
+    try:
+        result = float(value)
+    except OverflowError as error:
+        raise ValueError(f"{field} 数值超出安全范围") from error
     if not math.isfinite(result) or (result < 0 if allow_zero else result <= 0):
         raise ValueError(f"{field} 数值无效")
     return result
