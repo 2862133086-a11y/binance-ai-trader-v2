@@ -1,0 +1,103 @@
+import pytest
+
+from backend.backtest.funding_rate_forecast_metrics import (
+    evaluate_funding_forecast_accuracy,
+)
+
+
+def test_forecast_accuracy_scores_each_snapshot_and_groups_by_source():
+    target_one = 1_700_000_000_000
+    target_two = target_one + 8 * 3_600_000
+    forecasts = [
+        {
+            "symbol": "BTCUSDT",
+            "target_funding_time_ms": target_one,
+            "forecast_timestamp_ms": target_one - 3_600_000,
+            "predicted_funding_rate": 0.001,
+            "source": "model-a",
+        },
+        {
+            "symbol": "BTCUSDT",
+            "target_funding_time_ms": target_one,
+            "forecast_timestamp_ms": target_one - 1_800_000,
+            "predicted_funding_rate": 0.002,
+            "source": "model-a",
+        },
+        {
+            "symbol": "BTCUSDT",
+            "target_funding_time_ms": target_two,
+            "forecast_timestamp_ms": target_two - 3_600_000,
+            "predicted_funding_rate": -0.001,
+            "source": "model-b",
+        },
+    ]
+    actuals = [
+        {"symbol": "BTCUSDT", "timestamp_ms": target_one, "funding_rate": 0.0015},
+        {"symbol": "BTCUSDT", "timestamp_ms": target_two, "funding_rate": -0.0005},
+        {"symbol": "BTCUSDT", "timestamp_ms": target_two + 8 * 3_600_000, "funding_rate": 0.0},
+    ]
+
+    result = evaluate_funding_forecast_accuracy(forecasts, actuals)
+
+    assert result["status"] == "success"
+    assert result["metrics"]["forecast_snapshot_count"] == 3
+    assert result["metrics"]["unique_target_count"] == 2
+    assert result["metrics"]["mae"] == pytest.approx(0.0005)
+    assert result["metrics"]["direction_accuracy_percent"] == 100
+    assert result["by_source"]["model-a"]["sample_count"] == 2
+    assert result["by_source"]["model-b"]["sample_count"] == 1
+    assert result["unmatched_actual_count"] == 1
+
+
+def test_forecast_accuracy_rejects_future_forecast_snapshot():
+    target = 1_700_000_000_000
+    forecasts = [{
+        "target_funding_time_ms": target,
+        "forecast_timestamp_ms": target,
+        "predicted_funding_rate": 0.001,
+        "source": "model",
+    }]
+    actuals = [{"timestamp_ms": target, "funding_rate": 0.001}]
+
+    result = evaluate_funding_forecast_accuracy(forecasts, actuals)
+    assert result["status"] == "error"
+    assert "无效" in result["reason"]
+
+
+def test_forecast_accuracy_rejects_mixed_symbols_and_duplicate_actuals():
+    target = 1_700_000_000_000
+    forecasts = [{
+        "symbol": "BTCUSDT",
+        "target_funding_time_ms": target,
+        "forecast_timestamp_ms": target - 1,
+        "predicted_funding_rate": 0.001,
+        "source": "model",
+    }]
+    mixed_actuals = [{
+        "symbol": "ETHUSDT",
+        "timestamp_ms": target,
+        "funding_rate": 0.001,
+    }]
+    assert evaluate_funding_forecast_accuracy(forecasts, mixed_actuals)["status"] == "error"
+
+    duplicate_actuals = [
+        {"timestamp_ms": target, "funding_rate": 0.001},
+        {"timestamp_ms": target, "funding_rate": 0.001},
+    ]
+    assert evaluate_funding_forecast_accuracy(forecasts, duplicate_actuals)["status"] == "error"
+
+
+def test_forecast_accuracy_returns_insufficient_when_no_target_matches():
+    forecasts = [{
+        "target_funding_time_ms": 2_000,
+        "forecast_timestamp_ms": 1_000,
+        "predicted_funding_rate": 0.001,
+        "source": "model",
+    }]
+    actuals = [{"timestamp_ms": 3_000, "funding_rate": 0.001}]
+
+    result = evaluate_funding_forecast_accuracy(forecasts, actuals)
+    assert result["status"] == "insufficient_data"
+    assert result["metrics"]["sample_count"] == 0
+    assert result["unmatched_forecast_count"] == 1
+    assert result["unmatched_actual_count"] == 1
