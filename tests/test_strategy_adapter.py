@@ -109,6 +109,7 @@ def test_backtest_engine_runs_shared_rule_strategy():
     assert trade["side"] == "long"
     assert trade["take_profit"] is not None
     assert trade["stop_loss"] is not None
+    assert trade["risk_reward_ratio"] > 0
     assert trade["reason"] == "end_of_data"
 
 
