@@ -203,9 +203,13 @@ class FuturesOrderBookSynchronizer:
             int((time.monotonic() - self._last_update_monotonic) * 1000),
         )
         if max_age_ms is not None and age_ms > max_age_ms:
-            result = self._invalidate("本地订单簿超过最大允许新鲜度，已隔离")
-            result["age_ms"] = age_ms
-            return result
+            self._invalidate("本地订单簿超过最大允许新鲜度，已隔离")
+            return {
+                "status": "stale",
+                "message": "本地订单簿超过最大允许新鲜度，已隔离",
+                "age_ms": age_ms,
+                "synchronized": False,
+            }
         bids = [list(self._bids[key]) for key in sorted(self._bids, reverse=True)]
         asks = [list(self._asks[key]) for key in sorted(self._asks)]
         if depth is not None:
