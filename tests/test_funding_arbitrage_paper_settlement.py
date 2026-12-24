@@ -53,6 +53,7 @@ def make_scheduler(tmp_path, trader, events, now=3_000, limit=50):
         store,
         event_fetcher=lambda symbol, **kwargs: {
             "status": "success" if events else "empty",
+            "symbol": symbol,
             "data": events,
         },
         clock=lambda: now,
