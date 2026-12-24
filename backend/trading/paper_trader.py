@@ -101,6 +101,7 @@ class Position:
     entry_slippage: float
     is_altcoin: bool = False
     take_profit: float | None = None
+    entry_order_id: str | None = None
 
 
 @dataclass
@@ -220,6 +221,9 @@ class PaperTrader:
         paper_order_event_id=None,
         paper_order_fill_quantity=None,
         paper_order_fill_price=None,
+        paper_order_partial_fill_quantity=None,
+        paper_order_partial_fill_price=None,
+        paper_order_event_time=None,
     ):
         """原子保存余额、持仓、历史和账户风险状态。"""
         if self.state_file is None and self.state_store is None:
@@ -276,6 +280,20 @@ class PaperTrader:
 
         if self.state_store is not None:
             try:
+                if paper_order_id is not None and paper_order_partial_fill_quantity is not None:
+                    result = self.state_store.commit_account_partial_fill(
+                        self.account_key,
+                        payload,
+                        expected_account_version=self._state_version,
+                        order_id=paper_order_id,
+                        expected_order_version=paper_order_version,
+                        fill_quantity=paper_order_partial_fill_quantity,
+                        fill_price=paper_order_partial_fill_price,
+                        event_id=paper_order_event_id,
+                        event_time=paper_order_event_time,
+                    )
+                    self._state_version = result["account_version"]
+                    return result
                 if paper_order_id is not None:
                     result = self.state_store.commit_account_fill(
                         self.account_key,
@@ -289,6 +307,7 @@ class PaperTrader:
                         event_time=time.time(),
                     )
                     self._state_version = result["account_version"]
+                    return result
                 else:
                     self._state_version = self.state_store.save_account_snapshot(
                         self.account_key,
@@ -433,6 +452,13 @@ class PaperTrader:
                 or position.symbol != position.symbol.upper()
                 or position.side not in ("long", "short")
                 or not isinstance(position.is_altcoin, bool)
+                or (
+                    position.entry_order_id is not None
+                    and (
+                        not isinstance(position.entry_order_id, str)
+                        or not position.entry_order_id.strip()
+                    )
+                )
             ):
                 raise ValueError("持久化持仓信息无效")
 
@@ -700,6 +726,179 @@ class PaperTrader:
         self.position = position
 
     @_synchronized
+    @_synchronized
+    def apply_partial_open_fill(
+        self, order_id, fill_quantity, fill_price, *,
+        expected_order_version, event_id, stop_loss,
+        is_altcoin=False, short_approved=False, take_profit=None, event_time=None,
+    ):
+        """将一笔开仓增量成交原子计入模拟账户；仅支持共享SQLite账本。"""
+        if self.state_store is None or not callable(
+            getattr(self.state_store, "commit_account_partial_fill", None)
+        ):
+            raise RuntimeError("部分成交开仓要求配置支持原子增量成交的SQLite state_store")
+        if not isinstance(order_id, str) or not order_id.strip():
+            raise ValueError("order_id 无效")
+        if not isinstance(event_id, str) or not event_id.strip():
+            raise ValueError("event_id 无效")
+        if not _valid_number(fill_quantity) or fill_quantity <= 0:
+            raise ValueError("增量成交数量必须是有限正数")
+        if not _valid_number(fill_price) or fill_price <= 0:
+            raise ValueError("增量成交价格必须是有限正数")
+        if not _valid_number(stop_loss) or stop_loss <= 0:
+            raise ValueError("止损价格必须是有限正数")
+        if not isinstance(is_altcoin, bool) or not isinstance(short_approved, bool):
+            raise ValueError("山寨币和做空审核标记必须是布尔值")
+        if take_profit is not None and (
+            not _valid_number(take_profit) or take_profit <= 0
+        ):
+            raise ValueError("止盈价格必须是有限正数")
+        if event_time is not None and (
+            not _valid_number(event_time) or event_time < 0
+        ):
+            raise ValueError("成交事件时间无效")
+
+        order = self.state_store.get_order(order_id)
+        if order is None:
+            raise KeyError(f"订单不存在：{order_id}")
+        if order.status not in {"SUBMITTED", "PARTIALLY_FILLED", "CANCEL_PENDING"}:
+            raise ValueError("订单状态不允许增加开仓成交")
+        if order.side not in {"BUY", "SELL"}:
+            raise ValueError("订单方向无效")
+        side = "long" if order.side == "BUY" else "short"
+        if side == "short" and not self.allow_short:
+            raise ValueError("普通模拟账户默认禁止做空")
+        if side == "short" and not short_approved:
+            raise ValueError("做空增量成交未通过专项审核")
+
+        quantity = float(fill_quantity)
+        reference_price = float(fill_price)
+        stop = float(stop_loss)
+        if side == "long":
+            if stop >= reference_price:
+                raise ValueError("多单止损必须低于成交参考价格")
+            execution_price = reference_price * (1 + self.slippage_rate)
+            stop_execution_price = stop * (1 - self.slippage_rate)
+            decision = "LONG"
+        else:
+            if stop <= reference_price:
+                raise ValueError("空单止损必须高于成交参考价格")
+            execution_price = reference_price * (1 - self.slippage_rate)
+            stop_execution_price = stop * (1 + self.slippage_rate)
+            decision = "SHORT"
+        if not all(_valid_number(v) and v > 0 for v in (execution_price, stop_execution_price)):
+            raise ValueError("滑点后的成交或止损价格无效")
+        if take_profit is not None:
+            take_profit = float(take_profit)
+            if (side == "long" and take_profit <= execution_price) or (
+                side == "short" and take_profit >= execution_price
+            ):
+                raise ValueError("止盈方向与滑点后的成交价格不匹配")
+
+        current = self.position
+        if current is None:
+            if order.filled_quantity > 0:
+                raise RuntimeError("订单已有成交但账户快照没有对应持仓，需要人工对账")
+            previous_quantity = 0.0
+            previous_notional = 0.0
+            previous_reference_notional = 0.0
+            previous_entry_fee = 0.0
+            previous_entry_slippage = 0.0
+        else:
+            if current.entry_order_id != order_id:
+                raise ValueError("当前持仓不属于该开仓订单，拒绝叠加成交")
+            if (
+                current.symbol != order.symbol
+                or current.side != side
+                or current.is_altcoin is not is_altcoin
+                or not math.isclose(current.stop_loss, stop, rel_tol=0, abs_tol=1e-12)
+                or current.take_profit != take_profit
+            ):
+                raise ValueError("增量开仓参数与已有订单持仓不一致")
+            if not math.isclose(current.quantity, order.filled_quantity, rel_tol=1e-9, abs_tol=1e-12):
+                raise RuntimeError("账户持仓数量与订单累计成交量不一致，需要人工对账")
+            previous_quantity = current.quantity
+            previous_notional = current.entry_price * current.quantity
+            previous_reference_notional = current.entry_reference_price * current.quantity
+            previous_entry_fee = current.entry_fee
+            previous_entry_slippage = current.entry_slippage
+
+        if order.filled_quantity + quantity > order.quantity + 1e-12:
+            raise ValueError("增量成交数量超过订单剩余数量")
+        if current is None and (
+            self.cooldown_seconds > 0
+            and self.last_stop_loss_timestamp is not None
+            and time.time() - self.last_stop_loss_timestamp < self.cooldown_seconds
+        ):
+            raise ValueError("止损后观察冷却期尚未结束，禁止新开仓")
+        account_risk = self.account_risk_manager.can_open(self.balance)
+        if not account_risk["allowed"]:
+            raise ValueError(account_risk["reason"])
+
+        new_quantity = previous_quantity + quantity
+        new_notional = previous_notional + execution_price * quantity
+        average_entry = new_notional / new_quantity
+        average_reference = (previous_reference_notional + reference_price * quantity) / new_quantity
+        fill_fee = execution_price * quantity * self.fee_rate
+        new_entry_fee = previous_entry_fee + fill_fee
+        fill_slippage = abs(execution_price - reference_price) * quantity
+        new_entry_slippage = previous_entry_slippage + fill_slippage
+        new_balance = self.balance - fill_fee
+        if not _valid_number(new_balance) or new_balance < 0:
+            raise ValueError("账户余额不足以支付增量开仓手续费")
+
+        position_limit = self.balance * MAX_POSITION_RATIO
+        if is_altcoin:
+            position_limit = min(position_limit, self.balance * MAX_ALTCOIN_POSITION_RATIO)
+        if new_notional > position_limit + 1e-12:
+            raise ValueError("累计成交仓位超过账户允许的最大限制")
+
+        gross_risk = (
+            (average_entry - stop_execution_price) * new_quantity
+            if side == "long"
+            else (stop_execution_price - average_entry) * new_quantity
+        )
+        estimated_exit_fee = stop_execution_price * new_quantity * self.fee_rate
+        risk_amount = gross_risk + new_entry_fee + estimated_exit_fee
+        audit = check_trade_permission(
+            decision=decision, current_position=False,
+            entry_price=average_entry, stop_loss=stop_execution_price,
+            risk_amount=risk_amount, account_balance=self.balance,
+            is_altcoin=is_altcoin, short_approved=short_approved,
+        )
+        if not audit["allowed"]:
+            raise ValueError(audit["reason"])
+
+        new_position = Position(
+            symbol=order.symbol, side=side, quantity=new_quantity,
+            entry_price=average_entry, stop_loss=stop,
+            entry_fee=new_entry_fee, entry_reference_price=average_reference,
+            entry_slippage=new_entry_slippage, is_altcoin=is_altcoin,
+            take_profit=take_profit, entry_order_id=order_id,
+        )
+        result = self._persist_state(
+            balance=new_balance, position=new_position,
+            paper_order_id=order_id, paper_order_version=expected_order_version,
+            paper_order_event_id=event_id,
+            paper_order_partial_fill_quantity=quantity,
+            paper_order_partial_fill_price=execution_price,
+            paper_order_event_time=event_time,
+        )
+        if result and result.get("idempotent_replay"):
+            return {
+                "status": "duplicate", "order": result["order"],
+                "position": self.position, "balance": self.balance,
+            }
+        self.balance = new_balance
+        self.position = new_position
+        return {
+            "status": "partially_filled" if result["order"].status != "FILLED" else "filled",
+            "order": result["order"], "position": new_position,
+            "balance": new_balance, "fill_quantity": quantity,
+            "fill_price": execution_price, "fee": fill_fee,
+            "slippage": fill_slippage,
+        }
+
     def open_position(
         self,
         symbol,
