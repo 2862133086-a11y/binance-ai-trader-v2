@@ -151,14 +151,22 @@ class KlineArchiveScheduler:
             provider = self.providers[market]
             for symbol in self.config.symbols:
                 for interval in self.config.intervals:
-                    coverage = self.store.coverage(market, symbol, interval)
-                    if coverage:
-                        last_open = coverage[0]["last_open_time"]
-                        start_time = BinanceKlineProvider._next_kline_open_time(
-                            last_open, interval,
-                        )
-                    else:
-                        start_time = self.config.start_time_ms
+                    try:
+                        coverage = self.store.coverage(market, symbol, interval)
+                        if coverage:
+                            last_open = coverage[0]["last_open_time"]
+                            start_time = BinanceKlineProvider._next_kline_open_time(
+                                last_open, interval,
+                            )
+                        else:
+                            start_time = self.config.start_time_ms
+                    except Exception as error:
+                        reports.append({
+                            "status": "error", "market": market,
+                            "symbol": symbol, "interval": interval,
+                            "reason": f"读取归档游标失败：{error}",
+                        })
+                        continue
                     if start_time > now_ms:
                         reports.append({
                             "status": "up_to_date",
@@ -166,11 +174,19 @@ class KlineArchiveScheduler:
                             "interval": interval,
                         })
                         continue
-                    fetched = provider.fetch_klines_range(
-                        symbol, interval, start_time, now_ms,
-                        limit=self.config.page_limit,
-                        max_pages=self.config.max_pages_per_cycle,
-                    )
+                    try:
+                        fetched = provider.fetch_klines_range(
+                            symbol, interval, start_time, now_ms,
+                            limit=self.config.page_limit,
+                            max_pages=self.config.max_pages_per_cycle,
+                        )
+                    except Exception as error:
+                        reports.append({
+                            "status": "error", "market": market,
+                            "symbol": symbol, "interval": interval,
+                            "reason": f"下载历史K线失败：{error}",
+                        })
+                        continue
                     if not isinstance(fetched, dict) or fetched.get("status") != "success":
                         reports.append({
                             "status": "error",
@@ -200,9 +216,17 @@ class KlineArchiveScheduler:
                             "inserted": 0,
                         })
                         continue
-                    archived = self.store.append_klines(
-                        market, symbol, interval, data,
-                    )
+                    try:
+                        archived = self.store.append_klines(
+                            market, symbol, interval, data,
+                        )
+                    except Exception as error:
+                        reports.append({
+                            "status": "error", "market": market,
+                            "symbol": symbol, "interval": interval,
+                            "reason": f"写入K线归档失败：{error}",
+                        })
+                        continue
                     reports.append({
                         "status": "success",
                         "market": market, "symbol": symbol,
@@ -248,13 +272,24 @@ class KlineArchiveScheduler:
 
 def main(argv=None):
     del argv
+    import signal
+
     try:
         config = KlineArchiveConfig.from_env()
         scheduler = KlineArchiveScheduler(config)
     except Exception as error:
         print(json.dumps({"status": "error", "reason": str(error)}, ensure_ascii=False))
         return 2
-    result = scheduler.run_forever()
+    previous_handlers = {}
+    def request_stop(signum, frame):
+        scheduler.stop()
+    for signum in (signal.SIGINT, signal.SIGTERM):
+        previous_handlers[signum] = signal.signal(signum, request_stop)
+    try:
+        result = scheduler.run_forever()
+    finally:
+        for signum, handler in previous_handlers.items():
+            signal.signal(signum, handler)
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0 if result.get("status") == "stopped" else 1
 
