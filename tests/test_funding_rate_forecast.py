@@ -48,13 +48,17 @@ def test_ewma_forecast_uses_multiple_historical_rates_and_returns_snapshot():
 def test_ewma_forecast_rejects_future_or_unsorted_history():
     history = make_history()
     forecast_time = history[-1]["timestamp_ms"] + 1_000
-    future = [*history[:-1], {
-        "timestamp_ms": forecast_time,
+    future = [*history, {
+        "timestamp_ms": forecast_time + 1,
         "funding_rate": 0.001,
     }]
     unsorted = [history[1], history[0], *history[2:]]
 
-    assert predict(future)["status"] == "hold"
+    assert predict(
+        future,
+        forecast_timestamp_ms=forecast_time,
+        target_funding_time_ms=forecast_time + 8 * 3_600_000,
+    )["status"] == "hold"
     assert predict(unsorted)["status"] == "hold"
 
 
