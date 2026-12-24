@@ -254,6 +254,8 @@ def test_multi_settlement_forecast_direction_flip_is_rejected():
         next_funding_time_ms=next_time,
         holding_period_hours=18,
         predicted_funding_events=schedule,
+        data_timestamp_ms=now,
+        now_ms=now,
     ))
     assert result["decision"] == "HOLD"
     assert "方向发生变化" in result["reason"]
