@@ -1280,3 +1280,72 @@ def test_analysis_includes_non_executable_liquidity_sweep_context(monkeypatch):
     result = TradingEngine().analyze("BTCUSDT", make_klines())
     assert result["status"] == "success"
     assert result["liquidity_sweep"] == expected
+
+
+def test_execute_rejects_portfolio_budget_before_order_intent_registration(monkeypatch):
+    trader = PaperTrader(fee_rate=0, slippage_rate=0)
+    engine = TradingEngine(paper_trader=trader)
+    analysis = {
+        "status": "success",
+        "symbol": "BTCUSDT",
+        "decision": "LONG",
+        "is_altcoin": False,
+        "short_approved": False,
+        "current_price": 100,
+        "atr": 1,
+        "stop_loss": 93.5,
+        "take_profit": 110,
+    }
+    monkeypatch.setattr(
+        engine.portfolio_risk_manager,
+        "evaluate",
+        lambda *args, **kwargs: {
+            "allowed": False,
+            "breaches": ["gross_exposure_limit"],
+        },
+    )
+    registered = []
+    result = engine.execute(
+        engine._seal_analysis(analysis),
+        entry_price=100.05,
+        entry_timestamp=time.time(),
+        entry_symbol="BTCUSDT",
+        order_book=make_order_book(),
+        order_registered_callback=lambda **kwargs: registered.append(kwargs),
+    )
+    assert result["status"] == "rejected"
+    assert result["portfolio_risk"]["allowed"] is False
+    assert registered == []
+    assert trader.position is None
+
+
+def test_execute_rejects_second_position_before_order_intent_registration():
+    trader = PaperTrader(fee_rate=0, slippage_rate=0)
+    trader.open_position(
+        "BTCUSDT", "long", 0.01, 100, 95,
+        take_profit=110,
+    )
+    engine = TradingEngine(paper_trader=trader)
+    analysis = {
+        "status": "success",
+        "symbol": "ETHUSDT",
+        "decision": "LONG",
+        "is_altcoin": False,
+        "short_approved": False,
+        "current_price": 100,
+        "atr": 1,
+        "stop_loss": 95,
+        "take_profit": 110,
+    }
+    registered = []
+    result = engine.execute(
+        engine._seal_analysis(analysis),
+        entry_price=100,
+        entry_timestamp=time.time(),
+        entry_symbol="ETHUSDT",
+        order_book=make_order_book("ETHUSDT"),
+        order_registered_callback=lambda **kwargs: registered.append(kwargs),
+    )
+    assert result["status"] == "rejected"
+    assert "单仓位规则" in result["reason"]
+    assert registered == []
