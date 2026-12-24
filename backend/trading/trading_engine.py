@@ -39,6 +39,24 @@ def _valid_number(value):
         return False
 
 
+def _timestamp_ms(value):
+    if isinstance(value, bool):
+        return None
+
+    try:
+        timestamp = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+    if not math.isfinite(timestamp) or timestamp < 0:
+        return None
+
+    if timestamp <= 100_000_000_000:
+        timestamp *= 1000
+
+    return timestamp if math.isfinite(timestamp) else None
+
+
 def _hold(symbol, reason, details=None):
     result = {
         "status": "hold",
@@ -462,6 +480,31 @@ class TradingEngine:
             return {
                 "status": "rejected",
                 "reason": "订单簿缺失、币种不匹配或行情已过期",
+            }
+
+        last_update_id = order_book.get("last_update_id")
+        if (
+            isinstance(last_update_id, bool)
+            or not isinstance(last_update_id, int)
+            or last_update_id < 0
+        ):
+            return {
+                "status": "rejected",
+                "reason": "订单簿更新编号无效",
+            }
+
+        quote_timestamp_ms = _timestamp_ms(entry_timestamp)
+        order_book_timestamp_ms = _timestamp_ms(
+            order_book.get("timestamp")
+        )
+        if (
+            quote_timestamp_ms is None
+            or order_book_timestamp_ms is None
+            or order_book_timestamp_ms < quote_timestamp_ms
+        ):
+            return {
+                "status": "rejected",
+                "reason": "订单簿快照早于最新报价，拒绝使用旧盘口",
             }
 
         current_price = analysis.get("current_price")
