@@ -1452,7 +1452,7 @@ def test_partial_close_fill_allocates_entry_costs_and_records_trade_only_at_fina
         initial_balance=200, fee_rate=0.001, slippage_rate=0.001,
         state_store=store, account_key="partial-close",
     )
-    trader.open_position("BTCUSDT", "long", 0.1, 100, 90)
+    trader.open_position("BTCUSDT", "long", 0.1, 100, 99.9)
     initial_balance = trader.balance
     order = store.register_order("close-partial", "BTCUSDT", "SELL", 0.1)
     submitted = store.apply_event(
