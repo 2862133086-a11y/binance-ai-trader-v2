@@ -150,7 +150,7 @@ python -m backend.market_data.funding_arbitrage_history_cli \
 
 ### 永续 diff depth 本地订单簿同步
 
-`FuturesOrderBookSynchronizer` 维护 U 本位永续 diff depth 的本地订单簿。启动时先调用 `add_event` 缓冲 WebSocket 深度事件，再将 REST 深度快照传给 `load_snapshot`；首个衔接事件按 `U <= lastUpdateId + 1 <= u` 校验，后续事件按 `pu == previous_u` 校验。数量为零的档位会删除，价格档位使用 Decimal 精度维护。序列断档、缓冲溢出或快照无法衔接时立即清空可信簿并拒绝输出，必须重新获取 REST 快照。该类目前是独立数据同步组件，尚未接入 WebSocket 客户端自动订阅/快照调度，也不直接驱动交易策略或模拟成交。
+`FuturesOrderBookSynchronizer` 维护 U 本位永续 diff depth 的本地订单簿。启动时先调用 `add_event` 缓冲 WebSocket 深度事件，再将 REST 深度快照传给 `load_snapshot`；首个衔接事件按 `U <= lastUpdateId + 1 <= u` 校验，后续事件按 `pu == previous_u` 校验。数量为零的档位会删除，价格档位使用 Decimal 精度维护。序列断档、缓冲溢出或快照无法衔接时立即清空可信簿并拒绝输出，必须重新获取 REST 快照。内部状态由可重入锁保护，允许 WebSocket 事件与后台快照恢复线程安全交互。该类目前是独立数据同步组件，尚未接入 WebSocket 客户端自动订阅/快照调度，也不直接驱动交易策略或模拟成交。
 
 ### 套利双腿订单簿深度
 
