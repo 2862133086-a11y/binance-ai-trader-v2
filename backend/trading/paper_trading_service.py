@@ -1547,7 +1547,7 @@ class PaperTradingService:
             except (TypeError, ValueError, KeyError):
                 intent_status = "corrupt"
 
-            events = self.order_state_store.list_events(order.order_id)
+            events = self.order_state_store.list_events_for_account(self.account_key, order.order_id)
             event_chain_status = "valid"
             expected_event_status = "NEW"
             if not events:
