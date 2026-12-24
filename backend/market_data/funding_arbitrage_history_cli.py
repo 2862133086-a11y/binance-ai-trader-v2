@@ -1,0 +1,84 @@
+"""资金费率套利历史数据采集并写入SQLite的命令行入口。
+
+示例：
+python -m backend.market_data.funding_arbitrage_history_cli \
+  --symbol BTCUSDT --start-time-ms 1700000000000 \
+  --end-time-ms 1700100000000 --database data/funding_history.sqlite3
+"""
+import argparse
+import json
+import sys
+
+from backend.market_data.funding_arbitrage_history_store import (
+    FundingArbitrageHistoryStore,
+)
+from backend.market_data.funding_arbitrage_market_data import (
+    get_historical_funding_settlement_events,
+)
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(
+        description="下载币安历史资金费结算事件并持久化到本地SQLite（只读公开数据）"
+    )
+    parser.add_argument("--symbol", required=True, help="币安USDT永续交易对，例如BTCUSDT")
+    parser.add_argument("--start-time-ms", required=True, type=int)
+    parser.add_argument("--end-time-ms", required=True, type=int)
+    parser.add_argument(
+        "--database",
+        default="data/funding_arbitrage_history.sqlite3",
+        help="SQLite数据库路径",
+    )
+    return parser
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+    if args.start_time_ms <= 0 or args.end_time_ms < args.start_time_ms:
+        print("时间范围无效：必须为正数且开始时间不晚于结束时间", file=sys.stderr)
+        return 2
+    if not isinstance(args.symbol, str) or not args.symbol.strip():
+        print("交易对无效", file=sys.stderr)
+        return 2
+
+    result = get_historical_funding_settlement_events(
+        args.symbol.strip().upper(),
+        start_time_ms=args.start_time_ms,
+        end_time_ms=args.end_time_ms,
+    )
+    if not isinstance(result, dict) or result.get("status") != "success":
+        message = result.get("message", "历史数据下载失败") if isinstance(result, dict) else "历史数据响应格式无效"
+        print(json.dumps({"status": "error", "message": message}, ensure_ascii=False))
+        return 1
+
+    events = result.get("data")
+    if not isinstance(events, list) or not events:
+        print(json.dumps({"status": "error", "message": "下载结果没有有效结算事件"}, ensure_ascii=False))
+        return 1
+
+    try:
+        with FundingArbitrageHistoryStore(args.database) as store:
+            stored = store.record_settlement_events(args.symbol, events)
+    except (OSError, ValueError, RuntimeError) as exc:
+        print(json.dumps({"status": "error", "message": str(exc)}, ensure_ascii=False))
+        return 1
+
+    output = {
+        "status": "success",
+        "symbol": args.symbol.strip().upper(),
+        "downloaded_events": len(events),
+        "inserted_events": stored["inserted"],
+        "duplicate_events": stored["duplicates"],
+        "database": args.database,
+        "warning": (
+            "单批最多50个结算事件；如需更长历史，请按时间范围分批运行。"
+            if len(events) >= 50 else None
+        ),
+        "mode": "public_market_data_only",
+    }
+    print(json.dumps(output, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
