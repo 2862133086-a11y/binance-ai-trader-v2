@@ -24,6 +24,8 @@ def _validate_configuration(
     volume_period,
     pump_return_threshold,
     volume_surge_threshold,
+    early_move_threshold,
+    early_volume_surge_threshold,
     exhaustion_wick_ratio,
     exhaustion_close_location,
 ):
@@ -56,6 +58,15 @@ def _validate_configuration(
     if volume_surge_threshold <= 1:
         raise ValueError("volume_surge_threshold必须大于1")
 
+    if (
+        not 0 < early_move_threshold < pump_return_threshold
+        or early_volume_surge_threshold <= 1
+        or early_volume_surge_threshold >= volume_surge_threshold
+    ):
+        raise ValueError(
+            "早期异动阈值必须低于泵升阈值，成交量阈值必须介于1和泵升量阈值之间"
+        )
+
     if not 0 < exhaustion_wick_ratio < 1:
         raise ValueError("exhaustion_wick_ratio必须在0和1之间")
 
@@ -69,6 +80,8 @@ def analyze_altcoin_anomaly(
     volume_period=20,
     pump_return_threshold=0.20,
     volume_surge_threshold=3.0,
+    early_move_threshold=0.08,
+    early_volume_surge_threshold=2.0,
     exhaustion_wick_ratio=0.45,
     exhaustion_close_location=0.35,
 ):
@@ -192,6 +205,10 @@ def analyze_altcoin_anomaly(
     previous_low = float(previous["low"])
     previous_close = float(previous["close"])
 
+    early_move_detected = (
+        pump_return >= early_move_threshold
+        and volume_surge >= early_volume_surge_threshold
+    )
     pump_detected = (
         pump_return >= pump_return_threshold
         and volume_surge >= volume_surge_threshold
@@ -220,6 +237,8 @@ def analyze_altcoin_anomaly(
         stage = "exhaustion_watch"
     elif pump_detected:
         stage = "pump_detected"
+    elif early_move_detected:
+        stage = "early_watch"
     else:
         stage = "normal"
 
@@ -236,6 +255,7 @@ def analyze_altcoin_anomaly(
             * 30.0,
         ),
     )
+    early_score = 10.0 if early_move_detected and not pump_detected else 0.0
     exhaustion_score = (
         20.0 if pump_detected and exhaustion_signal else 0.0
     )
@@ -245,6 +265,7 @@ def analyze_altcoin_anomaly(
             100.0,
             price_score
             + volume_score
+            + early_score
             + exhaustion_score
             + reversal_score,
         ),
@@ -259,6 +280,7 @@ def analyze_altcoin_anomaly(
         "volume_surge": round(volume_surge, 4),
         "upper_wick_ratio": round(upper_wick_ratio, 4),
         "close_location": round(close_location, 4),
+        "early_move_detected": early_move_detected,
         "pump_detected": pump_detected,
         "exhaustion_signal": bool(exhaustion_signal and pump_detected),
         "reversal_confirmed": reversal_confirmed,
