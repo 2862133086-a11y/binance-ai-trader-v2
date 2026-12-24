@@ -584,3 +584,14 @@ def test_total_profit_overflow_is_rejected():
 
     with pytest.raises(ValueError):
         calculate_backtest_metrics(result)
+def test_max_drawdown_with_extremely_large_values():
+    """极大资金数值下，最大回撤仍应准确计算。"""
+    equity_curve = [
+        1e308,
+        5e307,
+        1e308,
+    ]
+
+    result = calculate_max_drawdown(equity_curve)
+
+    assert result == 50
