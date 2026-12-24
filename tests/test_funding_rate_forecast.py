@@ -131,3 +131,22 @@ def test_ewma_forecast_is_persisted_as_an_asof_snapshot():
     finally:
         store.close()
 
+def test_ewma_weights_history_by_elapsed_funding_intervals():
+    start = 1_700_000_000_000
+    interval_ms = 8 * 3_600_000
+    offsets = [0, 1, 2, 3, 10]
+    history = [
+        {"timestamp_ms": start + offset * interval_ms, "funding_rate": rate}
+        for offset, rate in zip(offsets, [0.0, 0.0, 0.0, 0.0, 0.001])
+    ]
+    forecast_time = history[-1]["timestamp_ms"] + 1_000
+    result = predict(
+        history,
+        forecast_timestamp_ms=forecast_time,
+        target_funding_time_ms=forecast_time + interval_ms,
+        half_life_periods=1,
+    )
+
+    assert result["status"] == "success"
+    assert result["forecast"]["predicted_funding_rate"] > 0.0009
+
