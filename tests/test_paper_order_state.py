@@ -146,6 +146,8 @@ def test_recovery_never_auto_submits_new_order_without_valid_intent(tmp_path):
 
 
 def test_recovery_rejects_order_intent_mismatch(tmp_path):
+    import sqlite3
+
     store = make_store(tmp_path)
     register_account_open_order(
         store, "mismatched-new", "BTCUSDT", 1, "recovery-account",
