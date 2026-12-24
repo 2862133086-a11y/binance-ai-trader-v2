@@ -1,4 +1,3 @@
-
 """交易安全审核模块。
 
 所有模拟开仓操作必须经过本模块审核。
@@ -7,9 +6,10 @@
 
 import math
 
-
-MAX_RISK_PERCENT = 0.005
-MAX_ALTCOIN_RISK_PERCENT = 0.0025
+from backend.risk.position_sizer import (
+    MAX_ALTCOIN_RISK_PERCENT,
+    MAX_RISK_PERCENT,
+)
 
 
 def _valid_number(value):
@@ -91,7 +91,6 @@ def check_trade_permission(
     if not all(_valid_number(value) for value in values):
         return _deny("交易参数缺失或包含无效数字")
 
-    # 统一转换为浮点数，避免后续计算受到异常数值类型影响
     try:
         entry_price = float(entry_price)
         stop_loss = float(stop_loss)
