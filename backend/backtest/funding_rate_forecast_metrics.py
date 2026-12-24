@@ -189,3 +189,38 @@ def evaluate_funding_forecast_accuracy(forecast_snapshots, actual_settlements):
             "样本量较小时指标不稳定，不代表未来准确率。"
         ),
     }
+
+def evaluate_stored_funding_forecast_accuracy(
+    history_store,
+    symbol,
+    *,
+    start_time_ms,
+    end_time_ms,
+):
+    """直接从SQLite读取目标结算区间内的预测快照与实际费率并评估。"""
+    if (
+        isinstance(start_time_ms, bool)
+        or not isinstance(start_time_ms, int)
+        or start_time_ms <= 0
+        or isinstance(end_time_ms, bool)
+        or not isinstance(end_time_ms, int)
+        or end_time_ms < start_time_ms
+    ):
+        return {"status": "error", "reason": "预测准确率评估时间范围无效"}
+    try:
+        forecasts = history_store.load_forecast_snapshots(
+            symbol,
+            start_time_ms=1,
+            end_time_ms=end_time_ms,
+            target_start_time_ms=start_time_ms,
+            target_end_time_ms=end_time_ms,
+        )
+        actuals = history_store.load_settlement_events(
+            symbol,
+            start_time_ms=start_time_ms,
+            end_time_ms=end_time_ms,
+        )
+    except (ValueError, RuntimeError) as exc:
+        return {"status": "error", "reason": str(exc)}
+    return evaluate_funding_forecast_accuracy(forecasts, actuals)
+
