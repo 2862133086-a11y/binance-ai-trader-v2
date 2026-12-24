@@ -579,3 +579,137 @@ def test_parse_kline_rejects_boolean_raw_fields(field_index):
     raw[field_index] = True
 
     assert BinanceKlineProvider._parse_kline(raw) is None
+
+
+
+def test_fetch_klines_accepts_valid_time_range_parameters(monkeypatch):
+    provider = BinanceKlineProvider()
+    open_time = aligned_open_time("5m")
+    raw = make_raw_kline(open_time=open_time)
+    requested = {}
+
+    def fake_urlopen(request, **kwargs):
+        from urllib.parse import parse_qs, urlparse
+        requested.update(parse_qs(urlparse(request.full_url).query))
+        return fake_response([raw])
+
+    monkeypatch.setattr(
+        "backend.market_data.kline_provider.urlopen", fake_urlopen,
+    )
+    result = provider.fetch_klines(
+        "BTCUSDT", "5m", 10,
+        start_time_ms=open_time,
+        end_time_ms=open_time + INTERVAL_MS["5m"] - 1,
+    )
+    assert result["status"] == "success"
+    assert requested["startTime"] == [str(open_time)]
+    assert requested["endTime"] == [str(open_time + INTERVAL_MS["5m"] - 1)]
+
+
+def test_fetch_klines_rejects_invalid_time_range_parameters():
+    provider = BinanceKlineProvider()
+    for kwargs in [
+        {"start_time_ms": True},
+        {"start_time_ms": -1},
+        {"start_time_ms": 1.5},
+        {"end_time_ms": False},
+        {"end_time_ms": -1},
+        {"start_time_ms": 200, "end_time_ms": 100},
+    ]:
+        with pytest.raises(ValueError):
+            provider.fetch_klines("BTCUSDT", **kwargs)
+
+
+def test_fetch_klines_range_paginates_and_checks_page_boundaries(monkeypatch):
+    provider = BinanceKlineProvider()
+    duration = INTERVAL_MS["5m"]
+    first_open = aligned_open_time("5m", periods_ago=5)
+    raw_pages = {
+        first_open: [make_raw_kline(open_time=first_open)],
+        first_open + duration: [
+            make_raw_kline(open_time=first_open + duration, close="106"),
+        ],
+    }
+    requested_cursors = []
+
+    def fake_urlopen(request, **kwargs):
+        from urllib.parse import parse_qs, urlparse
+        query = parse_qs(urlparse(request.full_url).query)
+        cursor = int(query["startTime"][0])
+        requested_cursors.append(cursor)
+        return fake_response(raw_pages.get(cursor, []))
+
+    monkeypatch.setattr(
+        "backend.market_data.kline_provider.urlopen", fake_urlopen,
+    )
+    result = provider.fetch_klines_range(
+        "BTCUSDT", "5m", first_open,
+        first_open + 2 * duration - 1,
+        limit=1, max_pages=3,
+    )
+    assert result["status"] == "success"
+    assert result["count"] == 2
+    assert result["pages"] == 2
+    assert requested_cursors == [first_open, first_open + duration]
+
+
+def test_fetch_klines_range_rejects_cross_page_gap(monkeypatch):
+    provider = BinanceKlineProvider()
+    duration = INTERVAL_MS["5m"]
+    first_open = aligned_open_time("5m", periods_ago=6)
+
+    def fake_urlopen(request, **kwargs):
+        from urllib.parse import parse_qs, urlparse
+        cursor = int(parse_qs(urlparse(request.full_url).query)["startTime"][0])
+        if cursor == first_open:
+            return fake_response([make_raw_kline(open_time=first_open)])
+        return fake_response([
+            make_raw_kline(open_time=first_open + 2 * duration),
+        ])
+
+    monkeypatch.setattr(
+        "backend.market_data.kline_provider.urlopen", fake_urlopen,
+    )
+    result = provider.fetch_klines_range(
+        "BTCUSDT", "5m", first_open,
+        first_open + 2 * duration,
+        limit=1,
+    )
+    assert result["status"] == "error"
+    assert "跨页K线完整性检查失败" in result["message"]
+    assert result["data"] == []
+
+
+def test_fetch_klines_range_rejects_max_page_truncation(monkeypatch):
+    provider = BinanceKlineProvider()
+    duration = INTERVAL_MS["5m"]
+    first_open = aligned_open_time("5m", periods_ago=6)
+
+    monkeypatch.setattr(
+        "backend.market_data.kline_provider.urlopen",
+        lambda *args, **kwargs: fake_response([
+            make_raw_kline(open_time=first_open),
+        ]),
+    )
+    result = provider.fetch_klines_range(
+        "BTCUSDT", "5m", first_open,
+        first_open + 3 * duration,
+        limit=1, max_pages=1,
+    )
+    assert result["status"] == "error"
+    assert "最大分页次数" in result["message"]
+    assert result["data"] == []
+
+
+def test_monthly_pagination_cursor_handles_december_rollover():
+    from datetime import datetime, timezone
+
+    december = int(datetime(
+        2025, 12, 1, tzinfo=timezone.utc,
+    ).timestamp() * 1000)
+    january = int(datetime(
+        2026, 1, 1, tzinfo=timezone.utc,
+    ).timestamp() * 1000)
+    assert BinanceKlineProvider._next_kline_open_time(
+        december, "1M",
+    ) == january
