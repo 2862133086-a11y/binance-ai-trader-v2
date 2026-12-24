@@ -164,3 +164,12 @@ result = evaluate_funding_arbitrage(
 - 普通模拟运行器默认按基础周期加载更高周期已收盘K线：5m确认15m/1h，15m确认1h/4h，1h确认4h/1d。
 - 任一高周期缺失、过期、时间错位或趋势方向冲突时，交易引擎返回HOLD；不使用尚未收盘K线，也不把未来高周期数据回填到基础周期。
 - 可通过 `PAPER_RUNTIME_CONFIRMATION_INTERVALS` 显式覆盖确认周期。该过滤器只用于方向一致性，不代表策略已经过样本外盈利验证。
+
+
+实时市场环境标签
+
+TradingEngine会将已收盘K线交给无未来数据的市场环境分类器，输出趋势方向与相对历史ATR波动水平（bullish/bearish/sideways × high/normal/low）。预热不足时标记warmup；该标签目前用于分析、复盘和后续策略分层，不单独触发开仓，也不替代动态止损。
+
+盘口深度失衡
+
+订单簿分析现在同时计算中间价上下0.5%价格带内的买盘/卖盘名义深度，以及标准化失衡值 (bid_depth - ask_depth) / (bid_depth + ask_depth)。结果标记为盘口快照指标，不冒充主动成交订单流；尚未校准前只作为研究字段，不单独产生交易方向。
