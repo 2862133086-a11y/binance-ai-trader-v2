@@ -259,3 +259,35 @@ def test_order_state_machine_waits_for_counter_leg_cancellation():
     assert trader.position is None
     assert trader.balance == 200
 
+def test_fully_filled_orders_rejected_by_account_cap_are_unwound_and_booked():
+    coordinator, trader = make_coordinator()
+    now = int(time.time() * 1000)
+    machine = FundingArbitrageOrderStateMachine(
+        symbol="BTCUSDT",
+        spot_order_id="spot-over-cap",
+        perpetual_order_id="perp-over-cap",
+        spot_side="BUY",
+        perpetual_side="SELL",
+        spot_quantity=0.0015,
+        perpetual_quantity=0.0015,
+        created_at_ms=now,
+    )
+    order_update(machine, "spot", "SUBMITTED", 0, None, now + 1)
+    order_update(machine, "perpetual", "SUBMITTED", 0, None, now + 2)
+    order_update(machine, "spot", "FILLED", 0.0015, 100_010, now + 3)
+    order_update(machine, "perpetual", "FILLED", 0.0015, 99_990, now + 4)
+
+    result = coordinator.execute_from_order_state(
+        make_candidate(notional=150),
+        machine,
+        timestamp_ms=now + 5,
+        spot_reference_price=100_000,
+        perpetual_reference_price=100_000,
+    )
+
+    assert result["status"] == "emergency_unwind"
+    assert result["position_opened"] is False
+    assert result["ledger_result"]["status"] == "recorded"
+    assert trader.position is None
+    assert trader.balance < 200
+
