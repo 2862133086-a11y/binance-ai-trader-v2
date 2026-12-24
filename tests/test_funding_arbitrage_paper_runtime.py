@@ -572,3 +572,27 @@ def test_funding_paper_runtime_rejects_invalid_position_poll_and_cooldown():
         FundingPaperExecutionConfig(
             enabled=True, reentry_cooldown_seconds=86_401
         )
+
+def test_paper_runtime_skips_candidate_above_dynamic_equity_based_leg_cap(tmp_path):
+    runtime, trader, research, store = make_runtime(
+        tmp_path,
+        [{
+            "status": "success",
+            "execution_enabled": False,
+            "symbol": "BTCUSDT",
+            "decision": "SIMULATED_CANDIDATE",
+            "candidate": candidate(),
+        }],
+    )
+    trader.balance = 190.0
+    runtime.coordinator.execute_from_public_order_books = lambda *args, **kwargs: (
+        pytest.fail("over-cap candidate must not reach the execution coordinator")
+    )
+
+    result = runtime.run_once()
+
+    assert result["status"] == "no_candidate"
+    assert result["attempted"] is False
+    assert result["max_leg_notional_usdt"] < 19.9
+    assert trader.position is None
+    store.close()
