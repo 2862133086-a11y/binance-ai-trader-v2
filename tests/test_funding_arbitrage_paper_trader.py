@@ -290,6 +290,49 @@ def test_settlement_rejects_duplicate_timestamp_without_mutation():
     assert trader.balance == before
 
 
+def test_funding_event_id_prevents_duplicate_settlement_even_with_new_processing_timestamp():
+    trader = make_trader()
+    trader.open_position(candidate(), timestamp_ms=1_000, spot_reference_price=100_000, perpetual_reference_price=100_000)
+    event_id = "BTCUSDT:funding:28800000"
+    first = trader.settle_funding(funding_rate=0.001, mark_price=100_000, timestamp_ms=8 * 60 * 60 * 1000, funding_event_id=event_id)
+    balance_after_first = trader.balance
+    replay = trader.settle_funding(funding_rate=0.001, mark_price=100_000, timestamp_ms=9 * 60 * 60 * 1000, funding_event_id=event_id)
+    assert first["status"] == "settled" and first["idempotent_replay"] is False
+    assert replay["status"] == "settled" and replay["idempotent_replay"] is True
+    assert replay["funding_cashflow_usdt"] == 0
+    assert trader.balance == balance_after_first
+    assert trader.position["funding_events"] == 1
+
+
+def test_funding_event_idempotency_survives_restart(tmp_path):
+    store = FundingArbitrageAccountStore(str(tmp_path / "funding-event.sqlite3"))
+    try:
+        trader = make_trader(state_store=store, account_key="funding-event")
+        trader.open_position(candidate(), timestamp_ms=1_000, spot_reference_price=100_000, perpetual_reference_price=100_000)
+        event_id = "BTCUSDT:funding:28800000"
+        trader.settle_funding(funding_rate=0.001, mark_price=100_000, timestamp_ms=8 * 60 * 60 * 1000, funding_event_id=event_id)
+        balance_after_first = trader.balance
+        recovered = make_trader(state_store=store, account_key="funding-event")
+        replay = recovered.settle_funding(funding_rate=0.001, mark_price=100_000, timestamp_ms=9 * 60 * 60 * 1000, funding_event_id=event_id)
+        assert replay["idempotent_replay"] is True
+        assert recovered.balance == balance_after_first
+        assert recovered.position["funding_events"] == 1
+    finally:
+        store.close()
+
+
+def test_funding_event_ids_are_scoped_to_each_new_position():
+    trader = make_trader()
+    trader.open_position(candidate(), timestamp_ms=1_000, spot_reference_price=100_000, perpetual_reference_price=100_000)
+    first_id = trader.position["position_id"]
+    event_id = "BTCUSDT:funding:28800000"
+    trader.settle_funding(funding_rate=0.001, mark_price=100_000, timestamp_ms=8 * 60 * 60 * 1000, funding_event_id=event_id)
+    trader.close_position(timestamp_ms=8 * 60 * 60 * 1000 + 1, spot_reference_price=100_000, perpetual_reference_price=100_000)
+    trader.open_position(candidate(), timestamp_ms=9 * 60 * 60 * 1000, spot_reference_price=100_000, perpetual_reference_price=100_000)
+    assert trader.position["position_id"] != first_id
+    assert trader.position["settled_funding_event_ids"] == []
+
+
 def test_close_is_atomic_when_one_leg_quote_is_invalid():
     trader = make_trader()
     trader.open_position(
