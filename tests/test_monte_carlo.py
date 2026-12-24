@@ -48,6 +48,8 @@ def test_bootstrap_reports_bankruptcy_when_sample_contains_loss_over_100_percent
         {"trade_returns": [0.1], "simulations": 99},
         {"trade_returns": [0.1], "simulations": True},
         {"trade_returns": [0.1], "method": "unknown"},
+        {"trade_returns": [0.1], "method": "block_bootstrap", "block_size": 0},
+        {"trade_returns": [0.1], "method": "block_bootstrap", "block_size": 2},
         {"trade_returns": [0.1], "seed": True},
     ],
 )
@@ -133,3 +135,25 @@ def test_extract_trade_returns_rejects_trades_after_bankruptcy():
 
     with pytest.raises(ValueError, match="破产后"):
         extract_trade_returns(result)
+
+
+def test_block_bootstrap_is_reproducible_and_reports_method():
+    returns = [0.02, 0.01, -0.03, -0.02, 0.015, -0.01]
+    first = run_monte_carlo(
+        returns,
+        simulations=300,
+        method="block_bootstrap",
+        block_size=2,
+        seed=19,
+    )
+    second = run_monte_carlo(
+        returns,
+        simulations=300,
+        method="block_bootstrap",
+        block_size=2,
+        seed=19,
+    )
+
+    assert first == second
+    assert first["method"] == "block_bootstrap"
+    assert first["sample_trades"] == len(returns)
