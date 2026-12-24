@@ -770,6 +770,37 @@ def test_legacy_orphan_order_blocks_new_account_scoped_order_registration(tmp_pa
         )
 
 
+def test_account_scoped_fill_rejects_legacy_order_without_intent(tmp_path):
+    store = make_store(tmp_path)
+    store.save_account_snapshot(
+        "legacy-write-account", {"balance": 200}, expected_version=0,
+    )
+    order = store.register_order(
+        "legacy-write-order", "BTCUSDT", "BUY", 1, created_at=1,
+    )
+    submitted = store.apply_event(
+        order.order_id, event_id="legacy-write-submit",
+        status="SUBMITTED", expected_version=0, event_time=2,
+    )
+
+    with pytest.raises(RuntimeError, match="缺少有效账户intent"):
+        store.commit_account_partial_fill(
+            "legacy-write-account", {"balance": 199},
+            expected_account_version=1,
+            order_id=order.order_id,
+            expected_order_version=submitted.version,
+            fill_quantity=0.5,
+            fill_price=100,
+            event_id="legacy-write-fill",
+            event_time=3,
+        )
+
+    assert store.get_order(order.order_id).status == "SUBMITTED"
+    assert store.get_order(order.order_id).filled_quantity == 0
+    assert store.load_account_snapshot("legacy-write-account")["state"] == {"balance": 200}
+    assert len(store.list_events(order.order_id)) == 1
+
+
 def test_account_scoped_order_mutations_reject_foreign_account_intents(tmp_path):
     store = make_store(tmp_path)
     intent = {
