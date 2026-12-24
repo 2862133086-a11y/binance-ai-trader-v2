@@ -884,10 +884,11 @@ class TradingEngine:
                     ),
                 }
 
+            paper_order = None
             if order_registered_callback is not None:
                 if not callable(order_registered_callback):
                     raise ValueError("order_registered_callback 必须可调用")
-                order_registered_callback(
+                paper_order = order_registered_callback(
                     symbol=symbol,
                     side=side,
                     quantity=sized["quantity"],
@@ -903,6 +904,18 @@ class TradingEngine:
                 is_altcoin=is_altcoin,
                 short_approved=short_approved,
                 take_profit=take_profit,
+                paper_order_id=(
+                    paper_order.get("order_id")
+                    if isinstance(paper_order, dict) else None
+                ),
+                paper_order_version=(
+                    paper_order.get("version")
+                    if isinstance(paper_order, dict) else None
+                ),
+                paper_order_event_id=(
+                    paper_order.get("fill_event_id")
+                    if isinstance(paper_order, dict) else None
+                ),
             )
 
         except (ArithmeticError, TypeError, ValueError) as error:

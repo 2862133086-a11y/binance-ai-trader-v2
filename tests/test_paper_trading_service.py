@@ -714,3 +714,46 @@ def test_reconciliation_report_keeps_unmatched_submitted_order_unresolved(monkey
     assert report["items"][0]["account_position_matches_order"] is False
     assert report["items"][0]["automatic_replay_allowed"] is False
     assert trader.position is None
+
+
+
+def test_service_uses_shared_sqlite_transaction_for_open_order_and_account(monkeypatch, tmp_path):
+    provider = BinanceKlineProvider()
+    klines = make_trending_klines()
+    monkeypatch.setattr(
+        provider, "fetch_and_cache",
+        lambda **kwargs: {
+            "status": "success", "symbol": kwargs["symbol"],
+            "interval": kwargs["interval"], "count": len(klines), "data": klines,
+        },
+    )
+    store = PaperOrderStateStore(tmp_path / "shared.sqlite3")
+    trader = PaperTrader(
+        initial_balance=200, fee_rate=0, slippage_rate=0,
+        state_store=store, account_key="service-paper",
+    )
+    engine = TradingEngine(
+        paper_trader=trader,
+        min_risk_reward_ratio=0.1,
+        min_altcoin_risk_reward_ratio=0.1,
+    )
+    price = klines[-1]["close"]
+    service = PaperTradingService(
+        kline_provider=provider,
+        trading_engine=engine,
+        order_state_store=store,
+        price_source=lambda symbol: {
+            "status": "success", "symbol": symbol, "price": price,
+            "timestamp": int(time.time() * 1000),
+        },
+        order_book_source=lambda symbol: make_order_book(symbol, price),
+    )
+
+    result = service.evaluate_symbol("BTCUSDT", execute=True)
+
+    assert result["status"] == "executed"
+    order = store.get_order(result["order_id"])
+    account = store.load_account_snapshot("service-paper")
+    assert order.status == "FILLED"
+    assert account["state"]["position"]["symbol"] == "BTCUSDT"
+    assert account["state"]["balance"] == trader.balance

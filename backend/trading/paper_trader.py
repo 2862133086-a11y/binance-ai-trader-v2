@@ -111,6 +111,8 @@ class PaperTrader:
     max_daily_loss_percent: float = 0.02
     max_consecutive_losses: int = 3
     state_file: str | None = None
+    state_store: object | None = None
+    account_key: str = "paper-main"
     cooldown_seconds: float = 300.0
     # 完整保证金/强平模型完成前，普通模拟账户默认禁止做空。
     allow_short: bool = False
@@ -164,6 +166,33 @@ class PaperTrader:
             max_consecutive_losses=self.max_consecutive_losses,
         )
 
+        self._state_version = 0
+        if self.state_store is not None:
+            if self.state_file is not None:
+                raise ValueError("state_store 与 state_file 不能同时配置")
+            if (
+                not callable(getattr(self.state_store, "load_account_snapshot", None))
+                or not callable(getattr(self.state_store, "save_account_snapshot", None))
+                or not callable(getattr(self.state_store, "commit_account_fill", None))
+            ):
+                raise ValueError("state_store 不支持普通模拟账户持久化接口")
+            if (
+                not isinstance(self.account_key, str)
+                or not self.account_key.strip()
+                or len(self.account_key.strip()) > 128
+            ):
+                raise ValueError("account_key 无效")
+            self.account_key = self.account_key.strip()
+            snapshot = self.state_store.load_account_snapshot(self.account_key)
+            if snapshot is None:
+                self._state_version = self.state_store.save_account_snapshot(
+                    self.account_key, self._export_persisted_state(),
+                    expected_version=0,
+                )
+            else:
+                self._load_state(payload=snapshot["state"])
+                self._state_version = snapshot["version"]
+
         if self.state_file is not None:
             if (
                 not isinstance(self.state_file, (str, os.PathLike))
@@ -189,9 +218,14 @@ class PaperTrader:
         history=None,
         risk_state=None,
         bankrupt=None,
+        paper_order_id=None,
+        paper_order_version=None,
+        paper_order_event_id=None,
+        paper_order_fill_quantity=None,
+        paper_order_fill_price=None,
     ):
         """原子保存余额、持仓、历史和账户风险状态。"""
-        if self.state_file is None:
+        if self.state_file is None and self.state_store is None:
             return
 
         selected_position = (
@@ -243,6 +277,31 @@ class PaperTrader:
 
         _validate_json_values(payload)
 
+        if self.state_store is not None:
+            try:
+                if paper_order_id is not None:
+                    result = self.state_store.commit_account_fill(
+                        self.account_key,
+                        payload,
+                        expected_account_version=self._state_version,
+                        order_id=paper_order_id,
+                        expected_order_version=paper_order_version,
+                        filled_quantity=paper_order_fill_quantity,
+                        average_fill_price=paper_order_fill_price,
+                        event_id=paper_order_event_id,
+                        event_time=time.time(),
+                    )
+                    self._state_version = result["account_version"]
+                else:
+                    self._state_version = self.state_store.save_account_snapshot(
+                        self.account_key,
+                        payload,
+                        expected_version=self._state_version,
+                    )
+            except Exception as error:
+                raise RuntimeError(f"模拟账户SQLite事务提交失败：{error}") from error
+            return
+
         temp_path = None
 
         try:
@@ -279,18 +338,19 @@ class PaperTrader:
                 except OSError:
                     pass
 
-    def _load_state(self):
+    def _load_state(self, payload=None):
         """加载并严格校验持久化账户状态，异常时拒绝启动。"""
-        try:
-            with self.state_file.open("r", encoding="utf-8") as file:
-                payload = json.load(
-                    file,
-                    parse_constant=_reject_json_constant,
-                )
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as error:
-            raise ValueError(
-                f"模拟账户状态文件无法读取：{error}"
-            ) from error
+        if payload is None:
+            try:
+                with self.state_file.open("r", encoding="utf-8") as file:
+                    payload = json.load(
+                        file,
+                        parse_constant=_reject_json_constant,
+                    )
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as error:
+                raise ValueError(
+                    f"模拟账户状态文件无法读取：{error}"
+                ) from error
 
         if not isinstance(payload, dict) or payload.get("version") != 1:
             raise ValueError("模拟账户状态文件版本或格式无效")
@@ -653,6 +713,9 @@ class PaperTrader:
         is_altcoin=False,
         short_approved=False,
         take_profit=None,
+        paper_order_id=None,
+        paper_order_version=None,
+        paper_order_event_id=None,
     ):
         """开设模拟仓位，必须通过风险审核并可选设置止盈。"""
 
@@ -855,6 +918,11 @@ class PaperTrader:
         self._persist_state(
             balance=new_balance,
             position=position,
+            paper_order_id=paper_order_id,
+            paper_order_version=paper_order_version,
+            paper_order_event_id=paper_order_event_id,
+            paper_order_fill_quantity=quantity if paper_order_id is not None else None,
+            paper_order_fill_price=execution_price if paper_order_id is not None else None,
         )
 
         self.balance = new_balance
