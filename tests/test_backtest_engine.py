@@ -143,6 +143,49 @@ def test_extreme_short_gap_records_insolvency_and_stops_new_entries():
     assert result["bankrupt"] is True
     assert strategy_calls == [1]
 
+
+def test_backtest_marks_zero_balance_as_bankrupt_and_resets_flag():
+    """账户权益恰好归零也视为资金耗尽，且下一次回测必须重置标记。"""
+    engine = BacktestEngine(
+        initial_balance=200,
+        fee_rate=0,
+        slippage_rate=0,
+        allow_short=True,
+    )
+    position = {
+        "side": "short",
+        "entry_price": 100,
+        "reference_entry_price": 100,
+        "stop_loss": 110,
+        "take_profit": None,
+        "risk_reward_ratio": None,
+        "quantity": 2,
+        "entry_fee": 0,
+        "risk_amount": 1,
+        "is_altcoin": False,
+    }
+
+    engine._close_position(
+        position=position,
+        reference_exit_price=200,
+        index=1,
+        reason="stop_loss",
+    )
+
+    assert engine.balance == 0
+    assert engine.bankrupt is True
+    assert engine.trades[0]["bankrupt"] is True
+
+    result = engine.run(
+        [
+            make_candle(100, 101, 99, 100),
+            make_candle(100, 101, 99, 100),
+        ],
+        lambda history: "hold",
+    )
+    assert result["bankrupt"] is False
+    assert result["final_balance"] == 200
+
 def test_backtest_resets_before_running():
     """测试重复运行时重置账户和交易记录。"""
 
