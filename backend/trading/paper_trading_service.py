@@ -210,6 +210,7 @@ class PaperTradingService:
         self._position_guard_lock = threading.Lock()
         self._position_guard_thread = None
         self._position_guard_last_result = None
+        self._position_guard_closed = False
         self.max_altcoin_price_jump_pct = (
             max_altcoin_price_jump_pct
         )
@@ -352,7 +353,9 @@ class PaperTradingService:
         return {"status": "refreshed", **refreshed}
 
     def close(self):
-        """先停止持仓保护，再停止租约心跳并释放租约；不修改账户或订单。"""
+        """先封闭服务生命周期，再停止持仓保护和租约心跳；不修改账户或订单。"""
+        with self._position_guard_lock:
+            self._position_guard_closed = True
         if not self.stop_position_guard(timeout=5.0):
             # 监控线程仍可能正在处理REST报价并触发模拟平仓；
             # 此时不能释放账户租约，否则线程可能在租约外写账。
@@ -1738,6 +1741,8 @@ class PaperTradingService:
         ):
             raise ValueError("interval_seconds必须在1到300秒之间")
         with self._position_guard_lock:
+            if self._position_guard_closed:
+                raise RuntimeError("模拟交易服务已关闭，不能重新启动持仓保护")
             if (
                 self._position_guard_thread is not None
                 and self._position_guard_thread.is_alive()
