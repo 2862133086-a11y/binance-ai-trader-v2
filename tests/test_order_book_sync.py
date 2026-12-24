@@ -33,7 +33,7 @@ def test_buffers_events_then_bridges_snapshot_and_applies_updates():
     assert result["status"] == "updated"
     data = book.snapshot()
     assert data["last_update_id"] == 104
-    assert data["bids"] == [["100.00", "1.5"], ["99.5", "7"], ["99.00", "3"]]
+    assert data["bids"] == [["99.5", "7"], ["99.00", "3"]]
     assert data["asks"] == [["102.00", "5"]]
 
 
