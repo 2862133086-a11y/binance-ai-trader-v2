@@ -569,3 +569,18 @@ def test_total_return_overflow_is_rejected():
 
     with pytest.raises(ValueError):
         calculate_backtest_metrics(result)
+def test_total_profit_overflow_is_rejected():
+    """多笔盈利累计溢出时应拒绝无效结果。"""
+    result = make_result(
+        trades=[
+            make_trade(8e307, 1.6e308),
+            make_trade(-8e307, 8e307),
+            make_trade(8e307, 1.6e308),
+            make_trade(-8e307, 8e307),
+            make_trade(8e307, 1.6e308),
+        ],
+        initial_balance=8e307,
+    )
+
+    with pytest.raises(ValueError):
+        calculate_backtest_metrics(result)
