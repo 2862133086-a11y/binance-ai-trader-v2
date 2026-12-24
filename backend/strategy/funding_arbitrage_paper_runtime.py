@@ -660,6 +660,9 @@ def main(argv=None):
         from backend.market_data.funding_arbitrage_history_store import (
             FundingArbitrageHistoryStore,
         )
+        from backend.market_data.funding_arbitrage_market_data import (
+            get_funding_arbitrage_market_snapshot,
+        )
         from backend.strategy.funding_research_runtime import (
             FundingResearchConfig,
             FundingResearchRuntime,
@@ -670,8 +673,22 @@ def main(argv=None):
         from backend.trading.funding_arbitrage_paper_settlement import (
             FundingArbitragePaperSettlementScheduler,
         )
+        from backend.trading.funding_arbitrage_paper_supervisor import (
+            FundingArbitragePaperSupervisor,
+        )
+        from backend.trading.funding_arbitrage_position_lifecycle import (
+            FundingArbitragePositionLifecycleRuntime,
+        )
+        from backend.trading.funding_arbitrage_risk_controller import (
+            FundingArbitrageRiskController,
+        )
 
         config = FundingPaperExecutionConfig.from_env()
+        margin_assumptions = load_funding_paper_margin_assumptions()
+        margin_provider = build_funding_paper_margin_provider(
+            margin_assumptions,
+            max_loss_usdt=config.max_loss_usdt,
+        )
         research_config = FundingResearchConfig.from_env()
         _validate_research_notional(
             research_config.notional_usdt,
@@ -710,24 +727,54 @@ def main(argv=None):
             history_store,
             max_events_per_cycle=config.max_settlement_events_per_cycle,
         )
-        runtime = FundingArbitragePaperRuntime(
+        entry_runtime = FundingArbitragePaperRuntime(
             config,
             research_runtime=research_runtime,
             coordinator=coordinator,
             settlement_scheduler=settlement_scheduler,
         )
+        lifecycle_runtime = FundingArbitragePositionLifecycleRuntime(
+            paper_trader,
+            settlement_scheduler,
+            FundingArbitrageRiskController(paper_trader),
+            market_snapshot_fetcher=get_funding_arbitrage_market_snapshot,
+            margin_provider=margin_provider,
+            poll_interval_seconds=config.poll_interval_seconds,
+        )
+        supervisor = FundingArbitragePaperSupervisor(
+            paper_trader,
+            entry_runtime,
+            lifecycle_runtime,
+            poll_interval_seconds=config.poll_interval_seconds,
+            entry_cooldown_seconds=config.entry_cooldown_seconds,
+        )
 
         def request_stop(_signum, _frame):
-            runtime.stop()
+            supervisor.stop()
 
         for signum in (signal.SIGINT, signal.SIGTERM):
             previous_handlers[signum] = signal.signal(signum, request_stop)
-        result = runtime.run_forever()
+        result = supervisor.run_forever()
         print(json.dumps(result, ensure_ascii=False, indent=2))
-        last_result = result.get("last_result") if isinstance(result, dict) else None
+        last_cycle = result.get("last_result") if isinstance(result, dict) else None
+        child_result = (
+            last_cycle.get("result")
+            if isinstance(last_cycle, dict) and isinstance(last_cycle.get("result"), dict)
+            else None
+        )
+        fatal_statuses = {
+            "error",
+            "blocked",
+            "reconciliation_required",
+            "emergency_unwind_failed",
+            "emergency_unwind_accounting_failed",
+        }
         if (
-            isinstance(last_result, dict)
-            and last_result.get("status") in {"error", "reconciliation_required", "data_unavailable", "blocked"}
+            isinstance(last_cycle, dict)
+            and last_cycle.get("status") in fatal_statuses
+        ) or (
+            isinstance(child_result, dict)
+            and child_result.get("status") in fatal_statuses
         ):
             return 1
         return 0 if result.get("status") == "stopped" else 1
