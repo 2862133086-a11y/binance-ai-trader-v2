@@ -780,6 +780,78 @@ def test_legacy_order_registration_cannot_claim_account_without_intent(tmp_path)
     assert store.get_order("unowned-account-order") is None
 
 
+def test_paper_account_backup_verify_and_restore_to_new_path(tmp_path):
+    source_path = tmp_path / "paper-source.sqlite3"
+    backup_path = tmp_path / "backups" / "paper-backup.sqlite3"
+    restored_path = tmp_path / "restored" / "paper-restored.sqlite3"
+    store = PaperOrderStateStore(source_path)
+    store.save_account_snapshot("backup-account", {"balance": 200, "position": None}, expected_version=0)
+    store.register_order_with_intent(
+        "backup-order", "BTCUSDT", "BUY", 0.1,
+        account_key="backup-account",
+        intent={
+            "intent_type": "OPEN", "symbol": "BTCUSDT", "side": "long",
+            "quantity": 0.1, "stop_loss": 90, "take_profit": None,
+            "is_altcoin": False, "short_approved": False,
+        },
+    )
+    store.apply_event(
+        "backup-order", event_id="backup-order-submit", status="SUBMITTED",
+        expected_version=0, event_time=time.time(), account_key="backup-account",
+    )
+
+    backup_result = store.backup_to(backup_path)
+    verified = PaperOrderStateStore.verify_backup(backup_path)
+    restored = PaperOrderStateStore.restore_to_new_path(backup_path, restored_path)
+
+    assert backup_result["valid"] is True
+    assert verified["integrity_check"] == "ok"
+    assert verified["account_count"] == 1
+    assert verified["order_count"] == 1
+    assert verified["intent_count"] == 1
+    assert verified["event_count"] == 1
+    assert restored.load_account_snapshot("backup-account")["state"] == {"balance": 200, "position": None}
+    assert restored.get_order_for_account("backup-account", "backup-order").status == "SUBMITTED"
+    assert restored.get_order_intent("backup-account", "backup-order")["intent_type"] == "OPEN"
+
+
+def test_restore_refuses_backup_with_live_account_lease(tmp_path):
+    store = PaperOrderStateStore(tmp_path / "leased-source.sqlite3")
+    store.save_account_snapshot(
+        "leased-account", {"balance": 200, "position": None},
+        expected_version=0,
+    )
+    assert store.acquire_account_lease(
+        "leased-account", "active-worker", ttl_seconds=60,
+    )
+    backup_path = tmp_path / "leased-backup.sqlite3"
+    store.backup_to(backup_path)
+
+    report = PaperOrderStateStore.verify_backup(backup_path)
+    assert report["active_lease_count"] == 1
+    with pytest.raises(RuntimeError, match="有效账户租约"):
+        PaperOrderStateStore.restore_to_new_path(
+            backup_path, tmp_path / "restored-leased.sqlite3",
+        )
+
+
+def test_paper_account_backup_refuses_overwrite_and_detects_corruption(tmp_path):
+    store = PaperOrderStateStore(tmp_path / "paper-source.sqlite3")
+    backup_path = tmp_path / "paper-backup.sqlite3"
+    store.backup_to(backup_path)
+
+    with pytest.raises(FileExistsError):
+        store.backup_to(backup_path)
+
+    corrupted = tmp_path / "corrupted.sqlite3"
+    corrupted.write_bytes(b"not a sqlite database")
+    with pytest.raises(ValueError, match="无法读取或结构损坏|integrity_check"):
+        PaperOrderStateStore.verify_backup(corrupted)
+
+    with pytest.raises(FileExistsError):
+        PaperOrderStateStore.restore_to_new_path(backup_path, backup_path)
+
+
 def test_account_scoped_fill_rejects_legacy_order_without_intent(tmp_path):
     store = make_store(tmp_path)
     store.save_account_snapshot(
