@@ -2,6 +2,8 @@
 import math
 
 import pytest
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 
 from backend.trading.paper_trader import PaperTrader
 
@@ -940,3 +942,34 @@ def test_paper_trader_rejects_take_profit_crossed_by_entry_slippage():
             stop_loss=95,
             take_profit=100.5,
         )
+
+
+def test_concurrent_open_requests_cannot_create_multiple_positions():
+    trader = PaperTrader(
+        initial_balance=200,
+        fee_rate=0,
+        slippage_rate=0,
+    )
+    barrier = Barrier(2)
+
+    def attempt_open():
+        barrier.wait()
+        try:
+            trader.open_position(
+                symbol="BTCUSDT",
+                side="long",
+                quantity=0.1,
+                entry_price=100,
+                stop_loss=95,
+            )
+            return "opened"
+        except ValueError:
+            return "rejected"
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(lambda _: attempt_open(), range(2)))
+
+    assert results.count("opened") == 1
+    assert results.count("rejected") == 1
+    assert trader.position is not None
+    assert trader.balance == 200
