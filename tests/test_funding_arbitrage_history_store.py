@@ -206,3 +206,24 @@ def test_history_store_supports_in_memory_database():
     finally:
         store.close()
 
+def test_forecast_snapshot_is_idempotent_across_store_instances(tmp_path):
+    path = str(tmp_path / "shared.sqlite3")
+    first = FundingArbitrageHistoryStore(path)
+    second = FundingArbitrageHistoryStore(path)
+    values = {
+        "symbol": "BTCUSDT",
+        "forecast_timestamp_ms": 1_000,
+        "target_funding_time_ms": 2_000,
+        "predicted_funding_rate": 0.001,
+        "source": "forecast-v1",
+    }
+    try:
+        assert first.record_forecast_snapshot(**values)["inserted"] == 1
+        assert second.record_forecast_snapshot(**values) == {
+            "status": "duplicate",
+            "inserted": 0,
+        }
+    finally:
+        first.close()
+        second.close()
+
