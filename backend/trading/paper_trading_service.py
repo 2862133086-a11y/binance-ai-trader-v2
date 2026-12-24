@@ -561,28 +561,19 @@ class PaperTradingService:
                 "is_altcoin": analysis["is_altcoin"],
                 "short_approved": analysis["short_approved"],
             }
-            self.order_state_store.register_order_with_intent(
-                lease_owner_id=(self.account_lease_owner_id if self.require_account_lease and self._account_lease_acquired else None),
+            submitted = self.order_state_store.register_open_order_with_intent(
                 order_id=order_id,
                 symbol=symbol,
                 side="BUY" if side == "long" else "SELL",
                 quantity=quantity,
                 account_key=self.account_key,
                 intent=intent,
+                expected_account_version=self.trading_engine.paper_trader._state_version,
                 created_at=created_at,
-            )
-            self.order_state_store.apply_event(
-                account_key=self.account_key,
                 lease_owner_id=(self.account_lease_owner_id if self.require_account_lease and self._account_lease_acquired else None),
-                order_id=order_id,
-                event_id=f"{order_id}:submitted",
-                status="SUBMITTED",
-                event_time=created_at,
-                expected_version=0,
             )
             order_context["order_id"] = order_id
             order_context["submitted_at"] = created_at
-            submitted = self.order_state_store.get_order_for_account(self.account_key, order_id)
             return {
                 "order_id": order_id,
                 "version": submitted.version,
@@ -709,21 +700,13 @@ class PaperTradingService:
                 "take_profit": None if take_profit is None else float(take_profit),
                 "is_altcoin": is_altcoin, "short_approved": short_approved,
             }
-            order = self.order_state_store.register_order_with_intent(
-                lease_owner_id=(self.account_lease_owner_id if self.require_account_lease and self._account_lease_acquired else None),
+            submitted = self.order_state_store.register_open_order_with_intent(
                 order_id=order_id, symbol=symbol,
                 side="BUY" if side == "long" else "SELL",
                 quantity=float(quantity), account_key=self.account_key,
-                intent=intent, created_at=created_at,
-            )
-            submitted = self.order_state_store.apply_event(
-                account_key=self.account_key,
+                intent=intent, expected_account_version=trader._state_version,
+                created_at=created_at,
                 lease_owner_id=(self.account_lease_owner_id if self.require_account_lease and self._account_lease_acquired else None),
-                order_id=order_id,
-                event_id=f"{order_id}:submitted",
-                status="SUBMITTED",
-                event_time=created_at,
-                expected_version=order.version,
             )
         except Exception as error:
             return {

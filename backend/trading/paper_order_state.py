@@ -286,6 +286,112 @@ class PaperOrderStateStore:
                 raise
 
 
+
+    def register_open_order_with_intent(
+        self, order_id: str, symbol: str, side: str, quantity: float,
+        *, account_key: str, intent: dict[str, Any],
+        expected_account_version: int, created_at: float | None = None,
+        lease_owner_id: str | None = None,
+    ) -> PaperOrder:
+        """原子注册OPEN intent与SUBMITTED事件，并校验账户版本仍为空仓。"""
+        key, kind = self._validate_order_intent(account_key, intent)
+        if kind != "OPEN":
+            raise ValueError("原子开仓注册只接受OPEN intent")
+        qty = _number(quantity, "quantity")
+        if not isinstance(order_id, str) or not order_id.strip():
+            raise ValueError("order_id不能为空")
+        if not isinstance(symbol, str) or not symbol or symbol != symbol.upper():
+            raise ValueError("symbol必须是大写交易对")
+        if side not in {"BUY", "SELL"}:
+            raise ValueError("side必须是BUY或SELL")
+        if intent.get("symbol") != symbol or not math.isclose(
+            float(intent["quantity"]), qty, rel_tol=1e-9, abs_tol=1e-12
+        ):
+            raise ValueError("intent与订单symbol/quantity不一致")
+        expected_side = "BUY" if intent["side"] == "long" else "SELL"
+        if side != expected_side:
+            raise ValueError("开仓intent方向与订单方向不一致")
+        if isinstance(expected_account_version, bool) or not isinstance(
+            expected_account_version, int
+        ) or expected_account_version < 0:
+            raise ValueError("账户版本号无效")
+        intent_payload = json.dumps(
+            intent, ensure_ascii=False, allow_nan=False,
+            sort_keys=True, separators=(",", ":"),
+        )
+        intent_digest = hashlib.sha256(intent_payload.encode("utf-8")).hexdigest()
+        timestamp = time.time() if created_at is None else _number(
+            created_at, "created_at", allow_zero=True
+        )
+        event_id = f"{order_id}:submitted"
+        event_payload = {
+            "order_id": order_id,
+            "status": "SUBMITTED",
+            "filled_quantity": 0.0,
+            "average_fill_price": None,
+            "rejection_reason": None,
+            "expected_version": 0,
+        }
+        event_digest = hashlib.sha256(json.dumps(
+            event_payload, sort_keys=True, separators=(",", ":")
+        ).encode()).hexdigest()
+
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                self._assert_account_lease(db, key, lease_owner_id, timestamp)
+                self._assert_no_active_order_for_account(db, key)
+                account = db.execute(
+                    "SELECT version, payload_json FROM paper_account_snapshots WHERE account_key=?",
+                    (key,),
+                ).fetchone()
+                actual_version = account["version"] if account else 0
+                if actual_version != expected_account_version:
+                    raise RuntimeError("模拟账户版本冲突，拒绝注册过期开仓订单")
+                if account is not None:
+                    try:
+                        account_state = json.loads(account["payload_json"])
+                    except (TypeError, ValueError) as error:
+                        raise RuntimeError("模拟账户快照损坏，拒绝注册开仓订单") from error
+                    if not isinstance(account_state, dict):
+                        raise RuntimeError("模拟账户快照格式无效，拒绝注册开仓订单")
+                    if account_state.get("position") is not None:
+                        raise RuntimeError("模拟账户已有持仓，拒绝注册新的开仓订单")
+                db.execute(
+                    """INSERT INTO paper_orders
+                       (order_id, symbol, side, quantity, status, filled_quantity,
+                        average_fill_price, rejection_reason, created_at, updated_at, version)
+                       VALUES (?, ?, ?, ?, 'SUBMITTED', 0, NULL, NULL, ?, ?, 1)""",
+                    (order_id.strip(), symbol, side, qty, timestamp, timestamp),
+                )
+                db.execute(
+                    """INSERT INTO paper_order_intents
+                       (order_id, account_key, intent_type, schema_version,
+                        payload_json, payload_hash, created_at, updated_at)
+                       VALUES (?, ?, 'OPEN', 1, ?, ?, ?, ?)""",
+                    (
+                        order_id.strip(), key, intent_payload, intent_digest,
+                        timestamp, timestamp,
+                    ),
+                )
+                db.execute(
+                    """INSERT INTO paper_order_events
+                       (event_id, order_id, payload_hash, from_status, to_status, created_at)
+                       VALUES (?, ?, ?, 'NEW', 'SUBMITTED', ?)""",
+                    (event_id, order_id.strip(), event_digest, timestamp),
+                )
+                row = db.execute(
+                    "SELECT * FROM paper_orders WHERE order_id=?", (order_id.strip(),)
+                ).fetchone()
+                db.commit()
+                return self._from_row(row)
+            except sqlite3.IntegrityError as error:
+                db.rollback()
+                raise ValueError(f"开仓订单已存在或数据无效：{order_id}") from error
+            except Exception:
+                db.rollback()
+                raise
+
     def register_close_order_with_snapshot(
         self, order_id: str, symbol: str, side: str, quantity: float,
         *, account_key: str, intent: dict[str, Any],
