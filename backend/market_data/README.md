@@ -153,7 +153,7 @@ python -m backend.market_data.funding_arbitrage_history_cli \
 
 ### 永续 diff depth WebSocket 自动协调
 
-`BinanceFuturesDepthWebSocket` 将 `@depth@100ms` 增量流、本地 `FuturesOrderBookSynchronizer` 和公开 REST 1000 档快照协调起来。连接打开后后台获取快照，WebSocket 事件在快照到达前先进入有界缓冲；WebSocket 断线/错误会使本地簿立即失效，并通过连接 epoch 阻止旧连接的迟到快照覆盖新连接状态；事件时间戳超过30秒、序列断档、缓冲溢出或快照衔接失败时，本地簿不可读取并安排后台重新取快照。恢复成功后才通过 `on_book` 发布可信簿。调用方通过 `run_forever()` 运行连接，通过 `stop()` 停止；停止时也会立即使本地簿失效。回调可能在 WebSocket 线程或快照工作线程执行，应快速返回并将重计算交给应用自己的任务队列。该组件仅提供公开行情，不下单，也不自动把深度数据接入策略或模拟撮合。
+`BinanceFuturesDepthWebSocket` 将 `@depth@100ms` 增量流、本地 `FuturesOrderBookSynchronizer` 和公开 REST 1000 档快照协调起来。连接打开后后台获取快照，WebSocket 事件在快照到达前先进入有界缓冲；WebSocket 断线/错误会使本地簿立即失效，并通过连接 epoch 阻止旧连接的迟到快照覆盖新连接状态；事件时间戳超过30秒、序列断档、缓冲溢出或快照衔接失败时，本地簿不可读取并安排后台重新取快照。恢复成功后才通过 `on_book` 发布可信簿。消费者应通过 `get_book(symbol)` 读取；默认本地簿最大年龄为5秒，超过阈值会 fail closed 并安排 REST 恢复，阈值可在构造器中配置。底层同步器也会返回基于 monotonic 时钟的 `age_ms`。调用方通过 `run_forever()` 运行连接，通过 `stop()` 停止；停止时也会立即使本地簿失效。回调可能在 WebSocket 线程或快照工作线程执行，应快速返回并将重计算交给应用自己的任务队列。该组件仅提供公开行情，不下单，也不自动把深度数据接入策略或模拟撮合。
 
 示例：
 
