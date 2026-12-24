@@ -389,6 +389,96 @@ def test_first_filled_leg_waits_for_active_counterleg_instead_of_cancelling_it()
     assert trader.balance == 200
 
 
+def test_order_state_fully_filled_execution_is_idempotent_across_replay():
+    coordinator, trader = make_coordinator()
+    machine = FundingArbitrageOrderStateMachine(
+        symbol="BTCUSDT",
+        spot_order_id="paper-spot-idempotent",
+        perpetual_order_id="paper-perp-idempotent",
+        spot_side="BUY",
+        perpetual_side="SELL",
+        spot_quantity=0.0008,
+        perpetual_quantity=0.0008,
+        created_at_ms=1_000,
+    )
+    order_update(machine, "spot", "SUBMITTED", 0, None, 1_001)
+    order_update(machine, "perpetual", "SUBMITTED", 0, None, 1_002)
+    order_update(machine, "spot", "FILLED", 0.0008, 100_100, 1_003)
+    order_update(machine, "perpetual", "FILLED", 0.0008, 99_900, 1_004)
+
+    first = coordinator.execute_from_order_state(
+        make_candidate(),
+        machine,
+        timestamp_ms=1_005,
+        spot_reference_price=100_000,
+        perpetual_reference_price=100_000,
+    )
+    balance_after_first = trader.balance
+    second = coordinator.execute_from_order_state(
+        make_candidate(),
+        machine,
+        timestamp_ms=1_006,
+        spot_reference_price=100_000,
+        perpetual_reference_price=100_000,
+    )
+
+    assert first["status"] == "opened"
+    assert second["status"] == "opened"
+    assert second["idempotent_replay"] is True
+    assert trader.balance == balance_after_first
+    assert trader.position is not None
+    assert machine.get_state()["execution"]["status"] == "completed"
+
+
+def test_order_state_emergency_unwind_is_not_charged_twice_after_restore():
+    store = FundingArbitrageAccountStore(":memory:")
+    try:
+        machine = FundingArbitrageOrderStateMachine(
+            symbol="BTCUSDT",
+            spot_order_id="paper-spot-unwind-idempotent",
+            perpetual_order_id="paper-perp-unwind-idempotent",
+            spot_side="BUY",
+            perpetual_side="SELL",
+            spot_quantity=0.0008,
+            perpetual_quantity=0.0008,
+            created_at_ms=1_000,
+            state_store=store,
+            order_key="BTCUSDT-unwind-idempotent",
+        )
+        order_update(machine, "spot", "SUBMITTED", 0, None, 1_001)
+        order_update(machine, "perpetual", "SUBMITTED", 0, None, 1_002)
+        order_update(machine, "spot", "PARTIALLY_FILLED", 0.0004, 100_000, 1_003)
+        order_update(machine, "perpetual", "REJECTED", 0, None, 1_004)
+
+        coordinator, trader = make_coordinator()
+        first = coordinator.execute_from_order_state(
+            make_candidate(),
+            machine,
+            timestamp_ms=1_005,
+            spot_reference_price=100_000,
+            perpetual_reference_price=100_000,
+        )
+        balance_after_first = trader.balance
+        recovered = FundingArbitrageOrderStateMachine.restore_from_store(
+            store, "BTCUSDT-unwind-idempotent"
+        )
+        second = coordinator.execute_from_order_state(
+            make_candidate(),
+            recovered,
+            timestamp_ms=1_006,
+            spot_reference_price=100_000,
+            perpetual_reference_price=100_000,
+        )
+
+        assert first["status"] == "emergency_unwind"
+        assert second["status"] == "emergency_unwind"
+        assert second["idempotent_replay"] is True
+        assert trader.balance == balance_after_first
+        assert recovered.get_state()["execution"]["status"] == "completed"
+    finally:
+        store.close()
+
+
 def test_order_state_machine_fully_filled_legs_open_paper_hedge():
     coordinator, trader = make_coordinator()
     now = int(time.time() * 1000)
