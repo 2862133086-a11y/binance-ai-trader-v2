@@ -17,6 +17,7 @@ class FuturesOrderBookSynchronizer:
         self.max_buffer = max_buffer
         self.last_update_id = None
         self.synchronized = False
+        self._has_stream_event = False
         self._bids = {}
         self._asks = {}
         self._buffer = []
@@ -82,9 +83,11 @@ class FuturesOrderBookSynchronizer:
         self._apply_side(self._bids, event["b"])
         self._apply_side(self._asks, event["a"])
         self.last_update_id = event["u"]
+        self._has_stream_event = True
 
     def _invalidate(self, reason, event=None):
         self.synchronized = False
+        self._has_stream_event = False
         self.last_update_id = None
         self._bids.clear()
         self._asks.clear()
@@ -108,9 +111,9 @@ class FuturesOrderBookSynchronizer:
             return {"status": "stale", "synchronized": True, "last_update_id": self.last_update_id}
 
         contiguous = (
-            parsed["pu"] == self.last_update_id
-            if parsed["pu"] is not None
-            else parsed["U"] <= self.last_update_id + 1 <= parsed["u"]
+            parsed["U"] <= self.last_update_id + 1 <= parsed["u"]
+            if not self._has_stream_event
+            else parsed["pu"] == self.last_update_id
         )
         if not contiguous:
             return self._invalidate("检测到 diff depth 序列缺口，订单簿已失效，必须重新获取 REST 快照", parsed)
@@ -132,6 +135,7 @@ class FuturesOrderBookSynchronizer:
         self._bids = {item[2]: (item[0], item[1]) for item in bids if item[3] > Decimal(0)}
         self._asks = {item[2]: (item[0], item[1]) for item in asks if item[3] > 0}
         self.synchronized = False
+        self._has_stream_event = False
 
         pending = self._buffer
         self._buffer = []
@@ -139,9 +143,9 @@ class FuturesOrderBookSynchronizer:
             if event["u"] <= self.last_update_id:
                 continue
             contiguous = (
-                event["pu"] == self.last_update_id
-                if event["pu"] is not None
-                else event["U"] <= self.last_update_id + 1 <= event["u"]
+                event["U"] <= self.last_update_id + 1 <= event["u"]
+                if not self._has_stream_event
+                else event["pu"] == self.last_update_id
             )
             if not contiguous:
                 return self._invalidate("REST 快照与缓冲 diff depth 无法连续衔接，必须重新获取快照")
