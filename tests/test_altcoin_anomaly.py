@@ -1,0 +1,194 @@
+import math
+
+import pytest
+
+from backend.strategy.altcoin_anomaly import analyze_altcoin_anomaly
+
+
+def make_klines(
+    recent_closes=None,
+    recent_volume=500,
+    last_candle=None,
+    baseline_volume=100,
+):
+    candles = []
+    price = 100.0
+
+    # 20根历史基准K线 + 1根泵升窗口参考K线
+    for _ in range(21):
+        candles.append({
+            "open": price,
+            "high": price + 1,
+            "low": price - 1,
+            "close": price,
+            "volume": baseline_volume,
+        })
+
+    if recent_closes is None:
+        recent_closes = [
+            102 + index * 2
+            for index in range(12)
+        ]
+
+    previous_close = 100.0
+    for close in recent_closes[:-1]:
+        candles.append({
+            "open": previous_close,
+            "high": max(previous_close, close) + 1,
+            "low": min(previous_close, close) - 1,
+            "close": close,
+            "volume": recent_volume,
+        })
+        previous_close = close
+
+    if last_candle is None:
+        close = recent_closes[-1]
+        last_candle = {
+            "open": previous_close,
+            "high": close + 1,
+            "low": close - 1,
+            "close": close,
+            "volume": recent_volume,
+        }
+
+    candles.append(last_candle)
+    return candles
+
+
+def test_detects_pump_with_price_and_volume_surge():
+    closes = [102 + index * 2 for index in range(12)]
+    candles = make_klines(
+        recent_closes=closes,
+        last_candle={
+            "open": 122,
+            "high": 130,
+            "low": 121,
+            "close": 129,
+            "volume": 500,
+        },
+    )
+
+    result = analyze_altcoin_anomaly(candles)
+
+    assert result["status"] == "success"
+    assert result["stage"] == "pump_detected"
+    assert result["pump_detected"] is True
+    assert result["volume_surge"] == 5
+    assert result["short_executable"] is False
+
+
+def test_detects_exhaustion_and_confirms_reversal_for_research_only():
+    closes = [102 + index * 2 for index in range(12)]
+    candles = make_klines(
+        recent_closes=closes,
+        last_candle={
+            "open": 125,
+            "high": 130,
+            "low": 110,
+            "close": 112,
+            "volume": 500,
+        },
+    )
+
+    result = analyze_altcoin_anomaly(candles)
+
+    assert result["status"] == "success"
+    assert result["stage"] == "reversal_confirmed"
+    assert result["pump_detected"] is True
+    assert result["exhaustion_signal"] is True
+    assert result["reversal_confirmed"] is True
+    assert result["anomaly_score"] == 100
+    assert result["short_executable"] is False
+    assert "做空专项审核" in result["warning"]
+
+
+def test_normal_market_does_not_trigger_pump_stage():
+    closes = [100.2 + index * 0.1 for index in range(12)]
+    candles = make_klines(
+        recent_closes=closes,
+        recent_volume=120,
+    )
+
+    result = analyze_altcoin_anomaly(candles)
+
+    assert result["status"] == "success"
+    assert result["stage"] == "normal"
+    assert result["pump_detected"] is False
+    assert result["reversal_confirmed"] is False
+
+
+def test_insufficient_data_is_reported():
+    result = analyze_altcoin_anomaly(make_klines()[:20])
+
+    assert result["status"] == "insufficient_data"
+    assert result["short_executable"] is False
+
+
+def test_invalid_kline_is_rejected():
+    candles = make_klines()
+    candles[-1]["close"] = float("nan")
+
+    result = analyze_altcoin_anomaly(candles)
+
+    assert result["status"] == "error"
+    assert result["stage"] == "invalid_data"
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"lookback": True},
+        {"lookback": 1},
+        {"volume_period": 2},
+        {"pump_return_threshold": float("nan")},
+        {"volume_surge_threshold": 1},
+        {"exhaustion_wick_ratio": 0},
+        {"exhaustion_close_location": 1},
+    ],
+)
+def test_invalid_configuration_is_rejected(kwargs):
+    with pytest.raises(ValueError):
+        analyze_altcoin_anomaly(make_klines(), **kwargs)
+
+
+def test_zero_volume_baseline_is_not_used():
+    candles = make_klines(baseline_volume=0)
+
+    result = analyze_altcoin_anomaly(candles)
+
+    assert result["status"] == "insufficient_data"
+    assert "基准" in result["reason"]
+
+
+def test_extreme_price_ratio_fails_closed_on_overflow():
+    candles = make_klines()
+    for candle in candles[:21]:
+        candle.update({
+            "open": 1e-308,
+            "high": 1e-308,
+            "low": 1e-308,
+            "close": 1e-308,
+            "volume": 1,
+        })
+    for candle in candles[21:]:
+        candle.update({
+            "open": 1e308,
+            "high": 1e308,
+            "low": 1e308,
+            "close": 1e308,
+            "volume": 1,
+        })
+
+    result = analyze_altcoin_anomaly(candles)
+
+    assert result["status"] == "error"
+    assert result["short_executable"] is False
+
+
+def test_recent_volume_overflow_fails_closed():
+    candles = make_klines(recent_volume=1e308)
+
+    result = analyze_altcoin_anomaly(candles)
+
+    assert result["status"] == "error"
+    assert result["short_executable"] is False
