@@ -354,6 +354,9 @@ class FundingArbitrageHistoryStore:
             ).fetchall()
         return [
             {
+                "funding_event_id": (
+                    f"binance:futures:funding:{symbol.strip().upper()}:{row['timestamp_ms']}"
+                ),
                 "timestamp_ms": row["timestamp_ms"],
                 "funding_rate": row["funding_rate"],
                 "mark_price": row["mark_price"],
