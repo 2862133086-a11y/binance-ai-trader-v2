@@ -43,7 +43,7 @@ def test_scheduler_archives_configured_feeds_and_resumes_from_last_cursor(tmp_pa
     )
     provider = FakeProvider(rows())
     scheduler = KlineArchiveScheduler(
-        config, providers={"spot": provider}, clock=lambda: 1_000_000,
+        config, providers={"spot": provider}, clock=lambda: 599_999,
     )
     first = scheduler.run_once()
     assert first["status"] == "success"
