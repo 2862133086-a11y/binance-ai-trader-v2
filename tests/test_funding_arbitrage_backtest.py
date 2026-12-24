@@ -152,3 +152,33 @@ def test_negative_funding_backtest_rejects_missing_spot_settlement_price():
     with pytest.raises(ValueError, match="缺少有效现货价格"):
         run([negative])
 
+def test_negative_funding_backtest_requires_explicit_borrow_rate():
+    negative = signal(
+        predicted_funding_rate=-0.001,
+        spot_borrow_available=True,
+        actual_funding_events=[{
+            "timestamp_ms": NEXT_FUNDING,
+            "funding_rate": -0.001,
+            "mark_price": 100_000.0,
+            "spot_price": 100_000.0,
+        }],
+    )
+    negative.pop("spot_borrow_rate_per_hour")
+    with pytest.raises(ValueError, match="借币小时利率"):
+        run([negative])
+
+
+def test_negative_funding_backtest_requires_borrow_availability():
+    negative = signal(
+        predicted_funding_rate=-0.001,
+        spot_borrow_rate_per_hour=0.00001,
+        actual_funding_events=[{
+            "timestamp_ms": NEXT_FUNDING,
+            "funding_rate": -0.001,
+            "mark_price": 100_000.0,
+            "spot_price": 100_000.0,
+        }],
+    )
+    with pytest.raises(ValueError, match="未确认现货借币"):
+        run([negative])
+
