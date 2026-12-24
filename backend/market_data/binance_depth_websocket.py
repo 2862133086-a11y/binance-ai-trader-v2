@@ -1,0 +1,244 @@
+"""币安 U 本位永续 diff depth WebSocket 与 REST 快照协调器。
+
+只读取公开深度数据；断档时本地订单簿立即失效并异步重新获取快照。
+该模块不连接账户、不发送订单，也不把未同步订单簿暴露给策略。
+"""
+
+import json
+import threading
+import time
+
+import websocket
+
+from .order_book_sync import FuturesOrderBookSynchronizer
+
+
+BASE_URL = "wss://fstream.binance.com/stream"
+MAX_RETRY_DELAY = 30
+
+
+class BinanceFuturesDepthWebSocket:
+    def __init__(
+        self,
+        symbols,
+        *,
+        snapshot_fetcher=None,
+        on_book=None,
+        on_gap=None,
+        max_buffer=1000,
+        snapshot_retries=2,
+        websocket_app_factory=None,
+    ):
+        if not isinstance(symbols, (list, tuple)) or not symbols:
+            raise ValueError("symbols 必须是非空列表或元组")
+        normalized = []
+        for symbol in symbols:
+            if not isinstance(symbol, str) or not symbol.strip() or not symbol.strip().isalnum():
+                raise ValueError("交易对名称格式无效")
+            symbol = symbol.strip().upper()
+            if symbol not in normalized:
+                normalized.append(symbol)
+        if isinstance(snapshot_retries, bool) or not isinstance(snapshot_retries, int) or not 0 <= snapshot_retries <= 5:
+            raise ValueError("snapshot_retries 必须是 0 到 5 之间的整数")
+        if on_book is not None and not callable(on_book):
+            raise ValueError("on_book 必须是可调用对象")
+        if on_gap is not None and not callable(on_gap):
+            raise ValueError("on_gap 必须是可调用对象")
+
+        self.symbols = normalized
+        self.synchronizers = {
+            symbol: FuturesOrderBookSynchronizer(symbol, max_buffer=max_buffer)
+            for symbol in normalized
+        }
+        self.snapshot_fetcher = snapshot_fetcher or self._fetch_public_snapshot
+        if not callable(self.snapshot_fetcher):
+            raise ValueError("snapshot_fetcher 必须是可调用对象")
+        self.on_book = on_book
+        self.on_gap = on_gap
+        self.snapshot_retries = snapshot_retries
+        self.websocket_app_factory = websocket_app_factory or websocket.WebSocketApp
+
+        self._lock = threading.RLock()
+        self._snapshot_inflight = set()
+        self._snapshot_threads = {}
+        self._stop_event = threading.Event()
+        self._ws_app = None
+        self.connected = False
+
+    @staticmethod
+    def _fetch_public_snapshot(symbol):
+        from .binance_futures import get_futures_order_book
+
+        result = get_futures_order_book(symbol=symbol, limit=1000)
+        if not isinstance(result, dict) or result.get("status") != "success":
+            raise RuntimeError("公开 REST 深度快照获取失败")
+        return {
+            "lastUpdateId": result.get("last_update_id"),
+            "bids": result.get("bids"),
+            "asks": result.get("asks"),
+        }
+
+    def _notify_gap(self, payload):
+        if self.on_gap is None:
+            return
+        try:
+            self.on_gap(payload)
+        except Exception:
+            # Observability callback failures must not restore trust in bad data.
+            return
+
+    def _publish_book(self, symbol):
+        if self.on_book is None:
+            return
+        snapshot = self.synchronizers[symbol].snapshot()
+        if snapshot.get("status") != "success":
+            return
+        try:
+            self.on_book(snapshot)
+        except Exception:
+            return
+
+    def _schedule_snapshot(self, symbol, reason):
+        with self._lock:
+            if self._stop_event.is_set() or symbol in self._snapshot_inflight:
+                return False
+            self._snapshot_inflight.add(symbol)
+            worker = threading.Thread(
+                target=self._snapshot_worker,
+                args=(symbol, reason),
+                name=f"depth-snapshot-{symbol.lower()}",
+                daemon=True,
+            )
+            self._snapshot_threads[symbol] = worker
+            worker.start()
+            return True
+
+    def _snapshot_worker(self, symbol, reason):
+        last_error = None
+        try:
+            for attempt in range(self.snapshot_retries + 1):
+                if self._stop_event.is_set():
+                    return
+                try:
+                    raw = self.snapshot_fetcher(symbol)
+                    if not isinstance(raw, dict):
+                        raise ValueError("REST 深度快照格式无效")
+                    if raw.get("status") == "success":
+                        raw = {
+                            "lastUpdateId": raw.get("last_update_id", raw.get("lastUpdateId")),
+                            "bids": raw.get("bids"),
+                            "asks": raw.get("asks"),
+                        }
+                    result = self.synchronizers[symbol].load_snapshot(raw)
+                    if result.get("status") == "synchronized":
+                        self._publish_book(symbol)
+                        return
+                    last_error = result.get("message", "REST 深度快照无法与事件序列衔接")
+                except Exception as error:
+                    last_error = str(error)
+                if attempt < self.snapshot_retries:
+                    self._stop_event.wait(min(0.25 * (2 ** attempt), 2.0))
+            self._notify_gap({
+                "symbol": symbol,
+                "status": "snapshot_failed",
+                "reason": reason,
+                "message": last_error or "REST 深度快照恢复失败",
+                "requires_new_snapshot": True,
+            })
+        finally:
+            with self._lock:
+                self._snapshot_inflight.discard(symbol)
+                self._snapshot_threads.pop(symbol, None)
+
+    def handle_message(self, message):
+        try:
+            payload = json.loads(message) if isinstance(message, (str, bytes, bytearray)) else message
+        except (TypeError, ValueError):
+            return {"status": "ignored", "message": "WebSocket 消息不是有效 JSON"}
+        if not isinstance(payload, dict):
+            return {"status": "ignored", "message": "WebSocket 消息格式无效"}
+        event = payload.get("data", payload)
+        if not isinstance(event, dict):
+            return {"status": "ignored", "message": "深度事件格式无效"}
+        symbol = event.get("s")
+        if not isinstance(symbol, str):
+            return {"status": "ignored", "message": "深度事件缺少交易对"}
+        symbol = symbol.strip().upper()
+        synchronizer = self.synchronizers.get(symbol)
+        if synchronizer is None:
+            return {"status": "ignored", "message": "未订阅该交易对"}
+
+        result = synchronizer.add_event(event)
+        if result.get("status") == "updated":
+            self._publish_book(symbol)
+        elif result.get("status") == "buffered":
+            self._schedule_snapshot(symbol, "initial_snapshot")
+        elif result.get("status") == "gap":
+            self._notify_gap({
+                "symbol": symbol,
+                "status": "sequence_gap",
+                "message": result.get("message"),
+                "requires_new_snapshot": True,
+            })
+            self._schedule_snapshot(symbol, "sequence_gap")
+        return result
+
+    def on_message(self, ws, message):
+        self.handle_message(message)
+
+    def on_open(self, ws):
+        self.connected = True
+        for symbol in self.symbols:
+            self._schedule_snapshot(symbol, "websocket_open")
+
+    def on_close(self, ws, status_code, message):
+        self.connected = False
+
+    def on_error(self, ws, error):
+        self.connected = False
+        self._notify_gap({
+            "status": "websocket_error",
+            "message": str(error),
+            "requires_new_snapshot": True,
+        })
+
+    def run_forever(self):
+        streams = "/".join(
+            f"{symbol.lower()}@depth@100ms" for symbol in self.symbols
+        )
+        url = f"{BASE_URL}?streams={streams}"
+        retry_delay = 1
+        while not self._stop_event.is_set():
+            app = self.websocket_app_factory(
+                url,
+                on_open=self.on_open,
+                on_message=self.on_message,
+                on_error=self.on_error,
+                on_close=self.on_close,
+            )
+            with self._lock:
+                self._ws_app = app
+            try:
+                app.run_forever(ping_interval=20, ping_timeout=10)
+            except Exception as error:
+                self.on_error(app, error)
+            finally:
+                with self._lock:
+                    if self._ws_app is app:
+                        self._ws_app = None
+                self.connected = False
+            if self._stop_event.is_set():
+                break
+            self._stop_event.wait(retry_delay)
+            retry_delay = min(retry_delay * 2, MAX_RETRY_DELAY)
+
+    def stop(self):
+        self._stop_event.set()
+        with self._lock:
+            app = self._ws_app
+        if app is not None:
+            try:
+                app.close()
+            except Exception:
+                pass
+        return {"status": "stopping"}
