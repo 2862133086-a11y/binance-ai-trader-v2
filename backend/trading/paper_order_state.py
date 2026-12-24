@@ -448,12 +448,12 @@ class PaperOrderStateStore:
         db: sqlite3.Connection, account_key: str | None,
         account_state: dict[str, Any] | None = None,
     ) -> None:
-        """单账户只允许一个活动订单；仅允许快照显式绑定的唯一平仓订单更新持仓。"""
+        """单账户只允许一个活动订单；仅允许快照明确绑定的开仓/平仓订单更新持仓。"""
         if account_key is None:
             return
         key = PaperOrderStateStore._account_key(account_key)
         rows = db.execute(
-            """SELECT o.order_id FROM paper_orders o
+            """SELECT o.order_id, i.intent_type FROM paper_orders o
                LEFT JOIN paper_order_intents i ON i.order_id=o.order_id
                WHERE o.status NOT IN ('FILLED', 'CANCELLED', 'REJECTED', 'EXPIRED')
                  AND (i.account_key=? OR i.account_key IS NULL)
@@ -463,12 +463,17 @@ class PaperOrderStateStore:
         if not rows:
             return
         position = account_state.get("position") if isinstance(account_state, dict) else None
-        if (
-            len(rows) == 1
-            and isinstance(position, dict)
-            and position.get("close_order_id") == rows[0]["order_id"]
-        ):
-            return
+        if len(rows) == 1 and isinstance(position, dict):
+            order_id = rows[0]["order_id"]
+            intent_type = rows[0]["intent_type"]
+            if (
+                intent_type == "OPEN"
+                and position.get("entry_order_id") == order_id
+            ) or (
+                intent_type == "CLOSE"
+                and position.get("close_order_id") == order_id
+            ):
+                return
         raise RuntimeError(
             f"账户存在未终结订单{rows[0]['order_id']}，禁止注册新的模拟订单或改写快照"
         )
