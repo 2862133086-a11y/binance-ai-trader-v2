@@ -1,0 +1,299 @@
+"""资金费率套利历史数据 SQLite 存储。
+
+保存实际资金费结算事件与当时可用的预测快照，供无前视偏差回测读取。
+不生成预测、不提交订单、不保存账户密钥。
+"""
+import math
+import os
+import sqlite3
+import threading
+
+
+def _finite(value):
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(float(value))
+    )
+
+
+def _timestamp(value):
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
+def _symbol(value):
+    return (
+        isinstance(value, str)
+        and bool(value.strip())
+        and value.strip().isalnum()
+        and len(value.strip()) <= 30
+    )
+
+
+class FundingArbitrageHistoryStore:
+    """本地 SQLite 历史资金费事件和预测快照存储。"""
+
+    def __init__(self, database_path, *, timeout_seconds=5.0):
+        if not isinstance(database_path, str) or not database_path.strip():
+            raise ValueError("数据库路径必须是非空字符串")
+        if not _finite(timeout_seconds) or timeout_seconds <= 0 or timeout_seconds > 60:
+            raise ValueError("数据库超时必须在0到60秒之间")
+        self.database_path = os.path.abspath(database_path)
+        parent = os.path.dirname(self.database_path)
+        os.makedirs(parent, exist_ok=True)
+        self._lock = threading.RLock()
+        self._connection = sqlite3.connect(
+            self.database_path,
+            timeout=float(timeout_seconds),
+            isolation_level=None,
+            check_same_thread=False,
+        )
+        self._connection.row_factory = sqlite3.Row
+        with self._lock:
+            self._connection.execute("PRAGMA journal_mode=WAL")
+            self._connection.execute("PRAGMA synchronous=FULL")
+            self._connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS funding_settlements (
+                    symbol TEXT NOT NULL,
+                    timestamp_ms INTEGER NOT NULL,
+                    funding_rate REAL NOT NULL,
+                    mark_price REAL NOT NULL,
+                    spot_price REAL NOT NULL,
+                    spot_price_timestamp_ms INTEGER NOT NULL,
+                    spot_price_source TEXT NOT NULL,
+                    PRIMARY KEY (symbol, timestamp_ms)
+                )
+                """
+            )
+            self._connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS funding_forecasts (
+                    symbol TEXT NOT NULL,
+                    forecast_timestamp_ms INTEGER NOT NULL,
+                    target_funding_time_ms INTEGER NOT NULL,
+                    predicted_funding_rate REAL NOT NULL,
+                    source TEXT NOT NULL,
+                    PRIMARY KEY (
+                        symbol, forecast_timestamp_ms, target_funding_time_ms
+                    )
+                )
+                """
+            )
+            self._connection.execute(
+                "CREATE INDEX IF NOT EXISTS idx_funding_settlements_time "
+                "ON funding_settlements(symbol, timestamp_ms)"
+            )
+            self._connection.execute(
+                "CREATE INDEX IF NOT EXISTS idx_funding_forecasts_time "
+                "ON funding_forecasts(symbol, forecast_timestamp_ms)"
+            )
+
+    def close(self):
+        with self._lock:
+            if self._connection is not None:
+                self._connection.close()
+                self._connection = None
+
+    def _require_open(self):
+        if self._connection is None:
+            raise RuntimeError("历史数据存储已关闭")
+
+    def record_settlement_events(self, symbol, events):
+        """写入实际结算事件；重复且内容一致时幂等，冲突时拒绝。"""
+        if not _symbol(symbol):
+            raise ValueError("交易对名称无效")
+        symbol = symbol.strip().upper()
+        if not isinstance(events, list) or not events:
+            raise ValueError("结算事件必须是非空列表")
+
+        normalized = []
+        previous_timestamp = 0
+        for index, event in enumerate(events):
+            if not isinstance(event, dict):
+                raise ValueError(f"第{index}条结算事件格式无效")
+            timestamp = event.get("timestamp_ms")
+            rate = event.get("funding_rate")
+            mark = event.get("mark_price")
+            spot = event.get("spot_price")
+            spot_timestamp = event.get("spot_price_timestamp_ms")
+            source = event.get("spot_price_source")
+            if not _timestamp(timestamp) or timestamp <= previous_timestamp:
+                raise ValueError(f"第{index}条结算事件时间戳无效或未排序")
+            if not _finite(rate) or abs(rate) > 0.05:
+                raise ValueError(f"第{index}条实际资金费率无效")
+            if not _finite(mark) or mark <= 0:
+                raise ValueError(f"第{index}条永续标记价格无效")
+            if not _finite(spot) or spot <= 0:
+                raise ValueError(f"第{index}条现货价格无效")
+            if not _timestamp(spot_timestamp) or spot_timestamp >= timestamp:
+                raise ValueError(f"第{index}条现货价格时间必须早于资金费结算时间")
+            if not isinstance(source, str) or not source.strip():
+                raise ValueError(f"第{index}条现货价格来源缺失")
+            normalized.append((
+                symbol, timestamp, float(rate), float(mark), float(spot),
+                spot_timestamp, source.strip(),
+            ))
+            previous_timestamp = timestamp
+
+        with self._lock:
+            self._require_open()
+            connection = self._connection
+            inserted = 0
+            try:
+                connection.execute("BEGIN IMMEDIATE")
+                for row in normalized:
+                    existing = connection.execute(
+                        """
+                        SELECT funding_rate, mark_price, spot_price,
+                               spot_price_timestamp_ms, spot_price_source
+                        FROM funding_settlements
+                        WHERE symbol=? AND timestamp_ms=?
+                        """,
+                        (row[0], row[1]),
+                    ).fetchone()
+                    if existing is not None:
+                        actual = (
+                            existing["funding_rate"], existing["mark_price"],
+                            existing["spot_price"], existing["spot_price_timestamp_ms"],
+                            existing["spot_price_source"],
+                        )
+                        expected = (row[2], row[3], row[4], row[5], row[6])
+                        if actual != expected:
+                            raise ValueError("同一结算时间已存在冲突的历史事件")
+                        continue
+                    connection.execute(
+                        """
+                        INSERT INTO funding_settlements (
+                            symbol, timestamp_ms, funding_rate, mark_price,
+                            spot_price, spot_price_timestamp_ms, spot_price_source
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        row,
+                    )
+                    inserted += 1
+                connection.execute("COMMIT")
+            except Exception:
+                connection.execute("ROLLBACK")
+                raise
+            return {"status": "stored", "inserted": inserted, "duplicates": len(normalized) - inserted}
+
+    def record_forecast_snapshot(
+        self,
+        *,
+        symbol,
+        forecast_timestamp_ms,
+        target_funding_time_ms,
+        predicted_funding_rate,
+        source,
+    ):
+        """保存当时可用的下一次结算预测快照。"""
+        if not _symbol(symbol):
+            raise ValueError("交易对名称无效")
+        if (
+            not _timestamp(forecast_timestamp_ms)
+            or not _timestamp(target_funding_time_ms)
+            or target_funding_time_ms <= forecast_timestamp_ms
+        ):
+            raise ValueError("预测时间和目标结算时间顺序无效")
+        if not _finite(predicted_funding_rate) or abs(predicted_funding_rate) > 0.05:
+            raise ValueError("预测资金费率无效")
+        if not isinstance(source, str) or not source.strip():
+            raise ValueError("预测来源必须明确记录")
+        symbol = symbol.strip().upper()
+        values = (
+            symbol, forecast_timestamp_ms, target_funding_time_ms,
+            float(predicted_funding_rate), source.strip(),
+        )
+        with self._lock:
+            self._require_open()
+            connection = self._connection
+            existing = connection.execute(
+                """
+                SELECT predicted_funding_rate, source
+                FROM funding_forecasts
+                WHERE symbol=? AND forecast_timestamp_ms=? AND target_funding_time_ms=?
+                """,
+                values[:3],
+            ).fetchone()
+            if existing is not None:
+                if (
+                    existing["predicted_funding_rate"] != values[3]
+                    or existing["source"] != values[4]
+                ):
+                    raise ValueError("同一预测时间已存在冲突的预测快照")
+                return {"status": "duplicate", "inserted": 0}
+            connection.execute(
+                """
+                INSERT INTO funding_forecasts (
+                    symbol, forecast_timestamp_ms, target_funding_time_ms,
+                    predicted_funding_rate, source
+                ) VALUES (?, ?, ?, ?, ?)
+                """,
+                values,
+            )
+            return {"status": "stored", "inserted": 1}
+
+    def load_settlement_events(self, symbol, *, start_time_ms, end_time_ms):
+        if not _symbol(symbol):
+            raise ValueError("交易对名称无效")
+        if (
+            not _timestamp(start_time_ms)
+            or not _timestamp(end_time_ms)
+            or start_time_ms > end_time_ms
+        ):
+            raise ValueError("历史事件查询时间范围无效")
+        with self._lock:
+            self._require_open()
+            rows = self._connection.execute(
+                """
+                SELECT timestamp_ms, funding_rate, mark_price, spot_price,
+                       spot_price_timestamp_ms, spot_price_source
+                FROM funding_settlements
+                WHERE symbol=? AND timestamp_ms>=? AND timestamp_ms<=?
+                ORDER BY timestamp_ms ASC
+                """,
+                (symbol.strip().upper(), start_time_ms, end_time_ms),
+            ).fetchall()
+        return [
+            {
+                "timestamp_ms": row["timestamp_ms"],
+                "funding_rate": row["funding_rate"],
+                "mark_price": row["mark_price"],
+                "spot_price": row["spot_price"],
+                "spot_price_timestamp_ms": row["spot_price_timestamp_ms"],
+                "spot_price_source": row["spot_price_source"],
+            }
+            for row in rows
+        ]
+
+    def load_forecast_snapshots(self, symbol, *, start_time_ms, end_time_ms):
+        if not _symbol(symbol):
+            raise ValueError("交易对名称无效")
+        if (
+            not _timestamp(start_time_ms)
+            or not _timestamp(end_time_ms)
+            or start_time_ms > end_time_ms
+        ):
+            raise ValueError("预测快照查询时间范围无效")
+        with self._lock:
+            self._require_open()
+            rows = self._connection.execute(
+                """
+                SELECT forecast_timestamp_ms, target_funding_time_ms,
+                       predicted_funding_rate, source
+                FROM funding_forecasts
+                WHERE symbol=? AND forecast_timestamp_ms>=? AND forecast_timestamp_ms<=?
+                ORDER BY forecast_timestamp_ms ASC, target_funding_time_ms ASC
+                """,
+                (symbol.strip().upper(), start_time_ms, end_time_ms),
+            ).fetchall()
+        return [
+            {
+                "forecast_timestamp_ms": row["forecast_timestamp_ms"],
+                "target_funding_time_ms": row["target_funding_time_ms"],
+                "predicted_funding_rate": row["predicted_funding_rate"],
+                "source": row["source"],
+            }
+            for row in rows
+        ]
