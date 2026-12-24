@@ -149,3 +149,12 @@ def test_review_trades_empty_history():
 def test_review_trades_rejects_non_list_input():
     with pytest.raises(ValueError, match="列表"):
         review_trades({})
+
+
+
+def test_review_trade_rejects_exit_reason_that_does_not_match_price():
+    trade = make_trade("long", exit_price=110)
+    trade["reason"] = "stop_loss"
+
+    with pytest.raises(ValueError, match="止损平仓价格"):
+        review_trade(trade)
