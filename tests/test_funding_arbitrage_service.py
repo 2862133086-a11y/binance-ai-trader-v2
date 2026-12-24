@@ -112,3 +112,16 @@ def test_service_returns_hold_when_public_market_data_fails(monkeypatch):
     result = evaluate()
     assert result["decision"] == "HOLD"
     assert result["mode"] == "research_only"
+
+def test_service_rejects_malformed_or_mismatched_market_snapshot(monkeypatch):
+    snapshot = market_snapshot(symbol="ETHUSDT")
+    monkeypatch.setattr(service, "get_funding_arbitrage_market_snapshot", lambda symbol: snapshot)
+    mismatch = evaluate(forecast=forecast(timestamp=snapshot["timestamp_ms"]))
+    assert mismatch["decision"] == "HOLD"
+
+    malformed = market_snapshot()
+    malformed.pop("funding_interval_source")
+    monkeypatch.setattr(service, "get_funding_arbitrage_market_snapshot", lambda symbol: malformed)
+    missing = evaluate(forecast=forecast(timestamp=malformed["timestamp_ms"]))
+    assert missing["decision"] == "HOLD"
+
