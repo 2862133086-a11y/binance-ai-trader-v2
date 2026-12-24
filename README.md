@@ -466,3 +466,7 @@ sudo journalctl -u binance-paper-runtime -f
 ```
 
 第一次部署必须保持 `PAPER_RUNTIME_EXECUTE=false`。只有分析模式在目标Linux服务器上稳定运行、日志与风险输出经检查后，才由运维人员将环境文件中的该值显式改为 `true` 并重启服务，以进行模拟成交。systemd模板尚未在真实服务器上安装验收；请先在隔离测试机验证用户权限、目录路径、网络访问和SIGTERM关闭行为。
+
+### 历史行情归档
+
+可使用 `python -m backend.market_data.kline_archive_cli` 将币安现货或USDT永续公开历史K线按交易对和周期归档到SQLite。归档支持幂等写入、内容冲突拒绝、哈希校验和缺失周期查询。该工具只获取公开行情，不连接账户、不执行交易。具体参数见 [backend/market_data/README.md](backend/market_data/README.md)。
