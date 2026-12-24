@@ -154,7 +154,7 @@ trader = FundingArbitragePaperTrader(
 调用方负责在进程结束时关闭 `store`。未注入持久化存储时，模拟账户仍为进程内存状态。该模块只记录纸面模拟结果，不具备真实交易下单能力。
 
 
-双腿模拟订单状态机也可复用同一个 `FundingArbitrageAccountStore`：构造时传入 `state_store=store` 和唯一的 `order_key`，每次已接受的订单状态更新都会持久化双腿状态及事件历史。重启后可通过 `FundingArbitrageOrderStateMachine.restore_from_store(store, order_key)` 恢复部分成交/撤单/超时状态，再交给执行协调器继续进行纸面风险处理。陈旧实例写入会因版本冲突被拒绝，避免覆盖更新状态。
+双腿模拟订单状态机也可复用同一个 `FundingArbitrageAccountStore`：构造时传入 `state_store=store` 和唯一的 `order_key`，每次已接受的订单状态更新都会持久化双腿状态及事件历史。重启后可通过 `FundingArbitrageOrderStateMachine.restore_from_store(store, order_key)` 恢复部分成交/撤单/超时状态，再交给执行协调器继续进行纸面风险处理。陈旧实例写入会因版本冲突被拒绝，避免覆盖更新状态。 对 `HEDGED_FILLED`、`CLOSED_NO_FILL` 和 `EMERGENCY_UNWIND_REQUIRED` 等终态，执行协调器会先通过同一订单快照的版本号CAS持久化领取结算权，再保存执行结果；重复调用或重启恢复后重放会返回已保存结果，不会再次开仓或重复记入紧急退出成本。若进程在领取后、结果保存前崩溃，订单会保留 `processing` 状态并拒绝自动重放，需人工核对模拟账户账本后再处理，优先避免重复记账。
 
 
 ### 订单簿深度撮合模拟
