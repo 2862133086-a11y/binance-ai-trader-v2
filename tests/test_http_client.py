@@ -129,3 +129,20 @@ def test_request_json_rejects_invalid_retry_configuration(kwargs):
             opener=lambda *args, **kw: FakeResponse({}),
             **kwargs,
         )
+
+
+def test_request_json_fails_closed_on_malformed_retry_after(monkeypatch):
+    calls = []
+    sleeps = []
+
+    def opener(url, timeout):
+        calls.append(url)
+        headers = Message()
+        headers["Retry-After"] = "not-a-date-or-delay"
+        raise HTTPError(url, 429, "rate limited", headers, None)
+
+    monkeypatch.setattr("backend.market_data.http_client.time.sleep", sleeps.append)
+    with pytest.raises(HTTPError):
+        request_json("https://example.test/data", timeout=3, opener=opener)
+    assert len(calls) == 1
+    assert sleeps == []
