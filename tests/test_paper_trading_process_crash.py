@@ -192,3 +192,102 @@ trader.apply_partial_open_fill(
     assert recovered_store.get_fill_event_replay(
         ACCOUNT_KEY, ORDER_ID, 0.05, 100.1, "os-kill-mid-transaction"
     ) is None
+
+
+def test_os_process_exit_after_partial_close_commit_recovers_and_replays_once(tmp_path):
+    from backend.trading.paper_trading_service import PaperTradingService
+    from backend.trading.trading_engine import TradingEngine
+
+    database = tmp_path / "partial-close-after-commit.sqlite3"
+    store = PaperOrderStateStore(database)
+    trader = PaperTrader(
+        initial_balance=200,
+        state_store=store,
+        account_key=ACCOUNT_KEY,
+        fee_rate=0,
+        slippage_rate=0,
+    )
+    trader.open_position("BTCUSDT", "long", 0.1, 100, 90)
+    service = PaperTradingService(
+        trading_engine=TradingEngine(paper_trader=trader),
+        order_state_store=store,
+        account_key=ACCOUNT_KEY,
+    )
+    registered = service.register_partial_close_order(0.1)
+    assert registered["status"] == "submitted"
+
+    child = r"""
+import os
+import sys
+from backend.trading.paper_order_state import PaperOrderStateStore
+from backend.trading.paper_trader import PaperTrader
+from backend.trading.paper_trading_service import PaperTradingService
+from backend.trading.trading_engine import TradingEngine
+
+store = PaperOrderStateStore(sys.argv[1])
+trader = PaperTrader(
+    initial_balance=200,
+    state_store=store,
+    account_key="process-crash-account",
+    fee_rate=0,
+    slippage_rate=0,
+)
+service = PaperTradingService(
+    trading_engine=TradingEngine(paper_trader=trader),
+    order_state_store=store,
+    account_key="process-crash-account",
+)
+commit = store.commit_account_partial_fill
+def commit_then_kill(*args, **kwargs):
+    commit(*args, **kwargs)
+    os._exit(75)
+store.commit_account_partial_fill = commit_then_kill
+service.apply_close_fill(
+    sys.argv[2], 0.04, 110,
+    expected_order_version=int(sys.argv[3]),
+    event_id="os-kill-after-close-commit",
+)
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", child, str(database), registered["order_id"], str(registered["version"])],
+        cwd=Path(__file__).resolve().parents[1],
+        env={
+            **os.environ,
+            "TRADING_MODE": "paper",
+            "LIVE_TRADING_ENABLED": "false",
+        },
+        capture_output=True,
+        text=True,
+        timeout=20,
+        check=False,
+    )
+    assert result.returncode == 75, result.stderr
+
+    recovered_store = PaperOrderStateStore(database)
+    recovered_trader = PaperTrader(
+        initial_balance=200,
+        state_store=recovered_store,
+        account_key=ACCOUNT_KEY,
+        fee_rate=0,
+        slippage_rate=0,
+    )
+    recovered_service = PaperTradingService(
+        trading_engine=TradingEngine(paper_trader=recovered_trader),
+        order_state_store=recovered_store,
+        account_key=ACCOUNT_KEY,
+    )
+    order = recovered_store.get_order(registered["order_id"])
+    assert order.status == "PARTIALLY_FILLED"
+    assert order.filled_quantity == pytest.approx(0.04)
+    assert recovered_trader.position.quantity == pytest.approx(0.06)
+    assert recovered_trader.position.realized_quantity == pytest.approx(0.04)
+
+    replay = recovered_service.apply_close_fill(
+        registered["order_id"], 0.04, 110,
+        expected_order_version=registered["version"],
+        event_id="os-kill-after-close-commit",
+    )
+    assert replay["status"] == "duplicate"
+    assert recovered_trader.position.quantity == pytest.approx(0.06)
+    assert recovered_trader.position.realized_quantity == pytest.approx(0.04)
+    assert recovered_store.get_order(registered["order_id"]).filled_quantity == pytest.approx(0.04)
