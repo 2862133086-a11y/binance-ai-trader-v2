@@ -202,3 +202,60 @@ def test_concurrent_duplicate_partial_fill_reconciles_both_worker_snapshots(tmp_
     assert second_trader.position.quantity == pytest.approx(0.05)
     assert first_trader.balance == pytest.approx(second_trader.balance)
     assert first_trader.balance == pytest.approx(persisted["state"]["balance"])
+
+
+def test_concurrent_distinct_partial_fills_with_same_versions_fail_closed(tmp_path, monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    store, first_trader = make_trader(tmp_path)
+    submit_order(store)
+    second_store = PaperOrderStateStore(tmp_path / "paper.sqlite3")
+    second_trader = PaperTrader(
+        initial_balance=200,
+        state_store=second_store,
+        account_key="partial-open",
+        fee_rate=0.001,
+        slippage_rate=0.001,
+    )
+    barrier = threading.Barrier(2)
+    original_first = store.get_fill_event_replay
+    original_second = second_store.get_fill_event_replay
+
+    def synchronized(original):
+        def check(*args, **kwargs):
+            result = original(*args, **kwargs)
+            barrier.wait(timeout=5)
+            return result
+        return check
+
+    monkeypatch.setattr(store, "get_fill_event_replay", synchronized(original_first))
+    monkeypatch.setattr(second_store, "get_fill_event_replay", synchronized(original_second))
+
+    def apply(trader, event_id):
+        try:
+            return fill(
+                trader, qty=0.05, price=100, version=1,
+                event_id=event_id, event_time=3,
+            )
+        except RuntimeError as error:
+            return error
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(
+            lambda pair: apply(*pair),
+            ((first_trader, "concurrent-fill-a"), (second_trader, "concurrent-fill-b")),
+        ))
+
+    successes = [item for item in results if isinstance(item, dict)]
+    conflicts = [item for item in results if isinstance(item, RuntimeError)]
+    assert len(successes) == 1
+    assert len(conflicts) == 1
+    assert "版本冲突" in str(conflicts[0])
+    persisted = store.load_account_snapshot("partial-open")
+    assert persisted["state"]["position"]["quantity"] == pytest.approx(0.05)
+    assert store.get_order("open-partial").filled_quantity == pytest.approx(0.05)
+    assert sorted([
+        first_trader.position.quantity if first_trader.position else 0,
+        second_trader.position.quantity if second_trader.position else 0,
+    ]) in ([0, pytest.approx(0.05)], [pytest.approx(0.05), 0])
