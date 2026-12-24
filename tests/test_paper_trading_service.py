@@ -1035,7 +1035,7 @@ def test_full_strategy_execution_is_rejected_while_account_entry_pause_is_active
 
     assert result["status"] == "rejected"
     assert result["stage"] == "account_pause"
-    assert "暂停新开仓" in result["reason"]
+    assert result["reason"] == "operator emergency pause"
     assert store.list_orders(account_key="partial-service-test") == []
 
 
