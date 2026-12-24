@@ -73,6 +73,15 @@ def run_funding_arbitrage_backtest(
         if entry <= previous_entry or entry < previous_exit:
             raise ValueError("回测信号必须严格按时间排序且持仓区间不得重叠")
         previous_entry, previous_exit = entry, exit_time
+        predicted_rate_input = signal.get("predicted_funding_rate")
+        if not _valid_number(predicted_rate_input):
+            raise ValueError(f"第{index}条预测资金费率无效")
+        if predicted_rate_input < 0:
+            borrow_rate_input = signal.get("spot_borrow_rate_per_hour")
+            if signal.get("spot_borrow_available") is not True:
+                raise ValueError(f"第{index}条负费率回测未确认现货借币可用")
+            if not _valid_number(borrow_rate_input) or borrow_rate_input < 0:
+                raise ValueError(f"第{index}条负费率回测缺少有效借币小时利率")
         interval_hours = signal.get("funding_interval_hours")
         next_funding = signal.get("next_funding_time_ms")
         if not _valid_number(interval_hours) or not 0 < interval_hours <= 24:
