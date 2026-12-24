@@ -244,3 +244,91 @@ def test_check_leverage_respects_config():
 
 def test_check_leverage_rejects_invalid_config():
     assert check_leverage(2, config={}) is False
+
+
+def test_calculate_position_size_respects_altcoin_risk_and_position_limits():
+    balance = 200
+    entry = 100
+    stop = 90
+
+    quantity = calculate_position_size(
+        balance=balance,
+        entry_price=entry,
+        stop_loss=stop,
+        is_altcoin=True,
+    )
+
+    assert quantity <= 0.1
+    assert quantity * abs(entry - stop) <= balance * 0.0025
+
+
+def test_calculate_position_size_altcoin_limits_override_looser_config():
+    config = RiskConfig(
+        max_risk_per_trade=0.005,
+        max_position_ratio=0.20,
+    )
+
+    quantity = calculate_position_size(
+        balance=200,
+        entry_price=100,
+        stop_loss=90,
+        config=config,
+        is_altcoin=True,
+    )
+
+    assert quantity <= 0.1
+    assert quantity * 10 <= 0.5
+
+
+@pytest.mark.parametrize("direction", ["long", "short"])
+def test_calculate_position_size_accepts_valid_direction(direction):
+    stop = 95 if direction == "long" else 105
+
+    quantity = calculate_position_size(
+        balance=200,
+        entry_price=100,
+        stop_loss=stop,
+        direction=direction,
+    )
+
+    assert quantity > 0
+
+
+@pytest.mark.parametrize(
+    "direction,stop",
+    [
+        ("long", 105),
+        ("short", 95),
+        ("long", 100),
+        ("short", 100),
+    ],
+)
+def test_calculate_position_size_rejects_wrong_direction(direction, stop):
+    with pytest.raises(ValueError):
+        calculate_position_size(
+            balance=200,
+            entry_price=100,
+            stop_loss=stop,
+            direction=direction,
+        )
+
+
+@pytest.mark.parametrize("direction", ["LONG", "SHORT", "hold", True, 1])
+def test_calculate_position_size_rejects_invalid_direction(direction):
+    with pytest.raises(ValueError):
+        calculate_position_size(
+            balance=200,
+            entry_price=100,
+            stop_loss=95,
+            direction=direction,
+        )
+
+
+def test_calculate_position_size_rejects_non_boolean_altcoin_flag():
+    with pytest.raises(ValueError):
+        calculate_position_size(
+            balance=200,
+            entry_price=100,
+            stop_loss=95,
+            is_altcoin=1,
+        )
