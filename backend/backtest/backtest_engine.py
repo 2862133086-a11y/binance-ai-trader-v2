@@ -540,6 +540,7 @@ class BacktestEngine:
 
         self.trades.append({
             "index": index,
+            "entry_index": position.get("entry_index"),
             "side": position["side"],
             "entry_price": position["entry_price"],
             "reference_entry_price": position["reference_entry_price"],
@@ -655,6 +656,8 @@ class BacktestEngine:
                     pending_signal,
                     candle,
                 )
+                if position is not None:
+                    position["entry_index"] = index
 
             pending_signal = None
 
