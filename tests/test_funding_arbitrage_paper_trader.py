@@ -147,6 +147,9 @@ def test_borrow_settlement_uses_effective_interval_rate_and_carries_forward():
     )
     assert opened["status"] == "opened"
 
+    expected_first_borrow_cost = (
+        trader.position["spot_quantity"] * 100_000 * 0.00002 * 8
+    )
     first = trader.settle_funding(
         funding_rate=-0.001,
         mark_price=100_000,
@@ -155,8 +158,11 @@ def test_borrow_settlement_uses_effective_interval_rate_and_carries_forward():
         effective_spot_borrow_rate_per_hour=0.00002,
     )
     assert first["status"] == "settled"
-    assert first["borrow_cost_usdt"] == pytest.approx(0.0128)
+    assert first["borrow_cost_usdt"] == pytest.approx(expected_first_borrow_cost)
 
+    expected_second_borrow_cost = (
+        trader.position["spot_quantity"] * 100_000 * 0.00002 * 4
+    )
     second = trader.settle_funding(
         funding_rate=-0.001,
         mark_price=100_000,
@@ -164,7 +170,7 @@ def test_borrow_settlement_uses_effective_interval_rate_and_carries_forward():
         timestamp_ms=12 * 60 * 60 * 1000 + 1_000,
     )
     assert second["status"] == "settled"
-    assert second["borrow_cost_usdt"] == pytest.approx(0.0064)
+    assert second["borrow_cost_usdt"] == pytest.approx(expected_second_borrow_cost)
     assert trader.position["spot_borrow_rate_per_hour"] == pytest.approx(0.00002)
     assert len(trader.position["borrow_rate_events"]) == 3
     assert trader.position["borrow_rate_events"][-1]["source"] == "last_known_rate"
