@@ -1,0 +1,44 @@
+[Unit]
+Description=Binance AI Trader Funding Arbitrage Paper Runtime
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=binance-funding-paper
+Group=binance-funding-paper
+WorkingDirectory=/opt/binance-ai-trader-v2
+EnvironmentFile=/etc/binance-ai-trader/funding-paper.env
+Environment=TRADING_MODE=paper
+Environment=LIVE_TRADING_ENABLED=false
+Environment=FUNDING_PAPER_DB_PATH=/var/lib/binance-funding-paper/paper.sqlite3
+Environment=FUNDING_RESEARCH_DB_PATH=/var/lib/binance-funding-paper/research.sqlite3
+StateDirectory=binance-funding-paper
+StateDirectoryMode=0750
+ExecStart=/opt/binance-ai-trader-v2/.venv/bin/python -m backend.strategy.funding_arbitrage_paper_runtime
+Restart=no
+KillSignal=SIGTERM
+TimeoutStopSec=45
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectKernelLogs=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+AmbientCapabilities=
+ReadWritePaths=/var/lib/binance-funding-paper
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
