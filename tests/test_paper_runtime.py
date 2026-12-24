@@ -320,3 +320,20 @@ def test_runtime_config_defaults_and_overrides_higher_timeframe_confirmations():
         PaperRuntimeConfig.from_env(
             valid_environment(PAPER_RUNTIME_CONFIRMATION_INTERVALS="1m")
         )
+
+
+def test_runtime_config_requires_strategy_registry_and_id_together():
+    with pytest.raises(ValueError, match="必须同时配置"):
+        PaperRuntimeConfig.from_env(
+            valid_environment(PAPER_STRATEGY_ID="trend_following")
+        )
+    with pytest.raises(ValueError, match="必须同时配置"):
+        PaperRuntimeConfig.from_env(
+            valid_environment(PAPER_STRATEGY_REGISTRY_PATH="data/registry.sqlite3")
+        )
+    config = PaperRuntimeConfig.from_env(valid_environment(
+        PAPER_STRATEGY_REGISTRY_PATH="data/registry.sqlite3",
+        PAPER_STRATEGY_ID="trend_following",
+    ))
+    assert config.strategy_id == "trend_following"
+    assert config.strategy_registry_path.endswith("registry.sqlite3")
