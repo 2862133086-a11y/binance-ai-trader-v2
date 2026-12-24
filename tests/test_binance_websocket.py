@@ -985,6 +985,10 @@ def test_rest_reconciliation_failure_keeps_ticker_quarantined(monkeypatch):
     allow_timestamp(monkeypatch)
     client.on_message(None, make_message("BTCUSDT", "90000", 1760000000000))
     client.on_close(None, 1006, "disconnect")
+    monkeypatch.setattr(
+        "backend.market_data.binance_websocket.validate_timestamp",
+        lambda timestamp, max_delay=30: timestamp != 1,
+    )
 
     try:
         client.reconcile_symbol("BTCUSDT", "91000", 1)
