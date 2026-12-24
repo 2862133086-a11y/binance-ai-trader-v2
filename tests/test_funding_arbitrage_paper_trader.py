@@ -4,6 +4,9 @@ from backend.strategy.funding_rate_arbitrage import evaluate_funding_arbitrage
 from backend.trading.funding_arbitrage_paper_trader import (
     FundingArbitragePaperTrader,
 )
+from backend.trading.funding_arbitrage_account_store import (
+    FundingArbitrageAccountStore,
+)
 
 
 def candidate(rate=0.001, notional=80):
@@ -298,4 +301,138 @@ def test_standalone_emergency_cost_can_be_booked_while_another_position_is_open(
     assert trader.balance == before - 0.1
     assert trader.position == position_before
     assert trader.get_state()["execution_event_count"] == 1
+
+def test_paper_account_restores_open_position_settlements_and_closed_history(tmp_path):
+    store = FundingArbitrageAccountStore(str(tmp_path / "paper.sqlite3"))
+    try:
+        trader = make_trader(state_store=store, account_key="funding-arb")
+        opened = trader.open_position(
+            candidate(),
+            timestamp_ms=1_000,
+            spot_reference_price=100_000,
+            perpetual_reference_price=100_000,
+        )
+        assert opened["status"] == "opened"
+        opened_balance = trader.balance
+
+        restarted = make_trader(state_store=store, account_key="funding-arb")
+        assert restarted.position is not None
+        assert restarted.balance == opened_balance
+        assert restarted.get_state()["persistence_enabled"] is True
+
+        settled = restarted.settle_funding(
+            funding_rate=0.001,
+            mark_price=100_000,
+            timestamp_ms=2_000,
+        )
+        assert settled["status"] == "settled"
+        closed = restarted.close_position(
+            timestamp_ms=3_000,
+            spot_reference_price=101_000,
+            perpetual_reference_price=99_000,
+            reason="persistence_test",
+        )
+        assert closed["status"] == "closed"
+
+        final_balance = restarted.balance
+        recovered = make_trader(state_store=store, account_key="funding-arb")
+        assert recovered.position is None
+        assert recovered.balance == final_balance
+        assert len(recovered.history) == 1
+        assert recovered.history[0]["close_reason"] == "persistence_test"
+    finally:
+        store.close()
+
+
+def test_paper_account_persists_standalone_emergency_events(tmp_path):
+    store = FundingArbitrageAccountStore(str(tmp_path / "paper.sqlite3"))
+    try:
+        trader = make_trader(state_store=store, account_key="funding-arb")
+        result = trader.record_standalone_execution_cost(
+            0.01,
+            reason="unhedged_test",
+            timestamp_ms=1_000,
+        )
+        assert result["status"] == "recorded"
+
+        recovered = make_trader(state_store=store, account_key="funding-arb")
+        assert recovered.balance == trader.balance
+        assert len(recovered.execution_events) == 1
+        assert recovered.execution_events[0]["reason"] == "unhedged_test"
+    finally:
+        store.close()
+
+
+def test_paper_account_persistence_failure_rolls_back_in_memory_open():
+    class FailingStore:
+        def __init__(self):
+            self.calls = 0
+
+        def load_snapshot(self, account_key):
+            return None
+
+        def save_snapshot(self, account_key, state, *, expected_version):
+            self.calls += 1
+            if self.calls == 1:
+                return 1
+            raise RuntimeError("disk unavailable")
+
+    store = FailingStore()
+    trader = make_trader(state_store=store)
+    result = trader.open_position(
+        candidate(),
+        timestamp_ms=1_000,
+        spot_reference_price=100_000,
+        perpetual_reference_price=100_000,
+    )
+
+    assert result["status"] == "rejected"
+    assert "持久化失败" in result["reason"]
+    assert trader.position is None
+    assert trader.balance == 200
+
+
+def test_paper_account_optimistic_version_prevents_lost_updates(tmp_path):
+    store = FundingArbitrageAccountStore(str(tmp_path / "paper.sqlite3"))
+    try:
+        first = make_trader(state_store=store, account_key="funding-arb")
+        second = make_trader(state_store=store, account_key="funding-arb")
+
+        opened = first.open_position(
+            candidate(),
+            timestamp_ms=1_000,
+            spot_reference_price=100_000,
+            perpetual_reference_price=100_000,
+        )
+        assert opened["status"] == "opened"
+
+        stale_open = second.open_position(
+            candidate(),
+            timestamp_ms=1_000,
+            spot_reference_price=100_000,
+            perpetual_reference_price=100_000,
+        )
+        assert stale_open["status"] == "rejected"
+        assert "版本冲突" in stale_open["reason"]
+        assert second.position is None
+        assert second.balance == 200
+    finally:
+        store.close()
+
+
+def test_paper_account_rejects_restart_with_different_risk_configuration(tmp_path):
+    store = FundingArbitrageAccountStore(str(tmp_path / "paper.sqlite3"))
+    try:
+        make_trader(state_store=store, account_key="funding-arb")
+        with pytest.raises(ValueError, match="配置不匹配"):
+            FundingArbitragePaperTrader(
+                initial_balance=200,
+                fee_rate=0.0003,
+                slippage_rate=0.0001,
+                max_notional_percent=0.5,
+                state_store=store,
+                account_key="funding-arb",
+            )
+    finally:
+        store.close()
 
