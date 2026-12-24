@@ -13,8 +13,12 @@
 注意：当前版本不模拟杠杆、保证金和强平。
 """
 
+import json
 import math
-from dataclasses import dataclass, field
+import os
+import tempfile
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
 
 from backend.risk.position_sizer import (
     MAX_ALTCOIN_POSITION_PERCENT,
@@ -26,6 +30,35 @@ from backend.risk.account_risk import AccountRiskManager
 
 MAX_POSITION_RATIO = MAX_POSITION_PERCENT
 MAX_ALTCOIN_POSITION_RATIO = MAX_ALTCOIN_POSITION_PERCENT
+_UNSET = object()
+
+
+def _reject_json_constant(value):
+    raise ValueError(f"账户状态文件包含非法数值：{value}")
+
+
+def _validate_json_values(value):
+    if isinstance(value, bool) or value is None or isinstance(value, (int, str)):
+        return
+
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError("账户状态包含非有限数字")
+        return
+
+    if isinstance(value, list):
+        for item in value:
+            _validate_json_values(item)
+        return
+
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if not isinstance(key, str):
+                raise ValueError("账户状态字典键必须是字符串")
+            _validate_json_values(item)
+        return
+
+    raise ValueError("账户状态包含不支持的数据类型")
 
 
 def _valid_number(value):
@@ -59,6 +92,7 @@ class PaperTrader:
     slippage_rate: float = 0.0005
     max_daily_loss_percent: float = 0.02
     max_consecutive_losses: int = 3
+    state_file: str | None = None
 
     balance: float = field(init=False)
     account_risk_manager: AccountRiskManager = field(init=False)
@@ -93,6 +127,213 @@ class PaperTrader:
             max_daily_loss_percent=self.max_daily_loss_percent,
             max_consecutive_losses=self.max_consecutive_losses,
         )
+
+        if self.state_file is not None:
+            if (
+                not isinstance(self.state_file, (str, os.PathLike))
+                or not str(self.state_file).strip()
+            ):
+                raise ValueError("state_file 必须是有效文件路径")
+
+            self.state_file = Path(self.state_file)
+            self.state_file.parent.mkdir(
+                parents=True,
+                exist_ok=True,
+            )
+
+            if self.state_file.exists():
+                self._load_state()
+            else:
+                self._persist_state()
+
+    def _persist_state(
+        self,
+        balance=None,
+        position=_UNSET,
+        history=None,
+        risk_state=None,
+    ):
+        """原子保存余额、持仓、历史和账户风险状态。"""
+        if self.state_file is None:
+            return
+
+        selected_position = (
+            self.position
+            if position is _UNSET
+            else position
+        )
+        selected_history = (
+            self.history
+            if history is None
+            else history
+        )
+        selected_balance = (
+            self.balance
+            if balance is None
+            else balance
+        )
+        selected_risk_state = (
+            self.account_risk_manager.snapshot()
+            if risk_state is None
+            else risk_state
+        )
+
+        payload = {
+            "version": 1,
+            "initial_balance": self.initial_balance,
+            "fee_rate": self.fee_rate,
+            "slippage_rate": self.slippage_rate,
+            "balance": selected_balance,
+            "position": (
+                asdict(selected_position)
+                if selected_position is not None
+                else None
+            ),
+            "history": selected_history,
+            "account_risk": selected_risk_state,
+        }
+
+        _validate_json_values(payload)
+
+        temp_path = None
+
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                dir=self.state_file.parent,
+                prefix=self.state_file.name + ".",
+                suffix=".tmp",
+                delete=False,
+            ) as file:
+                temp_path = Path(file.name)
+                json.dump(
+                    payload,
+                    file,
+                    ensure_ascii=False,
+                    indent=2,
+                    allow_nan=False,
+                )
+                file.flush()
+                os.fsync(file.fileno())
+
+            os.replace(temp_path, self.state_file)
+
+        except (OSError, TypeError, ValueError) as error:
+            raise ValueError(
+                f"模拟账户状态保存失败：{error}"
+            ) from error
+
+        finally:
+            if temp_path is not None and temp_path.exists():
+                try:
+                    temp_path.unlink()
+                except OSError:
+                    pass
+
+    def _load_state(self):
+        """加载并严格校验持久化账户状态，异常时拒绝启动。"""
+        try:
+            with self.state_file.open("r", encoding="utf-8") as file:
+                payload = json.load(
+                    file,
+                    parse_constant=_reject_json_constant,
+                )
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as error:
+            raise ValueError(
+                f"模拟账户状态文件无法读取：{error}"
+            ) from error
+
+        if not isinstance(payload, dict) or payload.get("version") != 1:
+            raise ValueError("模拟账户状态文件版本或格式无效")
+
+        for key, expected in (
+            ("initial_balance", self.initial_balance),
+            ("fee_rate", self.fee_rate),
+            ("slippage_rate", self.slippage_rate),
+        ):
+            stored = payload.get(key)
+            if (
+                not _valid_number(stored)
+                or not math.isclose(
+                    float(stored),
+                    expected,
+                    rel_tol=0,
+                    abs_tol=1e-12,
+                )
+            ):
+                raise ValueError(
+                    f"状态文件中的{key}与当前账户配置不一致"
+                )
+
+        balance = payload.get("balance")
+        if not _valid_number(balance) or balance < 0:
+            raise ValueError("持久化账户余额无效")
+        balance = float(balance)
+
+        history = payload.get("history")
+        if not isinstance(history, list) or not all(
+            isinstance(item, dict) for item in history
+        ):
+            raise ValueError("持久化交易历史格式无效")
+        _validate_json_values(history)
+
+        raw_position = payload.get("position")
+        position = None
+
+        if raw_position is not None:
+            if not isinstance(raw_position, dict):
+                raise ValueError("持久化持仓格式无效")
+
+            try:
+                position = Position(**raw_position)
+            except (TypeError, ValueError):
+                raise ValueError("持久化持仓字段无效") from None
+
+            if (
+                not isinstance(position.symbol, str)
+                or not position.symbol
+                or position.symbol != position.symbol.upper()
+                or position.side not in ("long", "short")
+                or not isinstance(position.is_altcoin, bool)
+            ):
+                raise ValueError("持久化持仓信息无效")
+
+            numeric_values = (
+                position.quantity,
+                position.entry_price,
+                position.stop_loss,
+                position.entry_fee,
+                position.entry_reference_price,
+                position.entry_slippage,
+            )
+            if not all(_valid_number(value) for value in numeric_values):
+                raise ValueError("持久化持仓包含无效数字")
+
+            if (
+                position.quantity <= 0
+                or position.entry_price <= 0
+                or position.stop_loss <= 0
+                or position.entry_fee < 0
+                or position.entry_reference_price <= 0
+                or position.entry_slippage < 0
+                or (
+                    position.side == "long"
+                    and position.stop_loss >= position.entry_price
+                )
+                or (
+                    position.side == "short"
+                    and position.stop_loss <= position.entry_price
+                )
+            ):
+                raise ValueError("持久化持仓价格或数量关系无效")
+
+        risk_state = payload.get("account_risk")
+        self.account_risk_manager.restore(risk_state)
+
+        self.balance = balance
+        self.history = history
+        self.position = position
 
     def open_position(
         self,
@@ -260,6 +501,11 @@ class PaperTrader:
             is_altcoin=is_altcoin,
         )
 
+        self._persist_state(
+            balance=new_balance,
+            position=position,
+        )
+
         self.balance = new_balance
         self.position = position
 
@@ -356,10 +602,22 @@ class PaperTrader:
             "is_altcoin": p.is_altcoin,
         }
 
+        previous_risk_state = self.account_risk_manager.snapshot()
+        self.account_risk_manager.record_trade(net_pnl)
+
+        try:
+            self._persist_state(
+                balance=new_balance,
+                position=None,
+                history=[*self.history, result],
+            )
+        except ValueError:
+            self.account_risk_manager.restore(previous_risk_state)
+            raise
+
         self.balance = new_balance
         self.history.append(result)
         self.position = None
-        self.account_risk_manager.record_trade(net_pnl)
 
         return result
 
