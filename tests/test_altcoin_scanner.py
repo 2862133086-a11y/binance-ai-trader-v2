@@ -93,7 +93,16 @@ def make_scanner(monkeypatch, results=None):
         "fetch_and_cache",
         fake_fetch,
     )
-    return AltcoinAnomalyScanner(kline_provider=provider)
+    return AltcoinAnomalyScanner(
+        kline_provider=provider,
+        leverage_context_source=lambda symbol, **kwargs: {
+            "status": "success",
+            "symbol": symbol,
+            "open_interest_change_percent": 1.0,
+            "funding_rate": 0.0001,
+            "leverage_signal": "neutral",
+        },
+    )
 
 
 def test_scan_symbol_returns_research_alert_without_trade_permission(monkeypatch):
@@ -289,6 +298,13 @@ def test_scan_market_filters_and_prioritizes_liquid_altcoins():
     scanner = AltcoinAnomalyScanner(
         kline_provider=provider,
         ticker_source=lambda: tickers,
+        leverage_context_source=lambda symbol, **kwargs: {
+            "status": "success",
+            "symbol": symbol,
+            "open_interest_change_percent": 1.0,
+            "funding_rate": 0.0001,
+            "leverage_signal": "neutral",
+        },
     )
 
     result = scanner.scan_market(
