@@ -254,6 +254,205 @@ def get_futures_24h_tickers():
     }
 
 
+
+def get_futures_open_interest_history(symbol="BTCUSDT", period="5m", limit=12):
+    """获取USDT永续合约历史未平仓量统计。"""
+    if (
+        not isinstance(symbol, str)
+        or not symbol.strip()
+        or not symbol.strip().isalnum()
+        or len(symbol.strip()) > 30
+    ):
+        return {"status": "error", "symbol": str(symbol), "data": [], "message": "交易对名称无效"}
+
+    symbol = symbol.strip().upper()
+    allowed_periods = {"5m", "15m", "30m", "1h", "2h", "4h", "6h", "12h", "1d"}
+    if not isinstance(period, str) or period not in allowed_periods:
+        return {"status": "error", "symbol": symbol, "data": [], "message": "未平仓量统计周期无效"}
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 2 <= limit <= 500:
+        return {"status": "error", "symbol": symbol, "data": [], "message": "未平仓量统计数量必须在2到500之间"}
+
+    query = urlencode({"symbol": symbol, "period": period, "limit": limit})
+    url = f"{BASE_URL}/futures/data/openInterestHist?{query}"
+    try:
+        with urlopen(url, timeout=REQUEST_TIMEOUT) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+        if not isinstance(payload, list) or len(payload) < 2:
+            raise ValueError("未平仓量历史数据不足")
+
+        records = []
+        previous_timestamp = None
+        for index, item in enumerate(payload):
+            if not isinstance(item, dict):
+                raise ValueError(f"第{index}条未平仓量记录格式无效")
+            timestamp = item.get("timestamp")
+            raw_interest = item.get("sumOpenInterest")
+            raw_value = item.get("sumOpenInterestValue")
+            if any(isinstance(value, bool) for value in (timestamp, raw_interest, raw_value)):
+                raise ValueError("未平仓量记录包含布尔值")
+            try:
+                if isinstance(timestamp, float) and not timestamp.is_integer():
+                    raise ValueError("未平仓量时间戳不是整数")
+                timestamp = int(timestamp)
+                interest = float(raw_interest)
+                interest_value = float(raw_value)
+            except (TypeError, ValueError, OverflowError):
+                raise ValueError("未平仓量记录数值无效") from None
+            if (
+                timestamp <= 0
+                or not math.isfinite(interest)
+                or not math.isfinite(interest_value)
+                or interest <= 0
+                or interest_value <= 0
+                or (previous_timestamp is not None and timestamp <= previous_timestamp)
+            ):
+                raise ValueError("未平仓量记录时间或数值无效")
+            records.append({
+                "timestamp": timestamp,
+                "open_interest": interest,
+                "open_interest_value": interest_value,
+            })
+            previous_timestamp = timestamp
+
+        return {"status": "success", "symbol": symbol, "period": period, "count": len(records), "data": records}
+    except HTTPError as error:
+        message = f"HTTP 请求失败：{error.code}"
+    except URLError as error:
+        message = f"网络连接失败：{error.reason}"
+    except (ValueError, TypeError, KeyError, OverflowError) as error:
+        message = f"未平仓量数据处理失败：{error}"
+    except Exception as error:
+        message = f"未知错误：{error}"
+    return {"status": "error", "symbol": symbol, "data": [], "message": message}
+
+
+def get_futures_funding_rate(symbol="BTCUSDT", limit=1):
+    """获取USDT永续合约最近资金费率记录。"""
+    if (
+        not isinstance(symbol, str)
+        or not symbol.strip()
+        or not symbol.strip().isalnum()
+        or len(symbol.strip()) > 30
+    ):
+        return {"status": "error", "symbol": str(symbol), "data": [], "message": "交易对名称无效"}
+
+    symbol = symbol.strip().upper()
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
+        return {"status": "error", "symbol": symbol, "data": [], "message": "资金费率记录数量必须在1到1000之间"}
+
+    query = urlencode({"symbol": symbol, "limit": limit})
+    url = f"{BASE_URL}/fapi/v1/fundingRate?{query}"
+    try:
+        with urlopen(url, timeout=REQUEST_TIMEOUT) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+        if not isinstance(payload, list) or not payload:
+            raise ValueError("资金费率历史数据为空")
+
+        records = []
+        previous_timestamp = None
+        for index, item in enumerate(payload):
+            if not isinstance(item, dict):
+                raise ValueError(f"第{index}条资金费率记录格式无效")
+            timestamp = item.get("fundingTime")
+            raw_rate = item.get("fundingRate")
+            raw_mark_price = item.get("markPrice")
+            if isinstance(timestamp, bool) or isinstance(raw_rate, bool):
+                raise ValueError("资金费率记录包含布尔值")
+            try:
+                if isinstance(timestamp, float) and not timestamp.is_integer():
+                    raise ValueError("资金费率时间戳不是整数")
+                timestamp = int(timestamp)
+                rate = float(raw_rate)
+                mark_price = float(raw_mark_price) if raw_mark_price is not None else None
+            except (TypeError, ValueError, OverflowError):
+                raise ValueError("资金费率记录数值无效") from None
+            if (
+                timestamp <= 0
+                or not math.isfinite(rate)
+                or (mark_price is not None and (not math.isfinite(mark_price) or mark_price <= 0))
+                or (previous_timestamp is not None and timestamp <= previous_timestamp)
+            ):
+                raise ValueError("资金费率时间或数值无效")
+            records.append({
+                "timestamp": timestamp,
+                "funding_rate": rate,
+                "mark_price": mark_price,
+            })
+            previous_timestamp = timestamp
+
+        return {
+            "status": "success",
+            "symbol": symbol,
+            "count": len(records),
+            "data": records,
+            "latest": records[-1],
+        }
+    except HTTPError as error:
+        message = f"HTTP 请求失败：{error.code}"
+    except URLError as error:
+        message = f"网络连接失败：{error.reason}"
+    except (ValueError, TypeError, KeyError, OverflowError) as error:
+        message = f"资金费率数据处理失败：{error}"
+    except Exception as error:
+        message = f"未知错误：{error}"
+    return {"status": "error", "symbol": symbol, "data": [], "message": message}
+
+
+def get_futures_leverage_context(symbol="BTCUSDT", period="5m", limit=12):
+    """合并未平仓量变化与最新资金费率，提供杠杆拥挤度研究背景。"""
+    open_interest = get_futures_open_interest_history(symbol=symbol, period=period, limit=limit)
+    if not isinstance(open_interest, dict) or open_interest.get("status") != "success":
+        return {
+            "status": "error",
+            "symbol": str(symbol).strip().upper(),
+            "message": open_interest.get("message", "未平仓量数据不可用") if isinstance(open_interest, dict) else "未平仓量数据格式无效",
+        }
+
+    funding = get_futures_funding_rate(symbol=symbol, limit=1)
+    if not isinstance(funding, dict) or funding.get("status") != "success":
+        return {
+            "status": "error",
+            "symbol": str(symbol).strip().upper(),
+            "message": funding.get("message", "资金费率数据不可用") if isinstance(funding, dict) else "资金费率数据格式无效",
+        }
+
+    try:
+        records = open_interest["data"]
+        first_interest = records[0]["open_interest"]
+        latest_interest = records[-1]["open_interest"]
+        funding_rate = funding["latest"]["funding_rate"]
+        oi_change_percent = (latest_interest - first_interest) / first_interest * 100
+    except (KeyError, IndexError, TypeError, ZeroDivisionError):
+        return {"status": "error", "symbol": str(symbol).strip().upper(), "message": "杠杆背景数据结构无效"}
+
+    if not all(math.isfinite(value) for value in (first_interest, latest_interest, funding_rate, oi_change_percent)) or first_interest <= 0:
+        return {"status": "error", "symbol": open_interest["symbol"], "message": "杠杆背景指标计算无效"}
+
+    # 初始研究标签，不是交易信号，也不直接决定做多或做空。
+    if oi_change_percent >= 5 and funding_rate >= 0.0005:
+        leverage_signal = "long_leverage_crowded"
+    elif oi_change_percent >= 5 and funding_rate <= -0.0005:
+        leverage_signal = "short_leverage_crowded"
+    elif oi_change_percent <= -5:
+        leverage_signal = "open_interest_falling"
+    else:
+        leverage_signal = "neutral"
+
+    return {
+        "status": "success",
+        "symbol": open_interest["symbol"],
+        "period": period,
+        "open_interest_start": first_interest,
+        "open_interest_latest": latest_interest,
+        "open_interest_change_percent": round(oi_change_percent, 6),
+        "funding_rate": funding_rate,
+        "funding_rate_percent": round(funding_rate * 100, 6),
+        "funding_timestamp": funding["latest"]["timestamp"],
+        "leverage_signal": leverage_signal,
+        "warning": "资金费率和未平仓量仅作杠杆背景研究；标签阈值尚未独立校准，不能作为交易指令。",
+    }
+
+
 if __name__ == "__main__":
     result = get_futures_price("BTCUSDT")
     print(result)
