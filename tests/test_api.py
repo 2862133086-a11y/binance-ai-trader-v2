@@ -134,7 +134,7 @@ def test_docs_are_disabled_and_untrusted_hosts_are_rejected():
         service=FakeService(),
         api_key=READ_KEY,
         admin_key=ADMIN_KEY,
-        allowed_hosts=["localhost"],
+        allowed_hosts=["localhost", "testserver"],
     ))
     assert client.get("/docs").status_code == 404
     assert client.get("/healthz", headers={"host": "evil.example"}).status_code == 400
