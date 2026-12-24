@@ -22,6 +22,7 @@ class FuturesOrderBookSynchronizer:
         self.synchronized = False
         self._has_stream_event = False
         self._last_update_monotonic = None
+        self._last_event_timestamp_ms = None
         self._bids = {}
         self._asks = {}
         self._buffer = []
@@ -72,6 +73,7 @@ class FuturesOrderBookSynchronizer:
         return {
             "U": first, "u": final, "pu": previous,
             "b": bids, "a": asks,
+            "E": event.get("E"),
         }
 
     @staticmethod
@@ -89,6 +91,8 @@ class FuturesOrderBookSynchronizer:
         self.last_update_id = event["u"]
         self._has_stream_event = True
         self._last_update_monotonic = time.monotonic()
+        if event.get("E") is not None:
+            self._last_event_timestamp_ms = event["E"]
 
     def _is_crossed(self):
         return bool(self._bids and self._asks) and max(self._bids) >= min(self._asks)
@@ -97,6 +101,7 @@ class FuturesOrderBookSynchronizer:
         self.synchronized = False
         self._has_stream_event = False
         self._last_update_monotonic = None
+        self._last_event_timestamp_ms = None
         self.last_update_id = None
         self._bids.clear()
         self._asks.clear()
@@ -219,6 +224,7 @@ class FuturesOrderBookSynchronizer:
             "status": "success",
             "symbol": self.symbol,
             "last_update_id": self.last_update_id,
+            "timestamp": self._last_event_timestamp_ms,
             "age_ms": age_ms,
             "bids": bids,
             "asks": asks,
