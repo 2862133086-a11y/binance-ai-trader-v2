@@ -696,3 +696,11 @@ def test_nan_equity_curve_is_rejected():
 
     with pytest.raises(ValueError):
         calculate_backtest_metrics(result)
+def test_string_equity_curve_is_rejected():
+    """资金曲线中出现字符串时应拒绝。"""
+    result = make_result()
+
+    result["equity_curve"] = [200, "200"]
+
+    with pytest.raises(ValueError):
+        calculate_backtest_metrics(result)
