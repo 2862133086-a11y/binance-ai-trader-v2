@@ -3032,3 +3032,53 @@ def test_account_lease_environment_boolean_parser(monkeypatch, raw, expected):
 
     monkeypatch.setenv("PAPER_REQUIRE_ACCOUNT_LEASE", raw)
     assert _parse_bool_env("PAPER_REQUIRE_ACCOUNT_LEASE") is expected
+
+
+def test_service_uses_synchronized_websocket_depth_for_paper_execution(monkeypatch):
+    service, trader = make_service(monkeypatch)
+    calls = []
+
+    class DepthSource:
+        def get_book(self, symbol, *, max_age_ms):
+            calls.append((symbol, max_age_ms))
+            book = make_order_book(symbol, make_trending_klines()[-1]["close"])
+            book.update({"synchronized": True, "age_ms": 25})
+            return book
+
+    service.depth_websocket = DepthSource()
+    result = service.evaluate_symbol("BTCUSDT", execute=True)
+
+    assert result["status"] == "executed"
+    assert calls == [("BTCUSDT", 5000)]
+    assert trader.position is not None
+
+
+@pytest.mark.parametrize("book", [
+    {"status": "stale", "synchronized": False, "age_ms": 5001, "message": "stale"},
+    {"status": "error", "synchronized": False, "message": "sequence gap"},
+    {"status": "success", "synchronized": False, "age_ms": 1},
+    {"status": "success", "synchronized": True, "age_ms": 5001},
+    {"status": "success", "synchronized": True},
+])
+def test_service_rejects_unsynchronized_or_stale_websocket_depth(monkeypatch, book):
+    service, trader = make_service(monkeypatch)
+
+    class DepthSource:
+        def get_book(self, symbol, *, max_age_ms):
+            return {**book, "symbol": symbol}
+
+    service.depth_websocket = DepthSource()
+    result = service.evaluate_symbol("BTCUSDT", execute=True)
+
+    assert result["status"] == "rejected"
+    assert result["stage"] == "order_book"
+    assert trader.position is None
+    assert service.order_state_store.list_orders() == []
+
+
+def test_service_rejects_invalid_depth_websocket_configuration(monkeypatch):
+    service, _ = make_service(monkeypatch)
+    with pytest.raises(ValueError, match="depth_websocket"):
+        service.depth_websocket = object()
+        # Constructor-level validation is tested with a fresh instance below.
+        PaperTradingService(depth_websocket=object())
