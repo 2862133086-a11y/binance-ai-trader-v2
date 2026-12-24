@@ -60,6 +60,25 @@ class FundingArbitrageRiskController:
                     "reasons": ["保证金假设必须为对象"],
                     "mode": "paper_only",
                 }
+            required_margin_keys = {
+                "spot_collateral_rate",
+                "perpetual_initial_margin_rate",
+                "perpetual_maintenance_margin_rate",
+            }
+            allowed_margin_keys = required_margin_keys | {
+                "additional_buffer_rate",
+                "minimum_maintenance_coverage",
+            }
+            if (
+                not required_margin_keys.issubset(margin_assumptions)
+                or not set(margin_assumptions).issubset(allowed_margin_keys)
+            ):
+                return {
+                    "status": "invalid",
+                    "decision": "PAUSE_AND_REFRESH",
+                    "reasons": ["保证金假设缺少必需字段或包含未知字段"],
+                    "mode": "paper_only",
+                }
             margin_estimate = estimate_funding_arbitrage_margin(
                 position,
                 spot_price=spot_price,
