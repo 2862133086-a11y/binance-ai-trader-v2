@@ -542,3 +542,19 @@ def test_account_balance_reaches_zero():
     assert metrics["max_drawdown"] == 100
     assert metrics["total_loss"] == 200
     assert metrics["profit_factor"] == 0
+def test_very_small_initial_balance():
+    """初始资金很小时，收益率和回撤仍应准确。"""
+    result = make_result(
+        trades=[
+            make_trade(0.01, 0.02),
+            make_trade(-0.005, 0.015),
+        ],
+        initial_balance=0.01,
+    )
+
+    metrics = calculate_backtest_metrics(result)
+
+    assert metrics["total_trades"] == 2
+    assert metrics["net_profit"] == pytest.approx(0.005)
+    assert metrics["total_return"] == pytest.approx(50)
+    assert metrics["max_drawdown"] == 25
