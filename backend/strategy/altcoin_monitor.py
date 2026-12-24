@@ -7,6 +7,7 @@ import argparse
 from datetime import datetime, timezone
 import json
 import math
+import os
 from pathlib import Path
 import signal
 import threading
@@ -22,6 +23,8 @@ def run_monitor(
     interval="5m",
     limit=100,
     output_path="data/altcoin_scan_history.jsonl",
+    max_log_bytes=50 * 1024 * 1024,
+    backup_count=3,
     max_iterations=None,
     stop_event=None,
     wait_fn=None,
@@ -55,6 +58,20 @@ def run_monitor(
         or min_quote_volume < 0
     ):
         raise ValueError("min_quote_volume必须是有限非负数字")
+
+    if (
+        isinstance(max_log_bytes, bool)
+        or not isinstance(max_log_bytes, int)
+        or max_log_bytes < 1024
+    ):
+        raise ValueError("max_log_bytes必须是至少1024字节的整数")
+
+    if (
+        isinstance(backup_count, bool)
+        or not isinstance(backup_count, int)
+        or not 1 <= backup_count <= 10
+    ):
+        raise ValueError("backup_count必须是1到10之间的整数")
 
     if (
         max_iterations is not None
@@ -118,6 +135,25 @@ def run_monitor(
                     allow_nan=False,
                     separators=(",", ":"),
                 )
+                encoded_size = len(encoded.encode("utf-8")) + 1
+                if encoded_size > max_log_bytes:
+                    raise ValueError("单条扫描报告超过日志容量限制")
+                if (
+                    output_file.exists()
+                    and output_file.stat().st_size + encoded_size
+                    > max_log_bytes
+                ):
+                    for index in range(backup_count, 0, -1):
+                        source = (
+                            output_file
+                            if index == 1
+                            else Path(f"{output_file}.{index - 1}")
+                        )
+                        destination = Path(
+                            f"{output_file}.{index}"
+                        )
+                        if source.exists():
+                            os.replace(source, destination)
                 with output_file.open("a", encoding="utf-8") as file:
                     file.write(encoded + "\n")
                     file.flush()
