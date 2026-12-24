@@ -251,6 +251,18 @@ class TradingEngine:
         if not isinstance(klines, list):
             return _hold(symbol, "K线数据必须是列表")
 
+        # current_time仅用于受控测试/调用方时钟注入，绝不允许
+        # 通过传入未来时间把尚未收盘的K线伪装成已收盘数据。
+        if current_time is not None:
+            if (
+                isinstance(current_time, bool)
+                or not isinstance(current_time, int)
+                or current_time < 0
+            ):
+                return _hold(symbol, "分析时间必须是非负毫秒整数")
+            if current_time > int(time.time() * 1000):
+                return _hold(symbol, "分析时间不能位于当前真实时间之后")
+
         try:
             integrity = KlineIntegrityChecker(interval).check(
                 klines,
