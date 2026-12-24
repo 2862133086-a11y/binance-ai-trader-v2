@@ -212,7 +212,7 @@ class FundingArbitrageOrderStateMachine:
             event = {
                 "leg": leg,
                 "order_id": current["order_id"],
-                "status": status,
+                "order_status": status,
                 "filled_quantity": current["filled_quantity"],
                 "average_fill_price": current["average_fill_price"],
                 "timestamp_ms": timestamp_ms,
