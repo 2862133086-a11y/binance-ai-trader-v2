@@ -75,7 +75,11 @@ def make_service(monkeypatch, price_source=None, order_book_source=None):
         fee_rate=0,
         slippage_rate=0,
     )
-    engine = TradingEngine(paper_trader=trader)
+    engine = TradingEngine(
+        paper_trader=trader,
+        min_risk_reward_ratio=0.1,
+        min_altcoin_risk_reward_ratio=0.1,
+    )
     current_price = klines[-1]["close"]
 
     service = PaperTradingService(
