@@ -20,6 +20,7 @@
 """
 
 import math
+from copy import deepcopy
 
 from backend.risk.position_sizer import calculate_position_size
 from backend.risk.trade_guard import check_trade_permission
@@ -42,6 +43,15 @@ def _valid_number(value):
         return math.isfinite(float(value))
     except (ValueError, TypeError, OverflowError):
         return False
+
+
+class StrategyHistory(list):
+    """兼容旧收盘价列表，同时提供截至当前K线的OHLCV数据。"""
+
+    def __init__(self, closes, candles):
+        super().__init__(closes)
+        self.klines = deepcopy(candles)
+        self.candles = self.klines
 
 
 class BacktestEngine:
@@ -172,17 +182,54 @@ class BacktestEngine:
                     f"第{index + 1}根K线最低价无效"
                 )
 
-            candles.append({
+            normalized = {
                 "open": open_price,
                 "high": high,
                 "low": low,
                 "close": close,
-            })
+            }
+
+            if isinstance(item, dict):
+                for key in (
+                    "volume",
+                    "quote_volume",
+                    "taker_buy_volume",
+                    "taker_buy_quote_volume",
+                ):
+                    if key in item:
+                        value = item[key]
+
+                        if (
+                            not _valid_number(value)
+                            or value < 0
+                        ):
+                            raise ValueError(
+                                f"第{index + 1}根K线{key}无效"
+                            )
+
+                        normalized[key] = float(value)
+
+                for key in ("open_time", "close_time", "trades"):
+                    if key in item:
+                        value = item[key]
+
+                        if (
+                            isinstance(value, bool)
+                            or not isinstance(value, int)
+                            or value < 0
+                        ):
+                            raise ValueError(
+                                f"第{index + 1}根K线{key}无效"
+                            )
+
+                        normalized[key] = value
+
+            candles.append(normalized)
 
         return candles
 
     def _get_signal(self, strategy, history):
-        """获取策略信号，只传递当前及之前的收盘价。"""
+        """获取策略信号，只传递当前及之前的收盘价和已收盘K线。"""
 
         try:
             signal = strategy(history)
@@ -468,7 +515,8 @@ class BacktestEngine:
         止损发生后，跳过下一根完整K线的信号生成，
         观察结束后才允许产生新的交易信号。
 
-        strategy接收截至当前的收盘价列表。
+        strategy接收截至当前的收盘价列表；同时可通过history.klines
+        访问截至当前的完整已收盘OHLCV K线，不包含未来数据。
 
         做空需要：
             {
@@ -624,7 +672,10 @@ class BacktestEngine:
                 and index >= cooldown_until_index
             ):
 
-                history = closes[:index + 1]
+                history = StrategyHistory(
+                    closes[:index + 1],
+                    candles[:index + 1],
+                )
 
                 signal = self._get_signal(
                     strategy,
