@@ -592,3 +592,25 @@ def test_service_returns_error_when_kline_provider_raises(monkeypatch):
     assert result["status"] == "error"
     assert result["stage"] == "klines"
     assert "kline provider failed" in result["reason"]
+
+
+
+def test_service_holds_when_strategy_analysis_raises(monkeypatch):
+    service, trader = make_service(monkeypatch)
+
+    def broken_analysis(**kwargs):
+        raise RuntimeError("strategy analysis failed")
+
+    monkeypatch.setattr(
+        service.trading_engine,
+        "analyze",
+        broken_analysis,
+    )
+
+    result = service.evaluate_symbol("BTCUSDT", execute=True)
+
+    assert result["status"] == "hold"
+    assert result["decision"] == "HOLD"
+    assert result["stage"] == "analysis"
+    assert "strategy analysis failed" in result["reasons"][0]
+    assert trader.position is None
