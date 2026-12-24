@@ -122,12 +122,24 @@ def test_partial_open_fill_rejects_overfill_and_unrelated_existing_position(tmp_
     with pytest.raises(ValueError, match="超过订单剩余数量"):
         fill(trader, qty=0.06)
 
-    trader.open_position(
-        symbol="ETHUSDT",
-        side="long",
-        quantity=0.01,
-        entry_price=100,
-        stop_loss=95,
+    # 活动开仓订单期间，直接绕过服务的开仓快照写入也必须被拒绝。
+    with pytest.raises(RuntimeError, match="未终结订单"):
+        trader.open_position(
+            symbol="ETHUSDT",
+            side="long",
+            quantity=0.01,
+            entry_price=100,
+            stop_loss=95,
+        )
+
+    # 再模拟一个不属于当前订单的既有持仓，验证订单绑定检查仍生效。
+    other = PaperTrader(
+        initial_balance=200, fee_rate=0.001, slippage_rate=0.001,
     )
+    other.open_position(
+        symbol="ETHUSDT", side="long", quantity=0.01,
+        entry_price=100, stop_loss=95,
+    )
+    trader.position = other.position
     with pytest.raises(ValueError, match="不属于该开仓订单"):
         fill(trader, qty=0.01)
