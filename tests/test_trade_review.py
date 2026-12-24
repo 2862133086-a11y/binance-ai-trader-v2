@@ -1,12 +1,15 @@
-import copy
-
 import pytest
 
 from backend.trading.paper_trader import PaperTrader
 from backend.trading.trade_review import review_trade, review_trades
 
 
-def make_trade(side="long", is_altcoin=False, exit_price=110):
+def make_trade(
+    side="long",
+    is_altcoin=False,
+    exit_price=110,
+    reason="take_profit",
+):
     trader = PaperTrader(
         initial_balance=200,
         fee_rate=0.001,
@@ -24,7 +27,7 @@ def make_trade(side="long", is_altcoin=False, exit_price=110):
     )
     return trader.close_position(
         exit_price=exit_price,
-        reason="take_profit",
+        reason=reason,
     )
 
 
@@ -59,16 +62,17 @@ def test_review_trade_supports_short_and_altcoin_labels():
 
 
 def test_review_trade_detects_fee_drag_that_erases_gross_profit():
-    trade = make_trade("long", exit_price=100.05)
-    trade["gross_pnl"] = 0.0001
-    trade["fees"] = 0.02
-    trade["entry_fee"] = 0.01
-    trade["exit_fee"] = 0.01
-    trade["net_pnl"] = -0.0199
+    trade = make_trade(
+        "long",
+        exit_price=100.2,
+        reason="manual",
+    )
 
-    # 该人工构造记录与成交价格不一致，应先拒绝，而不是给出错误复盘。
-    with pytest.raises(ValueError, match="成交盈亏"):
-        review_trade(trade)
+    result = review_trade(trade)
+
+    assert trade["gross_pnl"] > 0
+    assert trade["net_pnl"] < 0
+    assert "毛盈利被交易费用完全抵消" in result["notes"]
 
 
 def test_review_trade_rejects_inconsistent_fee_accounting():
