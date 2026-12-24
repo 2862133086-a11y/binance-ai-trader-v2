@@ -1304,3 +1304,41 @@ def test_backup_rejects_order_status_inconsistent_with_fill_quantity(
 
     with pytest.raises(ValueError, match=expected_message):
         PaperOrderStateStore.verify_backup(backup)
+
+
+def test_backup_rejects_position_detached_from_open_order_ledger(tmp_path):
+    source = tmp_path / "position-source.sqlite3"
+    backup = tmp_path / "position-backup.sqlite3"
+    store = PaperOrderStateStore(source)
+    store.save_account_snapshot(
+        "position-account",
+        {
+            "balance": 199,
+            "position": {
+                "symbol": "BTCUSDT", "side": "long",
+                "quantity": 0.1, "realized_quantity": 0,
+                "entry_order_id": "position-open-order",
+                "close_order_id": None,
+                "close_order_filled_quantity": 0,
+            },
+        },
+        expected_version=0,
+    )
+    order = store.register_order_with_intent(
+        "position-open-order", "BTCUSDT", "BUY", 0.1,
+        account_key="position-account",
+        intent={
+            "intent_type": "OPEN", "symbol": "BTCUSDT", "side": "long",
+            "quantity": 0.1, "stop_loss": 90, "take_profit": None,
+            "is_altcoin": False, "short_approved": False,
+        },
+        created_at=1,
+    )
+    store.apply_event(
+        order.order_id, event_id="position-order-submit", status="SUBMITTED",
+        expected_version=0, event_time=2, account_key="position-account",
+    )
+    store.backup_to(backup)
+
+    with pytest.raises(ValueError, match="备份持仓与开仓订单/intent累计成交量不一致"):
+        PaperOrderStateStore.verify_backup(backup)
