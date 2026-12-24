@@ -23,7 +23,7 @@ def position(symbol, *, is_altcoin=False, side="long", entry=100, stop=99, qty=0
 def test_portfolio_risk_enforces_single_position_and_stop_budget():
     manager = PortfolioRiskManager()
     result = manager.evaluate(
-        [position("BTCUSDT"), position("ETHUSDT")],
+        [position("BTCUSDT", qty=0.5), position("ETHUSDT", qty=0.5)],
         account_equity=200,
         correlations={"BTCUSDT": {"ETHUSDT": 0.9}},
     )
@@ -59,8 +59,8 @@ def test_portfolio_risk_aggregates_highly_correlated_exposure():
     )
     manager = PortfolioRiskManager(limits)
     positions = [
-        position("BTCUSDT", qty=0.2),
-        position("ETHUSDT", qty=0.2),
+        position("BTCUSDT", qty=0.3),
+        position("ETHUSDT", qty=0.3),
     ]
     result = manager.evaluate(
         positions, account_equity=200,
