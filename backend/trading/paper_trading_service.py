@@ -1058,7 +1058,9 @@ class PaperTradingService:
             return {"status": "rejected", "reason": "账户与订单未共享同一SQLite存储"}
         order = self.order_state_store.get_order_for_account(self.account_key, order_id)
         if order is None:
-            return {"status": "rejected", "reason": "平仓订单不存在"}
+            return self._account_scoped_order_missing_result(
+                order_id, purpose="平仓", missing_reason="平仓订单不存在",
+            )
         try:
             record = self.order_state_store.get_order_intent(self.account_key, order_id)
         except ValueError as error:
