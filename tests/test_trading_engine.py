@@ -1160,3 +1160,59 @@ def test_analyze_rejects_invalid_injected_current_time(current_time):
 
     assert result["status"] == "hold"
     assert "非负毫秒整数" in result["reasons"][0]
+
+
+def _make_aligned_history(interval_ms, direction, end_time, count=60):
+    rows = []
+    for index in range(count):
+        close_time = end_time - (count - index - 1) * interval_ms
+        price = 100 + index if direction == "bullish" else 200 - index
+        rows.append({
+            "open_time": close_time - interval_ms + 1,
+            "close_time": close_time,
+            "open": price,
+            "high": price + 1,
+            "low": price - 1,
+            "close": price,
+            "volume": 1000,
+        })
+    return rows
+
+
+def test_analyze_holds_when_higher_timeframe_conflicts(monkeypatch):
+    patch_analysis(monkeypatch)
+    now = int(time.time() * 1000)
+    base_interval = 5 * 60_000
+    higher_interval = 15 * 60_000
+    base_end = (now // base_interval) * base_interval - 1
+    higher_end = ((base_end + 1) // higher_interval) * higher_interval - 1
+    base = _make_aligned_history(base_interval, "bullish", base_end)
+    higher = _make_aligned_history(higher_interval, "bearish", higher_end)
+
+    result = TradingEngine().analyze(
+        "BTCUSDT", base, interval="5m",
+        current_time=now,
+        timeframe_klines={"15m": higher},
+    )
+    assert result["status"] == "hold"
+    assert "冲突" in result["reasons"][0]
+
+
+def test_analyze_includes_aligned_higher_timeframe_confirmation(monkeypatch):
+    patch_analysis(monkeypatch)
+    now = int(time.time() * 1000)
+    base_interval = 5 * 60_000
+    higher_interval = 15 * 60_000
+    base_end = (now // base_interval) * base_interval - 1
+    higher_end = ((base_end + 1) // higher_interval) * higher_interval - 1
+    base = _make_aligned_history(base_interval, "bullish", base_end)
+    higher = _make_aligned_history(higher_interval, "bullish", higher_end)
+
+    result = TradingEngine().analyze(
+        "BTCUSDT", base, interval="5m",
+        current_time=now,
+        timeframe_klines={"15m": higher},
+    )
+    assert result["status"] == "success"
+    assert result["multi_timeframe"]["status"] == "success"
+    assert result["multi_timeframe"]["timeframes"]["15m"]["direction"] == "bullish"
