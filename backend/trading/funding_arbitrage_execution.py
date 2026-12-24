@@ -416,8 +416,8 @@ class FundingArbitrageExecutionCoordinator:
             perpetual_fill_fraction=min(1.0, perpetual_ratio),
             spot_execution_price=spot_fill["average_fill_price"],
             perpetual_execution_price=perpetual_fill["average_fill_price"],
-            spot_filled_notional_usdt=spot_fill["filled_notional_usdt"],
-            perpetual_filled_notional_usdt=perpetual_fill["filled_notional_usdt"],
+            spot_filled_quantity=spot_fill["filled_quantity"],
+            perpetual_filled_quantity=perpetual_fill["filled_quantity"],
         )
         return {
             **result,
