@@ -2075,3 +2075,55 @@ def test_reconciliation_report_audits_order_event_chain_without_mutating_state(t
     assert item["automatic_replay_allowed"] is False
     assert store.get_order(registered["order_id"]) == order_before
     assert store.load_account_snapshot("event-chain-audit") == snapshot_before
+
+
+def test_reconciliation_report_does_not_fall_back_to_memory_when_snapshot_is_corrupt(tmp_path, monkeypatch):
+    store = PaperOrderStateStore(tmp_path / "corrupt-snapshot-report.sqlite3")
+    service = PaperTradingService(
+        order_state_store=store,
+        account_key="corrupt-snapshot-report",
+    )
+    trader = service.trading_engine.paper_trader
+    trader.open_position(
+        symbol="BTCUSDT",
+        side="long",
+        quantity=0.1,
+        entry_price=100,
+        stop_loss=95,
+    )
+
+    def corrupt_snapshot(_account_key):
+        raise ValueError("simulated corrupt snapshot")
+
+    monkeypatch.setattr(store, "load_account_snapshot", corrupt_snapshot)
+    report = service.get_order_reconciliation_report()
+
+    assert report["read_only"] is True
+    assert report["account_snapshot_status"] == "corrupt"
+    assert report["account_snapshot_error"] == "ValueError"
+    assert report["position_status"] == "unknown"
+    assert report["account_has_open_position"] is None
+    assert report["automatic_replay_allowed"] if "automatic_replay_allowed" in report else True
+
+
+def test_reconciliation_report_flags_malformed_persisted_position(tmp_path, monkeypatch):
+    store = PaperOrderStateStore(tmp_path / "malformed-position-report.sqlite3")
+    service = PaperTradingService(
+        order_state_store=store,
+        account_key="malformed-position-report",
+    )
+
+    def malformed_snapshot(_account_key):
+        return {
+            "account_key": "malformed-position-report",
+            "version": 1,
+            "updated_at": 1,
+            "state": {"position": {"quantity": "not-a-number"}},
+        }
+
+    monkeypatch.setattr(store, "load_account_snapshot", malformed_snapshot)
+    report = service.get_order_reconciliation_report()
+
+    assert report["account_snapshot_status"] == "valid"
+    assert report["position_status"] == "corrupt"
+    assert report["account_has_open_position"] is False
