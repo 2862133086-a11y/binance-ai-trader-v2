@@ -1352,11 +1352,23 @@ class PaperTradingService:
                         position.get("entry_order_id") == order.order_id
                         and position.get("symbol") == order.symbol
                         and position.get("side") == intent.get("side")
-                        and math.isclose(
-                            float(position.get("quantity", 0)),
-                            order.filled_quantity,
-                            rel_tol=1e-9,
-                            abs_tol=1e-12,
+                        and (
+                            math.isclose(
+                                float(position.get("quantity", 0)),
+                                order.filled_quantity,
+                                rel_tol=1e-9,
+                                abs_tol=1e-12,
+                            )
+                            or (
+                                order.status == "SUBMITTED"
+                                and math.isclose(order.filled_quantity, 0.0, abs_tol=1e-12)
+                                and math.isclose(
+                                    float(position.get("quantity", 0)),
+                                    order.quantity,
+                                    rel_tol=1e-9,
+                                    abs_tol=1e-12,
+                                )
+                            )
                         )
                     )
                     position_identity_matches = bool(
@@ -1377,11 +1389,23 @@ class PaperTradingService:
                         position.entry_order_id == order.order_id
                         and position.symbol == order.symbol
                         and position.side == intent.get("side")
-                        and math.isclose(
-                            position.quantity,
-                            order.filled_quantity,
-                            rel_tol=1e-9,
-                            abs_tol=1e-12,
+                        and (
+                            math.isclose(
+                                position.quantity,
+                                order.filled_quantity,
+                                rel_tol=1e-9,
+                                abs_tol=1e-12,
+                            )
+                            or (
+                                order.status == "SUBMITTED"
+                                and math.isclose(order.filled_quantity, 0.0, abs_tol=1e-12)
+                                and math.isclose(
+                                    position.quantity,
+                                    order.quantity,
+                                    rel_tol=1e-9,
+                                    abs_tol=1e-12,
+                                )
+                            )
                         )
                     )
                     position_identity_matches = bool(
