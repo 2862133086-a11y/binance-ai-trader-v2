@@ -51,6 +51,14 @@ def test_cli_pause_and_resume_append_control_audit_events(tmp_path, capsys):
     assert all(event["actor"] == "cli" for event in events)
     assert events[1]["reason"] == "audit pause"
 
+    backup = tmp_path / "audit-backup.sqlite3"
+    backup_result = store.backup_to(backup)
+    assert backup_result["control_event_count"] == 2
+    restored = PaperOrderStateStore.restore_to_new_path(
+        backup, tmp_path / "audit-restored.sqlite3",
+    )
+    assert len(restored.list_account_control_events("audit-account")) == 2
+
 
 def test_backup_cli_refuses_missing_source_and_existing_restore_destination(tmp_path, capsys):
     missing = tmp_path / "missing.sqlite3"
