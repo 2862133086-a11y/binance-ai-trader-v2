@@ -115,12 +115,12 @@ def evaluate_funding_arbitrage(
     if next_funding_time_ms <= now_ms:
         return _reject("下一次资金费结算时间已过，拒绝使用旧预测")
 
-    interval_ms = int(funding_interval_hours * 60 * 60 * 1000)
+    interval_ms = int(round(funding_interval_hours * 60 * 60 * 1000))
     if interval_ms <= 0:
         return _reject("资金费结算间隔换算无效")
 
     # 结算时间必须严格早于计划平仓时间；同一毫秒的先后顺序不确定时不计入收入。
-    holding_end_ms = now_ms + int(holding_period_hours * 60 * 60 * 1000) - 1
+    holding_end_ms = now_ms + int(round(holding_period_hours * 60 * 60 * 1000)) - 1
     if next_funding_time_ms > holding_end_ms:
         funding_events = 0
     else:
