@@ -178,6 +178,7 @@ def test_execute_opens_only_simulated_position():
         analysis,
         entry_price=100.05,
         entry_timestamp=time.time(),
+        entry_symbol="BTCUSDT",
     )
 
     assert result["status"] == "executed"
@@ -204,6 +205,7 @@ def test_execute_enforces_altcoin_position_and_risk_limits():
         analysis,
         entry_price=100,
         entry_timestamp=time.time(),
+        entry_symbol="DOGEUSDT",
     )
 
     assert result["status"] == "executed"
@@ -228,6 +230,7 @@ def test_execute_rejects_stale_quote():
         analysis,
         entry_price=100,
         entry_timestamp=time.time() - 60,
+        entry_symbol="BTCUSDT",
     )
 
     assert result["status"] == "rejected"
@@ -251,6 +254,7 @@ def test_execute_rejects_entry_price_far_from_analysis():
         analysis,
         entry_price=101,
         entry_timestamp=time.time(),
+        entry_symbol="BTCUSDT",
     )
 
     assert result["status"] == "rejected"
@@ -275,6 +279,7 @@ def test_execute_rejects_short_without_short_approval():
         analysis,
         entry_price=100,
         entry_timestamp=time.time(),
+        entry_symbol="BTCUSDT",
     )
 
     assert result["status"] == "rejected"
@@ -298,6 +303,7 @@ def test_execute_rejects_invalid_market_timestamp():
         analysis,
         entry_price=100,
         entry_timestamp=True,
+        entry_symbol="BTCUSDT",
     )
 
     assert result["status"] == "rejected"
@@ -333,7 +339,84 @@ def test_execute_short_requires_and_accepts_short_audit_evidence():
         analysis,
         entry_price=100,
         entry_timestamp=time.time(),
+        entry_symbol="BTCUSDT",
     )
 
     assert result["status"] == "executed"
     assert trader.position.side == "short"
+
+
+def test_execute_rejects_quote_for_different_symbol():
+    engine = TradingEngine()
+    analysis = {
+        "status": "success",
+        "symbol": "BTCUSDT",
+        "decision": "LONG",
+        "is_altcoin": False,
+        "short_approved": False,
+        "current_price": 100,
+        "atr": 1,
+        "stop_loss": 95,
+    }
+
+    result = engine.execute(
+        analysis,
+        entry_price=100,
+        entry_timestamp=time.time(),
+        entry_symbol="ETHUSDT",
+    )
+
+    assert result["status"] == "rejected"
+    assert "交易对不一致" in result["reason"]
+
+
+def test_update_price_rejects_stale_tick_without_closing_position():
+    trader = PaperTrader(
+        initial_balance=200,
+        fee_rate=0,
+        slippage_rate=0,
+    )
+    trader.open_position(
+        symbol="BTCUSDT",
+        side="long",
+        quantity=0.1,
+        entry_price=100,
+        stop_loss=95,
+    )
+    engine = TradingEngine(paper_trader=trader)
+
+    result = engine.update_price(
+        "BTCUSDT",
+        90,
+        timestamp=time.time() - 60,
+    )
+
+    assert result["status"] == "rejected"
+    assert trader.position is not None
+    assert trader.history == []
+
+
+def test_update_price_closes_position_on_fresh_stop_price():
+    trader = PaperTrader(
+        initial_balance=200,
+        fee_rate=0,
+        slippage_rate=0,
+    )
+    trader.open_position(
+        symbol="BTCUSDT",
+        side="long",
+        quantity=0.1,
+        entry_price=100,
+        stop_loss=95,
+    )
+    engine = TradingEngine(paper_trader=trader)
+
+    result = engine.update_price(
+        "BTCUSDT",
+        94,
+        timestamp=time.time(),
+    )
+
+    assert result["status"] == "closed"
+    assert result["trade"]["reason"] == "stop_loss"
+    assert trader.position is None
