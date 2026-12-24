@@ -3,7 +3,7 @@ import time
 from backend.strategy import funding_arbitrage_service as service
 
 
-def market_snapshot(symbol="BTCUSDT", timestamp=None):
+def market_snapshot(symbol="BTCUSDT", timestamp=None, interval_hours=8):
     now = int(time.time() * 1000) if timestamp is None else timestamp
     return {
         "status": "success",
@@ -16,7 +16,7 @@ def market_snapshot(symbol="BTCUSDT", timestamp=None):
         "observed_last_funding_rate": 0.0002,
         "predicted_funding_rate": None,
         "next_funding_time_ms": now + 60 * 60 * 1000,
-        "funding_interval_hours": 8,
+        "funding_interval_hours": interval_hours,
         "funding_interval_source": "binance_default_8h",
     }
 
@@ -163,4 +163,67 @@ def test_negative_funding_rejects_borrow_rate_override_mismatch(monkeypatch):
     )
     assert result["decision"] == "HOLD"
     assert "不一致" in result["reason"]
+
+def test_service_requires_per_event_forecasts_for_multi_settlement_holding(monkeypatch):
+    snapshot = market_snapshot(interval_hours=4)
+    monkeypatch.setattr(service, "get_funding_arbitrage_market_snapshot", lambda symbol: snapshot)
+    without_schedule = evaluate(
+        forecast_timestamp=snapshot["timestamp_ms"],
+        holding_period_hours=8,
+    )
+    assert without_schedule["decision"] == "HOLD"
+
+    next_time = snapshot["next_funding_time_ms"]
+    schedule = [
+        {
+            "symbol": "BTCUSDT",
+            "funding_time_ms": next_time,
+            "predicted_funding_rate": 0.001,
+            "timestamp_ms": snapshot["timestamp_ms"],
+            "source": "test_forecast_model",
+        },
+        {
+            "symbol": "BTCUSDT",
+            "funding_time_ms": next_time + 4 * 60 * 60 * 1000,
+            "predicted_funding_rate": 0.0008,
+            "timestamp_ms": snapshot["timestamp_ms"],
+            "source": "test_forecast_model",
+        },
+    ]
+    with_schedule = evaluate(
+        forecast_timestamp=snapshot["timestamp_ms"],
+        holding_period_hours=8,
+        forecast_schedule=schedule,
+    )
+    assert with_schedule["decision"] == "SIMULATED_CANDIDATE"
+    assert with_schedule["funding_events"] == 2
+
+
+def test_service_rejects_mismatched_first_forecast_in_schedule(monkeypatch):
+    snapshot = market_snapshot(interval_hours=4)
+    monkeypatch.setattr(service, "get_funding_arbitrage_market_snapshot", lambda symbol: snapshot)
+    next_time = snapshot["next_funding_time_ms"]
+    schedule = [
+        {
+            "symbol": "BTCUSDT",
+            "funding_time_ms": next_time,
+            "predicted_funding_rate": 0.002,
+            "timestamp_ms": snapshot["timestamp_ms"],
+            "source": "different-model",
+        },
+        {
+            "symbol": "BTCUSDT",
+            "funding_time_ms": next_time + 4 * 60 * 60 * 1000,
+            "predicted_funding_rate": 0.0008,
+            "timestamp_ms": snapshot["timestamp_ms"],
+            "source": "test_forecast_model",
+        },
+    ]
+    result = evaluate(
+        forecast_timestamp=snapshot["timestamp_ms"],
+        holding_period_hours=8,
+        forecast_schedule=schedule,
+    )
+    assert result["decision"] == "HOLD"
+    assert "首期" in result["reason"]
 
