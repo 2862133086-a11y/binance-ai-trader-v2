@@ -115,8 +115,11 @@ class AltcoinAnomalyScanner:
         analysis["symbol"] = symbol
         analysis["alert"] = (
             analysis.get("status") == "success"
-            and analysis.get("anomaly_score", 0)
-            >= self.alert_score_threshold
+            and (
+                analysis.get("anomaly_score", 0)
+                >= self.alert_score_threshold
+                or analysis.get("stage") == "early_watch"
+            )
         )
         analysis["short_executable"] = False
         return analysis
