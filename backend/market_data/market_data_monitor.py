@@ -154,6 +154,8 @@ class MarketDataMonitor:
             if not symbol:
                 raise ValueError("symbol 不能为空")
 
+            self.last_timestamps.pop(symbol, None)
+            self.last_prices.pop(symbol, None)
 
     def snapshot(self, now_ms=None):
         """返回可供API/仪表盘使用的行情质量快照与陈旧告警。"""
@@ -211,6 +213,3 @@ class MarketDataMonitor:
             self._accepted_count = 0
             for key in self._rejected_counts:
                 self._rejected_counts[key] = 0
-
-            self.last_timestamps.pop(symbol, None)
-            self.last_prices.pop(symbol, None)
