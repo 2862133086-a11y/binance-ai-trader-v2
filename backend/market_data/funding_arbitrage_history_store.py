@@ -6,6 +6,7 @@
 import math
 import json
 import os
+from pathlib import Path
 import sqlite3
 import threading
 
@@ -40,6 +41,8 @@ class FundingArbitrageHistoryStore:
     """本地 SQLite 历史资金费事件和预测快照存储。"""
 
     def __init__(self, database_path, *, timeout_seconds=5.0):
+        if isinstance(database_path, Path):
+            database_path = str(database_path)
         if not isinstance(database_path, str) or not database_path.strip():
             raise ValueError("数据库路径必须是非空字符串")
         if not _finite(timeout_seconds) or timeout_seconds <= 0 or timeout_seconds > 60:
