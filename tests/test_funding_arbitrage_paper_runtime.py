@@ -112,7 +112,7 @@ def test_paper_runtime_executes_only_eligible_candidate_with_public_books(tmp_pa
         [{"status": "success", "execution_enabled": False, "symbol": "BTCUSDT", "decision": "SIMULATED_CANDIDATE", "candidate": candidate()}],
     )
     result = runtime.run_once()
-    assert result["status"] == "opened"
+    assert result["status"] == "opened", result
     assert result["mode"] == "paper_only"
     assert result["live_trading_enabled"] is False
     assert result["attempted"] is True
