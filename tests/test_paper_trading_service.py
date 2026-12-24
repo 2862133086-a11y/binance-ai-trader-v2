@@ -1909,3 +1909,51 @@ def test_service_cannot_cancel_another_accounts_order(tmp_path):
     assert "跨账户" in blocked["reason"]
     assert store.get_order(registered["order_id"]).status == "CANCEL_PENDING"
     assert store.load_account_snapshot("other-account") == other_snapshot_before
+
+
+def test_expired_service_heartbeat_cannot_revive_or_release_replacement_owner(tmp_path, monkeypatch):
+    store = PaperOrderStateStore(tmp_path / "lease-replacement-owner.sqlite3")
+    renew_called = threading.Event()
+    original_renew = store.renew_account_lease
+
+    def observed_renew(account_key, owner_id, *, ttl_seconds):
+        result = original_renew(
+            account_key, owner_id, ttl_seconds=ttl_seconds,
+        )
+        renew_called.set()
+        return result
+
+    monkeypatch.setattr(store, "renew_account_lease", observed_renew)
+    service = PaperTradingService(
+        order_state_store=store,
+        account_key="lease-replacement-owner",
+        require_account_lease=True,
+        account_lease_ttl_seconds=5,
+    )
+    replacement_owner = "replacement-worker"
+    try:
+        assert service._account_lease_acquired is True
+        # 使用未来时间模拟原租约过期后另一个worker成功接管。
+        assert store.acquire_account_lease(
+            "lease-replacement-owner",
+            replacement_owner,
+            ttl_seconds=60,
+            now=time.time() + 120,
+        )
+        assert renew_called.wait(timeout=3)
+        assert service._account_lease_acquired is False
+        current = store.get_account_lease("lease-replacement-owner")
+        assert current["owner_id"] == replacement_owner
+
+        # 旧服务close只能按旧owner释放；不能删除或续活新owner的租约。
+        assert service.close() is False
+        current = store.get_account_lease("lease-replacement-owner")
+        assert current["owner_id"] == replacement_owner
+        trader = service.trading_engine.paper_trader
+        with pytest.raises(RuntimeError, match="owner不匹配"):
+            trader._persist_state(balance=trader.balance - 1)
+    finally:
+        service.close()
+        assert store.release_account_lease(
+            "lease-replacement-owner", replacement_owner,
+        ) is True
