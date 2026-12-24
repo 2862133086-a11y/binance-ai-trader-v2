@@ -40,7 +40,7 @@ _ALLOWED_TRANSITIONS = {
     "NEW": {"SUBMITTED", "CANCELLED", "REJECTED", "EXPIRED"},
     "SUBMITTED": {"PARTIALLY_FILLED", "FILLED", "CANCEL_PENDING", "CANCELLED", "REJECTED", "EXPIRED"},
     "PARTIALLY_FILLED": {"PARTIALLY_FILLED", "FILLED", "CANCEL_PENDING", "CANCELLED", "REJECTED", "EXPIRED"},
-    "CANCEL_PENDING": {"PARTIALLY_FILLED", "FILLED", "CANCELLED", "REJECTED", "EXPIRED"},
+    "CANCEL_PENDING": {"CANCEL_PENDING", "PARTIALLY_FILLED", "FILLED", "CANCELLED", "REJECTED", "EXPIRED"},
     "FILLED": set(), "CANCELLED": set(), "REJECTED": set(), "EXPIRED": set(),
 }
 
@@ -385,6 +385,126 @@ class PaperOrderStateStore:
                     "order": self._from_row(updated_order),
                     "idempotent_replay": False,
                 }
+            except Exception:
+                db.rollback()
+                raise
+
+    def apply_fill(
+        self,
+        order_id: str,
+        *,
+        event_id: str,
+        fill_quantity: float,
+        fill_price: float,
+        expected_version: int,
+        event_time: float | None = None,
+    ) -> PaperOrder:
+        """原子累计单笔增量成交，按成交量加权更新均价；支持撤单等待期间迟到成交。"""
+        if not isinstance(event_id, str) or not event_id.strip():
+            raise ValueError("event_id 不能为空")
+        increment = _number(fill_quantity, "fill_quantity")
+        price = _number(fill_price, "fill_price")
+        if (
+            isinstance(expected_version, bool)
+            or not isinstance(expected_version, int)
+            or expected_version < 0
+        ):
+            raise ValueError("订单版本号无效")
+        timestamp = (
+            time.time()
+            if event_time is None
+            else _number(event_time, "event_time", allow_zero=True)
+        )
+        payload = {
+            "order_id": order_id,
+            "fill_quantity": increment,
+            "fill_price": price,
+        }
+        digest = hashlib.sha256(
+            json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
+
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                prior = db.execute(
+                    "SELECT payload_hash FROM paper_order_events WHERE event_id=?",
+                    (event_id,),
+                ).fetchone()
+                if prior is not None:
+                    if prior["payload_hash"] != digest:
+                        raise ValueError("event_id 已被不同成交内容使用")
+                    row = db.execute(
+                        "SELECT * FROM paper_orders WHERE order_id=?",
+                        (order_id,),
+                    ).fetchone()
+                    if row is None:
+                        raise KeyError(f"订单不存在：{order_id}")
+                    db.commit()
+                    return self._from_row(row)
+
+                row = db.execute(
+                    "SELECT * FROM paper_orders WHERE order_id=?",
+                    (order_id,),
+                ).fetchone()
+                if row is None:
+                    raise KeyError(f"订单不存在：{order_id}")
+                old = self._from_row(row)
+                if old.version != expected_version:
+                    raise RuntimeError("订单版本冲突，拒绝应用成交")
+                if old.status not in {"SUBMITTED", "PARTIALLY_FILLED", "CANCEL_PENDING"}:
+                    raise ValueError("当前订单状态不允许新增成交")
+                if timestamp < old.updated_at:
+                    raise ValueError("成交事件时间不能早于订单更新时间")
+                new_filled = old.filled_quantity + increment
+                if new_filled > old.quantity and not math.isclose(
+                    new_filled, old.quantity, rel_tol=1e-9, abs_tol=1e-12
+                ):
+                    raise ValueError("累计成交量不能超过订单数量")
+                if math.isclose(
+                    new_filled, old.quantity, rel_tol=1e-9, abs_tol=1e-12
+                ):
+                    new_filled = old.quantity
+                    target = "FILLED"
+                elif old.status == "CANCEL_PENDING":
+                    target = "CANCEL_PENDING"
+                else:
+                    target = "PARTIALLY_FILLED"
+
+                prior_notional = (
+                    old.filled_quantity * old.average_fill_price
+                    if old.filled_quantity > 0
+                    else 0.0
+                )
+                average_price = (
+                    prior_notional + increment * price
+                ) / new_filled
+                if not math.isfinite(average_price) or average_price <= 0:
+                    raise ValueError("累计成交均价无效")
+
+                updated_count = db.execute(
+                    """UPDATE paper_orders SET status=?, filled_quantity=?,
+                       average_fill_price=?, updated_at=?, version=version+1
+                       WHERE order_id=? AND version=?""",
+                    (
+                        target, new_filled, average_price, timestamp,
+                        order_id, expected_version,
+                    ),
+                ).rowcount
+                if updated_count != 1:
+                    raise RuntimeError("订单版本CAS冲突")
+                db.execute(
+                    """INSERT INTO paper_order_events
+                       (event_id, order_id, payload_hash, from_status, to_status, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?)""",
+                    (event_id, order_id, digest, old.status, target, timestamp),
+                )
+                updated = db.execute(
+                    "SELECT * FROM paper_orders WHERE order_id=?",
+                    (order_id,),
+                ).fetchone()
+                db.commit()
+                return self._from_row(updated)
             except Exception:
                 db.rollback()
                 raise

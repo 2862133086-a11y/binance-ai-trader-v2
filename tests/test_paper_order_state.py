@@ -251,3 +251,97 @@ def test_atomic_commit_rejects_partial_quantity_and_conflicting_event_reuse(tmp_
             filled_quantity=2, average_fill_price=100,
             event_id="atomic-3:s", event_time=12,
         )
+
+
+
+def test_incremental_fills_use_weighted_average_and_event_idempotency(tmp_path):
+    store = make_store(tmp_path)
+    store.register_order("inc-1", "BTCUSDT", "BUY", 2, created_at=1)
+    store.apply_event("inc-1", event_id="inc-1:submit", status="SUBMITTED", event_time=2)
+
+    first = store.apply_fill(
+        "inc-1", event_id="inc-1:fill-a", fill_quantity=0.5,
+        fill_price=100, expected_version=1, event_time=3,
+    )
+    assert first.status == "PARTIALLY_FILLED"
+    assert first.filled_quantity == pytest.approx(0.5)
+    assert first.average_fill_price == pytest.approx(100)
+
+    second = store.apply_fill(
+        "inc-1", event_id="inc-1:fill-b", fill_quantity=0.5,
+        fill_price=110, expected_version=2, event_time=4,
+    )
+    assert second.status == "PARTIALLY_FILLED"
+    assert second.filled_quantity == pytest.approx(1)
+    assert second.remaining_quantity == pytest.approx(1)
+    assert second.average_fill_price == pytest.approx(105)
+
+    replay = store.apply_fill(
+        "inc-1", event_id="inc-1:fill-b", fill_quantity=0.5,
+        fill_price=110, expected_version=2, event_time=4,
+    )
+    assert replay == second
+    with pytest.raises(ValueError, match="不同成交内容"):
+        store.apply_fill(
+            "inc-1", event_id="inc-1:fill-b", fill_quantity=0.25,
+            fill_price=110, expected_version=2, event_time=4,
+        )
+    assert len(store.list_events("inc-1")) == 3
+
+
+def test_late_fill_during_cancel_pending_preserves_cancel_state_and_final_partial(tmp_path):
+    store = make_store(tmp_path)
+    store.register_order("inc-2", "ETHUSDT", "SELL", 2, created_at=1)
+    store.apply_event("inc-2", event_id="inc-2:submit", status="SUBMITTED", event_time=2)
+    partial = store.apply_fill(
+        "inc-2", event_id="inc-2:fill-a", fill_quantity=0.5,
+        fill_price=200, expected_version=1, event_time=3,
+    )
+    pending = store.apply_event(
+        "inc-2", event_id="inc-2:cancel-pending", status="CANCEL_PENDING",
+        expected_version=2, event_time=4,
+    )
+    late = store.apply_fill(
+        "inc-2", event_id="inc-2:late-fill", fill_quantity=0.25,
+        fill_price=212, expected_version=3, event_time=5,
+    )
+    assert late.status == "CANCEL_PENDING"
+    assert late.filled_quantity == pytest.approx(0.75)
+    assert late.remaining_quantity == pytest.approx(1.25)
+    assert late.average_fill_price == pytest.approx((0.5 * 200 + 0.25 * 212) / 0.75)
+
+    cancelled = store.apply_event(
+        "inc-2", event_id="inc-2:cancelled", status="CANCELLED",
+        expected_version=4, event_time=6,
+    )
+    assert cancelled.status == "CANCELLED"
+    assert cancelled.filled_quantity == pytest.approx(0.75)
+    assert cancelled.remaining_quantity == pytest.approx(1.25)
+    assert cancelled.is_terminal
+    assert store.get_recovery_status("inc-2")["automatic_resubmit_allowed"] is False
+
+
+def test_incremental_fill_rejects_overfill_stale_version_and_terminal_order(tmp_path):
+    store = make_store(tmp_path)
+    store.register_order("inc-3", "SOLUSDT", "BUY", 1, created_at=1)
+    store.apply_event("inc-3", event_id="inc-3:submit", status="SUBMITTED", event_time=2)
+    with pytest.raises(ValueError, match="不能超过"):
+        store.apply_fill(
+            "inc-3", event_id="inc-3:overfill", fill_quantity=1.1,
+            fill_price=10, expected_version=1, event_time=3,
+        )
+    with pytest.raises(RuntimeError, match="版本冲突"):
+        store.apply_fill(
+            "inc-3", event_id="inc-3:stale", fill_quantity=0.25,
+            fill_price=10, expected_version=0, event_time=3,
+        )
+    filled = store.apply_fill(
+        "inc-3", event_id="inc-3:fill", fill_quantity=1,
+        fill_price=10, expected_version=1, event_time=3,
+    )
+    assert filled.status == "FILLED"
+    with pytest.raises(ValueError, match="不允许新增成交"):
+        store.apply_fill(
+            "inc-3", event_id="inc-3:late", fill_quantity=0.1,
+            fill_price=10, expected_version=2, event_time=4,
+        )
