@@ -1,3 +1,6 @@
+import os
+import sqlite3
+
 import pytest
 
 from backend.trading.paper_order_state import PaperOrderStateStore
@@ -335,3 +338,32 @@ def test_partial_fill_sqlite_abort_before_commit_rolls_back_snapshot_and_order(t
     assert trader.position is None
     with store._connect() as db:
         db.execute("DROP TRIGGER abort_selected_fill_event")
+
+
+def test_partial_open_fill_read_only_filesystem_fails_closed(tmp_path):
+    database = tmp_path / "paper.sqlite3"
+    store = PaperOrderStateStore(database)
+    trader = PaperTrader(
+        initial_balance=200, state_store=store,
+        account_key="partial-open", fee_rate=0.001, slippage_rate=0.001,
+    )
+    submit_order(store)
+    with sqlite3.connect(database) as db:
+        db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        db.execute("PRAGMA journal_mode=DELETE")
+
+    before_balance = trader.balance
+    before_position = trader.position
+    database.chmod(0o400)
+    tmp_path.chmod(0o500)
+    try:
+        with pytest.raises(RuntimeError, match="SQLite事务提交失败"):
+            fill(trader, event_id="readonly-filesystem-fill")
+        assert trader.balance == pytest.approx(before_balance)
+        assert trader.position is before_position
+        order = store.get_order("open-partial")
+        assert order.status == "SUBMITTED"
+        assert order.filled_quantity == 0
+    finally:
+        tmp_path.chmod(0o700)
+        database.chmod(0o600)
