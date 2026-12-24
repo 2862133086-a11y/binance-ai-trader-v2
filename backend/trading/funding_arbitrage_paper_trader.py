@@ -277,8 +277,8 @@ class FundingArbitragePaperTrader:
     def record_standalone_execution_cost(self, amount_usdt, *, reason, timestamp_ms):
         """记录未能建立完整对冲仓位时，已成交腿紧急退出的模拟成本。"""
         with self._lock:
-            if self.position is not None:
-                return self._reject("存在活动仓位时不得记为独立执行成本")
+            # 独立紧急退出成本可能来自另一个已成交但未被账户接管的模拟订单；
+            # 即使账户另有持仓，也必须将该成本单独记账，不与持仓盈亏混淆。
             if not _number(amount_usdt) or amount_usdt < 0:
                 return self._reject("独立执行成本必须为有限非负数字")
             if not isinstance(reason, str) or not reason.strip():
