@@ -760,3 +760,47 @@ def test_funding_settlement_duplicate_is_rejected_after_account_restore(tmp_path
         assert recovered.position["funding_events"] == 2
     finally:
         store.close()
+
+
+def test_borrow_recall_close_is_idempotent_after_restart(tmp_path):
+    store = FundingArbitrageAccountStore(str(tmp_path / "borrow-recall-idempotency.sqlite3"))
+    try:
+        trader = make_trader(
+            state_store=store,
+            account_key="borrow-recall-idempotency",
+            spot_borrow_available=True,
+            spot_borrow_rate_per_hour=0.00001,
+        )
+        opened = trader.open_position(
+            candidate(rate=-0.001),
+            timestamp_ms=1_000,
+            spot_reference_price=100_000,
+            perpetual_reference_price=100_000,
+        )
+        assert opened["status"] == "opened"
+        first = trader.handle_spot_borrow_recall(
+            timestamp_ms=2_000,
+            spot_reference_price=100_100,
+            perpetual_reference_price=100_100,
+        )
+        assert first["status"] == "closed"
+        balance_after_close = trader.balance
+
+        recovered = make_trader(
+            state_store=store,
+            account_key="borrow-recall-idempotency",
+            spot_borrow_available=True,
+            spot_borrow_rate_per_hour=0.00001,
+        )
+        replay = recovered.handle_spot_borrow_recall(
+            timestamp_ms=2_000,
+            spot_reference_price=100_100,
+            perpetual_reference_price=100_100,
+        )
+        assert replay["status"] == "closed"
+        assert replay["idempotent_replay"] is True
+        assert recovered.balance == balance_after_close
+        assert len(recovered.history) == 1
+        assert recovered.position is None
+    finally:
+        store.close()
