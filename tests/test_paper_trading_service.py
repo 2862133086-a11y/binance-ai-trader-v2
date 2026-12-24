@@ -2169,16 +2169,16 @@ def test_reconciliation_report_excludes_other_accounts_active_orders(tmp_path):
 
 def test_reconciliation_report_surfaces_legacy_orphan_without_foreign_events(tmp_path):
     store = PaperOrderStateStore(tmp_path / "reconciliation-legacy-orphan.sqlite3")
+    service = PaperTradingService(
+        order_state_store=store,
+        account_key="audit-account",
+    )
     orphan = store.register_order(
         "legacy-orphan-order", "BTCUSDT", "BUY", 0.02, created_at=10,
     )
     store.apply_event(
         orphan.order_id, event_id="legacy-orphan-submit", status="SUBMITTED",
         expected_version=0, event_time=11,
-    )
-    service = PaperTradingService(
-        order_state_store=store,
-        account_key="audit-account",
     )
 
     report = service.get_order_reconciliation_report()
