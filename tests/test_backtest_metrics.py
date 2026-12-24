@@ -595,3 +595,19 @@ def test_max_drawdown_with_extremely_large_values():
     result = calculate_max_drawdown(equity_curve)
 
     assert result == 50
+def test_fee_ratio_overflow_is_rejected():
+    """手续费与毛盈利比例溢出时应拒绝无效结果。"""
+    result = make_result(
+        trades=[
+            make_trade(
+                -1e308,
+                0,
+                gross_pnl=1e-308,
+                fees=1e308,
+            ),
+        ],
+        initial_balance=1e308,
+    )
+
+    with pytest.raises(ValueError):
+        calculate_backtest_metrics(result)
