@@ -473,3 +473,9 @@
 - [x] 其他账户的intent订单不互相阻塞；无法归属账户的legacy orphan保守阻塞新账户订单注册。
 - [x] 完整evaluate_symbol执行路径在获取ticker/orderbook前检查账户活动订单，存在未决订单时返回reconciliation_required。
 - [x] 新增事务级唯一活动订单、跨账户隔离、legacy orphan阻塞和启动恢复屏障测试。
+
+
+## 2026-12-24 直接PaperTrader快照写入的活动订单防绕过
+- [x] 普通账户save_account_snapshot在同一SQLite事务中检查活动订单，阻止绕过PaperTradingService直接开仓/改写快照。
+- [x] 该保护保留已有订单原子成交路径；活动订单存在时，必须先完成或核对订单。
+- [x] 新增直接PaperTrader开仓遇到活动订单时事务拒绝且内存/持久化快照不变测试。

@@ -540,6 +540,7 @@ class PaperOrderStateStore:
             db.execute("BEGIN IMMEDIATE")
             try:
                 self._assert_account_lease(db, key, lease_owner_id, now)
+                self._assert_no_active_order_for_account(db, key)
                 row = db.execute(
                     "SELECT version FROM paper_account_snapshots WHERE account_key=?",
                     (key,),
