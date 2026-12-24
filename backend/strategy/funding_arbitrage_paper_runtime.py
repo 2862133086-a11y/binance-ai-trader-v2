@@ -659,6 +659,8 @@ def build_funding_paper_margin_provider(margin_assumptions, *, max_loss_usdt):
             "perpetual_side"
         ) not in {"long", "short"}:
             raise ValueError("持仓双腿方向无效")
+        if position["spot_side"] == position["perpetual_side"]:
+            raise ValueError("套利双腿方向必须相反")
         spot_sign = 1 if position["spot_side"] == "long" else -1
         perpetual_sign = 1 if position["perpetual_side"] == "long" else -1
         spot_pnl = (spot_price - spot_entry) * spot_quantity * spot_sign
