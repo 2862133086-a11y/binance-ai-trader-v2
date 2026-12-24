@@ -241,7 +241,7 @@ class PaperTradingService:
                 "status": "rejected",
                 "reason": "账户刷新要求PaperTrader与服务共享同一SQLite存储",
             }
-        active_orders = self.order_state_store.list_orders(active_only=True)
+        active_orders = self.order_state_store.list_orders(active_only=True, account_key=self.account_key)
         if active_orders:
             return {
                 "status": "reconciliation_required",
@@ -611,7 +611,7 @@ class PaperTradingService:
             return {"status": "rejected", "reason": "订单数量必须是有限正数"}
 
         # 同一模拟账户只允许一个未完成开仓订单，避免两个订单竞相建立仓位。
-        for active in self.order_state_store.list_orders(active_only=True):
+        for active in self.order_state_store.list_orders(active_only=True, account_key=self.account_key):
             if active.side in {"BUY", "SELL"}:
                 return {
                     "status": "rejected",
@@ -1295,7 +1295,7 @@ class PaperTradingService:
 
     def get_order_reconciliation_report(self):
         """只读核对活动订单、持久化intent与账户快照；不自动重放或修复。"""
-        active_orders = self.order_state_store.list_orders(active_only=True)
+        active_orders = self.order_state_store.list_orders(active_only=True, account_key=self.account_key)
         trader = self.trading_engine.paper_trader
         persisted = self.order_state_store.load_account_snapshot(self.account_key)
         account_state = persisted["state"] if persisted is not None else None
