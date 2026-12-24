@@ -270,6 +270,7 @@ class KlineArchiveStore:
             rows = db.execute(
                 f"""SELECT market, symbol, interval, COUNT(*) AS candles,
                            MIN(open_time) AS first_open_time,
+                           MAX(open_time) AS last_open_time,
                            MAX(close_time) AS last_close_time
                     FROM archived_klines{where}
                     GROUP BY market, symbol, interval
