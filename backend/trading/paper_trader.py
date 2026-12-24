@@ -883,9 +883,23 @@ class PaperTrader:
             self.account_key, order_id, quantity, execution_price, event_id,
         )
         if replay is not None:
+            replay_version = replay.get("account_version")
+            replay_state = replay.get("account_state")
+            if (
+                isinstance(replay_version, bool)
+                or not isinstance(replay_version, int)
+                or replay_version < 1
+                or not isinstance(replay_state, dict)
+            ):
+                raise RuntimeError("重复平仓成交缺少有效账户快照及版本，需要人工对账")
+            # 直接调用PaperTrader时也必须修复陈旧worker内存，不能只依赖Service层。
+            # 快照和订单来自get_fill_event_replay的同一SQLite只读事务。
+            self._load_state(payload=replay_state)
+            self._state_version = replay_version
             return {
                 "status": "duplicate", "order": replay["order"],
                 "position": self.position, "balance": self.balance,
+                "account_version": replay_version,
             }
         current = self.position
         if current is None:
