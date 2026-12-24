@@ -17,6 +17,10 @@ BACKOFF_BASE_SECONDS = 0.25
 
 def estimate_binance_request_weight(url):
     """按已知 Binance 公共行情端点估算权重；未知端点保守按 1 计。"""
+    if hasattr(url, "get_full_url"):
+        url = url.get_full_url()
+    if not isinstance(url, str):
+        return 1
     parsed = urlparse(url)
     path = parsed.path
     query = parse_qs(parsed.query)
