@@ -528,3 +528,18 @@ def test_recovered_persisted_order_state_can_open_paper_position():
     finally:
         store.close()
 
+
+
+def test_execution_coordinator_rejects_overflowing_reference_price_without_exception():
+    coordinator, trader = make_coordinator()
+    result = coordinator.execute_open(
+        make_candidate(),
+        timestamp_ms=1_000,
+        spot_reference_price=10 ** 10000,
+        perpetual_reference_price=100_000,
+        spot_fill_fraction=1.0,
+        perpetual_fill_fraction=1.0,
+    )
+    assert result["status"] == "rejected"
+    assert trader.position is None
+    assert trader.balance == 200
