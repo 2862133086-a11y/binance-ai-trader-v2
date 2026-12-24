@@ -452,3 +452,10 @@
 - [x] 租约有效性使用SQLite事务执行时的真实当前时间核验，不信任调用方提供的历史订单/事件时间。
 - [x] 增加过期租约不能通过伪造旧event_time写入的回归测试。
 - [x] README记录PAPER_REQUIRE_ACCOUNT_LEASE启用方式、60秒默认TTL和旧worker失去租约后的行为。
+
+
+## 2026-12-24 完整开仓路径的持久化intent
+- [x] TradingEngine完整开仓回调不再创建无intent的legacy订单；订单创建时同步持久化OPEN intent。
+- [x] intent绑定实际开仓数量、分析签发的止损/止盈、山寨币标记和做空审核标记。
+- [x] 完整执行流程测试验证订单FILLED后仍可读取准确开仓intent。
+- [~] 默认注入非共享PaperTrader的兼容测试路径仍只保存订单/intent，不具备账户快照与订单同事务原子结算；生产默认服务路径已共享SQLite。

@@ -1419,6 +1419,7 @@ class PaperTrader:
             entry_slippage=entry_slippage,
             is_altcoin=is_altcoin,
             take_profit=take_profit,
+            entry_order_id=paper_order_id,
         )
 
         self._persist_state(

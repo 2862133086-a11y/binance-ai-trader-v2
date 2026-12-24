@@ -138,6 +138,15 @@ def test_service_runs_full_binance_to_paper_execution_pipeline(monkeypatch):
     assert result["status"] == "executed"
     assert trader.position is not None
     assert trader.position.symbol == "BTCUSDT"
+    orders = service.order_state_store.list_orders()
+    assert len(orders) == 1
+    intent = service.order_state_store.get_order_intent(
+        service.account_key, orders[0].order_id,
+    )
+    assert intent["intent_type"] == "OPEN"
+    assert intent["payload"]["stop_loss"] == trader.position.stop_loss
+    assert intent["payload"]["take_profit"] == trader.position.take_profit
+    assert intent["payload"]["is_altcoin"] is False
 
 
 def test_service_stops_when_historical_klines_fail(monkeypatch):
