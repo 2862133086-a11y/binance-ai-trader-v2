@@ -132,6 +132,7 @@ def predict_next_funding_rate_ewma(
     forecast = {
         "symbol": symbol,
         "forecast_timestamp_ms": forecast_timestamp_ms,
+        "timestamp_ms": forecast_timestamp_ms,
         "target_funding_time_ms": target_funding_time_ms,
         "predicted_funding_rate": prediction,
         "source": SOURCE,
