@@ -19,6 +19,7 @@ from backend.market_data.binance_futures import (
 )
 from backend.market_data.kline_provider import BinanceKlineProvider
 from backend.market_data.market_data_monitor import MarketDataMonitor
+from backend.market_data.kline_integrity_checker import INTERVAL_MS
 from backend.market_data.price_anomaly import is_price_jump
 from backend.trading.paper_trader import PaperTrader
 from backend.trading.trading_engine import TradingEngine
@@ -94,12 +95,29 @@ class PaperTradingService:
         account_key=None,
         require_account_lease=None,
         account_lease_ttl_seconds=60.0,
+        confirmation_intervals=None,
     ):
         self.kline_provider = (
             kline_provider
             if kline_provider is not None
             else BinanceKlineProvider()
         )
+        if confirmation_intervals is None:
+            confirmation_intervals = ()
+        if (
+            not isinstance(confirmation_intervals, (tuple, list))
+            or len(set(confirmation_intervals)) != len(confirmation_intervals)
+        ):
+            raise ValueError("confirmation_intervals必须是唯一周期序列")
+        base_intervals = {**INTERVAL_MS, "3d": 259_200_000, "1w": 604_800_000}
+        self.confirmation_intervals = tuple(confirmation_intervals)
+        for confirmation_interval in self.confirmation_intervals:
+            if (
+                not isinstance(confirmation_interval, str)
+                or confirmation_interval not in base_intervals
+            ):
+                raise ValueError("确认周期不受支持")
+        self._confirmation_interval_ms = base_intervals
         self.order_state_store = (
             order_state_store
             if order_state_store is not None
@@ -539,6 +557,50 @@ class PaperTradingService:
                 ),
                 "stage": "klines",
             }
+
+        if timeframe_klines is None and self.confirmation_intervals:
+            timeframe_klines = {}
+            base_interval_ms = self._confirmation_interval_ms.get(interval)
+            if base_interval_ms is None:
+                return {
+                    "status": "hold",
+                    "symbol": symbol,
+                    "decision": "HOLD",
+                    "reasons": ["基础K线周期不受支持，无法执行多周期确认"],
+                }
+            for confirmation_interval in self.confirmation_intervals:
+                if self._confirmation_interval_ms[confirmation_interval] <= base_interval_ms:
+                    return {
+                        "status": "hold",
+                        "symbol": symbol,
+                        "decision": "HOLD",
+                        "reasons": [f"{confirmation_interval}不是基础周期{interval}的更高周期"],
+                    }
+                try:
+                    confirmation_result = self.kline_provider.fetch_and_cache(
+                        symbol=symbol,
+                        interval=confirmation_interval,
+                        limit=100,
+                    )
+                except Exception as error:
+                    return {
+                        "status": "hold",
+                        "symbol": symbol,
+                        "decision": "HOLD",
+                        "reasons": [f"{confirmation_interval}确认行情获取失败：{error}"],
+                    }
+                if (
+                    not isinstance(confirmation_result, dict)
+                    or confirmation_result.get("status") != "success"
+                    or not isinstance(confirmation_result.get("data"), list)
+                ):
+                    return {
+                        "status": "hold",
+                        "symbol": symbol,
+                        "decision": "HOLD",
+                        "reasons": [f"{confirmation_interval}确认行情不可用，暂不交易"],
+                    }
+                timeframe_klines[confirmation_interval] = confirmation_result["data"]
 
         try:
             analysis = self.trading_engine.analyze(
