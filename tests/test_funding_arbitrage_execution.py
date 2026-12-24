@@ -696,3 +696,69 @@ def test_execution_coordinator_rejects_overflowing_reference_price_without_excep
     assert result["status"] == "rejected"
     assert trader.position is None
     assert trader.balance == 200
+
+
+
+def test_order_state_commit_failure_requires_manual_reconciliation_without_replay(monkeypatch):
+    store = FundingArbitrageAccountStore(":memory:")
+    try:
+        trader = FundingArbitragePaperTrader(
+            initial_balance=200,
+            fee_rate=0.0002,
+            slippage_rate=0.0001,
+            max_notional_percent=0.5,
+            state_store=store,
+            account_key="recovery-account",
+        )
+        coordinator = FundingArbitrageExecutionCoordinator(trader)
+        machine = FundingArbitrageOrderStateMachine(
+            symbol="BTCUSDT",
+            spot_order_id="spot-recovery-window",
+            perpetual_order_id="perp-recovery-window",
+            spot_side="BUY",
+            perpetual_side="SELL",
+            spot_quantity=0.0008,
+            perpetual_quantity=0.0008,
+            created_at_ms=1_000,
+            state_store=store,
+            order_key="BTCUSDT-recovery-window",
+        )
+        order_update(machine, "spot", "SUBMITTED", 0, None, 1_001)
+        order_update(machine, "perpetual", "SUBMITTED", 0, None, 1_002)
+        order_update(machine, "spot", "FILLED", 0.0008, 100_100, 1_003)
+        order_update(machine, "perpetual", "FILLED", 0.0008, 99_900, 1_004)
+
+        monkeypatch.setattr(
+            machine,
+            "complete_execution",
+            lambda result: {
+                "status": "rejected",
+                "reason": "simulated crash after account commit",
+            },
+        )
+        first = coordinator.execute_from_order_state(
+            make_candidate(),
+            machine,
+            timestamp_ms=1_005,
+            spot_reference_price=100_000,
+            perpetual_reference_price=100_000,
+        )
+        balance_after_account_commit = trader.balance
+        second = coordinator.execute_from_order_state(
+            make_candidate(),
+            machine,
+            timestamp_ms=1_006,
+            spot_reference_price=100_000,
+            perpetual_reference_price=100_000,
+        )
+
+        assert first["status"] == "recovery_required"
+        assert first["underlying_result"]["status"] == "opened"
+        assert second["status"] == "recovery_required"
+        assert second["execution_state"] == "in_progress"
+        assert second["automatic_replay_allowed"] is False
+        assert trader.balance == balance_after_account_commit
+        assert trader.position is not None
+        assert machine.get_state()["execution"]["status"] == "processing"
+    finally:
+        store.close()
