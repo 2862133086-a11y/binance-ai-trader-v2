@@ -808,6 +808,16 @@ class PaperTradingService:
         order = self.order_state_store.get_order(order_id)
         if order is None:
             return {"status": "rejected", "reason": "订单不存在"}
+        try:
+            intent_record = self.order_state_store.get_order_intent(self.account_key, order_id)
+        except ValueError as error:
+            return {"status": "reconciliation_required", "reason": f"订单intent损坏：{error}", "order_id": order_id}
+        if intent_record is None:
+            return {
+                "status": "reconciliation_required",
+                "reason": "订单缺少当前账户的持久化intent，禁止跨账户撤单",
+                "order_id": order_id,
+            }
         if order.status not in {"SUBMITTED", "PARTIALLY_FILLED"}:
             return {"status": "rejected", "reason": "当前订单状态不允许请求撤单"}
         try:
@@ -848,10 +858,24 @@ class PaperTradingService:
                 "order_id": order_id,
             }
 
-        next_position = trader.position
         try:
             intent_record = self.order_state_store.get_order_intent(self.account_key, order_id)
-            if intent_record is not None and intent_record["intent_type"] == "CLOSE":
+        except ValueError as error:
+            return {
+                "status": "reconciliation_required",
+                "reason": f"撤单intent损坏：{error}",
+                "order_id": order_id,
+            }
+        if intent_record is None:
+            return {
+                "status": "reconciliation_required",
+                "reason": "订单缺少当前账户的持久化intent，禁止跨账户确认撤单",
+                "order_id": order_id,
+            }
+
+        next_position = trader.position
+        try:
+            if intent_record["intent_type"] == "CLOSE":
                 intent = intent_record["payload"]
                 if (
                     next_position is None

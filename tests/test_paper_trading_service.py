@@ -1862,3 +1862,28 @@ def test_partial_close_cancel_preserves_fill_replay_and_rejects_new_late_fill(tm
 
     next_order = service.register_partial_close_order(0.08)
     assert next_order["status"] == "submitted"
+
+
+def test_service_cannot_cancel_another_accounts_order(tmp_path):
+    store = PaperOrderStateStore(tmp_path / "cross-account-cancel.sqlite3")
+    owner = PaperTradingService(order_state_store=store, account_key="owner-account")
+    other = PaperTradingService(order_state_store=store, account_key="other-account")
+    registered = owner.register_partial_open_order(
+        "BTCUSDT", "long", 0.02, stop_loss=95,
+    )
+    pending = owner.request_order_cancel(
+        registered["order_id"],
+        event_id="owner-account-cancel-request",
+        expected_order_version=registered["version"],
+    )
+    assert pending["status"] == "cancel_pending"
+
+    blocked = other.confirm_order_cancel(
+        registered["order_id"],
+        event_id="other-account-cancel-confirm",
+        expected_order_version=pending["version"],
+    )
+    assert blocked["status"] == "reconciliation_required"
+    assert "跨账户" in blocked["reason"]
+    assert store.get_order(registered["order_id"]).status == "CANCEL_PENDING"
+    assert store.load_account_snapshot("other-account") is None

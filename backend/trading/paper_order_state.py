@@ -479,6 +479,19 @@ class PaperOrderStateStore:
         )
 
     @staticmethod
+    def _assert_order_account(
+        db: sqlite3.Connection, order_id: str, account_key: str,
+    ) -> None:
+        """阻止账户级API修改其他账户的intent订单；无intent legacy订单由服务层人工隔离。"""
+        key = PaperOrderStateStore._account_key(account_key)
+        row = db.execute(
+            "SELECT account_key FROM paper_order_intents WHERE order_id=?",
+            (order_id,),
+        ).fetchone()
+        if row is not None and row["account_key"] != key:
+            raise RuntimeError("订单不属于当前账户，拒绝修改")
+
+    @staticmethod
     def _assert_account_lease(
         db: sqlite3.Connection, account_key: str | None,
         owner_id: str | None, timestamp: float,
@@ -618,6 +631,7 @@ class PaperOrderStateStore:
             db.execute("BEGIN IMMEDIATE")
             try:
                 self._assert_account_lease(db, key, lease_owner_id, timestamp)
+                self._assert_order_account(db, order_id, key)
                 prior = db.execute(
                     "SELECT payload_hash, order_id FROM paper_order_events WHERE event_id=?",
                     (event_id,),
@@ -744,6 +758,7 @@ class PaperOrderStateStore:
             db.execute("BEGIN IMMEDIATE")
             try:
                 self._assert_account_lease(db, key, lease_owner_id, timestamp)
+                self._assert_order_account(db, order_id, key)
                 prior = db.execute(
                     "SELECT payload_hash, order_id FROM paper_order_events WHERE event_id=?",
                     (event_id,),
@@ -884,6 +899,7 @@ class PaperOrderStateStore:
             db.execute("BEGIN IMMEDIATE")
             try:
                 self._assert_account_lease(db, key, lease_owner_id, timestamp)
+                self._assert_order_account(db, order_id, key)
                 prior = db.execute(
                     "SELECT payload_hash, order_id FROM paper_order_events WHERE event_id=?",
                     (event_id,),
@@ -1054,6 +1070,8 @@ class PaperOrderStateStore:
             db.execute("BEGIN IMMEDIATE")
             try:
                 self._assert_account_lease(db, account_key, lease_owner_id, timestamp)
+                if account_key is not None:
+                    self._assert_order_account(db, order_id, account_key)
                 prior = db.execute(
                     "SELECT payload_hash FROM paper_order_events WHERE event_id=?",
                     (event_id,),
@@ -1166,6 +1184,8 @@ class PaperOrderStateStore:
             db.execute("BEGIN IMMEDIATE")
             try:
                 self._assert_account_lease(db, account_key, lease_owner_id, timestamp)
+                if account_key is not None:
+                    self._assert_order_account(db, order_id, account_key)
                 row = db.execute("SELECT * FROM paper_orders WHERE order_id = ?", (order_id,)).fetchone()
                 if row is None:
                     raise KeyError(f"订单不存在：{order_id}")
