@@ -128,7 +128,7 @@ def test_analyze_generates_long_with_dynamic_stop(monkeypatch):
 
 def test_analyze_short_runs_separate_short_guard(monkeypatch):
     patch_analysis(monkeypatch, decision="SHORT")
-    trader = PaperTrader(fee_rate=0, slippage_rate=0)
+    trader = PaperTrader(allow_short=True, fee_rate=0, slippage_rate=0)
     engine = TradingEngine(paper_trader=trader)
 
     result = engine.analyze(
@@ -355,7 +355,7 @@ def test_invalid_engine_configuration_is_rejected():
 
 
 def test_execute_short_requires_and_accepts_short_audit_evidence():
-    trader = PaperTrader(fee_rate=0, slippage_rate=0)
+    trader = PaperTrader(allow_short=True, fee_rate=0, slippage_rate=0)
     engine = TradingEngine(paper_trader=trader)
     analysis = {
         "status": "success",
