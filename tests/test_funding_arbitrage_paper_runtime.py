@@ -386,7 +386,7 @@ def test_paper_runtime_integrates_idempotent_actual_funding_settlement(tmp_path)
     def fetch_events(symbol, **kwargs):
         calls.append(kwargs["start_time_ms"])
         events = [funding_event] if kwargs["start_time_ms"] <= 120_000 else []
-        return {"status": "success", "data": events}
+        return {"status": "success", "symbol": symbol, "data": events}
 
     scheduler = FundingArbitragePaperSettlementScheduler(
         trader,
