@@ -187,7 +187,7 @@ def test_fetch_klines_excludes_unclosed_kline(monkeypatch):
     duration = INTERVAL_MS["5m"]
 
     closed = make_raw_kline(
-        open_time=(now // duration - 2) * duration,
+        open_time=(now // duration - 1) * duration,
     )
 
     unclosed_open_time = (now // duration) * duration
@@ -502,3 +502,71 @@ def test_provider_keeps_different_intervals_separate(monkeypatch):
 
     assert cached_1m[0]["close"] == 105
     assert cached_5m[0]["close"] == 110
+
+
+
+def test_fetch_klines_rejects_future_open_time_even_if_unclosed(monkeypatch):
+    provider = BinanceKlineProvider()
+    duration = INTERVAL_MS["5m"]
+    future_open_time = (
+        int(time.time() * 1000) // duration + 1
+    ) * duration
+    future = make_raw_kline(open_time=future_open_time)
+
+    monkeypatch.setattr(
+        "backend.market_data.kline_provider.urlopen",
+        lambda *args, **kwargs: fake_response([future]),
+    )
+
+    result = provider.fetch_klines("BTCUSDT")
+
+    assert result["status"] == "error"
+    assert "未来" in result["message"]
+    assert result["data"] == []
+
+
+def test_fetch_klines_rejects_malformed_unclosed_kline(monkeypatch):
+    provider = BinanceKlineProvider()
+    duration = INTERVAL_MS["5m"]
+    current_open_time = (
+        int(time.time() * 1000) // duration
+    ) * duration
+    malformed = make_raw_kline(
+        open_time=current_open_time,
+        close_time=current_open_time + duration,
+    )
+
+    monkeypatch.setattr(
+        "backend.market_data.kline_provider.urlopen",
+        lambda *args, **kwargs: fake_response([malformed]),
+    )
+
+    result = provider.fetch_klines("BTCUSDT")
+
+    assert result["status"] == "error"
+    assert "时间跨度" in result["message"]
+    assert result["data"] == []
+
+
+def test_fetch_klines_rejects_duplicate_unclosed_candle(monkeypatch):
+    provider = BinanceKlineProvider()
+    duration = INTERVAL_MS["5m"]
+    current_open_time = (
+        int(time.time() * 1000) // duration
+    ) * duration
+    first = make_raw_kline(open_time=current_open_time)
+    duplicate = make_raw_kline(
+        open_time=current_open_time,
+        close="106",
+    )
+
+    monkeypatch.setattr(
+        "backend.market_data.kline_provider.urlopen",
+        lambda *args, **kwargs: fake_response([first, duplicate]),
+    )
+
+    result = provider.fetch_klines("BTCUSDT")
+
+    assert result["status"] == "error"
+    assert "重复" in result["message"]
+    assert result["data"] == []
