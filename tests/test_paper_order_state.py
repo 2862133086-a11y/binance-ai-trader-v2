@@ -148,6 +148,36 @@ def test_recovery_never_auto_submits_new_order_without_valid_intent(tmp_path):
     assert valid["automatic_resubmit_allowed"] is True
 
 
+def test_recovery_rejects_duplicate_keys_in_order_intent(tmp_path):
+    import hashlib
+    import sqlite3
+
+    store = make_store(tmp_path)
+    register_account_open_order(
+        store, "duplicate-intent", "BTCUSDT", 1,
+        "recovery-account", created_at=1,
+    )
+    with sqlite3.connect(store.database_path) as connection:
+        row = connection.execute(
+            "SELECT payload_json FROM paper_order_intents WHERE order_id=?",
+            ("duplicate-intent",),
+        ).fetchone()
+        payload = row[0].replace(
+            '{"intent_type":',
+            '{"intent_type":"OPEN","intent_type":',
+            1,
+        )
+        digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+        connection.execute(
+            "UPDATE paper_order_intents SET payload_json=?, payload_hash=? WHERE order_id=?",
+            (payload, digest, "duplicate-intent"),
+        )
+    status = store.get_recovery_status("duplicate-intent")
+    assert status["recovery_action"] == "manual_review"
+    assert status["intent_valid"] is False
+    assert status["automatic_resubmit_allowed"] is False
+
+
 def test_recovery_rejects_order_intent_mismatch(tmp_path):
     import sqlite3
 
@@ -271,6 +301,23 @@ def test_account_snapshot_load_rejects_non_finite_json(tmp_path):
         )
     with pytest.raises(ValueError, match="模拟账户快照损坏"):
         store.load_account_snapshot("corrupt-load")
+
+
+def test_account_snapshot_load_rejects_duplicate_json_keys(tmp_path):
+    import sqlite3
+
+    database = tmp_path / "duplicate-snapshot.sqlite3"
+    store = PaperOrderStateStore(database)
+    store.save_account_snapshot(
+        "duplicate", {"balance": 200.0}, expected_version=0,
+    )
+    with sqlite3.connect(database) as connection:
+        connection.execute(
+            "UPDATE paper_account_snapshots SET payload_json=? WHERE account_key=?",
+            ('{"balance":200,"balance":1}', "duplicate"),
+        )
+    with pytest.raises(ValueError, match="模拟账户快照损坏"):
+        store.load_account_snapshot("duplicate")
 
 
 def test_account_snapshot_load_rejects_oversized_integer_json(tmp_path):
