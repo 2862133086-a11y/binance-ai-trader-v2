@@ -141,7 +141,7 @@ def test_extreme_short_gap_records_insolvency_and_stops_new_entries():
     assert result["trades"][0]["reason"] == "stop_loss"
     assert result["final_balance"] < 0
     assert result["bankrupt"] is True
-    assert strategy_calls == [1, 2]
+    assert strategy_calls == [1]
 
 def test_backtest_resets_before_running():
     """测试重复运行时重置账户和交易记录。"""
