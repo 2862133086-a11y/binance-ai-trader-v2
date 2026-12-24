@@ -144,14 +144,12 @@ def connect_with_kill_function():
     return db
 store._connect = connect_with_kill_function
 with store._connect() as db:
-    db.execute("""
-        CREATE TRIGGER kill_during_partial_fill
-        BEFORE INSERT ON paper_order_events
-        WHEN NEW.event_id = 'os-kill-mid-transaction'
-        BEGIN
-            SELECT kill_process_now();
-        END
-    """)
+    db.execute(
+        "CREATE TRIGGER kill_during_partial_fill "
+        "BEFORE INSERT ON paper_order_events "
+        "WHEN NEW.event_id = 'os-kill-mid-transaction' "
+        "BEGIN SELECT kill_process_now(); END"
+    )
 trader = PaperTrader(
     initial_balance=200,
     state_store=store,
