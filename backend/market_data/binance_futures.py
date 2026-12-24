@@ -428,6 +428,33 @@ def get_futures_leverage_context(symbol="BTCUSDT", period="5m", limit=12):
     except (KeyError, IndexError, TypeError, ZeroDivisionError):
         return {"status": "error", "symbol": str(symbol).strip().upper(), "message": "杠杆背景数据结构无效"}
 
+    period_seconds = {
+        "5m": 300,
+        "15m": 900,
+        "30m": 1800,
+        "1h": 3600,
+        "2h": 7200,
+        "4h": 14400,
+        "6h": 21600,
+        "12h": 43200,
+        "1d": 86400,
+    }.get(period)
+    open_interest_timestamp = records[-1].get("timestamp")
+    if (
+        not isinstance(open_interest_timestamp, int)
+        or isinstance(open_interest_timestamp, bool)
+        or open_interest_timestamp <= 0
+        or period_seconds is None
+        or time.time() * 1000 - open_interest_timestamp
+        > period_seconds * 3 * 1000
+        or open_interest_timestamp - time.time() * 1000 > 60_000
+    ):
+        return {
+            "status": "error",
+            "symbol": open_interest.get("symbol", str(symbol).strip().upper()),
+            "message": "未平仓量最新数据已过期或时间戳无效",
+        }
+
     if (
         not isinstance(funding_timestamp, int)
         or isinstance(funding_timestamp, bool)
@@ -464,6 +491,7 @@ def get_futures_leverage_context(symbol="BTCUSDT", period="5m", limit=12):
         "period": period,
         "open_interest_start": first_interest,
         "open_interest_latest": latest_interest,
+        "open_interest_timestamp": open_interest_timestamp,
         "open_interest_change_percent": round(oi_change_percent, 6),
         "funding_rate": funding_rate,
         "funding_rate_percent": round(funding_rate * 100, 6),
