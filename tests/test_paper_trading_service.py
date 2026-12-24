@@ -3285,3 +3285,33 @@ def test_position_guard_rejects_invalid_polling_interval(monkeypatch, interval):
     service, trader = make_service(monkeypatch)
     with pytest.raises(ValueError):
         service.start_position_guard(interval_seconds=interval)
+
+
+
+def test_service_close_stops_position_guard_before_returning(monkeypatch):
+    service, trader = make_service(monkeypatch)
+    called = threading.Event()
+    monkeypatch.setattr(
+        service, "monitor_open_position_once",
+        lambda: (called.set() or {"status": "ignored"}),
+    )
+
+    assert service.start_position_guard(interval_seconds=1) is True
+    assert called.wait(2)
+
+    # close()必须先结束REST保护线程；默认未启用账户租约时也不能提前返回。
+    service.close()
+
+    assert service.get_position_guard_status()["running"] is False
+    assert service._position_guard_thread is None
+
+
+def test_service_close_refuses_to_release_lease_if_guard_wont_stop(monkeypatch):
+    service, trader = make_service(monkeypatch)
+    monkeypatch.setattr(service, "stop_position_guard", lambda timeout=5.0: False)
+
+    with pytest.raises(RuntimeError, match="拒绝释放账户租约"):
+        service.close()
+
+    # 关闭失败时不应先停止租约心跳，避免守护线程仍可能写账却失去租约保护。
+    assert service._lease_heartbeat_stop.is_set() is False
