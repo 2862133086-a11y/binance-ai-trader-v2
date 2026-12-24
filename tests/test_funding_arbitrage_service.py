@@ -27,6 +27,9 @@ def forecast(rate=0.001, *, symbol="BTCUSDT", timestamp=None):
         "symbol": symbol,
         "predicted_funding_rate": rate,
         "timestamp_ms": int(time.time() * 1000) if timestamp is None else timestamp,
+        "target_funding_time_ms": (
+            int(time.time() * 1000) if timestamp is None else timestamp
+        ) + 60 * 60 * 1000,
         "source": "test_forecast_model",
     }
 
@@ -266,4 +269,14 @@ def test_ewma_research_forecast_can_feed_service_without_using_last_rate(monkeyp
     assert result["decision"] == "SIMULATED_CANDIDATE"
     assert result["forecast_source"] == "ewma_baseline_v1"
     assert result["observed_last_funding_rate"] == 0.0002
+
+def test_service_rejects_forecast_for_wrong_settlement_event(monkeypatch):
+    snapshot = market_snapshot()
+    monkeypatch.setattr(service, "get_funding_arbitrage_market_snapshot", lambda symbol: snapshot)
+    wrong_target = forecast(timestamp=snapshot["timestamp_ms"])
+    wrong_target["target_funding_time_ms"] += 60_000
+
+    result = evaluate(forecast=wrong_target)
+    assert result["decision"] == "HOLD"
+    assert "目标结算时间" in result["reason"]
 
