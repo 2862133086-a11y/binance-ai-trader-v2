@@ -197,8 +197,8 @@ class BinanceFuturesDepthWebSocket:
         with self._lock:
             epoch = self._connection_epoch
 
-        if not validate_timestamp(event.get("E"), max_delay=30):
-            result = synchronizer.invalidate("深度事件时间戳无效、位于未来或超过30秒未更新")
+        if not validate_timestamp(event.get("E"), max_delay=self.max_book_age_ms / 1000):
+            result = synchronizer.invalidate("深度事件时间戳无效、位于未来或超过最大允许新鲜度")
             self._notify_gap({
                 "symbol": symbol,
                 "status": "stale_depth_event",
