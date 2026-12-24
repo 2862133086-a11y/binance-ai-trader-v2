@@ -125,12 +125,8 @@ class FundingArbitragePaperTrader:
             if notional > self.balance * self.max_notional_percent:
                 return self._reject("套利名义金额超过模拟账户上限")
 
-            spot_quantity = notional / spot_reference_price
-            perpetual_quantity = perp_notional / perpetual_reference_price
-            if not _positive(spot_quantity) or not _positive(perpetual_quantity):
-                return self._reject("计算得到的两腿数量无效")
-
-            # 采用不利成交价：买入更贵、卖出更便宜。
+            # 采用不利成交价：买入更贵、卖出更便宜。数量按成交价反算，
+            # 确保滑点后两条腿的实际名义金额仍保持对冲，而非只匹配参考价。
             spot_entry = spot_reference_price * (
                 1 + self.slippage_rate
                 if spot_side == "long"
@@ -141,6 +137,11 @@ class FundingArbitragePaperTrader:
                 if perpetual_side == "long"
                 else 1 - self.slippage_rate
             )
+            spot_quantity = notional / spot_entry
+            perpetual_quantity = perp_notional / perp_entry
+            if not _positive(spot_quantity) or not _positive(perpetual_quantity):
+                return self._reject("计算得到的两腿数量无效")
+
             spot_entry_fee = spot_quantity * spot_entry * self.fee_rate
             perp_entry_fee = (
                 perpetual_quantity * perp_entry * self.fee_rate
