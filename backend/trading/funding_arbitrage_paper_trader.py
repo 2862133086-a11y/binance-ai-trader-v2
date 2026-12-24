@@ -1,0 +1,386 @@
+"""双腿资金费率套利专用模拟执行器。
+
+仅使用内存模拟成交，不调用任何交易所下单接口。
+现货与永续合约两条腿作为一个原子策略仓位管理。
+"""
+
+import math
+import threading
+
+
+def _number(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    return math.isfinite(float(value))
+
+
+def _positive(value):
+    return _number(value) and value > 0
+
+
+class FundingArbitragePaperTrader:
+    """一组现货/永续对冲的保守模拟账户。"""
+
+    def __init__(
+        self,
+        initial_balance=200.0,
+        fee_rate=0.001,
+        slippage_rate=0.0005,
+        max_notional_percent=0.5,
+        max_leg_mismatch_percent=0.01,
+        spot_borrow_available=False,
+        spot_borrow_rate_per_hour=0.0,
+    ):
+        values = (
+            initial_balance,
+            fee_rate,
+            slippage_rate,
+            max_notional_percent,
+            max_leg_mismatch_percent,
+            spot_borrow_rate_per_hour,
+        )
+        if not all(_number(value) for value in values):
+            raise ValueError("模拟账户参数必须为有限数字")
+        if initial_balance <= 0:
+            raise ValueError("初始资金必须大于零")
+        if not 0 <= fee_rate <= 0.01:
+            raise ValueError("手续费率超出允许范围")
+        if not 0 <= slippage_rate <= 0.02:
+            raise ValueError("滑点率超出允许范围")
+        if not 0 < max_notional_percent <= 0.5:
+            raise ValueError("套利名义金额上限必须大于零且不超过账户资金的50%")
+        if not 0 <= max_leg_mismatch_percent <= 0.05:
+            raise ValueError("双腿名义金额偏差上限无效")
+        if spot_borrow_rate_per_hour < 0:
+            raise ValueError("借币小时利率不能为负数")
+        if not isinstance(spot_borrow_available, bool):
+            raise ValueError("借币可用性必须是布尔值")
+
+        self.initial_balance = float(initial_balance)
+        self.balance = float(initial_balance)
+        self.fee_rate = float(fee_rate)
+        self.slippage_rate = float(slippage_rate)
+        self.max_notional_percent = float(max_notional_percent)
+        self.max_leg_mismatch_percent = float(max_leg_mismatch_percent)
+        self.spot_borrow_available = spot_borrow_available
+        self.spot_borrow_rate_per_hour = float(spot_borrow_rate_per_hour)
+        self.position = None
+        self.history = []
+        self._lock = threading.RLock()
+
+    @staticmethod
+    def _reject(reason):
+        return {"status": "rejected", "reason": reason}
+
+    def open_position(
+        self,
+        candidate,
+        *,
+        timestamp_ms,
+        spot_reference_price,
+        perpetual_reference_price,
+    ):
+        """根据已通过成本筛选的候选机会，模拟两腿同时开仓。"""
+        with self._lock:
+            if self.position is not None:
+                return self._reject("套利模拟账户已有未平仓策略")
+            if not isinstance(candidate, dict):
+                return self._reject("套利候选数据格式无效")
+            if (
+                candidate.get("status") != "eligible"
+                or candidate.get("decision") != "SIMULATED_CANDIDATE"
+            ):
+                return self._reject("候选机会未通过成本筛选")
+            if (
+                isinstance(timestamp_ms, bool)
+                or not isinstance(timestamp_ms, int)
+                or timestamp_ms <= 0
+            ):
+                return self._reject("开仓时间戳无效")
+            if not _positive(spot_reference_price) or not _positive(
+                perpetual_reference_price
+            ):
+                return self._reject("两条腿的参考价格无效")
+
+            symbol = candidate.get("symbol")
+            direction = candidate.get("direction")
+            notional = candidate.get("spot_notional_usdt")
+            perp_notional = candidate.get("perpetual_notional_usdt")
+            if not isinstance(symbol, str) or not symbol.strip():
+                return self._reject("候选交易对无效")
+            if direction == "spot_long_perpetual_short":
+                spot_side, perpetual_side = "long", "short"
+            elif direction == "spot_short_perpetual_long":
+                spot_side, perpetual_side = "short", "long"
+                if not self.spot_borrow_available:
+                    return self._reject("模拟账户未确认现货借币可用")
+            else:
+                return self._reject("不支持的套利方向")
+            if not _positive(notional) or not _positive(perp_notional):
+                return self._reject("两条腿名义金额无效")
+
+            mismatch = abs(notional - perp_notional) / max(notional, perp_notional)
+            if mismatch > self.max_leg_mismatch_percent:
+                return self._reject("两条腿名义金额不匹配")
+            if notional > self.balance * self.max_notional_percent:
+                return self._reject("套利名义金额超过模拟账户上限")
+
+            spot_quantity = notional / spot_reference_price
+            perpetual_quantity = perp_notional / perpetual_reference_price
+            if not _positive(spot_quantity) or not _positive(perpetual_quantity):
+                return self._reject("计算得到的两腿数量无效")
+
+            # 采用不利成交价：买入更贵、卖出更便宜。
+            spot_entry = spot_reference_price * (
+                1 + self.slippage_rate
+                if spot_side == "long"
+                else 1 - self.slippage_rate
+            )
+            perp_entry = perpetual_reference_price * (
+                1 + self.slippage_rate
+                if perpetual_side == "long"
+                else 1 - self.slippage_rate
+            )
+            spot_entry_fee = spot_quantity * spot_entry * self.fee_rate
+            perp_entry_fee = (
+                perpetual_quantity * perp_entry * self.fee_rate
+            )
+            opening_fees = spot_entry_fee + perp_entry_fee
+            if not all(
+                _positive(value)
+                for value in (spot_entry, perp_entry, spot_quantity, perpetual_quantity)
+            ):
+                return self._reject("开仓成交计算无效")
+            if opening_fees >= self.balance:
+                return self._reject("开仓手续费超过模拟账户余额")
+
+            self.position = {
+                "symbol": symbol.strip().upper(),
+                "direction": direction,
+                "spot_side": spot_side,
+                "perpetual_side": perpetual_side,
+                "spot_quantity": spot_quantity,
+                "perpetual_quantity": perpetual_quantity,
+                "spot_entry_price": spot_entry,
+                "perpetual_entry_price": perp_entry,
+                "spot_notional_usdt": spot_quantity * spot_entry,
+                "perpetual_notional_usdt": (
+                    perpetual_quantity * perp_entry
+                ),
+                "opening_fees_usdt": opening_fees,
+                "funding_income_usdt": 0.0,
+                "borrow_cost_usdt": 0.0,
+                "last_accounting_timestamp_ms": timestamp_ms,
+                "opened_at_ms": timestamp_ms,
+                "funding_events": 0,
+            }
+            self.balance -= opening_fees
+            return {
+                "status": "opened",
+                "symbol": self.position["symbol"],
+                "spot_side": spot_side,
+                "perpetual_side": perpetual_side,
+                "spot_quantity": spot_quantity,
+                "perpetual_quantity": perpetual_quantity,
+                "spot_entry_price": spot_entry,
+                "perpetual_entry_price": perp_entry,
+                "opening_fees_usdt": round(opening_fees, 8),
+                "balance": round(self.balance, 8),
+                "mode": "paper_only",
+            }
+
+    def settle_funding(self, *, funding_rate, mark_price, timestamp_ms):
+        """按实际结算费率记账；正负费率均按永续腿方向计算现金流。"""
+        with self._lock:
+            if self.position is None:
+                return self._reject("当前没有待结算套利仓位")
+            if not _number(funding_rate) or abs(funding_rate) > 0.05:
+                return self._reject("实际资金费率无效或超出安全范围")
+            if not _positive(mark_price):
+                return self._reject("资金费结算标记价格无效")
+            if (
+                isinstance(timestamp_ms, bool)
+                or not isinstance(timestamp_ms, int)
+                or timestamp_ms <= self.position["last_accounting_timestamp_ms"]
+            ):
+                return self._reject("资金费结算时间戳重复、倒退或无效")
+
+            position = self.position
+            notional = position["perpetual_quantity"] * mark_price
+            side_sign = 1 if position["perpetual_side"] == "long" else -1
+            cashflow = -float(funding_rate) * side_sign * notional
+            elapsed_hours = (
+                timestamp_ms - position["last_accounting_timestamp_ms"]
+            ) / 3_600_000
+            borrow_cost = 0.0
+            if position["spot_side"] == "short":
+                borrow_cost = (
+                    position["spot_quantity"]
+                    * mark_price
+                    * self.spot_borrow_rate_per_hour
+                    * elapsed_hours
+                )
+            if not math.isfinite(cashflow) or not math.isfinite(borrow_cost):
+                return self._reject("资金费或借币成本计算溢出")
+
+            position["funding_income_usdt"] += cashflow
+            position["borrow_cost_usdt"] += borrow_cost
+            position["funding_events"] += 1
+            position["last_accounting_timestamp_ms"] = timestamp_ms
+            self.balance += cashflow - borrow_cost
+            return {
+                "status": "settled",
+                "funding_cashflow_usdt": round(cashflow, 8),
+                "borrow_cost_usdt": round(borrow_cost, 8),
+                "cumulative_funding_income_usdt": round(
+                    position["funding_income_usdt"], 8
+                ),
+                "balance": round(self.balance, 8),
+            }
+
+    def close_position(
+        self,
+        *,
+        timestamp_ms,
+        spot_reference_price,
+        perpetual_reference_price,
+        reason="manual_paper_close",
+    ):
+        """以两条腿均可成交为前提原子平仓；任一报价无效则不改变仓位。"""
+        with self._lock:
+            if self.position is None:
+                return self._reject("当前没有可平仓的套利仓位")
+            if (
+                isinstance(timestamp_ms, bool)
+                or not isinstance(timestamp_ms, int)
+                or timestamp_ms <= self.position["last_accounting_timestamp_ms"]
+            ):
+                return self._reject("平仓时间戳重复、倒退或无效")
+            if not _positive(spot_reference_price) or not _positive(
+                perpetual_reference_price
+            ):
+                return self._reject("两条腿平仓参考价格无效")
+            if not isinstance(reason, str) or not reason.strip():
+                return self._reject("平仓原因无效")
+
+            position = self.position
+            spot_exit = spot_reference_price * (
+                1 - self.slippage_rate
+                if position["spot_side"] == "long"
+                else 1 + self.slippage_rate
+            )
+            perp_exit = perpetual_reference_price * (
+                1 - self.slippage_rate
+                if position["perpetual_side"] == "long"
+                else 1 + self.slippage_rate
+            )
+            spot_sign = 1 if position["spot_side"] == "long" else -1
+            perp_sign = (
+                1 if position["perpetual_side"] == "long" else -1
+            )
+            spot_pnl = (
+                spot_exit - position["spot_entry_price"]
+            ) * position["spot_quantity"] * spot_sign
+            perp_pnl = (
+                perp_exit - position["perpetual_entry_price"]
+            ) * position["perpetual_quantity"] * perp_sign
+            closing_fees = (
+                position["spot_quantity"] * spot_exit * self.fee_rate
+                + position["perpetual_quantity"] * perp_exit * self.fee_rate
+            )
+            elapsed_hours = (
+                timestamp_ms - position["last_accounting_timestamp_ms"]
+            ) / 3_600_000
+            final_borrow_cost = 0.0
+            if position["spot_side"] == "short":
+                final_borrow_cost = (
+                    position["spot_quantity"]
+                    * spot_reference_price
+                    * self.spot_borrow_rate_per_hour
+                    * elapsed_hours
+                )
+
+            gross_pnl = spot_pnl + perp_pnl
+            net_pnl = (
+                gross_pnl
+                + position["funding_income_usdt"]
+                - position["opening_fees_usdt"]
+                - closing_fees
+                - position["borrow_cost_usdt"]
+                - final_borrow_cost
+            )
+            values = (
+                spot_exit,
+                perp_exit,
+                spot_pnl,
+                perp_pnl,
+                closing_fees,
+                final_borrow_cost,
+                net_pnl,
+            )
+            if not all(math.isfinite(value) for value in values):
+                return self._reject("平仓盈亏计算溢出")
+
+            # 结算时资金费及既往借币成本已经入账，余额只再扣除平仓
+            # 价格损益、开仓手续费（此前已扣）、平仓手续费和最后一段借币成本。
+            self.balance += gross_pnl - closing_fees - final_borrow_cost
+            record = {
+                **position,
+                "closed_at_ms": timestamp_ms,
+                "close_reason": reason.strip(),
+                "spot_exit_price": spot_exit,
+                "perpetual_exit_price": perp_exit,
+                "spot_gross_pnl_usdt": round(spot_pnl, 8),
+                "perpetual_gross_pnl_usdt": round(perp_pnl, 8),
+                "gross_pnl_usdt": round(gross_pnl, 8),
+                "closing_fees_usdt": round(closing_fees, 8),
+                "final_borrow_cost_usdt": round(final_borrow_cost, 8),
+                "net_pnl_usdt": round(net_pnl, 8),
+                "final_balance": round(self.balance, 8),
+                "funding_events": position["funding_events"],
+                "mode": "paper_only",
+            }
+            self.history.append(record)
+            self.position = None
+            return {"status": "closed", **record}
+
+    def get_state(self, *, spot_price=None, perpetual_price=None):
+        """返回账户和当前仓位快照；可选计算未实现价差盈亏。"""
+        with self._lock:
+            state = {
+                "mode": "paper_only",
+                "initial_balance": self.initial_balance,
+                "balance": round(self.balance, 8),
+                "closed_trades": len(self.history),
+                "has_open_position": self.position is not None,
+                "position": None,
+            }
+            if self.position is None:
+                return state
+
+            position = dict(self.position)
+            state["position"] = position
+            if spot_price is not None or perpetual_price is not None:
+                if not _positive(spot_price) or not _positive(perpetual_price):
+                    state["mark_status"] = "unavailable"
+                    return state
+                spot_sign = 1 if position["spot_side"] == "long" else -1
+                perp_sign = (
+                    1 if position["perpetual_side"] == "long" else -1
+                )
+                spot_pnl = (
+                    spot_price - position["spot_entry_price"]
+                ) * position["spot_quantity"] * spot_sign
+                perp_pnl = (
+                    perpetual_price - position["perpetual_entry_price"]
+                ) * position["perpetual_quantity"] * perp_sign
+                unrealized = (
+                    spot_pnl
+                    + perp_pnl
+                    + position["funding_income_usdt"]
+                    - position["opening_fees_usdt"]
+                    - position["borrow_cost_usdt"]
+                )
+                state["mark_status"] = "success"
+                state["unrealized_net_pnl_usdt"] = round(unrealized, 8)
+            return state
