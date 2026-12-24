@@ -97,6 +97,7 @@ def calculate_backtest_metrics(result):
 
     max_consecutive_losses = 0
     current_consecutive_losses = 0
+    losing_streaks = []
 
     max_consecutive_wins = 0
     current_consecutive_wins = 0
