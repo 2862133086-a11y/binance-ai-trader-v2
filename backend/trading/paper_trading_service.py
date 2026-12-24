@@ -1,4 +1,4 @@
-"""币安公开行情到模拟账户的服务编排层。
+        lease_error = self._account_lease_guard()\n        if lease_error is not None:\n            return lease_error\n        lease_error = self._account_lease_guard()\n        if lease_error is not None:\n            return lease_error\n        lease_error = self._account_lease_guard()\n        if lease_error is not None:\n            return lease_error\n        lease_error = self._account_lease_guard()\n        if lease_error is not None:\n            return lease_error\n        lease_error = self._account_lease_guard()\n        if lease_error is not None:\n            return lease_error\n        lease_error = self._account_lease_guard()\n        if lease_error is not None:\n            return lease_error\n        lease_error = self._account_lease_guard()\n        if lease_error is not None:\n            return lease_error\n        lease_error = self._account_lease_guard()\n        if lease_error is not None:\n            return lease_error\n        if execute:\n            lease_error = self._account_lease_guard()\n            if lease_error is not None:\n                return lease_error\n"""币安公开行情到模拟账户的服务编排层。
 
 只读取公开行情并调用 TradingEngine/PaperTrader，
 不会连接真实账户或发送真实订单。
@@ -56,6 +56,8 @@ class PaperTradingService:
         max_altcoin_price_jump_pct=0.03,
         order_state_store=None,
         account_key=None,
+        require_account_lease=None,
+        account_lease_ttl_seconds=60.0,
     ):
         self.kline_provider = (
             kline_provider
@@ -86,6 +88,28 @@ class PaperTradingService:
         ):
             raise ValueError("account_key 无效")
         self.account_key = self.account_key.strip()
+        if require_account_lease is None:
+            require_account_lease = os.getenv("PAPER_REQUIRE_ACCOUNT_LEASE", "false").strip().lower() in {"1", "true", "yes", "on"}
+        if not isinstance(require_account_lease, bool):
+            raise ValueError("require_account_lease必须是布尔值")
+        if (
+            isinstance(account_lease_ttl_seconds, bool)
+            or not isinstance(account_lease_ttl_seconds, (int, float))
+            or not math.isfinite(float(account_lease_ttl_seconds))
+            or not 5 <= float(account_lease_ttl_seconds) <= 3600
+        ):
+            raise ValueError("account_lease_ttl_seconds必须在5到3600秒之间")
+        self.require_account_lease = require_account_lease
+        self.account_lease_ttl_seconds = float(account_lease_ttl_seconds)
+        self.account_lease_owner_id = uuid.uuid4().hex
+        self._account_lease_acquired = (
+            self.order_state_store.acquire_account_lease(
+                self.account_key,
+                self.account_lease_owner_id,
+                ttl_seconds=self.account_lease_ttl_seconds,
+            )
+            if self.require_account_lease else True
+        )
 
         if trading_engine is None:
             self.trading_engine = TradingEngine(
@@ -166,6 +190,46 @@ class PaperTradingService:
 
         if not callable(self.order_book_source):
             raise ValueError("order_book_source 必须可调用")
+
+    def _account_lease_guard(self):
+        """每次账户写操作前续租；租约过期或被接管后fail closed。"""
+        if not self.require_account_lease:
+            return None
+        if not self._account_lease_acquired:
+            return {
+                "status": "reconciliation_required",
+                "reason": "当前模拟账户租约未获取，禁止写入",
+                "account_key": self.account_key,
+            }
+        try:
+            renewed = self.order_state_store.renew_account_lease(
+                self.account_key,
+                self.account_lease_owner_id,
+                ttl_seconds=self.account_lease_ttl_seconds,
+            )
+        except (ValueError, RuntimeError) as error:
+            renewed = False
+            detail = str(error)
+        else:
+            detail = "租约已过期或已被其他服务实例接管"
+        if not renewed:
+            self._account_lease_acquired = False
+            return {
+                "status": "reconciliation_required",
+                "reason": f"模拟账户租约丢失，拒绝继续写入：{detail}",
+                "account_key": self.account_key,
+            }
+        return None
+
+    def close(self):
+        """释放本服务持有的模拟账户租约；不修改账户、订单或持仓。"""
+        if not self.require_account_lease or not self._account_lease_acquired:
+            return False
+        released = self.order_state_store.release_account_lease(
+            self.account_key, self.account_lease_owner_id
+        )
+        self._account_lease_acquired = False
+        return released
 
     def evaluate_symbol(
         self,

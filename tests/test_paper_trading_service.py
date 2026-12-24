@@ -1319,3 +1319,29 @@ def test_reconciliation_report_marks_corrupt_intent_without_mutating_ledger(tmp_
     assert report["items"][0]["intent_status"] == "corrupt"
     assert store.get_order(registered["order_id"]) == before
     assert trader.position is None
+
+
+def test_service_account_lease_blocks_second_writer_until_owner_releases(tmp_path):
+    store = PaperOrderStateStore(tmp_path / "lease-service.sqlite3")
+    first = PaperTradingService(
+        order_state_store=store, account_key="lease-paper",
+        require_account_lease=True,
+    )
+    second = PaperTradingService(
+        order_state_store=store, account_key="lease-paper",
+        require_account_lease=True,
+    )
+    assert first._account_lease_acquired is True
+    assert second._account_lease_acquired is False
+    blocked = second.register_partial_open_order(
+        "BTCUSDT", "long", 0.01, stop_loss=95,
+    )
+    assert blocked["status"] == "reconciliation_required"
+    assert first.close() is True
+
+    third = PaperTradingService(
+        order_state_store=store, account_key="lease-paper",
+        require_account_lease=True,
+    )
+    assert third._account_lease_acquired is True
+    assert third.close() is True
