@@ -696,3 +696,104 @@ def test_analyze_rejects_take_profit_on_wrong_side(monkeypatch):
 
     assert result["status"] == "hold"
     assert "止盈目标" in result["reasons"][0]
+
+
+def test_analyze_rejects_signal_below_minimum_risk_reward(monkeypatch):
+    patch_analysis(monkeypatch)
+    original_decision = trading_engine_module.make_decision
+
+    def low_reward(*args, **kwargs):
+        result = original_decision(*args, **kwargs)
+        result["liquidity_target"] = 102
+        return result
+
+    monkeypatch.setattr(
+        trading_engine_module,
+        "make_decision",
+        low_reward,
+    )
+    engine = TradingEngine()
+
+    result = engine.analyze(
+        "BTCUSDT",
+        make_klines(),
+    )
+
+    assert result["status"] == "hold"
+    assert "风险收益比" in result["reasons"][0]
+
+
+def test_altcoin_requires_higher_minimum_risk_reward(monkeypatch):
+    patch_analysis(monkeypatch)
+    original_decision = trading_engine_module.make_decision
+
+    def medium_reward(*args, **kwargs):
+        result = original_decision(*args, **kwargs)
+        result["liquidity_target"] = 110
+        return result
+
+    monkeypatch.setattr(
+        trading_engine_module,
+        "make_decision",
+        medium_reward,
+    )
+    engine = TradingEngine()
+
+    normal_result = engine.analyze(
+        "BTCUSDT",
+        make_klines(),
+    )
+    altcoin_result = engine.analyze(
+        "DOGEUSDT",
+        make_klines(),
+        is_altcoin=True,
+    )
+
+    assert normal_result["status"] == "success"
+    assert altcoin_result["status"] == "hold"
+    assert "风险收益比" in altcoin_result["reasons"][0]
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"min_risk_reward_ratio": 0},
+        {"min_altcoin_risk_reward_ratio": 1},
+        {"min_risk_reward_ratio": 2, "min_altcoin_risk_reward_ratio": 1},
+        {"min_risk_reward_ratio": float("nan")},
+    ],
+)
+def test_trading_engine_rejects_invalid_risk_reward_thresholds(kwargs):
+    with pytest.raises(ValueError, match="风险收益比"):
+        TradingEngine(**kwargs)
+
+
+def test_execute_rechecks_risk_reward_after_order_book_fill():
+    trader = PaperTrader(
+        fee_rate=0,
+        slippage_rate=0,
+    )
+    engine = TradingEngine(paper_trader=trader)
+    analysis = {
+        "status": "success",
+        "symbol": "BTCUSDT",
+        "decision": "LONG",
+        "is_altcoin": False,
+        "short_approved": False,
+        "current_price": 100,
+        "atr": 1,
+        "stop_loss": 95,
+        "take_profit": 107.5,
+    }
+
+    result = engine.execute(
+        analysis,
+        entry_price=100,
+        entry_timestamp=time.time(),
+        entry_symbol="BTCUSDT",
+        order_book=make_order_book(),
+    )
+
+    assert result["status"] == "rejected"
+    assert "实际风险收益比" in result["reason"]
+    assert trader.position is None
