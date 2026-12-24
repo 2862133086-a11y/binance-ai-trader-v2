@@ -106,6 +106,29 @@ def build_funding_paper_margin_provider(margin_assumptions, *, max_loss_usdt):
     from backend.risk.funding_arbitrage_margin import estimate_funding_arbitrage_margin
 
     assumptions = dict(margin_assumptions)
+    required_assumptions = {
+        "spot_collateral_rate",
+        "perpetual_initial_margin_rate",
+        "perpetual_maintenance_margin_rate",
+        "additional_buffer_rate",
+        "minimum_maintenance_coverage",
+    }
+    if not required_assumptions.issubset(assumptions):
+        raise ValueError("margin_assumptions缺少必需的保证金率字段")
+    validation = estimate_funding_arbitrage_margin(
+        {
+            "spot_side": "long",
+            "perpetual_side": "short",
+            "spot_quantity": 0.001,
+            "perpetual_quantity": 0.001,
+        },
+        spot_price=100.0,
+        perpetual_price=100.0,
+        account_equity_usdt=200.0,
+        **assumptions,
+    )
+    if validation.get("status") != "success":
+        raise ValueError("margin_assumptions无效：" + str(validation.get("reason")))
 
     def provide(position, account, snapshot):
         if not isinstance(position, dict) or not isinstance(account, dict):
