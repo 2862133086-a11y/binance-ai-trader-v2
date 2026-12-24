@@ -204,6 +204,50 @@ def test_cli_emergency_pause_works_during_live_lease_but_resume_is_fenced(tmp_pa
 
 
 
+def test_backup_verification_rejects_non_finite_snapshot_json(tmp_path):
+    import sqlite3
+    import pytest
+
+    database = tmp_path / "non-finite.sqlite3"
+    store = PaperOrderStateStore(database)
+    store.save_account_snapshot(
+        "non-finite", {"balance": 200, "position": None}, expected_version=0,
+    )
+    backup = tmp_path / "non-finite-backup.sqlite3"
+    store.backup_to(backup)
+
+    with sqlite3.connect(backup) as connection:
+        connection.execute(
+            "UPDATE paper_account_snapshots SET payload_json=? WHERE account_key=?",
+            ('{"balance":NaN,"position":null}', "non-finite"),
+        )
+
+    with pytest.raises(ValueError, match="非标准数值|非有限数值"):
+        PaperOrderStateStore.verify_backup(backup)
+
+
+def test_backup_verification_rejects_overflowing_snapshot_json(tmp_path):
+    import sqlite3
+    import pytest
+
+    database = tmp_path / "overflow.sqlite3"
+    store = PaperOrderStateStore(database)
+    store.save_account_snapshot(
+        "overflow", {"balance": 200, "position": None}, expected_version=0,
+    )
+    backup = tmp_path / "overflow-backup.sqlite3"
+    store.backup_to(backup)
+
+    with sqlite3.connect(backup) as connection:
+        connection.execute(
+            "UPDATE paper_account_snapshots SET payload_json=? WHERE account_key=?",
+            ('{"balance":1e999,"position":null}', "overflow"),
+        )
+
+    with pytest.raises(ValueError, match="非有限数值"):
+        PaperOrderStateStore.verify_backup(backup)
+
+
 def test_backup_rejects_symlink_source_and_destination(tmp_path):
     import pytest
 
