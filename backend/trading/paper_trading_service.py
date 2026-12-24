@@ -359,6 +359,25 @@ class PaperTradingService:
                 "reason": "持久化账户快照缺失或格式无效，禁止新开仓",
                 "account_key": self.account_key,
             }
+        # load_account_snapshot负责JSON/哈希层校验；这里再用当前账户配置
+        # 做一次PaperTrader语义校验，防止运行期间出现结构正确但字段无效的快照。
+        try:
+            validator = PaperTrader(
+                initial_balance=trader.initial_balance,
+                fee_rate=trader.fee_rate,
+                slippage_rate=trader.slippage_rate,
+                max_daily_loss_percent=trader.max_daily_loss_percent,
+                max_consecutive_losses=trader.max_consecutive_losses,
+                allow_short=trader.allow_short,
+                cooldown_seconds=trader.cooldown_seconds,
+            )
+            validator._load_state(payload=snapshot["state"])
+        except Exception as error:
+            return {
+                "status": "reconciliation_required",
+                "reason": f"持久化账户快照语义校验失败：{type(error).__name__}",
+                "account_key": self.account_key,
+            }
         try:
             active_orders = self.order_state_store.list_orders(
                 active_only=True, account_key=self.account_key,
