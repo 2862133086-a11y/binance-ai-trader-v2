@@ -302,7 +302,10 @@ class FundingPaperExecutionConfig:
                     values.get("FUNDING_PAPER_POSITION_POLL_SECONDS", "10")
                 ),
                 reentry_cooldown_seconds=int(
-                    values.get("FUNDING_PAPER_REENTRY_COOLDOWN_SECONDS", "3600")
+                    values.get(
+                        "FUNDING_PAPER_ENTRY_COOLDOWN_SECONDS",
+                        values.get("FUNDING_PAPER_REENTRY_COOLDOWN_SECONDS", "3600"),
+                    )
                 ),
                 max_loss_usdt=float(
                     values.get("FUNDING_PAPER_MAX_LOSS_USDT", "1.0")
