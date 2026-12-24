@@ -178,10 +178,22 @@ class FundingArbitragePaperSupervisor:
             cycles += 1
             if max_cycles is not None and cycles >= max_cycles:
                 break
+            child_result = (
+                last_result.get("result")
+                if isinstance(last_result, dict)
+                and isinstance(last_result.get("result"), dict)
+                else {}
+            )
+            position_opened = child_result.get("status") in {
+                "opened", "position_active"
+            }
             interval = (
                 self.position_poll_interval_seconds
                 if isinstance(last_result, dict)
-                and last_result.get("route") == "position_lifecycle"
+                and (
+                    last_result.get("route") == "position_lifecycle"
+                    or position_opened
+                )
                 else self.poll_interval_seconds
             )
             if isinstance(last_result, dict) and last_result.get("status") == "cooldown":
