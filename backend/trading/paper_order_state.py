@@ -956,7 +956,7 @@ class PaperOrderStateStore:
             db.execute("BEGIN IMMEDIATE")
             try:
                 row = db.execute(
-                    "SELECT owner_id, lease_until FROM paper_account_leases WHERE account_key=?",
+                    "SELECT owner_id, lease_until, updated_at FROM paper_account_leases WHERE account_key=?",
                     (key,),
                 ).fetchone()
                 if row is not None and timestamp < row["updated_at"]:
@@ -1144,7 +1144,7 @@ class PaperOrderStateStore:
             return
         key = PaperOrderStateStore._account_key(account_key)
         row = db.execute(
-            "SELECT owner_id, lease_until FROM paper_account_leases WHERE account_key=?",
+            "SELECT owner_id, lease_until, updated_at FROM paper_account_leases WHERE account_key=?",
             (key,),
         ).fetchone()
         if row is None:
