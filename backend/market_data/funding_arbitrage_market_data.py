@@ -162,6 +162,7 @@ def get_historical_funding_settlement_events(
                 raise ValueError(f"第{index}条结算前现货K线时间或收盘价无效")
 
             records.append({
+                "funding_event_id": f"binance:futures:funding:{symbol}:{timestamp}",
                 "timestamp_ms": timestamp,
                 "funding_rate": rate,
                 "mark_price": mark_price,
