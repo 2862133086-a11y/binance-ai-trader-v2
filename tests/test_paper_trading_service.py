@@ -460,3 +460,100 @@ def test_service_does_not_fetch_entry_quotes_when_position_is_open(monkeypatch):
     assert result["status"] == "rejected"
     assert "已有持仓" in result["reason"]
     assert calls == []
+
+
+
+def test_websocket_anomaly_rejects_stale_event_before_rest_confirmation(
+    monkeypatch,
+):
+    calls = []
+    service, trader = make_service(
+        monkeypatch,
+        price_source=lambda symbol: calls.append(symbol),
+    )
+    trader.open_position(
+        symbol="BTCUSDT",
+        side="long",
+        quantity=0.1,
+        entry_price=100,
+        stop_loss=95,
+    )
+
+    result = service.handle_websocket_price({
+        "symbol": "BTCUSDT",
+        "price": 90,
+        "timestamp": int(time.time() * 1000) - 60_000,
+        "status": "anomaly",
+        "price_anomaly": True,
+    })
+
+    assert result["status"] == "rejected"
+    assert "过期" in result["reason"]
+    assert calls == []
+    assert trader.position is not None
+
+
+def test_websocket_anomaly_rejects_older_rest_confirmation(monkeypatch):
+    event_timestamp = int(time.time() * 1000)
+    service, trader = make_service(
+        monkeypatch,
+        price_source=lambda symbol: {
+            "status": "success",
+            "symbol": symbol,
+            "price": 90,
+            "timestamp": event_timestamp - 1000,
+        },
+    )
+    trader.open_position(
+        symbol="BTCUSDT",
+        side="long",
+        quantity=0.1,
+        entry_price=100,
+        stop_loss=95,
+    )
+
+    result = service.handle_websocket_price({
+        "symbol": "BTCUSDT",
+        "price": 90,
+        "timestamp": event_timestamp,
+        "status": "anomaly",
+        "price_anomaly": True,
+    })
+
+    assert result["status"] == "rejected"
+    assert "早于" in result["reason"]
+    assert trader.position is not None
+
+
+def test_service_returns_rejection_when_ticker_source_raises(monkeypatch):
+    def broken_source(symbol):
+        raise RuntimeError("ticker source failed")
+
+    service, trader = make_service(
+        monkeypatch,
+        price_source=broken_source,
+    )
+
+    result = service.evaluate_symbol("BTCUSDT", execute=True)
+
+    assert result["status"] == "rejected"
+    assert result["stage"] == "ticker"
+    assert "ticker source failed" in result["reason"]
+    assert trader.position is None
+
+
+def test_service_returns_rejection_when_order_book_source_raises(monkeypatch):
+    def broken_source(symbol):
+        raise RuntimeError("order book source failed")
+
+    service, trader = make_service(
+        monkeypatch,
+        order_book_source=broken_source,
+    )
+
+    result = service.evaluate_symbol("BTCUSDT", execute=True)
+
+    assert result["status"] == "rejected"
+    assert result["stage"] == "order_book"
+    assert "order book source failed" in result["reason"]
+    assert trader.position is None
