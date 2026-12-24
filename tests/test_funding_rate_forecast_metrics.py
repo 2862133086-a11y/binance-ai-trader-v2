@@ -2,6 +2,10 @@ import pytest
 
 from backend.backtest.funding_rate_forecast_metrics import (
     evaluate_funding_forecast_accuracy,
+    evaluate_stored_funding_forecast_accuracy,
+)
+from backend.market_data.funding_arbitrage_history_store import (
+    FundingArbitrageHistoryStore,
 )
 
 
@@ -101,3 +105,38 @@ def test_forecast_accuracy_returns_insufficient_when_no_target_matches():
     assert result["metrics"]["sample_count"] == 0
     assert result["unmatched_forecast_count"] == 1
     assert result["unmatched_actual_count"] == 1
+
+def test_stored_forecast_accuracy_loads_only_matching_target_window():
+    store = FundingArbitrageHistoryStore(":memory:")
+    target = 1_700_000_000_000
+    try:
+        store.record_forecast_snapshot(
+            symbol="BTCUSDT",
+            forecast_timestamp_ms=target - 3_600_000,
+            target_funding_time_ms=target,
+            predicted_funding_rate=0.001,
+            source="ewma_baseline_v1",
+        )
+        store.record_settlement_events(
+            "BTCUSDT",
+            [{
+                "timestamp_ms": target,
+                "funding_rate": 0.0015,
+                "mark_price": 100_000,
+                "spot_price": 100_000,
+                "spot_price_timestamp_ms": target - 1,
+                "spot_price_source": "previous_closed_1m",
+            }],
+        )
+        result = evaluate_stored_funding_forecast_accuracy(
+            store,
+            "BTCUSDT",
+            start_time_ms=target,
+            end_time_ms=target,
+        )
+        assert result["status"] == "success"
+        assert result["metrics"]["mae"] == pytest.approx(0.0005)
+        assert result["matched_events"][0]["source"] == "ewma_baseline_v1"
+    finally:
+        store.close()
+
