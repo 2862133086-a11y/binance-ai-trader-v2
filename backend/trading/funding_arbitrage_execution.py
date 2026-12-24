@@ -67,8 +67,16 @@ class FundingArbitrageExecutionCoordinator:
             ):
                 return self._reject("候选双腿名义金额无效")
 
+            account_limit = (
+                self.paper_trader.balance
+                * self.paper_trader.max_notional_percent
+            )
+            if max(float(spot_notional), float(perp_notional)) > account_limit:
+                return self._reject("候选套利名义金额超过模拟账户上限")
             spot_filled = float(spot_notional) * float(spot_fill_fraction)
             perp_filled = float(perp_notional) * float(perpetual_fill_fraction)
+            if not math.isfinite(spot_filled + perp_filled):
+                return self._reject("模拟成交名义金额计算溢出")
             if spot_filled == 0 and perp_filled == 0:
                 event = {
                     "status": "no_fill", "spot_filled_usdt": 0.0,
