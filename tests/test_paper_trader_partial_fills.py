@@ -18,7 +18,16 @@ def make_trader(tmp_path, **kwargs):
 
 
 def submit_order(store, order_id="open-partial", quantity=0.2):
-    store.register_order(order_id, "BTCUSDT", "BUY", quantity, created_at=1)
+    store.register_order_with_intent(
+        order_id, "BTCUSDT", "BUY", quantity,
+        account_key="partial-open",
+        intent={
+            "intent_type": "OPEN", "symbol": "BTCUSDT", "side": "long",
+            "quantity": quantity, "stop_loss": 95, "take_profit": None,
+            "is_altcoin": False, "short_approved": False,
+        },
+        created_at=1,
+    )
     return store.apply_event(
         order_id,
         event_id=f"{order_id}:submitted",
