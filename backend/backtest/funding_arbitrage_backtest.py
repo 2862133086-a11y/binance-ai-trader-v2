@@ -61,6 +61,18 @@ def build_funding_arbitrage_backtest_signal_from_store(
         return {"status": "error", "reason": "回测信号时间顺序无效"}
     if not _valid_number(funding_interval_hours) or not 0 < funding_interval_hours <= 24:
         return {"status": "error", "reason": "资金费结算间隔无效"}
+    if max_forecast_age_ms is not None and (
+        isinstance(max_forecast_age_ms, bool)
+        or not isinstance(max_forecast_age_ms, int)
+        or max_forecast_age_ms <= 0
+    ):
+        return {"status": "error", "reason": "预测最大数据年龄无效"}
+    if (
+        isinstance(max_borrow_confirmation_age_ms, bool)
+        or not isinstance(max_borrow_confirmation_age_ms, int)
+        or max_borrow_confirmation_age_ms < 0
+    ):
+        return {"status": "error", "reason": "借币确认最大数据年龄无效"}
     interval_ms = int(funding_interval_hours * 3_600_000)
     if interval_ms <= 0:
         return {"status": "error", "reason": "资金费结算间隔换算无效"}
