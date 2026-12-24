@@ -3004,3 +3004,31 @@ def test_close_fill_rejects_invalid_numeric_inputs_without_mutation(tmp_path, fi
     order = store.get_order(registered["order_id"])
     assert order.status == "SUBMITTED"
     assert order.filled_quantity == 0
+
+
+@pytest.mark.parametrize("invalid_value", ["maybe", "enabled", "2", "true-ish"])
+def test_service_rejects_ambiguous_account_lease_environment(
+    tmp_path, monkeypatch, invalid_value,
+):
+    store = PaperOrderStateStore(tmp_path / "invalid-lease-env.sqlite3")
+    monkeypatch.setenv("PAPER_REQUIRE_ACCOUNT_LEASE", invalid_value)
+    with pytest.raises(ValueError, match="PAPER_REQUIRE_ACCOUNT_LEASE"):
+        PaperTradingService(
+            order_state_store=store,
+            account_key="invalid-lease-env",
+        )
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("true", True), ("1", True), ("yes", True), ("on", True),
+        ("false", False), ("0", False), ("no", False), ("off", False),
+        ("", False),
+    ],
+)
+def test_account_lease_environment_boolean_parser(monkeypatch, raw, expected):
+    from backend.trading.paper_trading_service import _parse_bool_env
+
+    monkeypatch.setenv("PAPER_REQUIRE_ACCOUNT_LEASE", raw)
+    assert _parse_bool_env("PAPER_REQUIRE_ACCOUNT_LEASE") is expected
