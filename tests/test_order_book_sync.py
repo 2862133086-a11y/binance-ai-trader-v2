@@ -106,3 +106,13 @@ def test_snapshot_rejects_invalid_depth_parameter():
     book = FuturesOrderBookSynchronizer("BTCUSDT")
     book.load_snapshot(snapshot())
     assert book.snapshot(depth=True)["status"] == "error"
+
+
+def test_first_event_after_snapshot_uses_update_range_not_previous_event_id():
+    book = FuturesOrderBookSynchronizer("BTCUSDT")
+    book.load_snapshot(snapshot(100))
+    # First buffered diff may refer to an event preceding the REST snapshot;
+    # U/u range, not pu, is the bridge condition for the first event.
+    result = book.add_event(event(100, 102, 99, [["100.00", "1"]]))
+    assert result["status"] == "updated"
+    assert book.snapshot()["last_update_id"] == 102
