@@ -283,9 +283,13 @@ def test_backup_verification_rejects_broken_order_event_chain(tmp_path):
         created_at=1,
     )
     store.apply_event(
-        "event-chain-order", event_id="event-chain-fill",
-        status="FILLED", filled_quantity=1, average_fill_price=100,
-        event_time=2,
+        "event-chain-order", event_id="event-chain-submit",
+        status="SUBMITTED", event_time=2,
+    )
+    store.apply_event(
+        "event-chain-order", event_id="event-chain-partial",
+        status="PARTIALLY_FILLED", filled_quantity=0.5,
+        average_fill_price=100, event_time=3,
     )
     backup = tmp_path / "event-backup.sqlite3"
     store.backup_to(backup)
@@ -293,7 +297,7 @@ def test_backup_verification_rejects_broken_order_event_chain(tmp_path):
     with sqlite3.connect(backup) as connection:
         connection.execute(
             "UPDATE paper_order_events SET from_status=? WHERE event_id=?",
-            ("NEW", "event-chain-fill"),
+            ("NEW", "event-chain-partial"),
         )
 
     with pytest.raises(ValueError, match="订单事件状态链"):
@@ -315,6 +319,10 @@ def test_backup_verification_rejects_order_version_event_count_drift(tmp_path):
             "is_altcoin": False, "short_approved": False,
         },
         created_at=1,
+    )
+    store.apply_event(
+        "event-count-order", event_id="event-count-submit",
+        status="SUBMITTED", event_time=2,
     )
     backup = tmp_path / "event-count-backup.sqlite3"
     store.backup_to(backup)
