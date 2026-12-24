@@ -78,6 +78,7 @@ class FundingArbitragePaperTrader:
         self._state_store = state_store
         self._account_key = account_key
         self._state_version = 0
+        self._defer_persistence = False
         if self._state_store is not None:
             self._restore_or_initialize_persisted_state()
 
@@ -165,7 +166,50 @@ class FundingArbitragePaperTrader:
         self.history = copy.deepcopy(snapshot["history"])
         self.execution_events = copy.deepcopy(snapshot["execution_events"])
 
+    def _begin_order_execution_transaction(self):
+        """暂缓本次订单终态操作中的单独账户快照提交。"""
+        with self._lock:
+            if self._defer_persistence:
+                raise RuntimeError("模拟账户已处于订单原子结算中")
+            before = self._capture_mutable_state()
+            self._defer_persistence = True
+            return before
+
+    def _finish_order_execution_transaction(self, order_state_machine, result, before):
+        """原子提交账户变更与订单执行结果；失败时恢复内存账户。"""
+        with self._lock:
+            self._defer_persistence = False
+            if self._state_store is None:
+                completed = order_state_machine.complete_execution(result)
+                if completed.get("status") != "completed":
+                    self._restore_mutable_state(before)
+                return completed
+            if getattr(order_state_machine, "_state_store", None) is not self._state_store:
+                self._restore_mutable_state(before)
+                return {
+                    "status": "rejected",
+                    "reason": "订单状态与模拟账户未使用同一个SQLite存储，拒绝非原子结算",
+                }
+            try:
+                completed = order_state_machine.complete_execution_with_account(
+                    self._state_store,
+                    self._account_key,
+                    self._export_persisted_state(),
+                    expected_account_version=self._state_version,
+                    result=result,
+                )
+                if completed.get("status") != "completed":
+                    self._restore_mutable_state(before)
+                    return completed
+                self._state_version = completed["account_version"]
+                return completed
+            except Exception as exc:
+                self._restore_mutable_state(before)
+                return {"status": "rejected", "reason": f"原子结算失败：{exc}"}
+
     def _persist_mutation(self, before):
+        if self._defer_persistence:
+            return None
         if self._state_store is None:
             return None
         try:
