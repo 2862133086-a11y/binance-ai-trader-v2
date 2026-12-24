@@ -78,7 +78,7 @@ def test_status_cli_shows_account_pause_active_orders_and_audit(tmp_path, capsys
     )
     store.apply_event(
         "status-order", event_id="status-submit", status="SUBMITTED",
-        expected_version=0, event_time=1, account_key="status-account",
+        expected_version=0, account_key="status-account",
     )
     control = store.get_account_control("status-account")
     store.set_account_trading_paused(
