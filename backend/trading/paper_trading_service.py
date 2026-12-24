@@ -1123,9 +1123,26 @@ class PaperTradingService:
                 expected_version=0,
             )
             submitted = self.order_state_store.get_order(order_id)
+            if submitted is None or submitted.status != "SUBMITTED":
+                raise RuntimeError("平仓订单未能进入SUBMITTED状态")
             order_context["order_id"] = order_id
             order_context["submitted_at"] = created_at
             order_context["reason"] = reason
+
+            # 在成交事务前先将活动平仓订单绑定到持仓快照。
+            # 若进程在此后崩溃，恢复检查可以从position.close_order_id定位订单，
+            # 而不是留下一个无法从账户快照反向发现的活动订单。
+            bound_position = type(current_position)(
+                **{
+                    **current_position.__dict__,
+                    "close_order_id": order_id,
+                    "close_order_filled_quantity": 0.0,
+                }
+            )
+            self.trading_engine.paper_trader._persist_state(
+                position=bound_position
+            )
+            self.trading_engine.paper_trader.position = bound_position
             return {
                 "order_id": order_id,
                 "version": submitted.version,
