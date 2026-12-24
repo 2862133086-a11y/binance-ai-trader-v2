@@ -87,6 +87,9 @@ class FuturesOrderBookSynchronizer:
         self.last_update_id = event["u"]
         self._has_stream_event = True
 
+    def _is_crossed(self):
+        return bool(self._bids and self._asks) and max(self._bids) >= min(self._asks)
+
     def _invalidate(self, reason, event=None):
         self.synchronized = False
         self._has_stream_event = False
@@ -125,6 +128,8 @@ class FuturesOrderBookSynchronizer:
             return self._invalidate("检测到 diff depth 序列缺口，订单簿已失效，必须重新获取 REST 快照", parsed)
 
         self._apply_event(parsed)
+        if self._is_crossed():
+            return self._invalidate("订单簿出现交叉盘口，已失效并要求重新获取 REST 快照")
         return {"status": "updated", "synchronized": True, "last_update_id": self.last_update_id}
 
     def load_snapshot(self, snapshot):
@@ -161,6 +166,8 @@ class FuturesOrderBookSynchronizer:
                 return self._invalidate("REST 快照与缓冲 diff depth 无法连续衔接，必须重新获取快照")
             self._apply_event(event)
 
+        if self._is_crossed():
+            return self._invalidate("REST 快照同步后出现交叉盘口，订单簿已失效")
         self.synchronized = True
         return {"status": "synchronized", "synchronized": True, "last_update_id": self.last_update_id}
 
