@@ -273,3 +273,15 @@ def test_paginated_history_loader_rejects_invalid_limits():
         page_size=50, max_events=201,
     )["status"] == "error"
 
+def test_single_page_loader_can_report_empty_page_for_pagination(monkeypatch):
+    start, funding_time, end = fixture_times()
+    patch_payloads(monkeypatch, [[]])
+    result = market.get_historical_funding_settlement_events(
+        "BTCUSDT",
+        start_time_ms=start,
+        end_time_ms=end,
+        allow_empty=True,
+    )
+    assert result["status"] == "empty"
+    assert result["data"] == []
+
