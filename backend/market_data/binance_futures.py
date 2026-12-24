@@ -3,6 +3,7 @@
 
 import json
 import math
+import time
 from urllib.request import urlopen
 from urllib.parse import urlencode
 from urllib.error import URLError, HTTPError
@@ -66,6 +67,95 @@ def get_futures_price(symbol="BTCUSDT"):
 
     except (ValueError, TypeError, KeyError, OverflowError) as error:
         message = f"行情数据处理失败：{error}"
+
+    except Exception as error:
+        message = f"未知错误：{error}"
+
+    return {
+        "symbol": symbol,
+        "status": "error",
+        "message": message,
+    }
+
+
+def get_futures_order_book(symbol="BTCUSDT", limit=100):
+    """获取币安 USDT 永续合约公开订单簿深度。"""
+
+    if not isinstance(symbol, str):
+        return {
+            "symbol": str(symbol),
+            "status": "error",
+            "message": "币种名称必须是字符串",
+        }
+
+    symbol = symbol.strip().upper()
+
+    if not symbol or not symbol.isalnum() or len(symbol) > 30:
+        return {
+            "symbol": symbol,
+            "status": "error",
+            "message": "币种名称格式无效",
+        }
+
+    allowed_limits = {5, 10, 20, 50, 100, 500, 1000}
+
+    if (
+        isinstance(limit, bool)
+        or not isinstance(limit, int)
+        or limit not in allowed_limits
+    ):
+        return {
+            "symbol": symbol,
+            "status": "error",
+            "message": "订单簿limit必须是币安支持的档位",
+        }
+
+    params = urlencode({
+        "symbol": symbol,
+        "limit": limit,
+    })
+    url = f"{BASE_URL}/fapi/v1/depth?{params}"
+
+    try:
+        with urlopen(url, timeout=REQUEST_TIMEOUT) as response:
+            data = json.loads(
+                response.read().decode("utf-8")
+            )
+
+        if not isinstance(data, dict):
+            raise ValueError("订单簿接口返回的数据格式错误")
+
+        bids = data.get("bids")
+        asks = data.get("asks")
+        last_update_id = data.get("lastUpdateId")
+
+        if not isinstance(bids, list) or not isinstance(asks, list):
+            raise ValueError("订单簿买卖盘格式无效")
+
+        if (
+            isinstance(last_update_id, bool)
+            or not isinstance(last_update_id, int)
+            or last_update_id < 0
+        ):
+            raise ValueError("订单簿更新编号无效")
+
+        return {
+            "symbol": symbol,
+            "status": "success",
+            "timestamp": int(time.time() * 1000),
+            "last_update_id": last_update_id,
+            "bids": bids,
+            "asks": asks,
+        }
+
+    except HTTPError as error:
+        message = f"HTTP 请求失败：{error.code}"
+
+    except URLError as error:
+        message = f"网络连接失败：{error.reason}"
+
+    except (ValueError, TypeError, KeyError, OverflowError) as error:
+        message = f"订单簿数据处理失败：{error}"
 
     except Exception as error:
         message = f"未知错误：{error}"
