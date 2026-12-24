@@ -3,6 +3,8 @@
 只将风险监控结果路由到 PaperTrader 的模拟平仓方法。
 行情过期或风险数据无效时不会使用旧价格强行平仓。
 """
+import math
+
 from backend.risk.funding_arbitrage_guard import assess_funding_arbitrage_risk
 from backend.risk.funding_arbitrage_margin import estimate_funding_arbitrage_margin
 
@@ -34,11 +36,58 @@ class FundingArbitrageRiskController:
         margin_assumptions=None,
     ):
         state = self.paper_trader.get_state()
+        if not isinstance(state, dict):
+            return {
+                "status": "invalid",
+                "decision": "PAUSE_AND_REFRESH",
+                "reasons": ["模拟账户状态格式无效"],
+                "mode": "paper_only",
+            }
         position = state.get("position")
         if not state.get("has_open_position") or not isinstance(position, dict):
             return {
                 "status": "no_position",
                 "decision": "HOLD",
+                "mode": "paper_only",
+            }
+
+        balance = state.get("balance")
+        bankrupt = state.get("bankrupt")
+        if (
+            isinstance(balance, bool)
+            or not isinstance(balance, (int, float))
+            or not math.isfinite(float(balance))
+            or not isinstance(bankrupt, bool)
+        ):
+            return {
+                "status": "invalid",
+                "decision": "PAUSE_AND_REFRESH",
+                "reasons": ["模拟账户余额或破产状态无效"],
+                "mode": "paper_only",
+            }
+        if bankrupt or balance <= 0:
+            close_result = self.paper_trader.close_position(
+                timestamp_ms=timestamp_ms,
+                spot_reference_price=spot_price,
+                perpetual_reference_price=perpetual_price,
+                reason="paper_account_insolvent_emergency_exit",
+            )
+            if close_result.get("status") != "closed":
+                return {
+                    "status": "exit_failed",
+                    "decision": "EXIT_REQUIRED",
+                    "reasons": ["模拟账户权益耗尽或已标记破产"],
+                    "action": "none",
+                    "close_result": close_result,
+                    "mode": "paper_only",
+                    "warning": "账户权益耗尽后模拟双腿平仓失败，必须人工对账。",
+                }
+            return {
+                "status": "exited",
+                "decision": "EXIT_REQUIRED",
+                "reasons": ["模拟账户权益耗尽或已标记破产"],
+                "action": "paper_position_closed",
+                "close_result": close_result,
                 "mode": "paper_only",
             }
 
