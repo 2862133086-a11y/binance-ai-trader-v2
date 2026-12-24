@@ -3,8 +3,9 @@
 
 import math
 import threading
+import time
 
-from .data_validator import validate_market_data, validate_price
+from .data_validator import validate_market_data, validate_price, validate_timestamp
 
 
 class MarketDataMonitor:
@@ -23,8 +24,23 @@ class MarketDataMonitor:
 
         self.last_timestamps = {}
         self.last_prices = {}
+        self._received_count = 0
+        self._accepted_count = 0
+        self._rejected_counts = {
+            "invalid_format": 0,
+            "invalid_price": 0,
+            "invalid_timestamp": 0,
+            "duplicate_or_old": 0,
+            "other": 0,
+        }
 
         self._lock = threading.Lock()
+
+    def _reject(self, category):
+        with self._lock:
+            self._received_count += 1
+            self._rejected_counts[category] += 1
+        return False
 
     def check(self, data, update_price=True):
         """
@@ -42,32 +58,30 @@ class MarketDataMonitor:
         """
 
         if not isinstance(data, dict):
-            return False
+            return self._reject("invalid_format")
 
         symbol = data.get("symbol")
 
         if not isinstance(symbol, str):
-            return False
+            return self._reject("invalid_format")
 
         symbol = symbol.strip().upper()
 
-        if not symbol:
-            return False
+        if not symbol or not isinstance(update_price, bool):
+            return self._reject("invalid_format")
 
-        if not isinstance(update_price, bool):
-            return False
-
-        if not validate_market_data(
-            data,
-            max_delay=self.max_delay,
-        ):
-            return False
+        if not validate_price(data.get("price")):
+            return self._reject("invalid_price")
+        if not validate_timestamp(data.get("timestamp"), max_delay=self.max_delay):
+            return self._reject("invalid_timestamp")
+        if not validate_market_data(data, max_delay=self.max_delay):
+            return self._reject("other")
 
         try:
             timestamp = float(data["timestamp"])
             price = float(data["price"])
         except (TypeError, ValueError, OverflowError):
-            return False
+            return self._reject("other")
 
         # 统一使用毫秒时间戳存储，避免秒/毫秒混用导致
         # 同一行情源在单位切换时出现错误的时间倒退判断。
@@ -78,18 +92,21 @@ class MarketDataMonitor:
         )
 
         if not math.isfinite(timestamp_ms):
-            return False
+            return self._reject("invalid_timestamp")
 
         with self._lock:
+            self._received_count += 1
             previous_timestamp = self.last_timestamps.get(symbol)
 
             if (
                 previous_timestamp is not None
                 and timestamp_ms <= previous_timestamp
             ):
+                self._rejected_counts["duplicate_or_old"] += 1
                 return False
 
             self.last_timestamps[symbol] = timestamp_ms
+            self._accepted_count += 1
 
             if update_price:
                 self.last_prices[symbol] = price
@@ -136,6 +153,64 @@ class MarketDataMonitor:
 
             if not symbol:
                 raise ValueError("symbol 不能为空")
+
+
+    def snapshot(self, now_ms=None):
+        """返回可供API/仪表盘使用的行情质量快照与陈旧告警。"""
+        if now_ms is None:
+            now_ms = int(time.time() * 1000)
+        if (
+            isinstance(now_ms, bool)
+            or not isinstance(now_ms, int)
+            or now_ms < 0
+        ):
+            raise ValueError("now_ms必须是非负毫秒整数")
+
+        with self._lock:
+            symbols = {}
+            alerts = []
+            stale_after_ms = self.max_delay * 1000
+            for symbol, timestamp in self.last_timestamps.items():
+                age_ms = max(0.0, now_ms - timestamp)
+                stale = age_ms > stale_after_ms
+                symbols[symbol] = {
+                    "last_timestamp_ms": timestamp,
+                    "age_ms": round(age_ms, 3),
+                    "last_price": self.last_prices.get(symbol),
+                    "status": "stale" if stale else "healthy",
+                }
+                if stale:
+                    alerts.append({
+                        "type": "stale_market_data",
+                        "symbol": symbol,
+                        "age_ms": round(age_ms, 3),
+                    })
+
+            if not symbols:
+                status = "unknown"
+            elif alerts:
+                status = "degraded"
+            else:
+                status = "healthy"
+
+            return {
+                "status": status,
+                "max_delay_seconds": self.max_delay,
+                "received_count": self._received_count,
+                "accepted_count": self._accepted_count,
+                "rejected_count": sum(self._rejected_counts.values()),
+                "rejected_by_reason": dict(self._rejected_counts),
+                "symbols": symbols,
+                "alerts": alerts,
+            }
+
+    def reset_metrics(self):
+        """重置计数器，不清除行情时间戳和最新价格。"""
+        with self._lock:
+            self._received_count = 0
+            self._accepted_count = 0
+            for key in self._rejected_counts:
+                self._rejected_counts[key] = 0
 
             self.last_timestamps.pop(symbol, None)
             self.last_prices.pop(symbol, None)
