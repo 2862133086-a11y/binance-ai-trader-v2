@@ -543,7 +543,6 @@ def _paper_margin_provider(position, account, snapshot):
             balance, spot_quantity, perpetual_quantity, spot_entry,
             perpetual_entry, spot_price, perpetual_price,
         ))
-        or balance < 0
         or min(spot_quantity, perpetual_quantity, spot_entry, perpetual_entry,
                spot_price, perpetual_price) <= 0
         or spot_side not in {"long", "short"}
