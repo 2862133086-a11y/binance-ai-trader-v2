@@ -199,7 +199,7 @@ def test_execute_opens_only_simulated_position():
     }
 
     result = engine.execute(
-        analysis,
+        engine._seal_analysis(analysis),
         entry_price=100.05,
         entry_timestamp=time.time(),
         entry_symbol="BTCUSDT",
@@ -230,7 +230,7 @@ def test_execute_enforces_altcoin_position_and_risk_limits():
     }
 
     result = engine.execute(
-        analysis,
+        engine._seal_analysis(analysis),
         entry_price=100,
         entry_timestamp=time.time(),
         entry_symbol="DOGEUSDT",
@@ -257,7 +257,7 @@ def test_execute_rejects_stale_quote():
     }
 
     result = engine.execute(
-        analysis,
+        engine._seal_analysis(analysis),
         entry_price=100,
         entry_timestamp=time.time() - 60,
         entry_symbol="BTCUSDT",
@@ -283,7 +283,7 @@ def test_execute_rejects_entry_price_far_from_analysis():
     }
 
     result = engine.execute(
-        analysis,
+        engine._seal_analysis(analysis),
         entry_price=101,
         entry_timestamp=time.time(),
         entry_symbol="BTCUSDT",
@@ -310,7 +310,7 @@ def test_execute_rejects_short_without_short_approval():
     }
 
     result = engine.execute(
-        analysis,
+        engine._seal_analysis(analysis),
         entry_price=100,
         entry_timestamp=time.time(),
         entry_symbol="BTCUSDT",
@@ -336,7 +336,7 @@ def test_execute_rejects_invalid_market_timestamp():
     }
 
     result = engine.execute(
-        analysis,
+        engine._seal_analysis(analysis),
         entry_price=100,
         entry_timestamp=True,
         entry_symbol="BTCUSDT",
@@ -379,7 +379,7 @@ def test_execute_short_requires_and_accepts_short_audit_evidence():
     }
 
     result = engine.execute(
-        analysis,
+        engine._seal_analysis(analysis),
         entry_price=100,
         entry_timestamp=time.time(),
         entry_symbol="BTCUSDT",
@@ -405,7 +405,7 @@ def test_execute_rejects_quote_for_different_symbol():
     }
 
     result = engine.execute(
-        analysis,
+        engine._seal_analysis(analysis),
         entry_price=100,
         entry_timestamp=time.time(),
         entry_symbol="ETHUSDT",
@@ -517,7 +517,7 @@ def test_full_real_analysis_to_paper_execution_pipeline():
     assert analysis["stop_loss"] < analysis["current_price"]
 
     execution = engine.execute(
-        analysis,
+        engine._seal_analysis(analysis),
         entry_price=analysis["current_price"],
         entry_timestamp=time.time(),
         entry_symbol="BTCUSDT",
@@ -549,7 +549,7 @@ def test_execute_rejects_missing_order_book():
     }
 
     result = engine.execute(
-        analysis,
+        engine._seal_analysis(analysis),
         entry_price=100,
         entry_timestamp=time.time(),
         entry_symbol="BTCUSDT",
@@ -577,7 +577,7 @@ def test_execute_rejects_stale_order_book():
     book["timestamp"] = int((time.time() - 60) * 1000)
 
     result = engine.execute(
-        analysis,
+        engine._seal_analysis(analysis),
         entry_price=100,
         entry_timestamp=time.time(),
         entry_symbol="BTCUSDT",
@@ -606,7 +606,7 @@ def test_execute_rejects_order_book_with_excessive_spread():
     book["asks"] = [["101", "1000"]]
 
     result = engine.execute(
-        analysis,
+        engine._seal_analysis(analysis),
         entry_price=100,
         entry_timestamp=time.time(),
         entry_symbol="BTCUSDT",
@@ -641,7 +641,7 @@ def test_execute_uses_order_book_estimated_fill_as_entry_reference():
     ]
 
     result = engine.execute(
-        analysis,
+        engine._seal_analysis(analysis),
         entry_price=100,
         entry_timestamp=time.time(),
         entry_symbol="BTCUSDT",
@@ -667,7 +667,7 @@ def test_execute_rejects_quote_far_from_order_book_mid():
     }
 
     result = engine.execute(
-        analysis,
+        engine._seal_analysis(analysis),
         entry_price=100.6,
         entry_timestamp=time.time(),
         entry_symbol="BTCUSDT",
@@ -792,7 +792,7 @@ def test_execute_rechecks_risk_reward_after_order_book_fill():
     }
 
     result = engine.execute(
-        analysis,
+        engine._seal_analysis(analysis),
         entry_price=100,
         entry_timestamp=time.time(),
         entry_symbol="BTCUSDT",
@@ -824,7 +824,7 @@ def test_execute_rechecks_reward_ratio_after_simulated_entry_slippage():
     }
 
     result = engine.execute(
-        analysis,
+        engine._seal_analysis(analysis),
         entry_price=100,
         entry_timestamp=time.time(),
         entry_symbol="BTCUSDT",
@@ -856,7 +856,7 @@ def test_execute_rejects_order_book_too_old_relative_to_quote():
     book["timestamp"] = int((quote_timestamp - 5) * 1000)
 
     result = engine.execute(
-        analysis,
+        engine._seal_analysis(analysis),
         entry_price=100,
         entry_timestamp=quote_timestamp,
         entry_symbol="BTCUSDT",
@@ -892,7 +892,7 @@ def test_execute_rejects_forged_short_approval_without_bearish_evidence():
     }
 
     result = engine.execute(
-        analysis,
+        engine._seal_analysis(analysis),
         entry_price=100,
         entry_timestamp=time.time(),
         entry_symbol="BTCUSDT",
@@ -930,7 +930,7 @@ def test_execute_rechecks_nearby_support_from_price_structure():
     }
 
     result = engine.execute(
-        analysis,
+        engine._seal_analysis(analysis),
         entry_price=100,
         entry_timestamp=time.time(),
         entry_symbol="BTCUSDT",
@@ -943,3 +943,85 @@ def test_execute_rechecks_nearby_support_from_price_structure():
         "支撑" in reason
         for reason in result["short_audit"]["reason"]
     )
+
+
+
+def test_execute_rejects_analysis_without_engine_signature():
+    engine = TradingEngine()
+    analysis = {
+        "status": "success",
+        "symbol": "BTCUSDT",
+        "decision": "LONG",
+        "is_altcoin": False,
+        "short_approved": False,
+        "current_price": 100,
+        "atr": 1,
+        "stop_loss": 95,
+        "take_profit": 110,
+    }
+
+    result = engine.execute(
+        analysis,
+        entry_price=100,
+        entry_timestamp=time.time(),
+        entry_symbol="BTCUSDT",
+        order_book=make_order_book(),
+    )
+
+    assert result["status"] == "rejected"
+    assert "未由当前交易引擎签发" in result["reason"]
+
+
+def test_execute_rejects_analysis_modified_after_signing():
+    engine = TradingEngine()
+    analysis = {
+        "status": "success",
+        "symbol": "BTCUSDT",
+        "decision": "LONG",
+        "is_altcoin": False,
+        "short_approved": False,
+        "current_price": 100,
+        "atr": 1,
+        "stop_loss": 95,
+        "take_profit": 110,
+    }
+    engine._seal_analysis(analysis)
+    analysis["stop_loss"] = 99
+
+    result = engine.execute(
+        analysis,
+        entry_price=100,
+        entry_timestamp=time.time(),
+        entry_symbol="BTCUSDT",
+        order_book=make_order_book(),
+    )
+
+    assert result["status"] == "rejected"
+    assert "内容已被修改" in result["reason"]
+
+
+def test_execute_rejects_analysis_signed_by_another_engine():
+    first_engine = TradingEngine()
+    second_engine = TradingEngine()
+    analysis = {
+        "status": "success",
+        "symbol": "BTCUSDT",
+        "decision": "LONG",
+        "is_altcoin": False,
+        "short_approved": False,
+        "current_price": 100,
+        "atr": 1,
+        "stop_loss": 95,
+        "take_profit": 110,
+    }
+    first_engine._seal_analysis(analysis)
+
+    result = second_engine.execute(
+        analysis,
+        entry_price=100,
+        entry_timestamp=time.time(),
+        entry_symbol="BTCUSDT",
+        order_book=make_order_book(),
+    )
+
+    assert result["status"] == "rejected"
