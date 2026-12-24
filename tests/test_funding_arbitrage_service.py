@@ -74,6 +74,7 @@ def test_negative_funding_requires_structured_borrow_confirmation(monkeypatch):
         "available": True,
         "timestamp_ms": now,
         "source": "borrow_availability_provider",
+        "borrow_rate_per_hour": 0.00001,
     }
     result = evaluate(-0.001, forecast_timestamp=now, spot_borrow_confirmation=confirmation)
     assert result["decision"] == "SIMULATED_CANDIDATE"
@@ -98,6 +99,7 @@ def test_service_rejects_stale_borrow_confirmation(monkeypatch):
         "available": True,
         "timestamp_ms": snapshot["timestamp_ms"] - 30_001,
         "source": "borrow_provider",
+        "borrow_rate_per_hour": 0.00001,
     }
     result = evaluate(-0.001, forecast_timestamp=snapshot["timestamp_ms"], spot_borrow_confirmation=confirmation)
     assert result["decision"] == "HOLD"
@@ -124,4 +126,41 @@ def test_service_rejects_malformed_or_mismatched_market_snapshot(monkeypatch):
     monkeypatch.setattr(service, "get_funding_arbitrage_market_snapshot", lambda symbol: malformed)
     missing = evaluate(forecast=forecast(timestamp=malformed["timestamp_ms"]))
     assert missing["decision"] == "HOLD"
+
+def test_negative_funding_requires_sourced_borrow_rate(monkeypatch):
+    snapshot = market_snapshot()
+    monkeypatch.setattr(service, "get_funding_arbitrage_market_snapshot", lambda symbol: snapshot)
+    confirmation = {
+        "symbol": "BTCUSDT",
+        "available": True,
+        "timestamp_ms": snapshot["timestamp_ms"],
+        "source": "borrow_provider",
+    }
+    result = evaluate(
+        -0.001,
+        forecast_timestamp=snapshot["timestamp_ms"],
+        spot_borrow_confirmation=confirmation,
+    )
+    assert result["decision"] == "HOLD"
+    assert "借币小时利率" in result["reason"]
+
+
+def test_negative_funding_rejects_borrow_rate_override_mismatch(monkeypatch):
+    snapshot = market_snapshot()
+    monkeypatch.setattr(service, "get_funding_arbitrage_market_snapshot", lambda symbol: snapshot)
+    confirmation = {
+        "symbol": "BTCUSDT",
+        "available": True,
+        "timestamp_ms": snapshot["timestamp_ms"],
+        "source": "borrow_provider",
+        "borrow_rate_per_hour": 0.00001,
+    }
+    result = evaluate(
+        -0.001,
+        forecast_timestamp=snapshot["timestamp_ms"],
+        spot_borrow_confirmation=confirmation,
+        spot_borrow_rate_per_hour=0.0,
+    )
+    assert result["decision"] == "HOLD"
+    assert "不一致" in result["reason"]
 
