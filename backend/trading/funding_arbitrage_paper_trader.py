@@ -290,6 +290,8 @@ class FundingArbitragePaperTrader:
             ):
                 return self._reject("独立执行成本时间戳无效")
             amount = float(amount_usdt)
+            if amount > self.balance:
+                return self._reject("独立紧急退出成本超过模拟账户余额")
             self.balance -= amount
             event = {
                 "type": "unhedged_emergency_unwind",
