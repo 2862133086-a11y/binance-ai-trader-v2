@@ -1094,3 +1094,32 @@ def test_execute_rejects_replay_of_previously_used_analysis():
 
     assert replay["status"] == "rejected"
     assert "已经尝试执行过" in replay["reason"]
+
+
+
+def test_analyze_rejects_future_injected_current_time():
+    engine = TradingEngine()
+    future_time = int(time.time() * 1000) + 60_000
+
+    result = engine.analyze(
+        "BTCUSDT",
+        [],
+        current_time=future_time,
+    )
+
+    assert result["status"] == "hold"
+    assert "不能位于当前真实时间之后" in result["reasons"][0]
+
+
+@pytest.mark.parametrize("current_time", [True, -1, 1.5, "123"])
+def test_analyze_rejects_invalid_injected_current_time(current_time):
+    engine = TradingEngine()
+
+    result = engine.analyze(
+        "BTCUSDT",
+        [],
+        current_time=current_time,
+    )
+
+    assert result["status"] == "hold"
+    assert "非负毫秒整数" in result["reasons"][0]
