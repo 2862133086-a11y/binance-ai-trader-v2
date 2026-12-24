@@ -3062,6 +3062,7 @@ def test_service_uses_synchronized_websocket_depth_for_paper_execution(monkeypat
     {"status": "success", "synchronized": False, "age_ms": 1},
     {"status": "success", "synchronized": True, "age_ms": 5001},
     {"status": "success", "synchronized": True},
+    {"status": "success", "synchronized": True, "age_ms": 1, "last_update_id": 1, "symbol": "BTCUSDT"},
 ])
 def test_service_rejects_unsynchronized_or_stale_websocket_depth(monkeypatch, book, tmp_path):
     monkeypatch.setenv("PAPER_ORDER_DB_PATH", str(tmp_path / "ws-depth-reject.sqlite3"))
