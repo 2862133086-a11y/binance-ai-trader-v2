@@ -5,6 +5,7 @@ import json
 import math
 import time
 from urllib.request import urlopen
+from backend.market_data.http_client import request_json
 from urllib.parse import urlencode
 from urllib.error import URLError, HTTPError
 
@@ -36,10 +37,7 @@ def get_futures_price(symbol="BTCUSDT"):
     url = f"{BASE_URL}/fapi/v1/ticker/price?{params}"
 
     try:
-        with urlopen(url, timeout=REQUEST_TIMEOUT) as response:
-            data = json.loads(
-                response.read().decode("utf-8")
-            )
+        data = request_json(url, timeout=REQUEST_TIMEOUT, opener=urlopen)
 
         if not isinstance(data, dict):
             raise ValueError("行情接口返回的数据格式错误")
@@ -121,10 +119,7 @@ def get_futures_order_book(symbol="BTCUSDT", limit=100):
     url = f"{BASE_URL}/fapi/v1/depth?{params}"
 
     try:
-        with urlopen(url, timeout=REQUEST_TIMEOUT) as response:
-            data = json.loads(
-                response.read().decode("utf-8")
-            )
+        data = request_json(url, timeout=REQUEST_TIMEOUT, opener=urlopen)
 
         if not isinstance(data, dict):
             raise ValueError("订单簿接口返回的数据格式错误")
@@ -176,10 +171,7 @@ def get_futures_24h_tickers():
     url = f"{BASE_URL}/fapi/v1/ticker/24hr"
 
     try:
-        with urlopen(url, timeout=REQUEST_TIMEOUT) as response:
-            data = json.loads(
-                response.read().decode("utf-8")
-            )
+        data = request_json(url, timeout=REQUEST_TIMEOUT, opener=urlopen)
 
         if not isinstance(data, list):
             raise ValueError("24小时行情接口返回的数据格式错误")
@@ -275,8 +267,7 @@ def get_futures_open_interest_history(symbol="BTCUSDT", period="5m", limit=12):
     query = urlencode({"symbol": symbol, "period": period, "limit": limit})
     url = f"{BASE_URL}/futures/data/openInterestHist?{query}"
     try:
-        with urlopen(url, timeout=REQUEST_TIMEOUT) as response:
-            payload = json.loads(response.read().decode("utf-8"))
+        payload = request_json(url, timeout=REQUEST_TIMEOUT, opener=urlopen)
         if not isinstance(payload, list) or len(payload) < 2:
             raise ValueError("未平仓量历史数据不足")
 
@@ -343,8 +334,7 @@ def get_futures_funding_rate(symbol="BTCUSDT", limit=1):
     query = urlencode({"symbol": symbol, "limit": limit})
     url = f"{BASE_URL}/fapi/v1/fundingRate?{query}"
     try:
-        with urlopen(url, timeout=REQUEST_TIMEOUT) as response:
-            payload = json.loads(response.read().decode("utf-8"))
+        payload = request_json(url, timeout=REQUEST_TIMEOUT, opener=urlopen)
         if not isinstance(payload, list) or not payload:
             raise ValueError("资金费率历史数据为空")
 
