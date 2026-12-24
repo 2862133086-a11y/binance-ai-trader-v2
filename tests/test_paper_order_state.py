@@ -144,3 +144,110 @@ def test_list_orders_filters_unresolved_orders_and_is_deterministic(tmp_path):
     assert store.list_orders(active_only=True, limit=1)[0].order_id == "z-order"
     with pytest.raises(ValueError, match="limit"):
         store.list_orders(limit=0)
+
+
+
+def test_account_snapshot_uses_versioned_sqlite_storage(tmp_path):
+    store = make_store(tmp_path)
+    assert store.load_account_snapshot("paper-main") is None
+    version = store.save_account_snapshot(
+        "paper-main", {"balance": 200.0, "position": None}, expected_version=0
+    )
+    assert version == 1
+    restored = store.load_account_snapshot("paper-main")
+    assert restored["version"] == 1
+    assert restored["state"]["balance"] == 200.0
+    with pytest.raises(RuntimeError, match="版本冲突"):
+        store.save_account_snapshot(
+            "paper-main", {"balance": 999.0}, expected_version=0
+        )
+    assert store.load_account_snapshot("paper-main")["state"]["balance"] == 200.0
+
+
+def test_account_and_order_fill_commit_atomically_and_is_idempotent(tmp_path):
+    store = make_store(tmp_path)
+    store.save_account_snapshot(
+        "paper-main", {"balance": 200.0, "position": None}, expected_version=0
+    )
+    store.register_order("atomic-1", "BTCUSDT", "BUY", 0.5, created_at=10)
+    store.apply_event(
+        "atomic-1", event_id="atomic-1:submitted", status="SUBMITTED",
+        expected_version=0, event_time=11,
+    )
+    result = store.commit_account_fill(
+        "paper-main",
+        {"balance": 199.95, "position": {"symbol": "BTCUSDT", "quantity": 0.5}},
+        expected_account_version=1,
+        order_id="atomic-1",
+        expected_order_version=1,
+        filled_quantity=0.5,
+        average_fill_price=100.0,
+        event_id="atomic-1:atomic-fill",
+        event_time=12,
+    )
+    assert result["account_version"] == 2
+    assert result["order"].status == "FILLED"
+    assert result["idempotent_replay"] is False
+    replay = store.commit_account_fill(
+        "paper-main",
+        {"balance": 199.95, "position": {"symbol": "BTCUSDT", "quantity": 0.5}},
+        expected_account_version=1,
+        order_id="atomic-1",
+        expected_order_version=1,
+        filled_quantity=0.5,
+        average_fill_price=100.0,
+        event_id="atomic-1:atomic-fill",
+        event_time=12,
+    )
+    assert replay["idempotent_replay"] is True
+    assert replay["account_version"] == 2
+    assert store.load_account_snapshot("paper-main")["state"]["balance"] == 199.95
+    assert [event["to_status"] for event in store.list_events("atomic-1")] == [
+        "SUBMITTED", "FILLED"
+    ]
+
+
+def test_atomic_account_order_commit_rolls_back_both_on_version_conflict(tmp_path):
+    store = make_store(tmp_path)
+    store.save_account_snapshot(
+        "paper-main", {"balance": 200.0}, expected_version=0
+    )
+    store.register_order("atomic-2", "ETHUSDT", "BUY", 1, created_at=10)
+    store.apply_event(
+        "atomic-2", event_id="atomic-2:submitted", status="SUBMITTED",
+        expected_version=0, event_time=11,
+    )
+    with pytest.raises(RuntimeError, match="账户版本冲突"):
+        store.commit_account_fill(
+            "paper-main", {"balance": 190.0},
+            expected_account_version=0,
+            order_id="atomic-2", expected_order_version=1,
+            filled_quantity=1, average_fill_price=10,
+            event_id="atomic-2:fill", event_time=12,
+        )
+    assert store.load_account_snapshot("paper-main")["state"]["balance"] == 200.0
+    assert store.get_order("atomic-2").status == "SUBMITTED"
+    assert len(store.list_events("atomic-2")) == 1
+
+
+def test_atomic_commit_rejects_partial_quantity_and_conflicting_event_reuse(tmp_path):
+    store = make_store(tmp_path)
+    store.save_account_snapshot("paper-main", {"balance": 200.0}, expected_version=0)
+    store.register_order("atomic-3", "BTCUSDT", "BUY", 2, created_at=10)
+    store.apply_event("atomic-3", event_id="atomic-3:s", status="SUBMITTED", event_time=11)
+    with pytest.raises(ValueError, match="完整订单数量"):
+        store.commit_account_fill(
+            "paper-main", {"balance": 199.0}, expected_account_version=1,
+            order_id="atomic-3", expected_order_version=1,
+            filled_quantity=1, average_fill_price=100,
+            event_id="atomic-3:partial", event_time=12,
+        )
+    assert store.get_order("atomic-3").status == "SUBMITTED"
+    assert store.load_account_snapshot("paper-main")["version"] == 1
+    with pytest.raises(ValueError, match="event_id"):
+        store.commit_account_fill(
+            "paper-main", {"balance": 199.0}, expected_account_version=1,
+            order_id="atomic-3", expected_order_version=1,
+            filled_quantity=2, average_fill_price=100,
+            event_id="atomic-3:s", event_time=12,
+        )

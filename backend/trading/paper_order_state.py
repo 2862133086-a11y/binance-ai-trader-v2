@@ -130,6 +130,12 @@ class PaperOrderStateStore:
                 );
                 CREATE INDEX IF NOT EXISTS idx_paper_order_events_order
                     ON paper_order_events(order_id, created_at);
+                CREATE TABLE IF NOT EXISTS paper_account_snapshots (
+                    account_key TEXT PRIMARY KEY,
+                    version INTEGER NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    updated_at REAL NOT NULL
+                );
             """)
 
     @staticmethod
@@ -186,6 +192,202 @@ class PaperOrderStateStore:
         with self._connect() as db:
             rows = db.execute(query, params).fetchall()
         return [self._from_row(row) for row in rows]
+
+
+    @staticmethod
+    def _account_key(value: str) -> str:
+        if not isinstance(value, str) or not value.strip() or len(value.strip()) > 128:
+            raise ValueError("account_key 必须是 1 到 128 个字符")
+        return value.strip()
+
+    @staticmethod
+    def _account_payload(state: dict[str, Any]) -> str:
+        if not isinstance(state, dict):
+            raise ValueError("模拟账户快照必须是对象")
+        try:
+            return json.dumps(
+                state, ensure_ascii=False, allow_nan=False,
+                sort_keys=True, separators=(",", ":"),
+            )
+        except (TypeError, ValueError, OverflowError) as error:
+            raise ValueError("模拟账户快照不可序列化") from error
+
+    def load_account_snapshot(self, account_key: str) -> dict[str, Any] | None:
+        key = self._account_key(account_key)
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT version, payload_json, updated_at FROM paper_account_snapshots WHERE account_key=?",
+                (key,),
+            ).fetchone()
+        if row is None:
+            return None
+        try:
+            state = json.loads(row["payload_json"])
+        except (TypeError, ValueError) as error:
+            raise ValueError("模拟账户快照损坏") from error
+        if not isinstance(state, dict):
+            raise ValueError("模拟账户快照格式无效")
+        return {
+            "account_key": key,
+            "version": row["version"],
+            "updated_at": row["updated_at"],
+            "state": state,
+        }
+
+    def save_account_snapshot(
+        self, account_key: str, state: dict[str, Any], *, expected_version: int
+    ) -> int:
+        key = self._account_key(account_key)
+        if isinstance(expected_version, bool) or not isinstance(expected_version, int) or expected_version < 0:
+            raise ValueError("账户快照版本号无效")
+        payload = self._account_payload(state)
+        now = time.time()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                row = db.execute(
+                    "SELECT version FROM paper_account_snapshots WHERE account_key=?",
+                    (key,),
+                ).fetchone()
+                actual = row["version"] if row else 0
+                if actual != expected_version:
+                    raise RuntimeError("模拟账户版本冲突，拒绝覆盖")
+                new_version = actual + 1
+                if row is None:
+                    db.execute(
+                        "INSERT INTO paper_account_snapshots(account_key, version, payload_json, updated_at) VALUES (?, ?, ?, ?)",
+                        (key, new_version, payload, now),
+                    )
+                else:
+                    db.execute(
+                        "UPDATE paper_account_snapshots SET version=?, payload_json=?, updated_at=? WHERE account_key=? AND version=?",
+                        (new_version, payload, now, key, actual),
+                    )
+                db.commit()
+                return new_version
+            except Exception:
+                db.rollback()
+                raise
+
+    def commit_account_fill(
+        self,
+        account_key: str,
+        account_state: dict[str, Any],
+        *,
+        expected_account_version: int,
+        order_id: str,
+        expected_order_version: int,
+        filled_quantity: float,
+        average_fill_price: float,
+        event_id: str,
+        event_time: float | None = None,
+    ) -> dict[str, Any]:
+        """同一SQLite事务内提交账户快照、订单FILLED状态和成交事件。"""
+        key = self._account_key(account_key)
+        payload = self._account_payload(account_state)
+        if not isinstance(order_id, str) or not order_id.strip():
+            raise ValueError("order_id 无效")
+        if not isinstance(event_id, str) or not event_id.strip():
+            raise ValueError("event_id 无效")
+        for version in (expected_account_version, expected_order_version):
+            if isinstance(version, bool) or not isinstance(version, int) or version < 0:
+                raise ValueError("账户或订单版本号无效")
+        fill_qty = _number(filled_quantity, "filled_quantity")
+        fill_price = _number(average_fill_price, "average_fill_price")
+        timestamp = time.time() if event_time is None else _number(event_time, "event_time", allow_zero=True)
+        digest_payload = {
+            "account_key": key, "account_state": json.loads(payload),
+            "order_id": order_id, "filled_quantity": fill_qty,
+            "average_fill_price": fill_price,
+        }
+        digest = hashlib.sha256(
+            json.dumps(digest_payload, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                prior = db.execute(
+                    "SELECT payload_hash, order_id FROM paper_order_events WHERE event_id=?",
+                    (event_id,),
+                ).fetchone()
+                if prior is not None:
+                    if prior["payload_hash"] != digest or prior["order_id"] != order_id:
+                        raise ValueError("event_id 已被不同原子结算内容使用")
+                    account = db.execute(
+                        "SELECT version FROM paper_account_snapshots WHERE account_key=?",
+                        (key,),
+                    ).fetchone()
+                    order_row = db.execute(
+                        "SELECT * FROM paper_orders WHERE order_id=?", (order_id,)
+                    ).fetchone()
+                    if account is None or order_row is None or order_row["status"] != "FILLED":
+                        raise RuntimeError("幂等结算记录与当前账户/订单状态不一致")
+                    db.commit()
+                    return {
+                        "account_version": account["version"],
+                        "order": self._from_row(order_row),
+                        "idempotent_replay": True,
+                    }
+
+                account = db.execute(
+                    "SELECT version FROM paper_account_snapshots WHERE account_key=?",
+                    (key,),
+                ).fetchone()
+                actual_account_version = account["version"] if account else 0
+                if actual_account_version != expected_account_version:
+                    raise RuntimeError("模拟账户版本冲突，原子成交未提交")
+                order_row = db.execute(
+                    "SELECT * FROM paper_orders WHERE order_id=?", (order_id,)
+                ).fetchone()
+                if order_row is None:
+                    raise KeyError(f"订单不存在：{order_id}")
+                old = self._from_row(order_row)
+                if old.version != expected_order_version:
+                    raise RuntimeError("订单版本冲突，原子成交未提交")
+                if old.status != "SUBMITTED":
+                    raise RuntimeError("仅SUBMITTED订单允许首次原子成交")
+                if not math.isclose(fill_qty, old.quantity, rel_tol=1e-9, abs_tol=1e-12):
+                    raise ValueError("当前原子开仓成交必须等于完整订单数量")
+                if timestamp < old.updated_at:
+                    raise ValueError("成交事件时间早于订单更新时间")
+
+                new_account_version = actual_account_version + 1
+                if account is None:
+                    db.execute(
+                        "INSERT INTO paper_account_snapshots(account_key, version, payload_json, updated_at) VALUES (?, ?, ?, ?)",
+                        (key, new_account_version, payload, timestamp),
+                    )
+                else:
+                    db.execute(
+                        "UPDATE paper_account_snapshots SET version=?, payload_json=?, updated_at=? WHERE account_key=? AND version=?",
+                        (new_account_version, payload, timestamp, key, actual_account_version),
+                    )
+                updated_count = db.execute(
+                    """UPDATE paper_orders SET status='FILLED', filled_quantity=?,
+                       average_fill_price=?, updated_at=?, version=version+1,
+                       rejection_reason=NULL WHERE order_id=? AND version=? AND status='SUBMITTED'""",
+                    (fill_qty, fill_price, timestamp, order_id, expected_order_version),
+                ).rowcount
+                if updated_count != 1:
+                    raise RuntimeError("订单CAS冲突，原子成交未提交")
+                db.execute(
+                    """INSERT INTO paper_order_events
+                       (event_id, order_id, payload_hash, from_status, to_status, created_at)
+                       VALUES (?, ?, ?, 'SUBMITTED', 'FILLED', ?)""",
+                    (event_id, order_id, digest, timestamp),
+                )
+                updated_order = db.execute(
+                    "SELECT * FROM paper_orders WHERE order_id=?", (order_id,)
+                ).fetchone()
+                db.commit()
+                return {
+                    "account_version": new_account_version,
+                    "order": self._from_row(updated_order),
+                    "idempotent_replay": False,
+                }
+            except Exception:
+                db.rollback()
+                raise
 
     def list_events(self, order_id: str) -> list[dict]:
         with self._connect() as db:
