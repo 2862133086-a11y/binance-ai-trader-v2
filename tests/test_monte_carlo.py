@@ -1,6 +1,6 @@
 import pytest
 
-from backend.backtest.monte_carlo import run_monte_carlo
+from backend.backtest.monte_carlo import extract_trade_returns, run_monte_carlo
 
 
 def test_bootstrap_is_reproducible_and_returns_risk_distribution():
@@ -59,3 +59,77 @@ def test_monte_carlo_rejects_invalid_inputs(kwargs):
 def test_bootstrap_rejects_extreme_return_that_overflows_equity():
     with pytest.raises(ValueError, match="溢出"):
         run_monte_carlo([1e308], initial_balance=200, simulations=100)
+
+
+def test_extract_trade_returns_uses_net_pnl_and_previous_equity():
+    result = {
+        "initial_balance": 200,
+        "final_balance": 198,
+        "trades": [
+            {
+                "gross_pnl": 5,
+                "fees": 1,
+                "net_pnl": 4,
+                "balance": 204,
+                "bankrupt": False,
+            },
+            {
+                "gross_pnl": -5,
+                "fees": 1,
+                "net_pnl": -6,
+                "balance": 198,
+                "bankrupt": False,
+            },
+        ],
+    }
+
+    returns = extract_trade_returns(result)
+
+    assert returns == pytest.approx([0.02, -6 / 204])
+    report = run_monte_carlo(
+        returns, initial_balance=200, simulations=100, method="shuffle"
+    )
+    assert report["sample_trades"] == 2
+
+
+def test_extract_trade_returns_rejects_inconsistent_balance_chain():
+    result = {
+        "initial_balance": 200,
+        "final_balance": 205,
+        "trades": [{
+            "gross_pnl": 5,
+            "fees": 0,
+            "net_pnl": 5,
+            "balance": 206,
+            "bankrupt": False,
+        }],
+    }
+
+    with pytest.raises(ValueError, match="余额链"):
+        extract_trade_returns(result)
+
+
+def test_extract_trade_returns_rejects_trades_after_bankruptcy():
+    result = {
+        "initial_balance": 200,
+        "final_balance": 10,
+        "trades": [
+            {
+                "gross_pnl": -210,
+                "fees": 0,
+                "net_pnl": -210,
+                "balance": -10,
+                "bankrupt": True,
+            },
+            {
+                "gross_pnl": 20,
+                "fees": 0,
+                "net_pnl": 20,
+                "balance": 10,
+                "bankrupt": False,
+            },
+        ],
+    }
+
+    with pytest.raises(ValueError, match="破产后"):
+        extract_trade_returns(result)
