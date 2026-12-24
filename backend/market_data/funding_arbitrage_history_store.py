@@ -266,6 +266,7 @@ class FundingArbitrageHistoryStore:
         *,
         target_funding_time_ms,
         as_of_timestamp_ms,
+        max_age_ms=None,
     ):
         """读取指定结算事件在给定时点之前最新可用的预测快照。
 
@@ -280,6 +281,16 @@ class FundingArbitrageHistoryStore:
             or target_funding_time_ms <= as_of_timestamp_ms
         ):
             raise ValueError("预测查询时点必须早于目标结算时间")
+        if max_age_ms is not None and (
+            isinstance(max_age_ms, bool)
+            or not isinstance(max_age_ms, int)
+            or max_age_ms <= 0
+        ):
+            raise ValueError("预测最大数据年龄无效")
+        minimum_forecast_time = (
+            max(1, as_of_timestamp_ms - max_age_ms)
+            if max_age_ms is not None else 1
+        )
         with self._lock:
             self._require_open()
             row = self._connection.execute(
@@ -290,6 +301,7 @@ class FundingArbitrageHistoryStore:
                 WHERE symbol=?
                   AND target_funding_time_ms=?
                   AND forecast_timestamp_ms<=?
+                  AND forecast_timestamp_ms>=?
                 ORDER BY forecast_timestamp_ms DESC
                 LIMIT 1
                 """,
@@ -297,6 +309,7 @@ class FundingArbitrageHistoryStore:
                     symbol.strip().upper(),
                     target_funding_time_ms,
                     as_of_timestamp_ms,
+                    minimum_forecast_time,
                 ),
             ).fetchone()
         if row is None:
