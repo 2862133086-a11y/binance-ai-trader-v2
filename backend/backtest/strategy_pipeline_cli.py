@@ -65,9 +65,7 @@ def main(argv=None):
             versions=versions,
             prices=prices,
             dataset_metadata=metadata,
-            strategy_builder=lambda config: (
-                lambda: RuleBasedBacktestStrategy(**config)
-            ),
+            strategy_builder=lambda config: RuleBasedBacktestStrategy(**config),
             created_by=args.created_by,
             warmup_candles=args.warmup_candles,
             test_candles=args.test_candles,
