@@ -1,4 +1,3 @@
-
 import math
 import pytest
 
@@ -31,6 +30,31 @@ def test_altcoin_position_limit():
     assert result["position_value"] <= 10
     assert result["risk_amount"] <= 0.5
     assert result["is_altcoin"] is True
+
+
+def test_altcoin_risk_is_capped_at_0_25_percent():
+    result = calculate_position_size(
+        account_balance=200,
+        entry_price=100,
+        stop_loss=200,
+        is_altcoin=True,
+        direction="short",
+    )
+
+    assert result["risk_amount"] <= 0.5
+    assert result["risk_percent"] <= 0.0025
+
+
+def test_quantity_is_truncated_down_to_eight_decimal_places():
+    result = calculate_position_size(
+        account_balance=200,
+        entry_price=1,
+        stop_loss=0.333333333,
+        direction="long",
+    )
+
+    assert result["quantity"] == 1.5
+    assert result["risk_amount"] <= 1
 
 
 def test_short_position_size():
