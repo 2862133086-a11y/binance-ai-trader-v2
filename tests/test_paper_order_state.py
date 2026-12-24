@@ -6,6 +6,19 @@ import pytest
 from backend.trading.paper_order_state import PaperOrderStateStore
 
 
+
+def _multiprocess_acquire_lease(database_path, owner_id, barrier, result_queue):
+    """独立进程同时争抢同一模拟账户租约。"""
+    store = PaperOrderStateStore(database_path)
+    barrier.wait(timeout=10)
+    try:
+        result_queue.put((owner_id, store.acquire_account_lease(
+            "multiprocess-account", owner_id, ttl_seconds=30,
+        )))
+    except Exception as error:
+        result_queue.put((owner_id, f"ERROR:{type(error).__name__}:{error}"))
+
+
 def make_store(tmp_path):
     return PaperOrderStateStore(tmp_path / "paper-orders.sqlite3")
 
@@ -1019,3 +1032,41 @@ def test_order_event_reads_reject_invalid_order_id(tmp_path):
     with pytest.raises(ValueError, match="order_id"):
         store.list_events_for_account("paper-main", " ")
 
+
+
+
+def test_account_lease_allows_only_one_simultaneous_multiprocess_owner(tmp_path):
+    import multiprocessing
+
+    context = multiprocessing.get_context("spawn")
+    database = str(tmp_path / "multiprocess-leases.sqlite3")
+    barrier = context.Barrier(2)
+    results = context.Queue()
+    workers = [
+        context.Process(
+            target=_multiprocess_acquire_lease,
+            args=(database, f"worker-{index}", barrier, results),
+        )
+        for index in range(2)
+    ]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join(timeout=20)
+    try:
+        assert all(not worker.is_alive() for worker in workers)
+        assert [worker.exitcode for worker in workers] == [0, 0]
+        outcomes = [results.get(timeout=3) for _ in workers]
+        assert all(isinstance(value, bool) for _, value in outcomes)
+        assert sum(value for _, value in outcomes) == 1
+        lease = PaperOrderStateStore(database).get_account_lease(
+            "multiprocess-account",
+        )
+        assert lease["owner_id"] in {owner for owner, _ in outcomes}
+    finally:
+        for worker in workers:
+            if worker.is_alive():
+                worker.terminate()
+                worker.join(timeout=2)
+        results.close()
+        results.join_thread()
