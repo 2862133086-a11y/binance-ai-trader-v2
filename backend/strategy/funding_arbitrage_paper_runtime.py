@@ -53,7 +53,7 @@ class FundingPaperExecutionConfig:
             if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
                 raise ValueError(f"{name}必须是正整数")
         if not 100 <= self.max_book_age_ms <= 10_000:
-            raise ValueError("max_book_age_ms必须在100到10000毫秒之间")
+            raise ValueError("盘口时效max_book_age_ms必须在100到10000毫秒之间")
         if (
             isinstance(self.max_receive_skew_ms, bool)
             or not isinstance(self.max_receive_skew_ms, int)
