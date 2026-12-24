@@ -25,6 +25,7 @@ def run_monitor(
     max_iterations=None,
     stop_event=None,
     wait_fn=None,
+    progress_fn=None,
 ):
     """按固定间隔扫描并追加保存结果，支持停止信号和有限迭代测试。"""
     if scanner is None:
@@ -71,6 +72,8 @@ def run_monitor(
         wait_fn = stop_event.wait
     if not callable(wait_fn):
         raise ValueError("wait_fn必须可调用")
+    if progress_fn is not None and not callable(progress_fn):
+        raise ValueError("progress_fn必须可调用")
 
     output_file = Path(output_path) if output_path is not None else None
     if output_file is not None:
@@ -125,6 +128,8 @@ def run_monitor(
 
         iterations += 1
         last_result = result
+        if progress_fn is not None:
+            progress_fn(record)
 
         if (
             max_iterations is not None
@@ -182,6 +187,17 @@ def main():
     if hasattr(signal, "SIGTERM"):
         signal.signal(signal.SIGTERM, request_stop)
 
+    def print_progress(record):
+        scan_result = record["result"]
+        alerts = scan_result.get("alerts", [])
+        print(
+            f"[{record['scanned_at']}] "
+            f"status={scan_result.get('status')} "
+            f"scanned={scan_result.get('scanned', 0)} "
+            f"alerts={len(alerts)}",
+            flush=True,
+        )
+
     result = run_monitor(
         interval_seconds=args.interval_seconds,
         max_symbols=args.max_symbols,
@@ -191,6 +207,7 @@ def main():
         output_path=args.output,
         max_iterations=1 if args.once else None,
         stop_event=stop_event,
+        progress_fn=print_progress,
     )
     print(
         json.dumps(
