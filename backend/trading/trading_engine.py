@@ -30,6 +30,7 @@ from backend.strategy.order_book_analyzer import analyze_order_book
 from backend.strategy.atr_analyzer import analyze_atr
 from backend.strategy.decision_engine import make_decision
 from backend.strategy.liquidity_analyzer import analyze_liquidity
+from backend.strategy.liquidity_sweep import analyze_liquidity_sweep
 from backend.strategy.market_structure import analyze_market_structure
 from backend.strategy.multi_timeframe import analyze_multi_timeframe
 from backend.strategy.trend_analyzer import analyze_trend
@@ -387,6 +388,17 @@ class TradingEngine:
                 "volatility": "unknown",
             }
 
+        try:
+            liquidity_sweep = analyze_liquidity_sweep(klines)
+        except (ArithmeticError, KeyError, TypeError, ValueError):
+            liquidity_sweep = {
+                "status": "unavailable",
+                "signal": "none",
+                "reason": "流动性扫单研究数据不足或无效",
+                "lookahead_safe": True,
+                "executable_signal": False,
+            }
+
         multi_timeframe = None
         if timeframe_klines is not None:
             multi_timeframe = analyze_multi_timeframe(
@@ -420,6 +432,7 @@ class TradingEngine:
                 "symbol": symbol,
                 **decision,
                 "market_regime": market_regime,
+                "liquidity_sweep": liquidity_sweep,
             }
 
         side = decision["decision"].lower()
@@ -542,6 +555,7 @@ class TradingEngine:
             "short_approved": short_approved,
             "short_audit": short_audit,
             "market_regime": market_regime,
+            "liquidity_sweep": liquidity_sweep,
         }
         if multi_timeframe is not None:
             result["multi_timeframe"] = multi_timeframe
