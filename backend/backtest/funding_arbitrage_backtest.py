@@ -40,7 +40,7 @@ def run_funding_arbitrage_backtest(
       next_funding_time_ms, funding_interval_hours, notional_usdt,
       basis_risk_buffer_rate, funding_haircut,
       spot_borrow_available, spot_borrow_rate_per_hour,
-      actual_funding_events=[{timestamp_ms, funding_rate, mark_price}, ...]
+      actual_funding_events=[{timestamp_ms, funding_rate, mark_price, spot_price}, ...]
 
     predicted_funding_rate 必须是 forecast_timestamp_ms 时可获得的预测。
     actual_funding_events 只用于之后的资金费现金流入账，不用于准入决策。
@@ -109,7 +109,6 @@ def run_funding_arbitrage_backtest(
                 raise ValueError(f"第{index}条实际资金费率无效")
             if not _valid_number(mark) or mark <= 0:
                 raise ValueError(f"第{index}条资金费结算标记价格无效")
-            predicted_rate = signal.get("predicted_funding_rate")
             spot_settlement_price = event.get("spot_price")
             if not _valid_number(spot_settlement_price) or spot_settlement_price <= 0:
                 raise ValueError(f"第{index}条资金费事件缺少有效现货价格")
