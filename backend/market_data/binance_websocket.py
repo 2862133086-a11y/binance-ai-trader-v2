@@ -405,11 +405,40 @@ class BinanceFuturesWebSocket:
             snapshot.get("timestamp"),
         )
 
+    def _quarantine_all_symbols(self, reason, status):
+        """连接不可用时隔离所有订阅价格，等待逐币种 REST 对账。"""
+        notifications = []
+        with self._lock:
+            self.connected = False
+            for symbol in self.symbols:
+                self.gap_pending.add(symbol)
+                self.last_prices.pop(symbol, None)
+                self.anomaly_candidates.pop(symbol, None)
+                self.anomaly_candidate_times.pop(symbol, None)
+                self.market_data_cache.invalidate_price(symbol)
+                notifications.append({
+                    "symbol": symbol,
+                    "status": status,
+                    "reason": reason,
+                    "requires_rest_reconciliation": True,
+                })
+        if self.on_gap:
+            for payload in notifications:
+                try:
+                    self.on_gap(payload)
+                except Exception as error:
+                    print("行情隔离回调处理失败：", error)
+
     def on_error(self, ws, error):
+        self._quarantine_all_symbols(
+            f"WebSocket 发生错误：{error}", "websocket_error",
+        )
         print("WebSocket 错误：", error)
 
     def on_close(self, ws, status_code, message):
-        self.connected = False
+        self._quarantine_all_symbols(
+            f"WebSocket 已断开（{status_code}: {message}）", "websocket_closed",
+        )
         print("WebSocket 连接已关闭")
 
     def start(self):
@@ -480,8 +509,8 @@ class BinanceFuturesWebSocket:
 
     def stop(self):
         self.running = False
-        self.connected = False
         self._stop_event.set()
+        self._quarantine_all_symbols("WebSocket 已停止", "websocket_stopped")
 
         if self.ws:
             self.ws.close()
