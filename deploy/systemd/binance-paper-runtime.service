@@ -9,6 +9,7 @@ User=binance-trader
 Group=binance-trader
 WorkingDirectory=/opt/binance-ai-trader-v2
 EnvironmentFile=/etc/binance-ai-trader/paper-runtime.env
+Environment=PAPER_RUNTIME_DB_PATH=/var/lib/binance-ai-trader/paper_orders.sqlite3
 Environment=PYTHONUNBUFFERED=1
 Environment=PYTHONDONTWRITEBYTECODE=1
 StateDirectory=binance-ai-trader
