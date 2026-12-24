@@ -341,15 +341,6 @@ class PaperTradingService:
             return released
 
     def evaluate_symbol(
-        if execute:
-            account_control = self.order_state_store.get_account_control(self.account_key)
-            if account_control["paused"]:
-                return {
-                    "status": "rejected",
-                    "reason": account_control["reason"] or "模拟账户已暂停新开仓",
-                    "stage": "account_pause",
-                }
-
         self,
         symbol,
         interval="5m",
@@ -376,6 +367,15 @@ class PaperTradingService:
                 "status": "rejected",
                 "reason": "execute 必须是布尔值",
             }
+
+        if execute:
+            account_control = self.order_state_store.get_account_control(self.account_key)
+            if account_control["paused"]:
+                return {
+                    "status": "rejected",
+                    "reason": account_control["reason"] or "模拟账户已暂停新开仓",
+                    "stage": "account_pause",
+                }
 
         if not isinstance(is_altcoin, bool):
             return {
