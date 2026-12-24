@@ -58,7 +58,12 @@ jobs:
             --min-quote-volume "${{ inputs.min_quote_volume }}" \
             > altcoin_scan_report.json
 
+      - name: Validate scan result
+        run: |
+          python -c "import json,sys; report=json.load(open('altcoin_scan_report.json')); sys.exit(1 if report.get('status') == 'error' else 0)"
+
       - name: Upload research report
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: altcoin-scan-report-${{ github.run_number }}
