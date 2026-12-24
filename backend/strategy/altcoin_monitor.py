@@ -12,7 +12,7 @@ from pathlib import Path
 import signal
 import threading
 
-from backend.strategy.altcoin_scanner import AltcoinAnomalyScanner
+from backend.strategy.altcoin_scanner import AltcoinAnomalyScanner\nfrom backend.security.redaction import install_secret_redaction
 
 
 def run_monitor(
