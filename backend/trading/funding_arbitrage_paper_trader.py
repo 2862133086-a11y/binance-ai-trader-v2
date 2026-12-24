@@ -139,6 +139,12 @@ class FundingArbitragePaperTrader:
             )
             spot_quantity = notional / spot_entry
             perpetual_quantity = perp_notional / perp_entry
+            position_borrow_rate = candidate.get(
+                "spot_borrow_rate_per_hour",
+                self.spot_borrow_rate_per_hour,
+            )
+            if not _number(position_borrow_rate) or position_borrow_rate < 0:
+                return self._reject("候选现货借币小时利率无效")
             if not _positive(spot_quantity) or not _positive(perpetual_quantity):
                 return self._reject("计算得到的两腿数量无效")
 
@@ -171,6 +177,7 @@ class FundingArbitragePaperTrader:
                 "opening_fees_usdt": opening_fees,
                 "funding_income_usdt": 0.0,
                 "borrow_cost_usdt": 0.0,
+                "spot_borrow_rate_per_hour": float(position_borrow_rate),
                 "execution_adjustment_cost_usdt": 0.0,
                 "last_accounting_timestamp_ms": timestamp_ms,
                 "opened_at_ms": timestamp_ms,
@@ -221,7 +228,7 @@ class FundingArbitragePaperTrader:
                 borrow_cost = (
                     position["spot_quantity"]
                     * spot_price
-                    * self.spot_borrow_rate_per_hour
+                    * position["spot_borrow_rate_per_hour"]
                     * elapsed_hours
                 )
             if not math.isfinite(cashflow) or not math.isfinite(borrow_cost):
@@ -324,7 +331,7 @@ class FundingArbitragePaperTrader:
                 final_borrow_cost = (
                     position["spot_quantity"]
                     * spot_reference_price
-                    * self.spot_borrow_rate_per_hour
+                    * position["spot_borrow_rate_per_hour"]
                     * elapsed_hours
                 )
 
