@@ -40,7 +40,8 @@ def evaluate_funding_arbitrage_symbol(
 ):
     """获取最新公开行情，并用独立预测快照进行套利初筛。
 
-    forecast 必须包含 symbol、predicted_funding_rate、timestamp_ms、source。
+    forecast 必须包含 symbol、predicted_funding_rate、timestamp_ms、
+    target_funding_time_ms、source；目标结算时间必须与交易所下一结算时间一致。
     负费率方向还必须提供借币确认对象：symbol、available=True、
     timestamp_ms、source、borrow_rate_per_hour。借币可用性与利率必须由同一
     份带时间戳的来源确认；缺失借贷利率时拒绝负费率候选。
@@ -55,6 +56,7 @@ def evaluate_funding_arbitrage_symbol(
         return _hold("预测快照交易对与请求不匹配", symbol)
     forecast_rate = forecast.get("predicted_funding_rate")
     forecast_time = forecast.get("timestamp_ms")
+    forecast_target_time = forecast.get("target_funding_time_ms")
     forecast_source = forecast.get("source")
     if (
         isinstance(forecast_rate, bool)
@@ -68,6 +70,12 @@ def evaluate_funding_arbitrage_symbol(
         or forecast_time <= 0
     ):
         return _hold("预测快照时间戳无效", symbol)
+    if (
+        isinstance(forecast_target_time, bool)
+        or not isinstance(forecast_target_time, int)
+        or forecast_target_time <= 0
+    ):
+        return _hold("预测快照缺少有效的目标结算时间", symbol)
     if not isinstance(forecast_source, str) or not forecast_source.strip():
         return _hold("预测来源必须明确记录", symbol)
 
@@ -89,6 +97,8 @@ def evaluate_funding_arbitrage_symbol(
     ):
         return _hold("公开市场快照字段缺失或交易对不匹配", symbol)
     now_ms = snapshot.get("timestamp_ms")
+    if forecast_target_time != snapshot.get("next_funding_time_ms"):
+        return _hold("预测目标结算时间与交易所下一结算时间不匹配", symbol)
     if (
         isinstance(now_ms, bool)
         or not isinstance(now_ms, int)
