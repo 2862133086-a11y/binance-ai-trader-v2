@@ -81,6 +81,7 @@ def calculate_isolated_liquidation(
     side,
     quantity,
     entry_price,
+    mark_price,
     isolated_margin,
     tiers,
     liquidation_fee_rate=0.0,
@@ -94,10 +95,10 @@ def calculate_isolated_liquidation(
     """
     if side not in ("long", "short"):
         return _reject("持仓方向必须是long或short")
-    if not all(_finite(v) for v in (quantity, entry_price, isolated_margin, liquidation_fee_rate)):
+    if not all(_finite(v) for v in (quantity, entry_price, mark_price, isolated_margin, liquidation_fee_rate)):
         return _reject("仓位或费用参数包含无效数字")
-    if quantity <= 0 or entry_price <= 0 or isolated_margin <= 0:
-        return _reject("数量、入场价格和逐仓保证金必须大于零")
+    if quantity <= 0 or entry_price <= 0 or mark_price <= 0 or isolated_margin <= 0:
+        return _reject("数量、入场价格、标记价格和逐仓保证金必须大于零")
     if not 0 <= liquidation_fee_rate < 1:
         return _reject("强平费用率必须在0到1之间")
     if not isinstance(tier_source, str) or not tier_source.strip():
@@ -113,23 +114,36 @@ def calculate_isolated_liquidation(
         notional = float(quantity) * float(entry_price)
         if not math.isfinite(notional) or notional <= 0:
             return _reject("仓位名义金额计算溢出")
-        current_tier = next(
+        entry_tier = next(
             tier for tier in parsed
             if tier["max_notional"] is None or notional <= tier["max_notional"]
         )
-        initial_required = notional * current_tier["initial_margin_rate"]
+        initial_required = notional * entry_tier["initial_margin_rate"]
+        current_notional = float(quantity) * float(mark_price)
+        current_tier = next(
+            tier for tier in parsed
+            if tier["max_notional"] is None or current_notional <= tier["max_notional"]
+        )
         maintenance = (
-            notional * current_tier["maintenance_margin_rate"]
+            current_notional * current_tier["maintenance_margin_rate"]
             - current_tier["maintenance_amount"]
         )
-        fee_buffer = notional * float(liquidation_fee_rate)
-        current_equity = float(isolated_margin)
-        if not all(math.isfinite(v) for v in (initial_required, maintenance, fee_buffer)):
+        fee_buffer = current_notional * float(liquidation_fee_rate)
+        unrealized_pnl = (
+            (float(mark_price) - float(entry_price)) * float(quantity)
+            if side == "long"
+            else (float(entry_price) - float(mark_price)) * float(quantity)
+        )
+        current_equity = float(isolated_margin) + unrealized_pnl
+        if not all(math.isfinite(v) for v in (
+            initial_required, current_notional, maintenance,
+            fee_buffer, unrealized_pnl, current_equity,
+        )):
             return _reject("保证金金额计算溢出")
         if maintenance < 0:
-            return _reject("当前档位维护保证金计算为负数")
-        if current_equity + 1e-10 < initial_required:
-            return _reject("逐仓保证金低于当前档位初始保证金要求")
+            return _reject("当前标记价格对应档位的维护保证金计算为负数")
+        if float(isolated_margin) + 1e-10 < initial_required:
+            return _reject("逐仓保证金低于入场档位初始保证金要求")
 
         lower_cap = 0.0
         liquidation_price = None
@@ -178,13 +192,20 @@ def calculate_isolated_liquidation(
             "status": "success",
             "side": side,
             "notional_usdt": notional,
+            "current_notional_usdt": current_notional,
+            "current_mark_price": float(mark_price),
             "initial_margin_required_usdt": initial_required,
-            "isolated_margin_usdt": current_equity,
+            "isolated_margin_allocated_usdt": float(isolated_margin),
+            "current_unrealized_pnl_usdt": unrealized_pnl,
+            "current_equity_usdt": current_equity,
             "maintenance_margin_estimate_usdt": maintenance,
             "liquidation_fee_buffer_usdt": fee_buffer,
+            "liquidation_threshold_breached": current_equity <= maintenance + fee_buffer,
             "liquidation_price": liquidation_price,
             "liquidation_distance_percent": distance * 100,
             "maintenance_coverage_ratio": current_maintenance_coverage,
+            "entry_tier": dict(entry_tier),
+            "current_tier": dict(current_tier),
             "liquidation_tier": dict(liquidation_tier),
             "tier_source": tier_source.strip(),
             "tier_as_of_ms": as_of_ms,
