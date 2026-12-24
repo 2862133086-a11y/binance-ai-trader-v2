@@ -1,0 +1,233 @@
+import math
+import time
+
+from backend.market_data.kline_provider import BinanceKlineProvider
+from backend.trading.paper_trader import PaperTrader
+from backend.trading.trading_engine import TradingEngine
+from backend.trading.paper_trading_service import PaperTradingService
+
+
+def make_trending_klines():
+    interval_ms = 300_000
+    now_ms = int(time.time() * 1000)
+    first_open_time = (
+        now_ms // interval_ms - 100
+    ) * interval_ms
+
+    klines = []
+
+    for index in range(100):
+        close = (
+            100
+            + index * 0.1
+            + 2 * math.sin(index * math.pi / 5)
+        )
+        open_time = first_open_time + index * interval_ms
+
+        klines.append({
+            "open_time": open_time,
+            "close_time": open_time + interval_ms - 1,
+            "open": close,
+            "high": close + 0.5,
+            "low": close - 0.5,
+            "close": close,
+            "volume": 1000,
+        })
+
+    return klines
+
+
+def make_order_book(symbol, mid):
+    return {
+        "symbol": symbol,
+        "status": "success",
+        "timestamp": int(time.time() * 1000),
+        "last_update_id": 1,
+        "bids": [
+            [str(mid - 0.01), "1000"],
+            [str(mid - 0.10), "1000"],
+        ],
+        "asks": [
+            [str(mid + 0.01), "1000"],
+            [str(mid + 0.10), "1000"],
+        ],
+    }
+
+
+def make_service(monkeypatch, price_source=None, order_book_source=None):
+    provider = BinanceKlineProvider()
+    klines = make_trending_klines()
+
+    monkeypatch.setattr(
+        provider,
+        "fetch_and_cache",
+        lambda **kwargs: {
+            "status": "success",
+            "symbol": kwargs["symbol"],
+            "interval": kwargs["interval"],
+            "count": len(klines),
+            "data": klines,
+        },
+    )
+
+    trader = PaperTrader(
+        initial_balance=200,
+        fee_rate=0,
+        slippage_rate=0,
+    )
+    engine = TradingEngine(paper_trader=trader)
+    current_price = klines[-1]["close"]
+
+    service = PaperTradingService(
+        kline_provider=provider,
+        trading_engine=engine,
+        price_source=price_source or (
+            lambda symbol: {
+                "status": "success",
+                "symbol": symbol,
+                "price": current_price,
+                "timestamp": int(time.time() * 1000),
+            }
+        ),
+        order_book_source=order_book_source or (
+            lambda symbol: make_order_book(
+                symbol,
+                current_price,
+            )
+        ),
+    )
+
+    return service, trader
+
+
+def test_service_analyzes_without_executing_or_fetching_order_book(monkeypatch):
+    calls = []
+    service, trader = make_service(
+        monkeypatch,
+        price_source=lambda symbol: calls.append("price"),
+        order_book_source=lambda symbol: calls.append("book"),
+    )
+
+    result = service.evaluate_symbol(
+        "BTCUSDT",
+        execute=False,
+    )
+
+    assert result["status"] == "success"
+    assert result["decision"] == "LONG"
+    assert calls == []
+    assert trader.position is None
+
+
+def test_service_runs_full_binance_to_paper_execution_pipeline(monkeypatch):
+    service, trader = make_service(monkeypatch)
+
+    result = service.evaluate_symbol(
+        "BTCUSDT",
+        interval="5m",
+        limit=100,
+        execute=True,
+    )
+
+    assert result["status"] == "executed"
+    assert trader.position is not None
+    assert trader.position.symbol == "BTCUSDT"
+
+
+def test_service_stops_when_historical_klines_fail(monkeypatch):
+    provider = BinanceKlineProvider()
+    monkeypatch.setattr(
+        provider,
+        "fetch_and_cache",
+        lambda **kwargs: {
+            "status": "error",
+            "message": "K线接口失败",
+            "data": [],
+        },
+    )
+
+    calls = []
+    service = PaperTradingService(
+        kline_provider=provider,
+        price_source=lambda symbol: calls.append("price"),
+        order_book_source=lambda symbol: calls.append("book"),
+    )
+
+    result = service.evaluate_symbol(
+        "BTCUSDT",
+        execute=True,
+    )
+
+    assert result["status"] == "error"
+    assert result["stage"] == "klines"
+    assert calls == []
+
+
+def test_service_stops_when_ticker_fails(monkeypatch):
+    service, trader = make_service(
+        monkeypatch,
+        price_source=lambda symbol: {
+            "status": "error",
+            "message": "ticker unavailable",
+        },
+    )
+
+    result = service.evaluate_symbol(
+        "BTCUSDT",
+        execute=True,
+    )
+
+    assert result["status"] == "rejected"
+    assert result["stage"] == "ticker"
+    assert trader.position is None
+
+
+def test_service_stops_when_order_book_fails(monkeypatch):
+    service, trader = make_service(
+        monkeypatch,
+        order_book_source=lambda symbol: {
+            "status": "error",
+            "message": "depth unavailable",
+        },
+    )
+
+    result = service.evaluate_symbol(
+        "BTCUSDT",
+        execute=True,
+    )
+
+    assert result["status"] == "rejected"
+    assert result["stage"] == "order_book"
+    assert trader.position is None
+
+
+def test_service_rejects_non_boolean_execute_flag(monkeypatch):
+    service, trader = make_service(monkeypatch)
+
+    result = service.evaluate_symbol(
+        "BTCUSDT",
+        execute=1,
+    )
+
+    assert result["status"] == "rejected"
+    assert trader.position is None
+
+
+def test_service_update_price_uses_engine_freshness_checks(monkeypatch):
+    service, trader = make_service(monkeypatch)
+    trader.open_position(
+        symbol="BTCUSDT",
+        side="long",
+        quantity=0.1,
+        entry_price=100,
+        stop_loss=95,
+    )
+
+    result = service.update_price(
+        "BTCUSDT",
+        90,
+        timestamp=time.time() - 60,
+    )
+
+    assert result["status"] == "rejected"
+    assert trader.position is not None
