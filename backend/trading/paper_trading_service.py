@@ -1283,9 +1283,7 @@ class PaperTradingService:
                     "close_order_filled_quantity": 0.0,
                 }
             )
-            order_context["order_id"] = order_id
-            order_context["submitted_at"] = created_at
-            order_context["reason"] = reason
+            order_context["candidate_order_id"] = order_id
             result = trader._persist_state(
                 position=bound_position,
                 paper_order_registration={
@@ -1301,6 +1299,9 @@ class PaperTradingService:
             submitted = result["order"]
             if submitted.status != "SUBMITTED":
                 raise RuntimeError("原子平仓订单未能进入SUBMITTED状态")
+            order_context["order_id"] = order_id
+            order_context["submitted_at"] = created_at
+            order_context["reason"] = reason
             return {
                 "order_id": order_id,
                 "version": submitted.version,
@@ -1369,6 +1370,11 @@ class PaperTradingService:
                 active_orders = self.order_state_store.list_orders(
                     active_only=True, account_key=self.account_key
                 )
+                candidate_id = order_context.get("candidate_order_id")
+                if candidate_id and any(item.order_id == candidate_id for item in active_orders):
+                    return self._close_reconciliation_result(
+                        {"order_id": candidate_id}, error
+                    )
                 return {
                     "status": "reconciliation_required",
                     "reason": f"已有未终结订单或平仓订单注册未完成，禁止重复平仓：{error}",
@@ -1425,6 +1431,11 @@ class PaperTradingService:
                 active_orders = self.order_state_store.list_orders(
                     active_only=True, account_key=self.account_key
                 )
+                candidate_id = order_context.get("candidate_order_id")
+                if candidate_id and any(item.order_id == candidate_id for item in active_orders):
+                    return self._close_reconciliation_result(
+                        {"order_id": candidate_id}, error
+                    )
                 return {
                     "status": "reconciliation_required",
                     "reason": f"已有未终结订单或平仓订单注册未完成，止损/止盈执行暂停：{error}",
