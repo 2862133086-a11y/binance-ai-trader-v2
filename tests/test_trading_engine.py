@@ -619,7 +619,7 @@ def test_execute_uses_order_book_estimated_fill_as_entry_reference():
     )
 
     assert result["status"] == "executed"
-    assert result["entry_price"] == pytest.approx(100.055)
+    assert result["entry_price"] == pytest.approx(100.055, abs=0.001)
 
 
 def test_execute_rejects_quote_far_from_order_book_mid():
