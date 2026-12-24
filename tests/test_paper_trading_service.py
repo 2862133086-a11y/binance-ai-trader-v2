@@ -2581,6 +2581,42 @@ def test_duplicate_close_fill_refreshes_stale_worker_account_snapshot(tmp_path):
     assert stale_trader._state_version == replay["account_version"]
 
 
+def test_full_paper_trader_order_commit_rejects_foreign_account_intent(tmp_path):
+    store = PaperOrderStateStore(tmp_path / "full-cross-account-order.sqlite3")
+    account_a = PaperTrader(
+        initial_balance=200, fee_rate=0, slippage_rate=0,
+        state_store=store, account_key="full-account-a",
+    )
+    account_b = PaperTrader(
+        initial_balance=200, fee_rate=0, slippage_rate=0,
+        state_store=store, account_key="full-account-b",
+    )
+    service_a = PaperTradingService(
+        trading_engine=TradingEngine(paper_trader=account_a),
+        order_state_store=store, account_key="full-account-a",
+    )
+    registered = service_a.register_partial_open_order(
+        "BTCUSDT", "long", 0.02, stop_loss=90,
+    )
+    before_a = store.load_account_snapshot("full-account-a")
+    before_b = store.load_account_snapshot("full-account-b")
+
+    with pytest.raises(RuntimeError, match="不属于当前模拟账户"):
+        account_b.open_position(
+            symbol="BTCUSDT", side="long", quantity=0.02,
+            entry_price=100, stop_loss=90,
+            paper_order_id=registered["order_id"],
+            paper_order_version=registered["version"],
+            paper_order_event_id="foreign-full-fill",
+        )
+
+    assert store.get_order_for_account("full-account-a", registered["order_id"]).status == "SUBMITTED"
+    assert store.load_account_snapshot("full-account-a") == before_a
+    assert store.load_account_snapshot("full-account-b") == before_b
+    assert account_a.position is None
+    assert account_b.position is None
+
+
 def test_direct_partial_open_fill_cannot_read_or_modify_another_account_order(tmp_path):
     store = PaperOrderStateStore(tmp_path / "direct-cross-account-open.sqlite3")
     account_a = PaperTrader(

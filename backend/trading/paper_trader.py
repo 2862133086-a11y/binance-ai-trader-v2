@@ -297,6 +297,16 @@ class PaperTrader:
         _validate_json_values(payload)
 
         if self.state_store is not None:
+            if paper_order_id is not None:
+                scoped_lookup = getattr(self.state_store, "get_order_for_account", None)
+                if not callable(scoped_lookup):
+                    raise RuntimeError("账户订单提交要求支持账户归属核验的state_store")
+                try:
+                    scoped_order = scoped_lookup(self.account_key, paper_order_id)
+                except Exception as error:
+                    raise RuntimeError(f"账户订单归属核验失败：{error}") from error
+                if scoped_order is None:
+                    raise RuntimeError("订单不存在或不属于当前模拟账户，拒绝提交账户成交")
             try:
                 if paper_order_id is not None and paper_order_cancel:
                     result = self.state_store.commit_account_cancel(
