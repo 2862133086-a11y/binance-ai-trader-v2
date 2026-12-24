@@ -470,3 +470,14 @@ sudo journalctl -u binance-paper-runtime -f
 ### 历史行情归档
 
 可使用 `python -m backend.market_data.kline_archive_cli` 将币安现货或USDT永续公开历史K线按交易对和周期归档到SQLite。归档支持幂等写入、内容冲突拒绝、哈希校验和缺失周期查询。该工具只获取公开行情，不连接账户、不执行交易。具体参数见 [backend/market_data/README.md](backend/market_data/README.md)。
+
+
+### FastAPI控制面（可选）
+
+配置至少24字符的随机 `PAPER_API_KEY` 和 `PAPER_ADMIN_KEY`，并启用 `PAPER_RUNTIME_ENABLED=true` 后，可用 `python -m backend.api.server` 在同一进程中启动PaperTradingRuntime和FastAPI。默认只监听 `127.0.0.1:8000`，建议仅通过本机反向代理和TLS对外；CORS默认关闭，TrustedHost按 `API_ALLOWED_HOSTS` 限制。API使用单worker，不能同时启动 `binance-paper-runtime.service` 与 `binance-paper-api.service`，因为它们会争用同一模拟账户租约。
+
+- `GET /healthz`：公开存活检查。
+- `GET /api/v1/runtime/status`、`/api/v1/market-data/health`、`/api/v1/paper/account`、`/api/v1/paper/orders`：需要 `Authorization: Bearer PAPER_API_KEY`。
+- `POST /api/v1/paper/pause`、`POST /api/v1/paper/resume`：需要独立 `PAPER_ADMIN_KEY` 和 `X-Operator-ID`；暂停只阻止新开仓，不会自动撤销订单或平仓。
+
+API不提供真实下单接口，OpenAPI文档默认关闭。未配置密钥或未注入PaperTradingService时，受保护路由失败关闭。
