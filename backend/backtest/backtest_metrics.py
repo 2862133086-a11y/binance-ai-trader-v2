@@ -152,7 +152,6 @@ def calculate_backtest_metrics(result):
                 f"第{index + 1}笔交易手续费不能为负数"
             )
 
-        # 验证毛盈亏减去手续费是否等于净盈亏。
         if not math.isclose(
             gross_pnl - fees,
             pnl,
@@ -236,7 +235,6 @@ def calculate_backtest_metrics(result):
         previous_balance = balance
         trade_equity_curve.append(balance)
 
-    # 将最后一段尚未结束的连续盈利和亏损纳入统计。
     if current_consecutive_wins > 0:
         winning_streaks.append(current_consecutive_wins)
 
@@ -323,6 +321,19 @@ def calculate_backtest_metrics(result):
         profit_factor = "infinity"
     else:
         profit_factor = 0
+
+    # 检查平均盈亏比和盈利因子是否发生浮点溢出。
+    if (
+        isinstance(average_win_loss_ratio, (int, float))
+        and not math.isfinite(average_win_loss_ratio)
+    ):
+        raise ValueError("平均盈亏比计算出现无效数值")
+
+    if (
+        isinstance(profit_factor, (int, float))
+        and not math.isfinite(profit_factor)
+    ):
+        raise ValueError("盈利因子计算出现无效数值")
 
     equity_curve = result.get("equity_curve")
 
