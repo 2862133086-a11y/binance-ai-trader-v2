@@ -22,6 +22,7 @@
 import math
 
 from backend.risk.position_sizer import calculate_position_size
+from backend.risk.trade_guard import check_trade_permission
 
 
 MAX_RISK_PERCENT = 0.005
@@ -281,6 +282,30 @@ class BacktestEngine:
             return None
 
         if quantity <= 0 or entry_fee >= self.balance:
+            return None
+
+        # 回测开仓与模拟交易保持一致：必须经过统一交易安全审核。
+        if side == "long":
+            stop_execution_price = stop_loss * (
+                1 - self.slippage_rate
+            )
+        else:
+            stop_execution_price = stop_loss * (
+                1 + self.slippage_rate
+            )
+
+        audit = check_trade_permission(
+            decision=side.upper(),
+            current_position=False,
+            entry_price=entry_price,
+            stop_loss=stop_execution_price,
+            risk_amount=sized["risk_amount"],
+            account_balance=self.balance,
+            is_altcoin=is_altcoin,
+            short_approved=signal.get("short_approved", False),
+        )
+
+        if not audit["allowed"]:
             return None
 
         return {
