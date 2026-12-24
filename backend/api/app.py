@@ -1,0 +1,182 @@
+"""只读优先的Paper Trading FastAPI控制接口。"""
+
+from __future__ import annotations
+
+import hmac
+import os
+from typing import Callable
+
+from fastapi import Depends, FastAPI, Header, HTTPException
+from pydantic import BaseModel, Field
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.middleware.cors import CORSMiddleware
+
+
+class PauseRequest(BaseModel):
+    reason: str = Field(default="operator pause", min_length=1, max_length=256)
+
+
+def _bearer_matches(authorization, expected):
+    if not isinstance(authorization, str) or not authorization.startswith("Bearer "):
+        return False
+    supplied = authorization[7:]
+    return bool(supplied) and hmac.compare_digest(supplied, expected)
+
+
+def create_app(
+    *,
+    service=None,
+    runtime_status_provider: Callable[[], dict] | None = None,
+    api_key=None,
+    admin_key=None,
+    allowed_hosts=None,
+    cors_origins=None,
+):
+    """创建注入式API；没有服务实例时，业务接口返回503而不是模拟成功。"""
+    expected_api_key = api_key if api_key is not None else os.getenv("PAPER_API_KEY")
+    expected_admin_key = admin_key if admin_key is not None else os.getenv("PAPER_ADMIN_KEY")
+    if expected_api_key is not None and (
+        not isinstance(expected_api_key, str) or len(expected_api_key) < 24
+    ):
+        raise ValueError("PAPER_API_KEY必须至少24个字符")
+    if expected_admin_key is not None and (
+        not isinstance(expected_admin_key, str) or len(expected_admin_key) < 24
+    ):
+        raise ValueError("PAPER_ADMIN_KEY必须至少24个字符")
+
+    app = FastAPI(
+        title="Binance AI Trader Paper API",
+        version="1.0.0",
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+    )
+    hosts = allowed_hosts or ["localhost", "127.0.0.1", "testserver"]
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=hosts)
+    origins = cors_origins or []
+    if origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=origins,
+            allow_credentials=False,
+            allow_methods=["GET", "POST"],
+            allow_headers=["Authorization", "Content-Type", "X-Operator-ID"],
+        )
+
+    def require_read_access(
+        authorization: str | None = Header(default=None),
+    ):
+        if not expected_api_key:
+            raise HTTPException(status_code=503, detail="PAPER_API_KEY未配置")
+        if not _bearer_matches(authorization, expected_api_key):
+            raise HTTPException(status_code=401, detail="API认证失败")
+        return True
+
+    def require_admin_access(
+        authorization: str | None = Header(default=None),
+        x_operator_id: str | None = Header(default=None),
+    ):
+        if not expected_admin_key:
+            raise HTTPException(status_code=503, detail="PAPER_ADMIN_KEY未配置")
+        if not _bearer_matches(authorization, expected_admin_key):
+            raise HTTPException(status_code=401, detail="管理员认证失败")
+        if (
+            not isinstance(x_operator_id, str)
+            or not x_operator_id.strip()
+            or len(x_operator_id.strip()) > 128
+        ):
+            raise HTTPException(status_code=400, detail="X-Operator-ID必须是1到128字符")
+        return x_operator_id.strip()
+
+    def require_service():
+        if service is None:
+            raise HTTPException(status_code=503, detail="PaperTradingService未连接")
+        return service
+
+    @app.get("/healthz")
+    def healthz():
+        return {"status": "ok", "mode": "paper_only"}
+
+    @app.get("/api/v1/runtime/status")
+    def runtime_status(
+        _authenticated=Depends(require_read_access),
+        _service=Depends(require_service),
+    ):
+        status = runtime_status_provider() if runtime_status_provider else {
+            "status": "service_attached",
+            "mode": "paper_only",
+        }
+        if not isinstance(status, dict):
+            raise HTTPException(status_code=503, detail="运行状态源返回格式无效")
+        return status
+
+    @app.get("/api/v1/market-data/health")
+    def market_data_health(
+        _authenticated=Depends(require_read_access),
+        current_service=Depends(require_service),
+    ):
+        getter = getattr(current_service, "get_market_data_health", None)
+        if not callable(getter):
+            raise HTTPException(status_code=503, detail="行情质量监控不可用")
+        return getter()
+
+    @app.get("/api/v1/paper/account")
+    def paper_account(
+        _authenticated=Depends(require_read_access),
+        current_service=Depends(require_service),
+    ):
+        trader = getattr(
+            getattr(current_service, "trading_engine", None),
+            "paper_trader", None,
+        )
+        getter = getattr(trader, "get_state", None)
+        if not callable(getter):
+            raise HTTPException(status_code=503, detail="模拟账户状态不可用")
+        return getter()
+
+    @app.get("/api/v1/paper/orders")
+    def paper_orders(
+        _authenticated=Depends(require_read_access),
+        current_service=Depends(require_service),
+    ):
+        store = getattr(current_service, "order_state_store", None)
+        account_key = getattr(current_service, "account_key", None)
+        getter = getattr(store, "list_orders", None)
+        if not callable(getter) or not isinstance(account_key, str):
+            raise HTTPException(status_code=503, detail="模拟订单查询不可用")
+        return {
+            "account_key": account_key,
+            "orders": getter(account_key=account_key),
+        }
+
+    @app.post("/api/v1/paper/pause")
+    def pause_entries(
+        request: PauseRequest,
+        operator_id=Depends(require_admin_access),
+        current_service=Depends(require_service),
+    ):
+        action = getattr(current_service, "pause_new_entries", None)
+        if not callable(action):
+            raise HTTPException(status_code=503, detail="暂停控制不可用")
+        try:
+            return action(reason=request.reason, actor=operator_id)
+        except Exception as error:
+            raise HTTPException(status_code=409, detail=str(error)) from None
+
+    @app.post("/api/v1/paper/resume")
+    def resume_entries(
+        operator_id=Depends(require_admin_access),
+        current_service=Depends(require_service),
+    ):
+        action = getattr(current_service, "resume_new_entries", None)
+        if not callable(action):
+            raise HTTPException(status_code=503, detail="恢复控制不可用")
+        try:
+            return action(actor=operator_id)
+        except Exception as error:
+            raise HTTPException(status_code=409, detail=str(error)) from None
+
+    return app
+
+
+app = create_app()
