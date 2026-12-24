@@ -352,7 +352,11 @@ class PaperTradingService:
         return {"status": "refreshed", **refreshed}
 
     def close(self):
-        """停止租约心跳并释放本服务租约；不修改账户、订单或持仓。"""
+        """先停止持仓保护，再停止租约心跳并释放租约；不修改账户或订单。"""
+        if not self.stop_position_guard(timeout=5.0):
+            # 监控线程仍可能正在处理REST报价并触发模拟平仓；
+            # 此时不能释放账户租约，否则线程可能在租约外写账。
+            raise RuntimeError("独立持仓保护线程未能在期限内退出，拒绝释放账户租约")
         self._lease_heartbeat_stop.set()
         heartbeat = self._lease_heartbeat_thread
         # 不使用有界join：若SQLite续租仍在执行，必须等它结束后才能释放。
