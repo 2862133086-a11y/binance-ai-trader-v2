@@ -36,6 +36,9 @@ def _validate_research_notional(
         not _valid_finite_number(notional)
         or not _valid_finite_number(initial_balance)
         or not _valid_finite_number(max_notional_percent)
+        or not 0 < max_notional_percent <= 0.25
+        or not _valid_finite_number(max_slippage_bps)
+        or not 0 <= max_slippage_bps <= 100
         or not 0 < notional <= (
             initial_balance * max_notional_percent
             / (1 + max_slippage_bps / 10_000)
