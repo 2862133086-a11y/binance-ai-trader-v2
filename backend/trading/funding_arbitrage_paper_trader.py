@@ -638,7 +638,25 @@ class FundingArbitragePaperTrader:
                 return self._reject("平仓时间戳重复、倒退或无效")
             if not isinstance(reason, str) or not reason.strip():
                 return self._reject("平仓原因无效")
-            close_event_id = f"close:{timestamp_ms}:{reason.strip()}"
+            if self.position is None:
+                # 无持仓时只允许按原始时间戳/原因恢复最近一次平仓回执。
+                for record in reversed(self.history):
+                    if (
+                        record.get("closed_at_ms") == timestamp_ms
+                        and record.get("close_reason") == reason.strip()
+                    ):
+                        return {
+                            "status": "closed",
+                            **copy.deepcopy(record),
+                            "idempotent_replay": True,
+                        }
+                return self._reject("当前没有可平仓的套利仓位")
+            position_identity = (
+                f"{self.position['symbol']}:{self.position['opened_at_ms']}"
+            )
+            close_event_id = (
+                f"close:{position_identity}:{timestamp_ms}:{reason.strip()}"
+            )
             for record in reversed(self.history):
                 if record.get("close_event_id") == close_event_id:
                     return {
@@ -646,8 +664,6 @@ class FundingArbitragePaperTrader:
                         **copy.deepcopy(record),
                         "idempotent_replay": True,
                     }
-            if self.position is None:
-                return self._reject("当前没有可平仓的套利仓位")
             if timestamp_ms <= self.position["last_accounting_timestamp_ms"]:
                 return self._reject("平仓时间戳重复、倒退或无效")
             if not _positive(spot_reference_price) or not _positive(
