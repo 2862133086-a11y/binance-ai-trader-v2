@@ -131,9 +131,19 @@ def main(argv: Sequence[str] | None = None) -> int:
             if not Path(args.database).is_file():
                 raise FileNotFoundError(f"模拟账户数据库不存在：{args.database}")
             store = PaperOrderStateStore(args.database)
+            persisted_snapshot = store.load_account_snapshot(args.account_key)
+            if persisted_snapshot is None or not isinstance(persisted_snapshot.get("state"), dict):
+                raise ValueError("模拟账户快照不存在或格式无效")
+            persisted_config = persisted_snapshot["state"]
             trader = PaperTrader(
-                initial_balance=200, state_store=store,
-                account_key=args.account_key,
+                initial_balance=persisted_config.get("initial_balance", 200.0),
+                fee_rate=persisted_config.get("fee_rate", 0.001),
+                slippage_rate=persisted_config.get("slippage_rate", 0.0005),
+                max_daily_loss_percent=persisted_config.get("max_daily_loss_percent", 0.02),
+                max_consecutive_losses=persisted_config.get("max_consecutive_losses", 3),
+                cooldown_seconds=persisted_config.get("cooldown_seconds", 300.0),
+                allow_short=persisted_config.get("allow_short", False),
+                state_store=store, account_key=args.account_key,
             )
             if trader.position is None:
                 raise ValueError("模拟账户当前没有持仓")
