@@ -145,3 +145,112 @@ def test_single_settlement_forecast_is_not_extrapolated_to_later_events():
     assert result["decision"] == "HOLD"
     assert "不能重复外推" in result["reason"]
 
+def test_multi_settlement_requires_and_uses_each_asof_forecast():
+    now = int(time.time() * 1000)
+    next_time = now + 60 * 60 * 1000
+    schedule = [
+        {
+            "funding_time_ms": next_time,
+            "predicted_funding_rate": 0.001,
+            "forecast_timestamp_ms": now,
+            "source": "model-v1",
+        },
+        {
+            "funding_time_ms": next_time + 8 * 60 * 60 * 1000,
+            "predicted_funding_rate": 0.0008,
+            "forecast_timestamp_ms": now,
+            "source": "model-v1",
+        },
+        {
+            "funding_time_ms": next_time + 16 * 60 * 60 * 1000,
+            "predicted_funding_rate": 0.0006,
+            "forecast_timestamp_ms": now,
+            "source": "model-v1",
+        },
+    ]
+    result = evaluate_funding_arbitrage(**make_args(
+        next_funding_time_ms=next_time,
+        holding_period_hours=17,
+        predicted_funding_events=schedule,
+    ))
+
+    assert result["decision"] == "SIMULATED_CANDIDATE"
+    assert result["funding_events"] == 3
+    assert result["gross_funding_income_usdt"] == pytest.approx(100 * (0.001 + 0.0008 + 0.0006))
+    assert len(result["predicted_funding_events"]) == 3
+
+
+def test_multi_settlement_forecast_schedule_rejects_wrong_time_or_future_snapshot():
+    now = int(time.time() * 1000)
+    next_time = now + 60 * 60 * 1000
+    schedule = [
+        {
+            "funding_time_ms": next_time,
+            "predicted_funding_rate": 0.001,
+            "forecast_timestamp_ms": now,
+            "source": "model-v1",
+        },
+        {
+            "funding_time_ms": next_time + 8 * 60 * 60 * 1000 + 1,
+            "predicted_funding_rate": 0.0008,
+            "forecast_timestamp_ms": now,
+            "source": "model-v1",
+        },
+        {
+            "funding_time_ms": next_time + 16 * 60 * 60 * 1000,
+            "predicted_funding_rate": 0.0006,
+            "forecast_timestamp_ms": now,
+            "source": "model-v1",
+        },
+    ]
+    wrong_time = evaluate_funding_arbitrage(**make_args(
+        next_funding_time_ms=next_time,
+        holding_period_hours=17,
+        predicted_funding_events=schedule,
+    ))
+    future_snapshot = evaluate_funding_arbitrage(**make_args(
+        next_funding_time_ms=next_time,
+        holding_period_hours=17,
+        predicted_funding_events=[
+            {**item, "funding_time_ms": (
+                item["funding_time_ms"] - 1
+                if index == 1 else item["funding_time_ms"]
+            ), "forecast_timestamp_ms": now + 1}
+            for index, item in enumerate(schedule)
+        ],
+    ))
+    assert wrong_time["decision"] == "HOLD"
+    assert future_snapshot["decision"] == "HOLD"
+
+
+def test_multi_settlement_forecast_direction_flip_is_rejected():
+    now = int(time.time() * 1000)
+    next_time = now + 60 * 60 * 1000
+    schedule = [
+        {
+            "funding_time_ms": next_time,
+            "predicted_funding_rate": 0.001,
+            "forecast_timestamp_ms": now,
+            "source": "model-v1",
+        },
+        {
+            "funding_time_ms": next_time + 8 * 60 * 60 * 1000,
+            "predicted_funding_rate": -0.0008,
+            "forecast_timestamp_ms": now,
+            "source": "model-v1",
+        },
+        {
+            "funding_time_ms": next_time + 16 * 60 * 60 * 1000,
+            "predicted_funding_rate": 0.0006,
+            "forecast_timestamp_ms": now,
+            "source": "model-v1",
+        },
+    ]
+    result = evaluate_funding_arbitrage(**make_args(
+        next_funding_time_ms=next_time,
+        holding_period_hours=17,
+        predicted_funding_events=schedule,
+    ))
+    assert result["decision"] == "HOLD"
+    assert "方向发生变化" in result["reason"]
+
