@@ -349,6 +349,15 @@ class AltcoinAnomalyScanner:
             if item.get("status") != "success":
                 continue
 
+            # 只对真正触发异动预警的候选币请求杠杆背景，
+            # 避免每轮为所有普通币额外发起两次REST请求。
+            if not item.get("alert"):
+                item["leverage_context"] = {
+                    "status": "not_requested",
+                    "message": "该交易对未触发异动预警，跳过杠杆背景请求以控制接口调用量",
+                }
+                continue
+
             try:
                 leverage_context = self.leverage_context_source(
                     item["symbol"],
