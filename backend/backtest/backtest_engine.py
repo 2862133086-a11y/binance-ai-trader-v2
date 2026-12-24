@@ -345,6 +345,36 @@ class BacktestEngine:
             if side == "short" and take_profit >= entry_price:
                 return None
 
+        risk_reward_ratio = signal.get("risk_reward_ratio")
+
+        if take_profit is not None:
+            if side == "long":
+                reward_distance = take_profit - entry_price
+                risk_distance = entry_price - stop_loss
+            else:
+                reward_distance = entry_price - take_profit
+                risk_distance = stop_loss - entry_price
+
+            if reward_distance <= 0 or risk_distance <= 0:
+                return None
+
+            calculated_ratio = reward_distance / risk_distance
+
+            if not _valid_number(calculated_ratio):
+                return None
+
+            if risk_reward_ratio is None:
+                risk_reward_ratio = calculated_ratio
+
+        if risk_reward_ratio is not None:
+            if (
+                not _valid_number(risk_reward_ratio)
+                or risk_reward_ratio <= 0
+            ):
+                return None
+
+            risk_reward_ratio = float(risk_reward_ratio)
+
         if side == "short":
             if not self.allow_short:
                 return None
@@ -414,6 +444,7 @@ class BacktestEngine:
             "reference_entry_price": reference_price,
             "stop_loss": stop_loss,
             "take_profit": take_profit,
+            "risk_reward_ratio": risk_reward_ratio,
             "quantity": quantity,
             "entry_fee": entry_fee,
             "risk_amount": sized["risk_amount"],
@@ -491,6 +522,7 @@ class BacktestEngine:
             "reference_exit_price": reference_exit_price,
             "stop_loss": position["stop_loss"],
             "take_profit": position.get("take_profit"),
+            "risk_reward_ratio": position.get("risk_reward_ratio"),
             "quantity": position["quantity"],
             "risk_amount": position["risk_amount"],
             "gross_pnl": gross_pnl,
