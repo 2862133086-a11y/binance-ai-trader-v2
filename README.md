@@ -421,3 +421,46 @@ python -m backend.trading.paper_runtime
 - 当前运行器不负责自动解决重启后未决订单，也不提供交易所真实成交核对。运行前应检查账户状态和备份；长期运行还需真实网络环境、磁盘故障及进程强杀演练。
 
 该入口仅是受控的模拟运行骨架，不代表策略已盈利或已达到实盘标准。建议先保持 `PAPER_RUNTIME_EXECUTE=false` 观察，再由运维人员显式启用模拟成交。
+### Linux systemd部署模板（先分析、后模拟）
+
+仓库提供 `deploy/systemd/binance-paper-runtime.service`。模板使用独立系统用户、独立Python虚拟环境、只读系统目录、私有临时目录和仅可写的账户状态目录；服务退出码区分正常停止/需人工对账与运行故障，`Restart=on-failure`不会因账户未决订单而反复自动启动。
+
+部署前需按实际路径调整模板中的仓库目录，并创建专用用户和虚拟环境：
+
+```bash
+sudo useradd --system --home /nonexistent --shell /usr/sbin/nologin binance-trader
+sudo install -d -o root -g root -m 0755 /opt/binance-ai-trader-v2
+sudo install -d -o root -g binance-trader -m 0750 /etc/binance-ai-trader
+cd /opt/binance-ai-trader-v2
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+```
+
+创建 `/etc/binance-ai-trader/paper-runtime.env`，并至少写入：
+
+```ini
+TRADING_MODE=paper
+LIVE_TRADING_ENABLED=false
+PAPER_RUNTIME_ENABLED=true
+PAPER_RUNTIME_EXECUTE=false
+PAPER_RUNTIME_SYMBOLS=BTCUSDT,ETHUSDT
+PAPER_RUNTIME_KLINE_INTERVAL=5m
+PAPER_RUNTIME_SCAN_INTERVAL_SECONDS=300
+PAPER_RUNTIME_POSITION_GUARD_SECONDS=5
+PAPER_ORDER_DB_PATH=/var/lib/binance-ai-trader/paper_orders.sqlite3
+PAPER_ACCOUNT_KEY=paper-main
+```
+
+环境文件应由root拥有、组为 `binance-trader`，权限设为 `0640`；不要写入真实API密钥。安装并启动服务：
+
+```bash
+sudo chown root:binance-trader /etc/binance-ai-trader/paper-runtime.env
+sudo chmod 0640 /etc/binance-ai-trader/paper-runtime.env
+sudo install -m 0644 deploy/systemd/binance-paper-runtime.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now binance-paper-runtime
+sudo systemctl status binance-paper-runtime
+sudo journalctl -u binance-paper-runtime -f
+```
+
+第一次部署必须保持 `PAPER_RUNTIME_EXECUTE=false`。只有分析模式在目标Linux服务器上稳定运行、日志与风险输出经检查后，才由运维人员将环境文件中的该值显式改为 `true` 并重启服务，以进行模拟成交。systemd模板尚未在真实服务器上安装验收；请先在隔离测试机验证用户权限、目录路径、网络访问和SIGTERM关闭行为。
