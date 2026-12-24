@@ -134,37 +134,68 @@ class FundingArbitragePaperSupervisor:
             self._cycle_lock.release()
 
     def _entry_cooldown_result(self):
-        """从持久化平仓历史读取冷却期，重启后仍不会立即重新入场。"""
+        """从持久化平仓/紧急撤退流水读取冷却期，重启后仍不会立即重试。"""
         history = getattr(self.paper_trader, "history", None)
-        if not isinstance(history, list):
+        execution_events = getattr(self.paper_trader, "execution_events", None)
+        if not isinstance(history, list) or not isinstance(execution_events, list):
             return self._result(
                 "reconciliation_required",
-                "模拟账户平仓历史不可读取，暂停新开仓",
+                "模拟账户平仓或执行流水不可读取，暂停新开仓",
                 route="entry",
                 attempted=False,
             )
-        if not history:
+        recent_events = []
+        if history:
+            latest_close = history[-1]
+            if not isinstance(latest_close, dict):
+                return self._result(
+                    "reconciliation_required",
+                    "最近一笔平仓历史格式无效，暂停新开仓",
+                    route="entry",
+                    attempted=False,
+                )
+            closed_at_ms = latest_close.get("closed_at_ms")
+            if (
+                isinstance(closed_at_ms, bool)
+                or not isinstance(closed_at_ms, int)
+                or closed_at_ms <= 0
+            ):
+                return self._result(
+                    "reconciliation_required",
+                    "最近一笔平仓缺少有效时间戳，暂停新开仓",
+                    route="entry",
+                    attempted=False,
+                )
+            recent_events.append({
+                "timestamp_ms": closed_at_ms,
+                "reason": latest_close.get("close_reason", "paper_position_closed"),
+            })
+        emergency_events = [
+            item for item in execution_events
+            if isinstance(item, dict)
+            and item.get("type") == "unhedged_emergency_unwind"
+        ]
+        if emergency_events:
+            latest_unwind = emergency_events[-1]
+            timestamp_ms = latest_unwind.get("timestamp_ms")
+            if (
+                isinstance(timestamp_ms, bool)
+                or not isinstance(timestamp_ms, int)
+                or timestamp_ms <= 0
+            ):
+                return self._result(
+                    "reconciliation_required",
+                    "最近一次双腿紧急撤退流水缺少有效时间戳，暂停新开仓",
+                    route="entry",
+                    attempted=False,
+                )
+            recent_events.append({
+                "timestamp_ms": timestamp_ms,
+                "reason": latest_unwind.get("reason", "unhedged_emergency_unwind"),
+            })
+        if not recent_events:
             return None
-        latest = history[-1]
-        if not isinstance(latest, dict):
-            return self._result(
-                "reconciliation_required",
-                "最近一笔平仓历史格式无效，暂停新开仓",
-                route="entry",
-                attempted=False,
-            )
-        closed_at_ms = latest.get("closed_at_ms")
-        if (
-            isinstance(closed_at_ms, bool)
-            or not isinstance(closed_at_ms, int)
-            or closed_at_ms <= 0
-        ):
-            return self._result(
-                "reconciliation_required",
-                "最近一笔平仓缺少有效时间戳，暂停新开仓",
-                route="entry",
-                attempted=False,
-            )
+        latest = max(recent_events, key=lambda item: item["timestamp_ms"])
         try:
             now_ms = self.clock()
         except Exception as error:
@@ -181,17 +212,17 @@ class FundingArbitragePaperSupervisor:
                 route="entry",
                 attempted=False,
             )
-        elapsed_ms = now_ms - closed_at_ms
+        elapsed_ms = now_ms - latest["timestamp_ms"]
         remaining_ms = self.entry_cooldown_seconds * 1000 - elapsed_ms
         if remaining_ms > 0:
             return self._result(
                 "cooldown",
-                "最近一笔模拟平仓后仍处于观察期，暂不重新扫描或开仓",
+                "最近一笔平仓或双腿紧急撤退后仍处于观察期，暂不重新扫描或开仓",
                 route="entry",
                 attempted=False,
                 remaining_ms=remaining_ms,
-                last_close_reason=latest.get("close_reason"),
-                last_closed_at_ms=closed_at_ms,
+                last_close_reason=latest["reason"],
+                last_closed_at_ms=latest["timestamp_ms"],
             )
         return None
 
