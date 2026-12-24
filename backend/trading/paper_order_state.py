@@ -1385,7 +1385,7 @@ class PaperOrderStateStore:
                     if prior["payload_hash"] != digest or prior["order_id"] != order_id:
                         raise ValueError("event_id 已被不同原子结算内容使用")
                     account = db.execute(
-                        "SELECT version FROM paper_account_snapshots WHERE account_key=?",
+                        "SELECT version, payload_json FROM paper_account_snapshots WHERE account_key=?",
                         (key,),
                     ).fetchone()
                     order_row = db.execute(
@@ -1393,9 +1393,16 @@ class PaperOrderStateStore:
                     ).fetchone()
                     if account is None or order_row is None or order_row["status"] != "FILLED":
                         raise RuntimeError("幂等结算记录与当前账户/订单状态不一致")
+                    try:
+                        account_state = _load_strict_json(account["payload_json"])
+                    except (TypeError, ValueError) as error:
+                        raise RuntimeError("幂等结算对应的账户快照损坏") from error
+                    if not isinstance(account_state, dict):
+                        raise RuntimeError("幂等结算对应的账户快照格式无效")
                     db.commit()
                     return {
                         "account_version": account["version"],
+                        "account_state": account_state,
                         "order": self._from_row(order_row),
                         "idempotent_replay": True,
                     }
@@ -1512,7 +1519,7 @@ class PaperOrderStateStore:
                     if prior["payload_hash"] != digest or prior["order_id"] != order_id:
                         raise ValueError("event_id 已被不同账户增量成交内容使用")
                     account = db.execute(
-                        "SELECT version FROM paper_account_snapshots WHERE account_key=?",
+                        "SELECT version, payload_json FROM paper_account_snapshots WHERE account_key=?",
                         (key,),
                     ).fetchone()
                     row = db.execute(
@@ -1520,9 +1527,16 @@ class PaperOrderStateStore:
                     ).fetchone()
                     if account is None or row is None:
                         raise RuntimeError("幂等成交记录缺少账户或订单")
+                    try:
+                        account_state = _load_strict_json(account["payload_json"])
+                    except (TypeError, ValueError) as error:
+                        raise RuntimeError("幂等成交对应的账户快照损坏") from error
+                    if not isinstance(account_state, dict):
+                        raise RuntimeError("幂等成交对应的账户快照格式无效")
                     db.commit()
                     return {
                         "account_version": account["version"],
+                        "account_state": account_state,
                         "order": self._from_row(row),
                         "idempotent_replay": True,
                     }
