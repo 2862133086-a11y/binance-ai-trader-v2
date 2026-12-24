@@ -141,3 +141,24 @@ def test_depth_stream_error_invalidates_previously_synchronized_book():
     client.on_error(None, RuntimeError("socket failed"))
     assert client.synchronizers["BTCUSDT"].snapshot()["status"] == "error"
     assert gaps[-1]["status"] == "websocket_error"
+
+
+def test_depth_stream_reconnect_fetches_fresh_snapshots_for_all_symbols():
+    client = BinanceFuturesDepthWebSocket(
+        ["BTCUSDT", "ETHUSDT"],
+        snapshot_fetcher=lambda symbol: rest_snapshot(200),
+        snapshot_retries=0,
+    )
+    client.synchronizers["BTCUSDT"].load_snapshot(rest_snapshot(100))
+    client.synchronizers["ETHUSDT"].load_snapshot(rest_snapshot(100))
+    client.on_close(None, 1006, "network down")
+    assert all(
+        client.synchronizers[symbol].snapshot()["status"] == "error"
+        for symbol in client.symbols
+    )
+    client.on_open(None)
+    join_workers(client)
+    assert all(
+        client.synchronizers[symbol].snapshot()["last_update_id"] == 200
+        for symbol in client.symbols
+    )
