@@ -344,6 +344,15 @@ class PaperTradingRuntime:
         }
 
 
+def runtime_exit_code(result: dict) -> int:
+    """Map runtime outcome to a supervisor-friendly process exit code."""
+    if not isinstance(result, dict) or result.get("shutdown_clean") is not True:
+        return 1
+    if result.get("status") in {"stopped", "reconciliation_required"}:
+        return 0
+    return 1
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     del argv  # Reserved for future CLI flags; configuration is environment-only.
     install_secret_redaction()
@@ -368,7 +377,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         result = runtime.run()
         LOGGER.info("模拟运行结束：%s", result.get("status"))
-        return 0 if result.get("shutdown_clean") else 1
+        return runtime_exit_code(result)
     finally:
         for signum, handler in previous_handlers.items():
             signal.signal(signum, handler)
