@@ -418,3 +418,21 @@ def test_scanner_cli_prints_json_without_trading(monkeypatch, capsys):
     output = json.loads(capsys.readouterr().out)
     assert output["status"] == "success"
     assert output["short_executable"] is False
+
+
+
+def test_scanner_cli_returns_nonzero_for_failed_scan(monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["altcoin_scanner"])
+    monkeypatch.setattr(
+        AltcoinAnomalyScanner,
+        "scan_market",
+        lambda self, **kwargs: {
+            "status": "error",
+            "reason": "market data unavailable",
+        },
+    )
+
+    with pytest.raises(SystemExit) as error:
+        main()
+
+    assert error.value.code == 1
