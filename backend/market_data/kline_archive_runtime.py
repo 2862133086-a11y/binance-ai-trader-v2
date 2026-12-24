@@ -229,10 +229,9 @@ class KlineArchiveScheduler:
         ):
             raise ValueError("max_cycles必须是正整数或None")
         cycles = 0
-        history = []
+        last_result = None
         while not self.stop_event.is_set():
-            result = self.run_once()
-            history.append(result)
+            last_result = self.run_once()
             cycles += 1
             if max_cycles is not None and cycles >= max_cycles:
                 break
@@ -240,7 +239,7 @@ class KlineArchiveScheduler:
         return {
             "status": "stopped",
             "cycles": cycles,
-            "last_result": history[-1] if history else None,
+            "last_result": last_result,
         }
 
     def stop(self):
