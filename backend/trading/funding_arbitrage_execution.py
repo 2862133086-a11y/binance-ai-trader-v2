@@ -565,18 +565,49 @@ class FundingArbitrageExecutionCoordinator:
                 "automatic_replay_allowed": False,
             }
 
-        result = self._execute_from_order_state_once(
-            candidate,
-            order_state_machine,
-            timestamp_ms=timestamp_ms,
-            spot_reference_price=spot_reference_price,
-            perpetual_reference_price=perpetual_reference_price,
-        )
-        completed = order_state_machine.complete_execution(result)
+        before = None
+        begin = getattr(self.paper_trader, "_begin_order_execution_transaction", None)
+        finish = getattr(self.paper_trader, "_finish_order_execution_transaction", None)
+        if callable(begin) and callable(finish):
+            try:
+                before = begin()
+            except Exception as exc:
+                return {
+                    "status": "recovery_required",
+                    "reason": f"无法启动账户/订单原子结算：{exc}",
+                    "execution_state": "processing",
+                    "automatic_replay_allowed": False,
+                    "mode": "paper_only",
+                }
+
+        try:
+            result = self._execute_from_order_state_once(
+                candidate,
+                order_state_machine,
+                timestamp_ms=timestamp_ms,
+                spot_reference_price=spot_reference_price,
+                perpetual_reference_price=perpetual_reference_price,
+            )
+        except Exception as exc:
+            abort = getattr(self.paper_trader, "_abort_order_execution_transaction", None)
+            if before is not None and callable(abort):
+                abort(before)
+            return {
+                "status": "recovery_required",
+                "reason": f"订单终态模拟执行异常：{exc}",
+                "execution_state": "processing",
+                "automatic_replay_allowed": False,
+                "mode": "paper_only",
+            }
+
+        if before is not None and callable(finish):
+            completed = finish(order_state_machine, result, before)
+        else:
+            completed = order_state_machine.complete_execution(result)
         if completed.get("status") != "completed":
             return {
                 "status": "recovery_required",
-                "reason": completed.get("reason", "无法持久化订单执行结果"),
+                "reason": completed.get("reason", "账户与订单执行结果无法原子持久化"),
                 "underlying_result": result,
                 "execution_state": "processing",
                 "automatic_replay_allowed": False,
