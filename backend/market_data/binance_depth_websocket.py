@@ -234,7 +234,7 @@ class BinanceFuturesDepthWebSocket:
         if isinstance(threshold, bool) or not isinstance(threshold, int) or not 100 <= threshold <= 60_000:
             return {"status": "error", "message": "max_age_ms 必须是 100 到 60000 毫秒之间的整数"}
         book = synchronizer.snapshot(max_age_ms=threshold)
-        if book.get("status") == "gap" and "最大允许新鲜度" in book.get("message", ""):
+        if book.get("status") == "stale":
             self._notify_gap({
                 "symbol": normalized,
                 "status": "stale_order_book",
