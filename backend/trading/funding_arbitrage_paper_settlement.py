@@ -14,7 +14,7 @@ from backend.market_data.funding_arbitrage_history_store import (
     FundingArbitrageHistoryStore,
 )
 from backend.market_data.funding_arbitrage_market_data import (
-    get_historical_funding_settlement_events,
+    get_historical_funding_settlement_events_paginated,
 )
 
 
@@ -47,13 +47,13 @@ class FundingArbitragePaperSettlementScheduler:
         if (
             isinstance(max_events_per_cycle, bool)
             or not isinstance(max_events_per_cycle, int)
-            or not 1 <= max_events_per_cycle <= 50
+            or not 1 <= max_events_per_cycle <= 200
         ):
             raise ValueError("max_events_per_cycle必须在1到50之间")
         enforce_paper_only_mode()
         self.paper_trader = paper_trader
         self.history_store = history_store
-        self.event_fetcher = event_fetcher or get_historical_funding_settlement_events
+        self.event_fetcher = event_fetcher or get_historical_funding_settlement_events_paginated
         self.clock = clock or time.time_ns
         if not callable(self.event_fetcher) or not callable(self.clock):
             raise ValueError("event_fetcher和clock必须可调用")
@@ -96,29 +96,42 @@ class FundingArbitragePaperSettlementScheduler:
                 symbol.strip().upper(),
                 start_time_ms=cursor + 1,
                 end_time_ms=now_ms,
-                limit=self.max_events_per_cycle,
-                allow_empty=True,
+                page_size=min(50, self.max_events_per_cycle),
+                max_events=self.max_events_per_cycle,
             )
         except Exception as error:
             return self._result("data_unavailable", f"公开结算事件获取失败：{type(error).__name__}")
-        if not isinstance(fetched, dict) or fetched.get("status") not in {"success", "empty"}:
-            return self._result(
-                "data_unavailable",
-                fetched.get("message", "公开结算事件不可用")
-                if isinstance(fetched, dict) else "公开结算事件响应格式无效",
-            )
+        if not isinstance(fetched, dict):
+            return self._result("data_unavailable", "公开结算事件响应格式无效")
         if fetched.get("symbol") != symbol.strip().upper():
             return self._result("reconciliation_required", "公开结算事件交易对与当前持仓不匹配")
+        if fetched.get("status") == "partial" or fetched.get("has_more") is True:
+            return self._result(
+                "reconciliation_required",
+                "历史结算事件超过单轮分页上限，必须先补齐后再记账",
+                next_start_time_ms=fetched.get("next_start_time_ms"),
+            )
+        if fetched.get("status") != "success":
+            return self._result(
+                "data_unavailable",
+                fetched.get("message", "公开结算事件不可用"),
+            )
         events = fetched.get("data")
         if not isinstance(events, list):
             return self._result("reconciliation_required", "公开结算事件列表格式无效")
         if fetched.get("status") == "empty" or not events:
             return self._result("no_new_events", "当前会计区间没有已确认的资金费结算事件")
         # 达到接口上限意味着可能还有未返回事件；不得把截断批次当作完整账期。
-        if len(events) >= self.max_events_per_cycle:
+        downloaded = fetched.get("downloaded_events", len(events))
+        if (
+            isinstance(downloaded, bool)
+            or not isinstance(downloaded, int)
+            or downloaded != len(events)
+            or len(events) > self.max_events_per_cycle
+        ):
             return self._result(
                 "reconciliation_required",
-                "结算事件达到单轮上限，必须先分页补齐后再记账",
+                "分页结算事件数量与响应元数据不一致",
                 received=len(events),
             )
 
