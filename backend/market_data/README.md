@@ -153,7 +153,7 @@ python -m backend.market_data.funding_arbitrage_history_cli \
 
 ### 永续 diff depth WebSocket 自动协调
 
-`BinanceFuturesDepthWebSocket` 将 `@depth@100ms` 增量流、本地 `FuturesOrderBookSynchronizer` 和公开 REST 1000 档快照协调起来。连接打开后后台获取快照，WebSocket 事件在快照到达前先进入有界缓冲；事件时间戳超过30秒、序列断档、缓冲溢出或快照衔接失败时，本地簿不可读取并安排后台重新取快照。恢复成功后才通过 `on_book` 发布可信簿。调用方通过 `run_forever()` 运行连接，通过 `stop()` 停止。回调可能在 WebSocket 线程或快照工作线程执行，应快速返回并将重计算交给应用自己的任务队列。该组件仅提供公开行情，不下单，也不自动把深度数据接入策略或模拟撮合。
+`BinanceFuturesDepthWebSocket` 将 `@depth@100ms` 增量流、本地 `FuturesOrderBookSynchronizer` 和公开 REST 1000 档快照协调起来。连接打开后后台获取快照，WebSocket 事件在快照到达前先进入有界缓冲；WebSocket 断线/错误、事件时间戳超过30秒、序列断档、缓冲溢出或快照衔接失败时，本地簿不可读取并安排后台重新取快照。恢复成功后才通过 `on_book` 发布可信簿。调用方通过 `run_forever()` 运行连接，通过 `stop()` 停止。回调可能在 WebSocket 线程或快照工作线程执行，应快速返回并将重计算交给应用自己的任务队列。该组件仅提供公开行情，不下单，也不自动把深度数据接入策略或模拟撮合。
 
 示例：
 
