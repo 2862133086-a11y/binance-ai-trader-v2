@@ -29,6 +29,7 @@ def evaluate_funding_arbitrage_symbol(
     *,
     forecast,
     holding_period_hours,
+    forecast_schedule=None,
     notional_usdt,
     fee_rate,
     slippage_rate,
@@ -136,11 +137,34 @@ def evaluate_funding_arbitrage_symbol(
             return _hold("现货借币确认缺失、过期或与交易对不匹配", symbol)
         borrow_available = True
 
+    predicted_funding_events = None
+    if forecast_schedule is not None:
+        if not isinstance(forecast_schedule, list) or not forecast_schedule:
+            return _hold("逐次预测计划必须是非空列表", symbol)
+        predicted_funding_events = []
+        for index, item in enumerate(forecast_schedule):
+            if not isinstance(item, dict) or item.get("symbol") != symbol:
+                return _hold(f"第{index}次预测计划交易对或格式无效", symbol)
+            predicted_funding_events.append({
+                "funding_time_ms": item.get("funding_time_ms"),
+                "predicted_funding_rate": item.get("predicted_funding_rate"),
+                "forecast_timestamp_ms": item.get("timestamp_ms"),
+                "source": item.get("source"),
+            })
+        first = predicted_funding_events[0]
+        if (
+            first.get("predicted_funding_rate") != forecast_rate
+            or first.get("forecast_timestamp_ms") != forecast_time
+            or first.get("source") != forecast_source
+        ):
+            return _hold("逐次预测计划首期与主预测快照不一致", symbol)
+
     result = evaluate_funding_arbitrage(
         symbol=symbol,
         spot_price=snapshot["spot_price"],
         perpetual_mark_price=snapshot["perpetual_mark_price"],
         predicted_funding_rate=forecast_rate,
+        predicted_funding_events=predicted_funding_events,
         funding_interval_hours=snapshot["funding_interval_hours"],
         next_funding_time_ms=snapshot["next_funding_time_ms"],
         data_timestamp_ms=forecast_time,
