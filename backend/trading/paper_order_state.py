@@ -1151,9 +1151,11 @@ class PaperOrderStateStore:
             if owner_id is not None:
                 raise RuntimeError("账户租约不存在，拒绝写入")
             return
+        if owner_id != row["owner_id"]:
+            raise RuntimeError("账户租约已过期或owner不匹配，拒绝写入")
         if current_time < row["updated_at"]:
             raise RuntimeError("系统时钟回拨，账户租约时间不可信，拒绝写入")
-        if row["lease_until"] <= current_time or owner_id != row["owner_id"]:
+        if row["lease_until"] <= current_time:
             raise RuntimeError("账户租约已过期或owner不匹配，拒绝写入")
 
     @staticmethod
