@@ -201,3 +201,14 @@ python -m backend.market_data.kline_archive_cli \\
 ```
 
 数据存入被Git忽略的 `data/market_history.sqlite3`；命令只读取公开行情，不需要API密钥，也不触发交易。
+
+
+定时增量归档
+
+`backend.market_data.kline_archive_runtime`提供默认关闭的周期性归档运行器。必须显式设置 `KLINE_ARCHIVE_ENABLED=true`，并提供交易对、市场、周期及起始毫秒时间戳。每轮按SQLite最后归档开盘时间续传，单轮分页数和请求数量有界；支持现货与USDT永续公开端点，不读取账户凭证、不执行交易。可通过环境变量配置后执行：
+
+```bash
+python -m backend.market_data.kline_archive_runtime
+```
+
+运行器只保留最近一轮报告，长期运行不会无限累积历史结果。单机SQLite适合本地研究归档，不等于异地备份或多主机分布式归档。
