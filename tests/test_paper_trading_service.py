@@ -713,6 +713,7 @@ def test_reconciliation_report_keeps_unmatched_submitted_order_unresolved(monkey
     assert report["unresolved_count"] == 1
     assert report["items"][0]["account_position_matches_order"] is False
     assert report["items"][0]["automatic_replay_allowed"] is False
+    assert report["items"][0]["intent_status"] == "missing"
     assert trader.position is None
 
 
@@ -1278,3 +1279,43 @@ def test_close_cancel_confirmation_rejects_wrong_position_identity(tmp_path):
     assert result["status"] == "reconciliation_required"
     assert store.get_order(registered["order_id"]).status == "CANCEL_PENDING"
     assert store.get_order(registered["order_id"]).version == before_order.version
+
+
+def test_reconciliation_report_validates_open_intent_against_persisted_position(tmp_path):
+    service, trader, store = make_store_backed_service(tmp_path)
+    registered = service.register_partial_open_order(
+        "BTCUSDT", "long", 0.02, stop_loss=95,
+    )
+    filled = service.apply_open_fill(
+        registered["order_id"], 0.01, 100,
+        expected_order_version=registered["version"],
+        event_id="recovery-report-open-fill",
+    )
+    assert filled["status"] == "partially_filled"
+
+    report = service.get_order_reconciliation_report()
+    assert report["read_only"] is True
+    assert report["unresolved_count"] == 1
+    item = report["items"][0]
+    assert item["intent_status"] == "valid"
+    assert item["intent_type"] == "OPEN"
+    assert item["account_position_matches_order"] is True
+    assert item["position_identity_matches"] is True
+    assert item["automatic_replay_allowed"] is False
+
+
+def test_reconciliation_report_marks_corrupt_intent_without_mutating_ledger(tmp_path):
+    service, trader, store = make_store_backed_service(tmp_path)
+    registered = service.register_partial_open_order(
+        "BTCUSDT", "long", 0.02, stop_loss=95,
+    )
+    before = store.get_order(registered["order_id"])
+    with store._connect() as db:
+        db.execute(
+            "UPDATE paper_order_intents SET payload_json=? WHERE order_id=?",
+            ('{"intent_type":"OPEN","symbol":"BTCUSDT"}', registered["order_id"]),
+        )
+    report = service.get_order_reconciliation_report()
+    assert report["items"][0]["intent_status"] == "corrupt"
+    assert store.get_order(registered["order_id"]) == before
+    assert trader.position is None
