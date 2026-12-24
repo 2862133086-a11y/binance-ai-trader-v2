@@ -1025,3 +1025,32 @@ def test_execute_rejects_analysis_signed_by_another_engine():
     )
 
     assert result["status"] == "rejected"
+
+
+
+def test_execute_rejects_stale_signed_analysis():
+    engine = TradingEngine()
+    analysis = {
+        "status": "success",
+        "symbol": "BTCUSDT",
+        "decision": "LONG",
+        "is_altcoin": False,
+        "short_approved": False,
+        "current_price": 100,
+        "atr": 1,
+        "stop_loss": 95,
+        "take_profit": 110,
+        "analysis_timestamp": time.time() - 60,
+    }
+    engine._seal_analysis(analysis)
+
+    result = engine.execute(
+        analysis,
+        entry_price=100,
+        entry_timestamp=time.time(),
+        entry_symbol="BTCUSDT",
+        order_book=make_order_book(),
+    )
+
+    assert result["status"] == "rejected"
+    assert "分析结果已过期" in result["reason"]
