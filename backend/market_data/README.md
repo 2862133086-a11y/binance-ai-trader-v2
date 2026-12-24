@@ -9,7 +9,7 @@
 ## 二、当前文件结构
 
 - `binance_public.py`：币安现货公开行情接口。
-- `binance_futures.py`：币安 USDT 永续合约公开行情接口。
+- `binance_futures.py`：币安 USDT 永续合约公开价格和订单簿深度接口。
 - `binance_websocket.py`：WebSocket 实时行情接收、断线重连和异常行情处理。
 - `data_validator.py`：行情数据、价格和时间戳验证。
 - `kline_integrity_checker.py`：K线完整性、周期、时间戳和 OHLCV 数据检查。
@@ -25,6 +25,7 @@
 
 - 获取币安现货公开价格。
 - 获取币安 USDT 永续合约公开价格。
+- 获取币安 USDT 永续合约买卖盘深度快照。
 - 接收 WebSocket 实时行情。
 - 支持 WebSocket 断线重连。
 
@@ -53,7 +54,7 @@
 - 多交易所行情数据支持。
 - 合约资金费率和未平仓合约量（Open Interest）数据。
 - 主动买卖成交数据和强平订单数据。
-- 深度盘口及流动性变化监控。
+- WebSocket 订单簿增量维护和长期深度流动性变化监控。
 
 ## 五、与其他模块的关系
 
