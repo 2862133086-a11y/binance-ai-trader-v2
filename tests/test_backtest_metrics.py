@@ -435,3 +435,41 @@ def test_empty_trades_have_zero_average_consecutive_losses():
     metrics = calculate_backtest_metrics(result)
 
     assert metrics["average_consecutive_losses"] == 0
+
+def test_average_consecutive_losses_with_single_streak():
+    """只有一段连续亏损时，平均值等于该段长度。"""
+    result = make_result([
+        make_trade(-5, 195),
+        make_trade(-3, 192),
+        make_trade(-2, 190),
+    ])
+
+    metrics = calculate_backtest_metrics(result)
+
+    assert metrics["average_consecutive_losses"] == 3
+
+
+def test_all_winning_trades_have_zero_average_losses():
+    """全部盈利时，平均连续亏损为0。"""
+    result = make_result([
+        make_trade(5, 205),
+        make_trade(10, 215),
+        make_trade(8, 223),
+    ])
+
+    metrics = calculate_backtest_metrics(result)
+
+    assert metrics["average_consecutive_losses"] == 0
+
+
+def test_all_breakeven_trades_have_zero_average_losses():
+    """全部持平时，平均连续亏损为0。"""
+    result = make_result([
+        make_trade(0, 200),
+        make_trade(0, 200),
+        make_trade(0, 200),
+    ])
+
+    metrics = calculate_backtest_metrics(result)
+
+    assert metrics["average_consecutive_losses"] == 0
