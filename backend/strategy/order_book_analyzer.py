@@ -68,6 +68,57 @@ def _estimate_fill(levels, quantity):
     return average_price
 
 
+def analyze_order_book_imbalance(order_book, depth_band_ratio=0.005):
+    """计算中间价附近双边名义深度失衡；仅是盘口快照，不代表主动订单流。"""
+    if not isinstance(order_book, dict):
+        raise ValueError("订单簿必须是字典")
+    band = _number(depth_band_ratio)
+    if band is None or not 0 < band <= 0.05:
+        raise ValueError("depth_band_ratio必须大于0且不超过5%")
+
+    bids = _levels(order_book.get("bids"), "买盘")
+    asks = _levels(order_book.get("asks"), "卖盘")
+    bids.sort(key=lambda item: item[0], reverse=True)
+    asks.sort(key=lambda item: item[0])
+    best_bid, best_ask = bids[0][0], asks[0][0]
+    if best_bid >= best_ask:
+        raise ValueError("订单簿买卖价格交叉或锁定")
+
+    mid_price = (best_bid + best_ask) / 2
+    bid_value = math.fsum(
+        price * quantity
+        for price, quantity in bids
+        if price >= mid_price * (1 - band)
+    )
+    ask_value = math.fsum(
+        price * quantity
+        for price, quantity in asks
+        if price <= mid_price * (1 + band)
+    )
+    total = bid_value + ask_value
+    if not math.isfinite(total) or total <= 0:
+        raise ValueError("双边订单簿深度无效")
+
+    imbalance = (bid_value - ask_value) / total
+    if not math.isfinite(imbalance):
+        raise ValueError("订单簿深度失衡计算无效")
+    bias = (
+        "bid_dominant" if imbalance >= 0.1
+        else "ask_dominant" if imbalance <= -0.1
+        else "balanced"
+    )
+    return {
+        "status": "success",
+        "mid_price": mid_price,
+        "depth_band_ratio": band,
+        "bid_depth_value": bid_value,
+        "ask_depth_value": ask_value,
+        "depth_imbalance": imbalance,
+        "depth_bias": bias,
+        "interpretation": "snapshot_depth_only",
+    }
+
+
 def analyze_order_book(
     order_book,
     side,
@@ -110,6 +161,7 @@ def analyze_order_book(
 
     mid_price = (best_bid + best_ask) / 2
     spread_ratio = (best_ask - best_bid) / mid_price
+    imbalance = analyze_order_book_imbalance(order_book)
 
     if not math.isfinite(spread_ratio) or spread_ratio <= 0:
         raise ValueError("订单簿价差计算无效")
@@ -158,6 +210,10 @@ def analyze_order_book(
             "side": side,
             "quantity": quantity,
             "spread_ratio": spread_ratio,
+            "depth_imbalance": imbalance["depth_imbalance"],
+            "depth_bias": imbalance["depth_bias"],
+            "bid_depth_value": imbalance["bid_depth_value"],
+            "ask_depth_value": imbalance["ask_depth_value"],
         }
 
     if side == "long":
@@ -221,4 +277,8 @@ def analyze_order_book(
         "estimated_slippage_ratio": estimated_slippage_ratio,
         "depth_value": depth_value,
         "required_depth_value": required_depth_value,
+        "depth_imbalance": imbalance["depth_imbalance"],
+        "depth_bias": imbalance["depth_bias"],
+        "bid_depth_value": imbalance["bid_depth_value"],
+        "ask_depth_value": imbalance["ask_depth_value"],
     }
