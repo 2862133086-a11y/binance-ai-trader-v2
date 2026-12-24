@@ -532,6 +532,7 @@ def test_backtest_long_take_profit_exit():
     assert result["total_trades"] == 1
     assert result["trades"][0]["reason"] == "take_profit"
     assert result["trades"][0]["take_profit"] == 110
+    assert result["trades"][0]["risk_reward_ratio"] == 2
     assert result["trades"][0]["reference_exit_price"] == 110
 
 
@@ -563,6 +564,7 @@ def test_backtest_short_take_profit_exit():
     assert result["total_trades"] == 1
     assert result["trades"][0]["reason"] == "take_profit"
     assert result["trades"][0]["take_profit"] == 90
+    assert result["trades"][0]["risk_reward_ratio"] == 2
     assert result["trades"][0]["reference_exit_price"] == 90
 
 
