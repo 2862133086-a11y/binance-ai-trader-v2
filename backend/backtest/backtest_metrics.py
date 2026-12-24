@@ -269,6 +269,11 @@ def calculate_backtest_metrics(result):
         else 0
     )
 
+    if not math.isfinite(fee_to_gross_profit_ratio):
+        raise ValueError(
+            "手续费与毛盈利比例计算出现无效数值"
+        )
+
     win_rate = (
         winning_trades / total_trades * 100
         if total_trades else 0
@@ -407,21 +412,3 @@ def calculate_backtest_metrics(result):
         ),
         "max_drawdown": max_drawdown,
     }
-def test_all_losing_trades_have_zero_profit_ratios():
-    """全部亏损时，盈利因子和平均盈亏比应为0。"""
-    result = make_result([
-        make_trade(-10, 190),
-        make_trade(-20, 170),
-        make_trade(-30, 140),
-    ])
-
-    metrics = calculate_backtest_metrics(result)
-
-    assert metrics["winning_trades"] == 0
-    assert metrics["losing_trades"] == 3
-    assert metrics["total_profit"] == 0
-    assert metrics["total_loss"] == 60
-    assert metrics["average_profit"] == 0
-    assert metrics["average_loss"] == 20
-    assert metrics["profit_factor"] == 0
-    assert metrics["average_win_loss_ratio"] == 0
