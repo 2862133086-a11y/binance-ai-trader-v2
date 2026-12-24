@@ -397,6 +397,7 @@ def run_funding_arbitrage_backtest(
             "exit_timestamp_ms": exit_time,
             "predicted_funding_rate_at_entry": signal["predicted_funding_rate"],
             "forecast_source": signal.get("forecast_source"),
+            "predicted_funding_events": signal.get("predicted_funding_events"),
             "actual_funding_events": closed["funding_events"],
             "funding_income_usdt": round(closed["funding_income_usdt"], 8),
             "borrow_cost_usdt": round(
