@@ -345,3 +345,87 @@ def test_incremental_fill_rejects_overfill_stale_version_and_terminal_order(tmp_
             "inc-3", event_id="inc-3:late", fill_quantity=0.1,
             fill_price=10, expected_version=2, event_time=4,
         )
+
+
+
+def test_atomic_account_partial_fill_commits_snapshot_and_order_together(tmp_path):
+    store = make_store(tmp_path)
+    store.save_account_snapshot("partial-account", {"balance": 200, "position_qty": 0}, expected_version=0)
+    store.register_order("partial-atomic", "BTCUSDT", "BUY", 1, created_at=1)
+    store.apply_event("partial-atomic", event_id="partial-submit", status="SUBMITTED", event_time=2)
+
+    result = store.commit_account_partial_fill(
+        "partial-account",
+        {"balance": 199.95, "position_qty": 0.5},
+        expected_account_version=1,
+        order_id="partial-atomic",
+        expected_order_version=1,
+        fill_quantity=0.5,
+        fill_price=100,
+        event_id="partial-fill-a",
+        event_time=3,
+    )
+
+    assert result["idempotent_replay"] is False
+    assert result["account_version"] == 2
+    assert result["order"].status == "PARTIALLY_FILLED"
+    assert result["order"].filled_quantity == pytest.approx(0.5)
+    assert result["order"].remaining_quantity == pytest.approx(0.5)
+    assert store.load_account_snapshot("partial-account")["state"] == {
+        "balance": 199.95, "position_qty": 0.5
+    }
+    assert store.list_events("partial-atomic")[-1]["event_id"] == "partial-fill-a"
+
+
+def test_atomic_account_partial_fill_is_idempotent_and_rejects_conflicting_reuse(tmp_path):
+    store = make_store(tmp_path)
+    store.save_account_snapshot("partial-replay", {"balance": 200}, expected_version=0)
+    store.register_order("partial-replay-order", "ETHUSDT", "BUY", 1, created_at=1)
+    store.apply_event("partial-replay-order", event_id="partial-replay-submit", status="SUBMITTED", event_time=2)
+    kwargs = dict(
+        account_key="partial-replay",
+        account_state={"balance": 199.9},
+        expected_account_version=1,
+        order_id="partial-replay-order",
+        expected_order_version=1,
+        fill_quantity=0.5,
+        fill_price=200,
+        event_id="partial-replay-fill",
+        event_time=3,
+    )
+    first = store.commit_account_partial_fill(**kwargs)
+    replay = store.commit_account_partial_fill(**kwargs)
+    assert replay["idempotent_replay"] is True
+    assert replay["order"] == first["order"]
+    assert store.load_account_snapshot("partial-replay")["version"] == 2
+    assert len(store.list_events("partial-replay-order")) == 2
+    with pytest.raises(ValueError, match="不同账户增量成交内容"):
+        store.commit_account_partial_fill(
+            **{**kwargs, "account_state": {"balance": 198.9}}
+        )
+
+
+def test_atomic_account_partial_fill_rolls_back_snapshot_on_order_cas_conflict(tmp_path):
+    store = make_store(tmp_path)
+    store.save_account_snapshot("partial-rollback", {"balance": 200}, expected_version=0)
+    store.register_order("partial-rollback-order", "SOLUSDT", "BUY", 1, created_at=1)
+    store.apply_event("partial-rollback-order", event_id="partial-rollback-submit", status="SUBMITTED", event_time=2)
+    with pytest.raises(RuntimeError, match="订单版本冲突"):
+        store.commit_account_partial_fill(
+            "partial-rollback",
+            {"balance": 199},
+            expected_account_version=1,
+            order_id="partial-rollback-order",
+            expected_order_version=0,
+            fill_quantity=0.5,
+            fill_price=10,
+            event_id="partial-rollback-fill",
+            event_time=3,
+        )
+    snapshot = store.load_account_snapshot("partial-rollback")
+    order = store.get_order("partial-rollback-order")
+    assert snapshot["version"] == 1
+    assert snapshot["state"] == {"balance": 200}
+    assert order.status == "SUBMITTED"
+    assert order.filled_quantity == 0
+    assert len(store.list_events("partial-rollback-order")) == 1

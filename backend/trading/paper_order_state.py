@@ -389,6 +389,153 @@ class PaperOrderStateStore:
                 db.rollback()
                 raise
 
+    def commit_account_partial_fill(
+        self,
+        account_key: str,
+        account_state: dict[str, Any],
+        *,
+        expected_account_version: int,
+        order_id: str,
+        expected_order_version: int,
+        fill_quantity: float,
+        fill_price: float,
+        event_id: str,
+        event_time: float | None = None,
+    ) -> dict[str, Any]:
+        """同一SQLite事务内提交账户快照与一笔增量成交，保证账户/订单不会分叉。"""
+        key = self._account_key(account_key)
+        payload = self._account_payload(account_state)
+        if not isinstance(order_id, str) or not order_id.strip():
+            raise ValueError("order_id 无效")
+        if not isinstance(event_id, str) or not event_id.strip():
+            raise ValueError("event_id 无效")
+        for version in (expected_account_version, expected_order_version):
+            if isinstance(version, bool) or not isinstance(version, int) or version < 0:
+                raise ValueError("账户或订单版本号无效")
+        increment = _number(fill_quantity, "fill_quantity")
+        price = _number(fill_price, "fill_price")
+        timestamp = time.time() if event_time is None else _number(event_time, "event_time", allow_zero=True)
+        digest_payload = {
+            "account_key": key,
+            "account_state": json.loads(payload),
+            "order_id": order_id,
+            "fill_quantity": increment,
+            "fill_price": price,
+        }
+        digest = hashlib.sha256(
+            json.dumps(digest_payload, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
+
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                prior = db.execute(
+                    "SELECT payload_hash, order_id FROM paper_order_events WHERE event_id=?",
+                    (event_id,),
+                ).fetchone()
+                if prior is not None:
+                    if prior["payload_hash"] != digest or prior["order_id"] != order_id:
+                        raise ValueError("event_id 已被不同账户增量成交内容使用")
+                    account = db.execute(
+                        "SELECT version FROM paper_account_snapshots WHERE account_key=?",
+                        (key,),
+                    ).fetchone()
+                    row = db.execute(
+                        "SELECT * FROM paper_orders WHERE order_id=?", (order_id,)
+                    ).fetchone()
+                    if account is None or row is None:
+                        raise RuntimeError("幂等成交记录缺少账户或订单")
+                    db.commit()
+                    return {
+                        "account_version": account["version"],
+                        "order": self._from_row(row),
+                        "idempotent_replay": True,
+                    }
+
+                account = db.execute(
+                    "SELECT version FROM paper_account_snapshots WHERE account_key=?",
+                    (key,),
+                ).fetchone()
+                actual_account_version = account["version"] if account else 0
+                if actual_account_version != expected_account_version:
+                    raise RuntimeError("模拟账户版本冲突，增量成交未提交")
+
+                row = db.execute(
+                    "SELECT * FROM paper_orders WHERE order_id=?", (order_id,)
+                ).fetchone()
+                if row is None:
+                    raise KeyError(f"订单不存在：{order_id}")
+                old = self._from_row(row)
+                if old.version != expected_order_version:
+                    raise RuntimeError("订单版本冲突，增量成交未提交")
+                if old.status not in {"SUBMITTED", "PARTIALLY_FILLED", "CANCEL_PENDING"}:
+                    raise ValueError("当前订单状态不允许账户增量成交")
+                if timestamp < old.updated_at:
+                    raise ValueError("成交事件时间早于订单更新时间")
+
+                cumulative = old.filled_quantity + increment
+                if cumulative > old.quantity and not math.isclose(
+                    cumulative, old.quantity, rel_tol=1e-9, abs_tol=1e-12
+                ):
+                    raise ValueError("累计成交量不能超过订单数量")
+                if math.isclose(cumulative, old.quantity, rel_tol=1e-9, abs_tol=1e-12):
+                    cumulative = old.quantity
+                    target = "FILLED"
+                elif old.status == "CANCEL_PENDING":
+                    target = "CANCEL_PENDING"
+                else:
+                    target = "PARTIALLY_FILLED"
+
+                prior_notional = (
+                    old.filled_quantity * old.average_fill_price
+                    if old.filled_quantity > 0 else 0.0
+                )
+                average_price = (prior_notional + increment * price) / cumulative
+                if not math.isfinite(average_price) or average_price <= 0:
+                    raise ValueError("累计成交均价无效")
+
+                new_account_version = actual_account_version + 1
+                if account is None:
+                    db.execute(
+                        "INSERT INTO paper_account_snapshots(account_key, version, payload_json, updated_at) VALUES (?, ?, ?, ?)",
+                        (key, new_account_version, payload, timestamp),
+                    )
+                else:
+                    changed = db.execute(
+                        """UPDATE paper_account_snapshots SET version=?, payload_json=?, updated_at=?
+                           WHERE account_key=? AND version=?""",
+                        (new_account_version, payload, timestamp, key, actual_account_version),
+                    ).rowcount
+                    if changed != 1:
+                        raise RuntimeError("账户快照CAS冲突")
+
+                changed = db.execute(
+                    """UPDATE paper_orders SET status=?, filled_quantity=?, average_fill_price=?,
+                       updated_at=?, version=version+1
+                       WHERE order_id=? AND version=?""",
+                    (target, cumulative, average_price, timestamp, order_id, expected_order_version),
+                ).rowcount
+                if changed != 1:
+                    raise RuntimeError("订单CAS冲突，账户增量成交未提交")
+                db.execute(
+                    """INSERT INTO paper_order_events
+                       (event_id, order_id, payload_hash, from_status, to_status, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?)""",
+                    (event_id, order_id, digest, old.status, target, timestamp),
+                )
+                updated = db.execute(
+                    "SELECT * FROM paper_orders WHERE order_id=?", (order_id,)
+                ).fetchone()
+                db.commit()
+                return {
+                    "account_version": new_account_version,
+                    "order": self._from_row(updated),
+                    "idempotent_replay": False,
+                }
+            except Exception:
+                db.rollback()
+                raise
+
     def apply_fill(
         self,
         order_id: str,
