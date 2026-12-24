@@ -8,6 +8,9 @@ from backend.market_data.binance_futures import (
     get_futures_price,
     get_futures_order_book,
     get_futures_24h_tickers,
+    get_futures_open_interest_history,
+    get_futures_funding_rate,
+    get_futures_leverage_context,
 )
 
 
@@ -321,3 +324,224 @@ def test_get_futures_24h_tickers_handles_network_error():
 
     assert result["status"] == "error"
     assert result["data"] == []
+
+
+
+def test_get_futures_open_interest_history_success():
+    response_data = [
+        {
+            "timestamp": 1000,
+            "sumOpenInterest": "100",
+            "sumOpenInterestValue": "100000",
+        },
+        {
+            "timestamp": 2000,
+            "sumOpenInterest": "110",
+            "sumOpenInterestValue": "110000",
+        },
+    ]
+
+    with patch(
+        "backend.market_data.binance_futures.urlopen",
+        return_value=FakeResponse(response_data),
+    ):
+        result = get_futures_open_interest_history("BTCUSDT")
+
+    assert result["status"] == "success"
+    assert result["count"] == 2
+    assert result["data"][-1]["open_interest"] == 110
+
+
+def test_get_futures_open_interest_history_rejects_out_of_order_data():
+    response_data = [
+        {
+            "timestamp": 2000,
+            "sumOpenInterest": "100",
+            "sumOpenInterestValue": "100000",
+        },
+        {
+            "timestamp": 1000,
+            "sumOpenInterest": "110",
+            "sumOpenInterestValue": "110000",
+        },
+    ]
+
+    with patch(
+        "backend.market_data.binance_futures.urlopen",
+        return_value=FakeResponse(response_data),
+    ):
+        result = get_futures_open_interest_history("BTCUSDT")
+
+    assert result["status"] == "error"
+    assert result["data"] == []
+
+
+def test_get_futures_open_interest_history_rejects_boolean_values():
+    response_data = [
+        {
+            "timestamp": 1000,
+            "sumOpenInterest": True,
+            "sumOpenInterestValue": "100000",
+        },
+        {
+            "timestamp": 2000,
+            "sumOpenInterest": "110",
+            "sumOpenInterestValue": "110000",
+        },
+    ]
+
+    with patch(
+        "backend.market_data.binance_futures.urlopen",
+        return_value=FakeResponse(response_data),
+    ):
+        result = get_futures_open_interest_history("BTCUSDT")
+
+    assert result["status"] == "error"
+
+
+def test_get_futures_open_interest_history_rejects_invalid_period_and_limit():
+    invalid_period = get_futures_open_interest_history(
+        "BTCUSDT",
+        period=[],
+    )
+    invalid_limit = get_futures_open_interest_history(
+        "BTCUSDT",
+        limit=True,
+    )
+
+    assert invalid_period["status"] == "error"
+    assert invalid_limit["status"] == "error"
+
+
+def test_get_futures_funding_rate_success():
+    response_data = [{
+        "symbol": "BTCUSDT",
+        "fundingTime": 2000,
+        "fundingRate": "0.0006",
+        "markPrice": "95000",
+    }]
+
+    with patch(
+        "backend.market_data.binance_futures.urlopen",
+        return_value=FakeResponse(response_data),
+    ):
+        result = get_futures_funding_rate("BTCUSDT")
+
+    assert result["status"] == "success"
+    assert result["latest"]["funding_rate"] == 0.0006
+    assert result["latest"]["mark_price"] == 95000
+
+
+def test_get_futures_funding_rate_rejects_boolean_rate():
+    response_data = [{
+        "symbol": "BTCUSDT",
+        "fundingTime": 2000,
+        "fundingRate": True,
+        "markPrice": "95000",
+    }]
+
+    with patch(
+        "backend.market_data.binance_futures.urlopen",
+        return_value=FakeResponse(response_data),
+    ):
+        result = get_futures_funding_rate("BTCUSDT")
+
+    assert result["status"] == "error"
+
+
+def test_get_futures_leverage_context_detects_crowded_long_context():
+    with patch(
+        "backend.market_data.binance_futures.get_futures_open_interest_history",
+        return_value={
+            "status": "success",
+            "symbol": "BTCUSDT",
+            "period": "5m",
+            "data": [
+                {"open_interest": 100},
+                {"open_interest": 106},
+            ],
+        },
+    ), patch(
+        "backend.market_data.binance_futures.get_futures_funding_rate",
+        return_value={
+            "status": "success",
+            "latest": {
+                "funding_rate": 0.0006,
+                "timestamp": 2000,
+            },
+        },
+    ):
+        result = get_futures_leverage_context("BTCUSDT")
+
+    assert result["status"] == "success"
+    assert result["open_interest_change_percent"] == 6
+    assert result["leverage_signal"] == "long_leverage_crowded"
+    assert "不能作为交易指令" in result["warning"]
+
+
+def test_get_futures_leverage_context_detects_short_crowding():
+    with patch(
+        "backend.market_data.binance_futures.get_futures_open_interest_history",
+        return_value={
+            "status": "success",
+            "symbol": "BTCUSDT",
+            "period": "5m",
+            "data": [
+                {"open_interest": 100},
+                {"open_interest": 106},
+            ],
+        },
+    ), patch(
+        "backend.market_data.binance_futures.get_futures_funding_rate",
+        return_value={
+            "status": "success",
+            "latest": {
+                "funding_rate": -0.0006,
+                "timestamp": 2000,
+            },
+        },
+    ):
+        result = get_futures_leverage_context("BTCUSDT")
+
+    assert result["leverage_signal"] == "short_leverage_crowded"
+
+
+def test_get_futures_leverage_context_detects_open_interest_falling():
+    with patch(
+        "backend.market_data.binance_futures.get_futures_open_interest_history",
+        return_value={
+            "status": "success",
+            "symbol": "BTCUSDT",
+            "period": "5m",
+            "data": [
+                {"open_interest": 100},
+                {"open_interest": 94},
+            ],
+        },
+    ), patch(
+        "backend.market_data.binance_futures.get_futures_funding_rate",
+        return_value={
+            "status": "success",
+            "latest": {
+                "funding_rate": 0,
+                "timestamp": 2000,
+            },
+        },
+    ):
+        result = get_futures_leverage_context("BTCUSDT")
+
+    assert result["leverage_signal"] == "open_interest_falling"
+
+
+def test_get_futures_leverage_context_fails_closed_when_source_unavailable():
+    with patch(
+        "backend.market_data.binance_futures.get_futures_open_interest_history",
+        return_value={
+            "status": "error",
+            "message": "OI unavailable",
+        },
+    ):
+        result = get_futures_leverage_context("BTCUSDT")
+
+    assert result["status"] == "error"
+    assert "OI unavailable" in result["message"]
