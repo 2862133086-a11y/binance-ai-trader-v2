@@ -795,7 +795,7 @@ class PaperTradingService:
                 "status": "reconciliation_required",
                 "reason": f"账户/订单版本或SQLite提交不一致，禁止自动重放：{error}",
                 "order_id": order_id,
-                "order_status": self.order_state_store.get_order_for_account(self.account_key, order_id).status,
+                "order_status": (self.order_state_store.get_order_for_account(self.account_key, order_id).status if self.order_state_store.get_order_for_account(self.account_key, order_id) is not None else None),
             }
         except (ValueError, KeyError) as error:
             return {"status": "rejected", "reason": str(error), "order_id": order_id}
