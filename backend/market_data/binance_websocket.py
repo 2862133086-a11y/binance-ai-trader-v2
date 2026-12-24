@@ -111,6 +111,9 @@ class BinanceFuturesWebSocket:
         self.last_timestamps = {}
         self.last_prices = {}
         self.gap_pending = set()
+        # Per-symbol fencing token prevents callbacks queued before a gap/disconnect
+        # from being delivered after the symbol has been quarantined/reconciled.
+        self._symbol_generation = {symbol: 0 for symbol in self.symbols}
 
         self.anomaly_candidates = {}
         self.anomaly_candidate_times = {}
@@ -195,6 +198,7 @@ class BinanceFuturesWebSocket:
 
                 if event_gap:
                     self.gap_pending.add(symbol)
+                    self._symbol_generation[symbol] += 1
 
                 if gap_blocked:
                     # A ticker event gap is not proof of a specific missing trade.
@@ -300,6 +304,7 @@ class BinanceFuturesWebSocket:
                     )
 
                 self.last_timestamps[symbol] = timestamp
+                callback_generation = self._symbol_generation[symbol]
 
             result = {
                 "symbol": symbol,
@@ -329,10 +334,18 @@ class BinanceFuturesWebSocket:
                 print("检测到价格异常跳变，暂不更新缓存：", result)
 
             if self.on_price:
-                try:
-                    self.on_price(result)
-                except Exception as error:
-                    print("行情回调处理失败：", error)
+                # A disconnect or event-gap may quarantine this symbol after the
+                # cache update but before callback delivery. Fence that queued tick.
+                with self._lock:
+                    callback_is_current = (
+                        self._symbol_generation.get(symbol) == callback_generation
+                        and symbol not in self.gap_pending
+                    )
+                if callback_is_current:
+                    try:
+                        self.on_price(result)
+                    except Exception as error:
+                        print("行情回调处理失败：", error)
             else:
                 print(result)
 
@@ -368,6 +381,7 @@ class BinanceFuturesWebSocket:
         with self._lock:
             self.last_prices[normalized_symbol] = normalized_price
             self.last_timestamps[normalized_symbol] = timestamp
+            self._symbol_generation[normalized_symbol] += 1
             self.anomaly_candidates.pop(normalized_symbol, None)
             self.anomaly_candidate_times.pop(normalized_symbol, None)
             self.market_monitor.record_price(normalized_symbol, normalized_price)
@@ -416,6 +430,7 @@ class BinanceFuturesWebSocket:
                     self.market_data_cache.get_latest_price(symbol) is not None
                 )
                 self.gap_pending.add(symbol)
+                self._symbol_generation[symbol] += 1
                 self.last_prices.pop(symbol, None)
                 self.anomaly_candidates.pop(symbol, None)
                 self.anomaly_candidate_times.pop(symbol, None)
