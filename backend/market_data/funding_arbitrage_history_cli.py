@@ -14,7 +14,7 @@ from backend.market_data.funding_arbitrage_history_store import (
     FundingArbitrageHistoryStore,
 )
 from backend.market_data.funding_arbitrage_market_data import (
-    get_historical_funding_settlement_events,
+    get_historical_funding_settlement_events_paginated,
 )
 
 
@@ -25,6 +25,12 @@ def build_parser():
     parser.add_argument("--symbol", required=True, help="币安USDT永续交易对，例如BTCUSDT")
     parser.add_argument("--start-time-ms", required=True, type=int)
     parser.add_argument("--end-time-ms", required=True, type=int)
+    parser.add_argument(
+        "--max-events",
+        type=int,
+        default=50,
+        help="本次最多下载的结算事件数（50至200，可分页）",
+    )
     parser.add_argument(
         "--database",
         default="data/funding_arbitrage_history.sqlite3",
@@ -42,12 +48,18 @@ def main(argv=None):
         print("交易对无效", file=sys.stderr)
         return 2
 
-    result = get_historical_funding_settlement_events(
+    if isinstance(args.max_events, bool) or not 50 <= args.max_events <= 200:
+        print("--max-events必须在50至200之间", file=sys.stderr)
+        return 2
+
+    result = get_historical_funding_settlement_events_paginated(
         args.symbol.strip().upper(),
         start_time_ms=args.start_time_ms,
         end_time_ms=args.end_time_ms,
+        page_size=50,
+        max_events=args.max_events,
     )
-    if not isinstance(result, dict) or result.get("status") != "success":
+    if not isinstance(result, dict) or result.get("status") not in {"success", "partial"}:
         message = result.get("message", "历史数据下载失败") if isinstance(result, dict) else "历史数据响应格式无效"
         print(json.dumps({"status": "error", "message": message}, ensure_ascii=False))
         return 1
@@ -65,16 +77,15 @@ def main(argv=None):
         return 1
 
     output = {
-        "status": "success",
+        "status": result["status"],
         "symbol": args.symbol.strip().upper(),
         "downloaded_events": len(events),
         "inserted_events": stored["inserted"],
         "duplicate_events": stored["duplicates"],
         "database": args.database,
-        "warning": (
-            "单批最多50个结算事件；如需更长历史，请按时间范围分批运行。"
-            if len(events) >= 50 else None
-        ),
+        "warning": result.get("warning"),
+        "has_more": result.get("has_more", False),
+        "next_start_time_ms": result.get("next_start_time_ms"),
         "mode": "public_market_data_only",
     }
     print(json.dumps(output, ensure_ascii=False))
