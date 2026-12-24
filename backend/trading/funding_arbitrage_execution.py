@@ -227,6 +227,16 @@ class FundingArbitrageExecutionCoordinator:
         ) != expected_sides:
             return self._reject("模拟订单双腿方向与套利候选不匹配")
 
+        latest_order_update = max(
+            (
+                leg["updated_at_ms"]
+                for leg in state["legs"].values()
+                if leg["updated_at_ms"] is not None
+            ),
+            default=state["created_at_ms"],
+        )
+        if timestamp_ms < latest_order_update:
+            return self._reject("模拟执行时间早于最新订单回报")
         spot_leg = state["legs"]["spot"]
         perp_leg = state["legs"]["perpetual"]
         spot_target = candidate.get("spot_notional_usdt")
@@ -263,7 +273,7 @@ class FundingArbitrageExecutionCoordinator:
             perp_fill_price = perp_leg["average_fill_price"]
             spot_factor = 1 + self.paper_trader.slippage_rate if spot_leg["side"] == "BUY" else 1 - self.paper_trader.slippage_rate
             perp_factor = 1 + self.paper_trader.slippage_rate if perp_leg["side"] == "BUY" else 1 - self.paper_trader.slippage_rate
-            return self.execute_open(
+            opened = self.execute_open(
                 candidate,
                 timestamp_ms=timestamp_ms,
                 spot_reference_price=spot_fill_price / spot_factor,
@@ -271,6 +281,34 @@ class FundingArbitrageExecutionCoordinator:
                 spot_fill_fraction=spot_fraction,
                 perpetual_fill_fraction=perp_fraction,
             )
+            if opened.get("status") != "rejected":
+                return opened
+            # 订单已经全部成交但模拟账户拒绝接管时，必须记账模拟紧急退出成本。
+            emergency_cost = (
+                spot_filled_notional + perp_filled_notional
+            ) * (
+                2 * self.paper_trader.fee_rate
+                + 2 * self.paper_trader.slippage_rate
+            )
+            ledger = self.paper_trader.record_standalone_execution_cost(
+                emergency_cost,
+                reason="filled_orders_rejected_by_paper_account",
+                timestamp_ms=timestamp_ms,
+            )
+            event = {
+                "status": "emergency_unwind" if ledger.get("status") == "recorded" else "emergency_unwind_accounting_failed",
+                "source": "order_state_machine",
+                "reason": opened.get("reason", "模拟账户拒绝接管已成交双腿"),
+                "spot_filled_usdt": round(spot_filled_notional, 8),
+                "perpetual_filled_usdt": round(perp_filled_notional, 8),
+                "estimated_emergency_cost_usdt": round(emergency_cost, 8),
+                "ledger_result": ledger,
+                "position_opened": False,
+                "mode": "paper_only",
+            }
+            with self._lock:
+                self.events.append(event)
+            return event
 
         if aggregate == "CLOSED_NO_FILL":
             event = {
