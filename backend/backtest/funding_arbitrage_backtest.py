@@ -73,18 +73,38 @@ def run_funding_arbitrage_backtest(
         if entry <= previous_entry or entry < previous_exit:
             raise ValueError("回测信号必须严格按时间排序且持仓区间不得重叠")
         previous_entry, previous_exit = entry, exit_time
+        interval_hours = signal.get("funding_interval_hours")
+        next_funding = signal.get("next_funding_time_ms")
+        if not _valid_number(interval_hours) or not 0 < interval_hours <= 24:
+            raise ValueError(f"第{index}条资金费结算间隔无效")
+        if not _timestamp(next_funding) or next_funding <= entry:
+            raise ValueError(f"第{index}条下一次结算时间无效")
+        interval_ms = int(interval_hours * 3_600_000)
+        if interval_ms <= 0:
+            raise ValueError(f"第{index}条资金费结算间隔换算无效")
+        expected_events = []
+        event_time = next_funding
+        while event_time < exit_time:
+            expected_events.append(event_time)
+            event_time += interval_ms
         events = signal.get("actual_funding_events", [])
         if not isinstance(events, list):
             raise ValueError(f"第{index}条实际资金费事件必须为列表")
+        if len(events) != len(expected_events):
+            raise ValueError(f"第{index}条实际资金费事件缺失或数量与结算计划不一致")
         last_event = entry
-        for event in events:
+        for event_index, event in enumerate(events):
             if not isinstance(event, dict):
                 raise ValueError(f"第{index}条实际资金费事件格式无效")
             ts = event.get("timestamp_ms")
             rate = event.get("funding_rate")
             mark = event.get("mark_price")
-            if not _timestamp(ts) or ts <= last_event or ts > exit_time:
-                raise ValueError(f"第{index}条实际资金费事件时间无效或未按序排列")
+            if (
+                not _timestamp(ts)
+                or ts <= last_event
+                or ts != expected_events[event_index]
+            ):
+                raise ValueError(f"第{index}条实际资金费事件时间缺失、错位或未按序排列")
             if not _valid_number(rate) or abs(rate) > 0.05:
                 raise ValueError(f"第{index}条实际资金费率无效")
             if not _valid_number(mark) or mark <= 0:
@@ -106,7 +126,8 @@ def run_funding_arbitrage_backtest(
     for index, signal in enumerate(signals):
         entry = signal["entry_timestamp_ms"]
         exit_time = signal["exit_timestamp_ms"]
-        holding_hours = (exit_time - entry) / 3_600_000
+        # 平仓时间点不与资金费结算时间重合，避免同一毫秒内先后顺序歧义。
+        holding_hours = (exit_time - entry - 1) / 3_600_000
         borrow_available = signal.get("spot_borrow_available", False)
         borrow_rate = signal.get("spot_borrow_rate_per_hour", 0.0)
         candidate = evaluate_funding_arbitrage(
