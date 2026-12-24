@@ -174,3 +174,58 @@ def test_comparison_rejects_invalid_metric_types():
 def test_comparison_rejects_incomplete_inputs(payload):
     with pytest.raises(ValueError):
         compare_walk_forward_results(payload)
+
+
+
+def test_comparison_reports_fold_return_stability_without_auto_selection():
+    result = compare_walk_forward_results({
+        "mixed": make_result(),
+        "steady": make_result([
+            make_fold(
+                total_profit=40,
+                total_loss=10,
+                total_trades=10,
+                winning_trades=8,
+                losing_trades=2,
+            ),
+            make_fold(
+                warmup_start=100,
+                test_start=200,
+                test_end=300,
+                total_profit=25,
+                total_loss=10,
+                total_trades=8,
+                winning_trades=6,
+                losing_trades=2,
+            ),
+        ]),
+    })
+
+    mixed, steady = result["summaries"]
+    assert mixed["fold_return_pct"] == [25.0, -2.5]
+    assert mixed["median_fold_return_pct"] == 11.25
+    assert mixed["worst_fold_return_pct"] == -2.5
+    assert mixed["best_fold_return_pct"] == 25.0
+    assert mixed["fold_return_stddev_pct"] == 13.75
+    assert mixed["out_of_sample_consistency"] == "mixed"
+    assert mixed["profitable_folds"] == 1
+    assert mixed["losing_folds"] == 1
+
+    assert steady["fold_return_pct"] == [15.0, 7.5]
+    assert steady["out_of_sample_consistency"] == "positive_all_folds"
+    assert steady["fold_return_stddev_pct"] == 3.75
+    assert result["selected_strategy"] is None
+    assert result["selection_status"] == "manual_review_required"
+
+
+def test_comparison_rejects_invalid_initial_balance_for_return_normalization():
+    invalid = make_result(engine_config={
+        "initial_balance": 0,
+        "fee_rate": 0.001,
+        "slippage_rate": 0.0005,
+    })
+    with pytest.raises(ValueError, match="初始资金配置无效"):
+        compare_walk_forward_results({
+            "v1": invalid,
+            "v2": make_result(),
+        })
