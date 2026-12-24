@@ -57,7 +57,7 @@ def test_negative_funding_selects_spot_short_perpetual_long():
 def test_multiple_settlement_events_require_per_event_forecasts():
     args = make_args(
         next_funding_time_ms=int(time.time() * 1000) + 60 * 60 * 1000,
-        holding_period_hours=17,
+        holding_period_hours=18,
     )
     result = evaluate_funding_arbitrage(**args)
 
@@ -170,7 +170,7 @@ def test_multi_settlement_requires_and_uses_each_asof_forecast():
     ]
     result = evaluate_funding_arbitrage(**make_args(
         next_funding_time_ms=next_time,
-        holding_period_hours=17,
+        holding_period_hours=18,
         predicted_funding_events=schedule,
     ))
 
@@ -205,12 +205,12 @@ def test_multi_settlement_forecast_schedule_rejects_wrong_time_or_future_snapsho
     ]
     wrong_time = evaluate_funding_arbitrage(**make_args(
         next_funding_time_ms=next_time,
-        holding_period_hours=17,
+        holding_period_hours=18,
         predicted_funding_events=schedule,
     ))
     future_snapshot = evaluate_funding_arbitrage(**make_args(
         next_funding_time_ms=next_time,
-        holding_period_hours=17,
+        holding_period_hours=18,
         now_ms=now,
         data_timestamp_ms=now,
         predicted_funding_events=[
@@ -250,7 +250,7 @@ def test_multi_settlement_forecast_direction_flip_is_rejected():
     ]
     result = evaluate_funding_arbitrage(**make_args(
         next_funding_time_ms=next_time,
-        holding_period_hours=17,
+        holding_period_hours=18,
         predicted_funding_events=schedule,
     ))
     assert result["decision"] == "HOLD"
