@@ -1,5 +1,7 @@
 from types import SimpleNamespace
 
+import pytest
+
 from backend.market_data.funding_arbitrage_history_store import FundingArbitrageHistoryStore
 from backend.trading.funding_arbitrage_paper_trader import FundingArbitragePaperTrader
 from backend.trading.funding_arbitrage_paper_settlement import (
