@@ -670,9 +670,15 @@ class PaperOrderStateStore:
                     raise ValueError("账户快照必须是JSON对象")
                 _ensure_finite_json(payload)
             intents = connection.execute(
-                "SELECT payload_json, payload_hash FROM paper_order_intents"
+                """SELECT order_id, account_key, intent_type, schema_version,
+                          payload_json, payload_hash
+                   FROM paper_order_intents"""
             ).fetchall()
             for row in intents:
+                if not isinstance(row["account_key"], str) or not row["account_key"].strip():
+                    raise ValueError("订单intent账户归属无效")
+                if row["schema_version"] != 1:
+                    raise ValueError("订单intent schema版本无效")
                 payload = _load_strict_json(row["payload_json"])
                 if not isinstance(payload, dict):
                     raise ValueError("订单intent必须是JSON对象")
@@ -683,6 +689,31 @@ class PaperOrderStateStore:
                 digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
                 if digest != row["payload_hash"]:
                     raise ValueError("订单intent哈希校验失败")
+                _, validated_type = PaperOrderStateStore._validate_order_intent(
+                    row["account_key"], payload,
+                )
+                if validated_type != row["intent_type"]:
+                    raise ValueError("订单intent类型与索引字段不一致")
+                order = connection.execute(
+                    "SELECT symbol, side, quantity FROM paper_orders WHERE order_id=?",
+                    (row["order_id"],),
+                ).fetchone()
+                if order is None:
+                    raise ValueError("订单intent引用的订单不存在")
+                expected_side = (
+                    ("BUY" if payload["side"] == "long" else "SELL")
+                    if validated_type == "OPEN"
+                    else ("SELL" if payload["side"] == "long" else "BUY")
+                )
+                if (
+                    order["symbol"] != payload["symbol"]
+                    or order["side"] != expected_side
+                    or not math.isclose(
+                        float(order["quantity"]), float(payload["quantity"]),
+                        rel_tol=1e-9, abs_tol=1e-12,
+                    )
+                ):
+                    raise ValueError("备份订单与持久化intent不一致")
             control_event_count = (
                 connection.execute("SELECT COUNT(*) FROM paper_account_control_events").fetchone()[0]
                 if "paper_account_control_events" in tables else 0
