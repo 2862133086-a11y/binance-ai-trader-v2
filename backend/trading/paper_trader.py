@@ -111,6 +111,8 @@ class PaperTrader:
     max_consecutive_losses: int = 3
     state_file: str | None = None
     cooldown_seconds: float = 300.0
+    # 完整保证金/强平模型完成前，普通模拟账户默认禁止做空。
+    allow_short: bool = False
 
     balance: float = field(init=False)
     last_stop_loss_timestamp: float | None = field(default=None, init=False)
@@ -129,6 +131,9 @@ class PaperTrader:
 
         if not _valid_number(self.slippage_rate):
             raise ValueError("滑点比例无效")
+
+        if not isinstance(self.allow_short, bool):
+            raise ValueError("allow_short 必须是布尔值")
 
         if (
             not _valid_number(self.cooldown_seconds)
@@ -215,6 +220,7 @@ class PaperTrader:
             "max_daily_loss_percent": self.max_daily_loss_percent,
             "max_consecutive_losses": self.max_consecutive_losses,
             "cooldown_seconds": self.cooldown_seconds,
+            "allow_short": self.allow_short,
             "last_stop_loss_timestamp": self.last_stop_loss_timestamp,
             "balance": selected_balance,
             "position": (
@@ -303,6 +309,15 @@ class PaperTrader:
                 raise ValueError(
                     f"状态文件中的{key}与当前账户配置不一致"
                 )
+
+        stored_allow_short = payload.get("allow_short", False)
+        if (
+            not isinstance(stored_allow_short, bool)
+            or stored_allow_short is not self.allow_short
+        ):
+            raise ValueError(
+                "状态文件中的做空开关与当前账户配置不一致"
+            )
 
         stored_consecutive_limit = payload.get(
             "max_consecutive_losses"
@@ -655,6 +670,11 @@ class PaperTrader:
 
         if not isinstance(side, str) or side not in ("long", "short"):
             raise ValueError("交易方向无效")
+
+        if side == "short" and not self.allow_short:
+            raise ValueError(
+                "当前模拟账户默认关闭做空；完整保证金与强平模型完成前不允许启用"
+            )
 
         if not isinstance(is_altcoin, bool):
             raise ValueError("山寨币标记必须是布尔值")
