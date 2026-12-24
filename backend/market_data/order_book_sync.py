@@ -4,7 +4,7 @@
 必须重新获取 REST 深度快照后才能继续提供可信订单簿。
 """
 
-import math
+from decimal import Decimal, InvalidOperation
 
 
 class FuturesOrderBookSynchronizer:
@@ -39,11 +39,11 @@ class FuturesOrderBookSynchronizer:
             if isinstance(price_raw, bool) or isinstance(qty_raw, bool):
                 raise ValueError(f"{side} 价格或数量无效")
             try:
-                price = float(price_raw)
-                qty = float(qty_raw)
-            except (TypeError, ValueError, OverflowError) as error:
+                price = Decimal(str(price_raw))
+                qty = Decimal(str(qty_raw))
+            except (InvalidOperation, TypeError, ValueError) as error:
                 raise ValueError(f"{side} 价格或数量无效") from error
-            if not math.isfinite(price) or not math.isfinite(qty) or price <= 0 or qty < 0:
+            if not price.is_finite() or not qty.is_finite() or price <= 0 or qty < 0:
                 raise ValueError(f"{side} 价格或数量超出有效范围")
             parsed.append((str(price_raw), str(qty_raw), price, qty))
         if len({item[2] for item in parsed}) != len(parsed):
@@ -73,7 +73,7 @@ class FuturesOrderBookSynchronizer:
     def _apply_side(book, levels):
         for raw_price, raw_qty, price, qty in levels:
             key = price
-            if qty == 0:
+            if qty == Decimal(0):
                 book.pop(key, None)
             else:
                 book[key] = (raw_price, raw_qty)
@@ -129,7 +129,7 @@ class FuturesOrderBookSynchronizer:
             return {"status": "error", "message": str(error), "synchronized": False}
 
         self.last_update_id = snapshot_id
-        self._bids = {item[2]: (item[0], item[1]) for item in bids if item[3] > 0}
+        self._bids = {item[2]: (item[0], item[1]) for item in bids if item[3] > Decimal(0)}
         self._asks = {item[2]: (item[0], item[1]) for item in asks if item[3] > 0}
         self.synchronized = False
 
