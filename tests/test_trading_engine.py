@@ -390,6 +390,43 @@ def test_execute_short_requires_and_accepts_short_audit_evidence():
     assert trader.position.side == "short"
 
 
+
+def test_execute_rejects_short_when_paper_account_short_is_disabled():
+    trader = PaperTrader(fee_rate=0, slippage_rate=0)
+    engine = TradingEngine(paper_trader=trader)
+    analysis = {
+        "status": "success",
+        "symbol": "BTCUSDT",
+        "decision": "SHORT",
+        "is_altcoin": False,
+        "short_approved": True,
+        "short_audit": {
+            "approved": True,
+            "reason": ["通过专项审核"],
+        },
+        "trend_direction": "bearish",
+        "structure_direction": "bearish",
+        "volume_status": "normal",
+        "atr_ratio": 0.02,
+        "has_nearby_support": False,
+        "current_price": 100,
+        "atr": 1,
+        "stop_loss": 106.5,
+        "take_profit": 90,
+    }
+
+    result = engine.execute(
+        engine._seal_analysis(analysis),
+        entry_price=100,
+        entry_timestamp=time.time(),
+        entry_symbol="BTCUSDT",
+        order_book=make_order_book(),
+    )
+
+    assert result["status"] == "rejected"
+    assert "默认关闭做空" in result["reason"]
+    assert trader.position is None
+
 def test_execute_rejects_quote_for_different_symbol():
     engine = TradingEngine()
     analysis = {
