@@ -8,6 +8,8 @@ import copy
 import math
 import threading
 import uuid
+ 
+from backend.security.runtime_mode import enforce_paper_only_mode
 
 
 def _number(value):
@@ -38,6 +40,7 @@ class FundingArbitragePaperTrader:
         state_store=None,
         account_key="funding-arbitrage-paper",
     ):
+        enforce_paper_only_mode()
         values = (
             initial_balance,
             fee_rate,
