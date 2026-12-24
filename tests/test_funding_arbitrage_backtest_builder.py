@@ -149,3 +149,28 @@ def test_builder_rejects_invalid_borrow_confirmation_age():
         assert result["status"] == "error"
     finally:
         store.close()
+
+def test_builder_skips_multi_settlement_holding_without_per_event_forecasts():
+    store = make_store()
+    try:
+        second_settlement = NEXT + 8 * 60 * 60 * 1000
+        store.record_settlement_events(
+            "BTCUSDT",
+            [{
+                "timestamp_ms": second_settlement,
+                "funding_rate": 0.001,
+                "mark_price": 100_020.0,
+                "spot_price": 100_015.0,
+                "spot_price_timestamp_ms": second_settlement - 1,
+                "spot_price_source": "previous_closed_1m",
+            }],
+        )
+        result = build(
+            store,
+            exit_timestamp_ms=ENTRY + 10 * 60 * 60 * 1000,
+        )
+        assert result["status"] == "skipped"
+        assert "逐次预测快照" in result["reason"]
+    finally:
+        store.close()
+
