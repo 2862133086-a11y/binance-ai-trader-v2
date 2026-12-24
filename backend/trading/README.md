@@ -73,6 +73,18 @@ websocket_client = service.create_websocket(["BTCUSDT"])
 6. 止损后先观察，不立即反手。
 7. 所有账户资金变化和交易结果都必须可核对。
 
+复盘示例：
+
+```python
+from backend.trading.trade_review import review_trades
+
+# paper_trader.history 是已平仓交易记录列表。
+review = review_trades(paper_trader.history)
+print(review["summary"])
+print(review["by_side"])
+print(review["by_asset_type"])
+```
+
 ## 尚待完成
 
 - 真实公开行情接口的长期联调、断线重连和稳定性验证。
