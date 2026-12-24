@@ -325,6 +325,73 @@ class PaperTradingService:
                 }
             return None
 
+    def get_execution_readiness(self):
+        """开仓前只读检查持久化快照、worker版本和未决订单；异常时fail closed。"""
+        lease_error = self._account_lease_guard()
+        if lease_error is not None:
+            return lease_error
+        trader = self.trading_engine.paper_trader
+        if trader.state_store is not self.order_state_store:
+            # 兼容纯内存测试/研究实例；它们没有可供崩溃恢复的持久化账本。
+            return {
+                "status": "ready",
+                "mode": "paper_only",
+                "persistence": "memory_only",
+                "warning": "当前实例未启用持久化账户快照与订单账本",
+            }
+        try:
+            snapshot = self.order_state_store.load_account_snapshot(self.account_key)
+        except Exception as error:
+            return {
+                "status": "reconciliation_required",
+                "reason": f"持久化账户快照不可读取：{type(error).__name__}",
+                "account_key": self.account_key,
+            }
+        if (
+            not isinstance(snapshot, dict)
+            or isinstance(snapshot.get("version"), bool)
+            or not isinstance(snapshot.get("version"), int)
+            or snapshot["version"] < 1
+            or not isinstance(snapshot.get("state"), dict)
+        ):
+            return {
+                "status": "reconciliation_required",
+                "reason": "持久化账户快照缺失或格式无效，禁止新开仓",
+                "account_key": self.account_key,
+            }
+        try:
+            active_orders = self.order_state_store.list_orders(
+                active_only=True, account_key=self.account_key,
+            )
+        except Exception as error:
+            return {
+                "status": "reconciliation_required",
+                "reason": f"未终结订单账本不可读取：{type(error).__name__}",
+                "account_key": self.account_key,
+            }
+        if active_orders:
+            return {
+                "status": "reconciliation_required",
+                "reason": "存在未终结订单，必须先完成订单恢复核对，禁止新开仓",
+                "account_key": self.account_key,
+                "active_order_ids": [order.order_id for order in active_orders],
+            }
+        if trader._state_version != snapshot["version"]:
+            return {
+                "status": "reconciliation_required",
+                "reason": "当前PaperTrader内存版本落后于持久化账户；请先显式刷新账户快照",
+                "account_key": self.account_key,
+                "worker_account_version": trader._state_version,
+                "persisted_account_version": snapshot["version"],
+            }
+        return {
+            "status": "ready",
+            "mode": "paper_only",
+            "account_key": self.account_key,
+            "account_version": snapshot["version"],
+            "active_order_count": 0,
+        }
+
     def refresh_account_from_store(self):
         """仅在没有活动订单时显式刷新本实例账户快照，防止绕过未决订单对账。"""
         lease_error = self._account_lease_guard()
@@ -389,9 +456,9 @@ class PaperTradingService:
     ):
         """获取已收盘K线并分析；execute=True时只执行模拟交易。"""
         if execute:
-            lease_error = self._account_lease_guard()
-            if lease_error is not None:
-                return lease_error
+            readiness = self.get_execution_readiness()
+            if readiness.get("status") != "ready":
+                return readiness
 
         if not isinstance(symbol, str) or not symbol.strip():
             return {
