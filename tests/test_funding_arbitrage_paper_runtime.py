@@ -48,8 +48,8 @@ def candidate():
         "decision": "SIMULATED_CANDIDATE",
         "symbol": "BTCUSDT",
         "direction": "spot_long_perpetual_short",
-        "spot_notional_usdt": 80.0,
-        "perpetual_notional_usdt": 80.0,
+        "spot_notional_usdt": 20.0,
+        "perpetual_notional_usdt": 20.0,
         "timestamp_ms": now,
     }
 
@@ -60,7 +60,7 @@ def make_runtime(tmp_path, reports, *, enabled=True):
         initial_balance=200,
         fee_rate=0.0002,
         slippage_rate=0.0001,
-        max_notional_percent=0.5,
+        max_notional_percent=0.1,
         state_store=store,
     )
     coordinator = FundingArbitrageExecutionCoordinator(trader)
@@ -430,3 +430,37 @@ def test_paper_runtime_stops_on_bankrupt_account_without_position(tmp_path):
     assert runtime.stop_event.is_set()
     assert research.calls == 0
     store.close()
+
+def test_funding_paper_runtime_caps_single_leg_notional_to_ten_percent_by_default():
+    config = FundingPaperExecutionConfig(enabled=True)
+    assert config.max_notional_percent == 0.10
+
+
+def test_funding_paper_runtime_rejects_excessive_single_leg_notional_cap():
+    with pytest.raises(ValueError, match="max_notional_percent"):
+        FundingPaperExecutionConfig(
+            enabled=True,
+            max_notional_percent=0.5,
+        )
+
+
+def test_funding_paper_runtime_validates_research_notional_against_account_cap():
+    from backend.strategy.funding_arbitrage_paper_runtime import (
+        _validate_research_notional,
+    )
+
+    assert _validate_research_notional(
+        20, initial_balance=200, max_notional_percent=0.10
+    ) == 20
+    with pytest.raises(ValueError, match="单腿仓位上限"):
+        _validate_research_notional(
+            100, initial_balance=200, max_notional_percent=0.10
+        )
+
+
+def test_funding_paper_runtime_reads_conservative_notional_cap_from_env():
+    config = FundingPaperExecutionConfig.from_env({
+        "FUNDING_PAPER_EXECUTION_ENABLED": "true",
+        "FUNDING_PAPER_MAX_NOTIONAL_PERCENT": "0.10",
+    })
+    assert config.max_notional_percent == 0.10
