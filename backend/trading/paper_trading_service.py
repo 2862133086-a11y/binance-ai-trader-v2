@@ -568,6 +568,11 @@ class PaperTradingService:
                     or order_book.get("synchronized") is not True
                     or not _valid_nonnegative_timestamp(order_book.get("age_ms"))
                     or order_book.get("age_ms") > self.max_depth_book_age_ms
+                    or not _valid_nonnegative_timestamp(order_book.get("timestamp"))
+                    or isinstance(order_book.get("last_update_id"), bool)
+                    or not isinstance(order_book.get("last_update_id"), int)
+                    or order_book.get("last_update_id") < 0
+                    or order_book.get("symbol") != symbol
                 ):
                     return {
                         "status": "rejected",
