@@ -75,11 +75,12 @@ class StrategyRegistry:
     def __init__(self, database_path="data/strategy_registry.sqlite3"):
         if not isinstance(database_path, (str, Path)) or not str(database_path).strip():
             raise ValueError("database_path不能为空")
-        self.database_path = str(database_path)
-        if self.database_path != ":memory:":
-            Path(self.database_path).expanduser().parent.mkdir(
-                parents=True, exist_ok=True,
-            )
+        if str(database_path) == ":memory:":
+            raise ValueError("策略注册表需要持久化SQLite文件路径")
+        self.database_path = str(Path(database_path).expanduser())
+        Path(self.database_path).parent.mkdir(
+            parents=True, exist_ok=True,
+        )
         self._lock = RLock()
         with self._connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
@@ -277,8 +278,15 @@ class StrategyRegistry:
             reason=reason, action="rollback",
         )
 
+    @staticmethod
+    def _validate_version(version):
+        if isinstance(version, bool) or not isinstance(version, int) or version <= 0:
+            raise ValueError("version必须是正整数")
+        return version
+
     def get_version(self, strategy_id, version):
         strategy_id = self._validate_strategy_id(strategy_id)
+        version = self._validate_version(version)
         with self._connect() as db:
             row = db.execute(
                 """SELECT strategy_id, version, config_json, config_sha256,
