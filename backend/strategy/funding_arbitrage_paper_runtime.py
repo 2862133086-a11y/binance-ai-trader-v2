@@ -692,6 +692,14 @@ def build_funding_paper_margin_provider(margin_assumptions, *, max_loss_usdt):
         }
         # 权益<=0时不能调用要求正权益的保证金估算器；保留负权益交给风险控制器，
         # 让覆盖倍数和最大亏损规则触发退出，而不是误判为普通数据缺失。
+        if (
+            marked_equity > 0
+            and position["spot_side"] == "short"
+            and context["spot_borrow_available"] is False
+        ):
+            # 旧账本若恢复出无法继续借币的现货空头，交给风险控制器立即退出；
+            # 不让保证金估算器先以“借币不可用”拒绝上下文而跳过退出路径。
+            return context
         if marked_equity > 0:
             estimate = estimate_funding_arbitrage_margin(
                 position,
