@@ -415,9 +415,10 @@ class PaperOrderStateStore:
         increment = _number(fill_quantity, "fill_quantity")
         price = _number(fill_price, "fill_price")
         timestamp = time.time() if event_time is None else _number(event_time, "event_time", allow_zero=True)
+        # 幂等身份只由不可变成交事件决定。账户快照是事件的结果；
+        # 将快照纳入指纹会导致“DB已提交、进程未更新内存”后的重放被误判为冲突。
         digest_payload = {
             "account_key": key,
-            "account_state": json.loads(payload),
             "order_id": order_id,
             "fill_quantity": increment,
             "fill_price": price,
