@@ -1121,6 +1121,18 @@ def test_paper_trader_rejects_semantically_corrupted_position_state(
 
     payload = json.loads(state_file.read_text(encoding="utf-8"))
     payload["position"][field] = value
+    if field == "quantity":
+        payload["position"]["entry_fee"] = (
+            payload["position"]["entry_price"] * value * 0.001
+        )
+        payload["position"]["entry_slippage"] = (
+            abs(
+                payload["position"]["entry_price"]
+                - payload["position"]["entry_reference_price"]
+            )
+            * value
+        )
+        payload["balance"] = 200 - payload["position"]["entry_fee"]
     state_file.write_text(
         json.dumps(payload),
         encoding="utf-8",
