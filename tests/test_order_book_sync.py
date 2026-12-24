@@ -136,3 +136,13 @@ def test_crossed_diff_update_invalidates_previously_synchronized_book():
     result = book.add_event(event(101, 102, 100, [["102", "1"]]))
     assert result["status"] == "gap"
     assert book.snapshot()["status"] == "error"
+
+
+def test_snapshot_exposes_monotonic_age(monkeypatch):
+    current = [100.0]
+    monkeypatch.setattr("backend.market_data.order_book_sync.time.monotonic", lambda: current[0])
+    book = FuturesOrderBookSynchronizer("BTCUSDT")
+    book.load_snapshot(snapshot())
+    current[0] += 1.234
+    result = book.snapshot()
+    assert result["age_ms"] == 1234
