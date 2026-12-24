@@ -1665,7 +1665,7 @@ class PaperTradingService:
             "position_status": position_status,
             "unresolved_count": len(items),
             "account_has_open_position": (
-                None if snapshot_status == "corrupt" else position is not None
+                None if snapshot_status == "corrupt" or position_status == "corrupt" else position is not None
             ),
             "items": items,
             "warning": (
