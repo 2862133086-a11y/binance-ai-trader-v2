@@ -125,7 +125,7 @@ def analyze_altcoin_anomaly(
     baseline = [
         float(item["volume"])
         for item in klines[
-            -(lookback + volume_period + 1):-lookback
+            -(lookback + volume_period + 1):-lookback - 1
         ]
     ]
     baseline_volume = median(baseline)
@@ -137,14 +137,38 @@ def analyze_altcoin_anomaly(
             "short_executable": False,
         }
 
-    recent_volume = math.fsum(
-        float(item["volume"])
-        for item in recent
-    ) / lookback
-    volume_surge = recent_volume / baseline_volume
+    try:
+        recent_volume = math.fsum(
+            float(item["volume"])
+            for item in recent
+        ) / lookback
+        volume_surge = recent_volume / baseline_volume
 
-    peak_price = max(float(item["high"]) for item in recent)
-    pump_return = peak_price / reference_close - 1.0
+        peak_price = max(float(item["high"]) for item in recent)
+        pump_return = peak_price / reference_close - 1.0
+    except (ArithmeticError, OverflowError, ValueError):
+        return {
+            "status": "error",
+            "stage": "invalid_data",
+            "reason": "异动指标计算溢出或无效",
+            "short_executable": False,
+        }
+
+    if not all(
+        math.isfinite(value)
+        for value in (
+            recent_volume,
+            volume_surge,
+            peak_price,
+            pump_return,
+        )
+    ):
+        return {
+            "status": "error",
+            "stage": "invalid_data",
+            "reason": "异动指标计算结果不是有限数字",
+            "short_executable": False,
+        }
 
     latest = klines[-1]
     latest_open = float(latest["open"])
