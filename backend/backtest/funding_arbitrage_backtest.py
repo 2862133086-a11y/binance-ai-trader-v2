@@ -77,15 +77,6 @@ def build_funding_arbitrage_backtest_signal_from_store(
     if interval_ms <= 0:
         return {"status": "error", "reason": "资金费结算间隔换算无效"}
 
-    forecast = history_store.latest_forecast_as_of(
-        symbol,
-        target_funding_time_ms=next_funding_time_ms,
-        as_of_timestamp_ms=entry_timestamp_ms,
-        max_age_ms=max_forecast_age_ms,
-    )
-    if forecast is None:
-        return {"status": "skipped", "reason": "入场时点没有可用的历史预测快照"}
-
     holding_end = exit_timestamp_ms - 1
     expected_times = []
     event_time = next_funding_time_ms
@@ -94,11 +85,27 @@ def build_funding_arbitrage_backtest_signal_from_store(
         event_time += interval_ms
     if not expected_times:
         return {"status": "skipped", "reason": "持有期内没有资金费结算事件"}
-    if len(expected_times) > 1:
-        return {
-            "status": "skipped",
-            "reason": "当前仅支持下一次结算的单期预测，多次结算需逐次预测快照",
-        }
+
+    forecast_events = []
+    for target_time in expected_times:
+        forecast_snapshot = history_store.latest_forecast_as_of(
+            symbol,
+            target_funding_time_ms=target_time,
+            as_of_timestamp_ms=entry_timestamp_ms,
+            max_age_ms=max_forecast_age_ms,
+        )
+        if forecast_snapshot is None:
+            return {
+                "status": "skipped",
+                "reason": f"入场时点缺少结算时间{target_time}对应的新鲜预测快照",
+            }
+        forecast_events.append({
+            "funding_time_ms": target_time,
+            "predicted_funding_rate": forecast_snapshot["predicted_funding_rate"],
+            "forecast_timestamp_ms": forecast_snapshot["forecast_timestamp_ms"],
+            "source": forecast_snapshot["source"],
+        })
+    forecast = forecast_events[0]
 
     settlements = history_store.load_settlement_events(
         symbol,
@@ -164,6 +171,7 @@ def build_funding_arbitrage_backtest_signal_from_store(
             "spot_exit_price": spot_exit_price,
             "perpetual_exit_price": perpetual_exit_price,
             "predicted_funding_rate": forecast["predicted_funding_rate"],
+            "predicted_funding_events": forecast_events,
             "next_funding_time_ms": next_funding_time_ms,
             "funding_interval_hours": funding_interval_hours,
             "notional_usdt": notional_usdt,
@@ -302,6 +310,7 @@ def run_funding_arbitrage_backtest(
             spot_price=signal.get("spot_entry_price"),
             perpetual_mark_price=signal.get("perpetual_entry_price"),
             predicted_funding_rate=signal.get("predicted_funding_rate"),
+            predicted_funding_events=signal.get("predicted_funding_events"),
             funding_interval_hours=signal.get("funding_interval_hours"),
             next_funding_time_ms=signal.get("next_funding_time_ms"),
             data_timestamp_ms=signal.get("forecast_timestamp_ms"),
