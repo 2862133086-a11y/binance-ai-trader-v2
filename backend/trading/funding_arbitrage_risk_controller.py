@@ -4,6 +4,7 @@
 行情过期或风险数据无效时不会使用旧价格强行平仓。
 """
 from backend.risk.funding_arbitrage_guard import assess_funding_arbitrage_risk
+from backend.risk.funding_arbitrage_margin import estimate_funding_arbitrage_margin
 
 
 class FundingArbitrageRiskController:
@@ -30,6 +31,7 @@ class FundingArbitrageRiskController:
         estimated_close_fee_rate=0.001,
         estimated_close_slippage_rate=0.0005,
         spot_borrow_available=None,
+        margin_assumptions=None,
     ):
         state = self.paper_trader.get_state()
         position = state.get("position")
@@ -47,6 +49,35 @@ class FundingArbitrageRiskController:
                 "reasons": ["现货借币可用状态必须为布尔值或None"],
                 "mode": "paper_only",
             }
+
+
+        margin_estimate = None
+        if margin_assumptions is not None:
+            if not isinstance(margin_assumptions, dict):
+                return {
+                    "status": "invalid",
+                    "decision": "PAUSE_AND_REFRESH",
+                    "reasons": ["保证金假设必须为对象"],
+                    "mode": "paper_only",
+                }
+            margin_estimate = estimate_funding_arbitrage_margin(
+                position,
+                spot_price=spot_price,
+                perpetual_price=perpetual_price,
+                account_equity_usdt=margin_equity_usdt,
+                **margin_assumptions,
+            )
+            if margin_estimate.get("status") != "success":
+                return {
+                    "status": "invalid",
+                    "decision": "PAUSE_AND_REFRESH",
+                    "reasons": [margin_estimate.get("reason", "保证金估算失败")],
+                    "margin_estimate": margin_estimate,
+                    "mode": "paper_only",
+                }
+            maintenance_margin_usdt = margin_estimate[
+                "maintenance_margin_estimate_usdt"
+            ]
 
         risk = assess_funding_arbitrage_risk(
             position,
@@ -67,12 +98,26 @@ class FundingArbitrageRiskController:
         )
 
         if (
+            margin_estimate is not None
+            and margin_estimate.get("decision") != "MARGIN_OK"
+            and risk.get("decision") != "PAUSE_AND_REFRESH"
+        ):
+            risk = {
+                **risk,
+                "decision": "EXIT_REQUIRED",
+                "reasons": list(risk.get("reasons", [])) + [
+                    "保证金估算未达到初始权益或维持保证金覆盖要求"
+                ],
+            }
+
+        if (
             spot_borrow_available is False
             and position.get("spot_side") == "short"
         ):
             if risk.get("decision") == "PAUSE_AND_REFRESH":
                 return {
                     **risk,
+                    "margin_estimate": margin_estimate,
                     "action": "pause_borrow_recall_exit_until_fresh_quotes",
                     "mode": "paper_only",
                     "warning": "已报告现货借币不可用/召回，但两腿行情无效或过期；不得使用陈旧报价模拟平仓。",
@@ -85,6 +130,7 @@ class FundingArbitrageRiskController:
             if recall_close.get("status") != "closed":
                 return {
                     **risk,
+                    "margin_estimate": margin_estimate,
                     "status": "exit_failed",
                     "decision": "EXIT_REQUIRED",
                     "action": "none",
@@ -94,6 +140,7 @@ class FundingArbitrageRiskController:
                 }
             return {
                 **risk,
+                "margin_estimate": margin_estimate,
                 "status": "exited",
                 "decision": "EXIT_REQUIRED",
                 "reasons": list(risk.get("reasons", [])) + ["现货借币不可用或收到召回通知"],
@@ -105,6 +152,7 @@ class FundingArbitrageRiskController:
         if risk.get("decision") != "EXIT_REQUIRED":
             return {
                 **risk,
+                "margin_estimate": margin_estimate,
                 "action": "none",
                 "mode": "paper_only",
             }
@@ -118,6 +166,7 @@ class FundingArbitrageRiskController:
         if close_result.get("status") != "closed":
             return {
                 **risk,
+                "margin_estimate": margin_estimate,
                 "status": "exit_failed",
                 "action": "none",
                 "close_result": close_result,
@@ -126,6 +175,7 @@ class FundingArbitrageRiskController:
             }
         return {
             **risk,
+            "margin_estimate": margin_estimate,
             "status": "exited",
             "action": "paper_position_closed",
             "close_result": close_result,
