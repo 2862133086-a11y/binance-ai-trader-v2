@@ -166,12 +166,37 @@ def test_builder_skips_multi_settlement_holding_without_per_event_forecasts():
                 "spot_price_source": "previous_closed_1m",
             }],
         )
+        exit_time = ENTRY + 10 * 60 * 60 * 1000
         result = build(
             store,
-            exit_timestamp_ms=ENTRY + 10 * 60 * 60 * 1000,
+            exit_timestamp_ms=exit_time,
         )
         assert result["status"] == "skipped"
-        assert "逐次预测快照" in result["reason"]
+        assert "缺少结算时间" in result["reason"]
+
+        store.record_forecast_snapshot(
+            symbol="BTCUSDT",
+            forecast_timestamp_ms=ENTRY - 500,
+            target_funding_time_ms=second_settlement,
+            predicted_funding_rate=0.0008,
+            source="forecast-v1",
+        )
+        ready = build(
+            store,
+            exit_timestamp_ms=exit_time,
+        )
+        assert ready["status"] == "ready"
+        assert len(ready["signal"]["predicted_funding_events"]) == 2
+
+        backtest = run_funding_arbitrage_backtest(
+            [ready["signal"]],
+            initial_balance=200,
+            fee_rate=0.00002,
+            slippage_rate=0.00001,
+            max_notional_percent=0.5,
+        )
+        assert backtest["closed_trades"] == 1
+        assert backtest["trades"][0]["actual_funding_events"] == 2
     finally:
         store.close()
 
