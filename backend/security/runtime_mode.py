@@ -2,6 +2,7 @@
 
 项目尚未实现经过审计的真实下单链路，因此任何非 paper 模式都必须拒绝启动。
 """
+import logging
 import os
 
 
@@ -22,4 +23,7 @@ def enforce_paper_only_mode(environ=None):
         raise RuntimeError(
             "当前版本禁止 LIVE_TRADING_ENABLED；已拒绝启动"
         )
+    logging.getLogger("backend.security.runtime_mode").info(
+        "运行模式：PAPER（仅模拟交易；实盘交易已禁用）"
+    )
     return "paper"
