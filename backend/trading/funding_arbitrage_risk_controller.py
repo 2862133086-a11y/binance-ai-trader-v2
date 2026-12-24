@@ -1,0 +1,87 @@
+"""资金费率套利模拟持仓风险控制器。
+
+只将风险监控结果路由到 PaperTrader 的模拟平仓方法。
+行情过期或风险数据无效时不会使用旧价格强行平仓。
+"""
+from backend.risk.funding_arbitrage_guard import assess_funding_arbitrage_risk
+
+
+class FundingArbitrageRiskController:
+    def __init__(self, paper_trader):
+        if not callable(getattr(paper_trader, "close_position", None)):
+            raise ValueError("必须提供资金费率套利模拟交易器")
+        self.paper_trader = paper_trader
+
+    def monitor(
+        self,
+        *,
+        spot_price,
+        perpetual_price,
+        timestamp_ms,
+        spot_data_timestamp_ms,
+        perpetual_data_timestamp_ms,
+        margin_equity_usdt,
+        maintenance_margin_usdt,
+        max_basis_deviation_rate=0.01,
+        max_leg_notional_mismatch_rate=0.02,
+        max_holding_hours=72,
+        max_data_age_ms=30_000,
+        max_loss_usdt=None,
+        estimated_close_fee_rate=0.001,
+        estimated_close_slippage_rate=0.0005,
+    ):
+        state = self.paper_trader.get_state()
+        position = state.get("position")
+        if not state.get("has_open_position") or not isinstance(position, dict):
+            return {
+                "status": "no_position",
+                "decision": "HOLD",
+                "mode": "paper_only",
+            }
+
+        risk = assess_funding_arbitrage_risk(
+            position,
+            spot_price=spot_price,
+            perpetual_price=perpetual_price,
+            timestamp_ms=timestamp_ms,
+            spot_data_timestamp_ms=spot_data_timestamp_ms,
+            perpetual_data_timestamp_ms=perpetual_data_timestamp_ms,
+            margin_equity_usdt=margin_equity_usdt,
+            maintenance_margin_usdt=maintenance_margin_usdt,
+            max_basis_deviation_rate=max_basis_deviation_rate,
+            max_leg_notional_mismatch_rate=max_leg_notional_mismatch_rate,
+            max_holding_hours=max_holding_hours,
+            max_data_age_ms=max_data_age_ms,
+            max_loss_usdt=max_loss_usdt,
+            estimated_close_fee_rate=estimated_close_fee_rate,
+            estimated_close_slippage_rate=estimated_close_slippage_rate,
+        )
+        if risk.get("decision") != "EXIT_REQUIRED":
+            return {
+                **risk,
+                "action": "none",
+                "mode": "paper_only",
+            }
+
+        close_result = self.paper_trader.close_position(
+            timestamp_ms=timestamp_ms,
+            spot_reference_price=spot_price,
+            perpetual_reference_price=perpetual_price,
+            reason="risk_guard_exit: " + "; ".join(risk.get("reasons", [])),
+        )
+        if close_result.get("status") != "closed":
+            return {
+                **risk,
+                "status": "exit_failed",
+                "action": "none",
+                "close_result": close_result,
+                "mode": "paper_only",
+                "warning": "风险阈值已触发，但模拟平仓未成功；仓位仍需人工检查。",
+            }
+        return {
+            **risk,
+            "status": "exited",
+            "action": "paper_position_closed",
+            "close_result": close_result,
+            "mode": "paper_only",
+        }
