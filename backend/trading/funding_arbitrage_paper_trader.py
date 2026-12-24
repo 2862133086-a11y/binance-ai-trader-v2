@@ -66,6 +66,7 @@ class FundingArbitragePaperTrader:
         self.spot_borrow_rate_per_hour = float(spot_borrow_rate_per_hour)
         self.position = None
         self.history = []
+        self.execution_events = []
         self._lock = threading.RLock()
 
     @staticmethod
@@ -273,6 +274,34 @@ class FundingArbitragePaperTrader:
                 "mode": "paper_only",
             }
 
+    def record_standalone_execution_cost(self, amount_usdt, *, reason, timestamp_ms):
+        """记录未能建立完整对冲仓位时，已成交腿紧急退出的模拟成本。"""
+        with self._lock:
+            if self.position is not None:
+                return self._reject("存在活动仓位时不得记为独立执行成本")
+            if not _number(amount_usdt) or amount_usdt < 0:
+                return self._reject("独立执行成本必须为有限非负数字")
+            if not isinstance(reason, str) or not reason.strip():
+                return self._reject("独立执行成本原因无效")
+            if (
+                isinstance(timestamp_ms, bool)
+                or not isinstance(timestamp_ms, int)
+                or timestamp_ms <= 0
+            ):
+                return self._reject("独立执行成本时间戳无效")
+            amount = float(amount_usdt)
+            self.balance -= amount
+            event = {
+                "type": "unhedged_emergency_unwind",
+                "timestamp_ms": timestamp_ms,
+                "amount_usdt": round(amount, 8),
+                "reason": reason.strip(),
+                "balance_after": round(self.balance, 8),
+                "mode": "paper_only",
+            }
+            self.execution_events.append(event)
+            return {"status": "recorded", **event}
+
     def close_position(
         self,
         *,
@@ -388,6 +417,7 @@ class FundingArbitragePaperTrader:
                 "initial_balance": self.initial_balance,
                 "balance": round(self.balance, 8),
                 "closed_trades": len(self.history),
+                "execution_event_count": len(self.execution_events),
                 "has_open_position": self.position is not None,
                 "position": None,
             }
