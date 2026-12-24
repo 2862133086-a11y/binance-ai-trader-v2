@@ -27,6 +27,39 @@ def test_backup_cli_backup_verify_and_restore(tmp_path, capsys):
     assert PaperOrderStateStore(restored).load_account_snapshot("cli-account")["state"]["balance"] == 200
 
 
+def test_cli_pause_and_resume_append_control_audit_events(tmp_path, capsys):
+    database = tmp_path / "audit.sqlite3"
+    store = PaperOrderStateStore(database)
+    store.save_account_snapshot(
+        "audit-account", {"balance": 200, "position": None},
+        expected_version=0,
+    )
+
+    assert main([
+        "pause", "--database", str(database),
+        "--account-key", "audit-account", "--reason", "audit pause",
+    ]) == 0
+    capsys.readouterr()
+    assert main([
+        "resume", "--database", str(database),
+        "--account-key", "audit-account",
+    ]) == 0
+    capsys.readouterr()
+
+    events = store.list_account_control_events("audit-account")
+    assert [event["version"] for event in events] == [2, 1]
+    assert all(event["actor"] == "cli" for event in events)
+    assert events[1]["reason"] == "audit pause"
+
+    backup = tmp_path / "audit-backup.sqlite3"
+    backup_result = store.backup_to(backup)
+    assert backup_result["control_event_count"] == 2
+    restored = PaperOrderStateStore.restore_to_new_path(
+        backup, tmp_path / "audit-restored.sqlite3",
+    )
+    assert len(restored.list_account_control_events("audit-account")) == 2
+
+
 def test_backup_cli_refuses_missing_source_and_existing_restore_destination(tmp_path, capsys):
     missing = tmp_path / "missing.sqlite3"
     output = tmp_path / "backup.sqlite3"

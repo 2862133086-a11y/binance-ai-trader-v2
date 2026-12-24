@@ -1009,6 +1009,43 @@ def make_store_backed_service(tmp_path):
     return service, trader, store
 
 
+def test_account_control_audit_events_are_immutable(tmp_path):
+    import sqlite3
+
+    service, trader, store = make_store_backed_service(tmp_path)
+    service.pause_new_entries("immutable audit")
+    event = store.list_account_control_events("partial-service-test")[0]
+
+    with store._connect() as db:
+        with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+            db.execute(
+                "UPDATE paper_account_control_events SET reason='tampered' WHERE event_id=?",
+                (event["event_id"],),
+            )
+        with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+            db.execute(
+                "DELETE FROM paper_account_control_events WHERE event_id=?",
+                (event["event_id"],),
+            )
+    assert store.list_account_control_events("partial-service-test")[0]["reason"] == "immutable audit"
+
+
+def test_pause_and_resume_write_account_scoped_append_only_audit_events(tmp_path):
+    service, trader, store = make_store_backed_service(tmp_path)
+    service.pause_new_entries("audit pause")
+    service.resume_new_entries()
+
+    events = store.list_account_control_events("partial-service-test")
+    assert [event["version"] for event in events] == [2, 1]
+    assert events[0]["from_paused"] is True
+    assert events[0]["to_paused"] is False
+    assert events[0]["actor"] == "service"
+    assert events[1]["from_paused"] is False
+    assert events[1]["to_paused"] is True
+    assert events[1]["reason"] == "audit pause"
+    assert store.list_account_control_events("another-account") == []
+
+
 def test_persistent_entry_pause_blocks_new_open_but_allows_close(tmp_path):
     service, trader, store = make_store_backed_service(tmp_path)
     paused = service.pause_new_entries("risk operator pause")
