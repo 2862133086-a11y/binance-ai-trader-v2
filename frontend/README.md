@@ -27,3 +27,5 @@ npm run build
 构建产物位于`frontend/dist`。建议由Nginx等静态文件服务器托管，并将`/api`和`/healthz`反向代理到仅监听本机的FastAPI服务。不要把后端密钥写入Vite环境变量或前端构建产物。
 
 凭证只保存在React组件内存中，不写入localStorage、sessionStorage、Cookie或URL。浏览器仍可能受本机恶意扩展、XSS或终端恶意软件影响；生产部署必须使用TLS、严格CSP和可信来源。
+
+资金费率研究面板会读取最近30天机会快照；需单独启动`binance-funding-research.service`并积累足够历史结算数据。面板只展示研究候选，不提供资金费套利下单操作。
