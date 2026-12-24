@@ -44,6 +44,13 @@ def good_sources():
             }],
         },
         "kline_provider": FakeKlineProvider(),
+        "leverage_context_source": lambda symbol, **kwargs: {
+            "status": "success",
+            "symbol": symbol,
+            "open_interest_change_percent": 1.0,
+            "funding_rate": 0.0001,
+            "leverage_signal": "neutral",
+        },
     }
 
 
@@ -54,8 +61,8 @@ def test_public_api_smoke_test_success_without_real_trading():
     )
 
     assert result["status"] == "success"
-    assert result["passed_checks"] == 4
-    assert result["total_checks"] == 4
+    assert result["passed_checks"] == 5
+    assert result["total_checks"] == 5
     assert result["real_trading_enabled"] is False
 
 
@@ -72,7 +79,7 @@ def test_public_api_smoke_test_reports_partial_failures():
     )
 
     assert result["status"] == "partial"
-    assert result["passed_checks"] == 3
+    assert result["passed_checks"] == 4
     assert result["checks"]["price"]["status"] == "error"
 
 
@@ -86,6 +93,11 @@ def test_public_api_smoke_test_reports_total_failure():
         price_source=lambda symbol: {"status": "error"},
         order_book_source=lambda symbol: {"status": "error"},
         ticker_source=lambda: {"status": "error", "data": []},
+        leverage_context_source=lambda symbol, **kwargs: {
+            "status": "error",
+            "symbol": symbol,
+            "message": "leverage data unavailable",
+        },
         kline_provider=BrokenProvider(),
     )
 
