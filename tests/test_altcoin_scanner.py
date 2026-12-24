@@ -511,3 +511,45 @@ def test_scanner_cli_returns_nonzero_for_failed_scan(monkeypatch):
         main()
 
     assert error.value.code == 1
+
+
+def test_scan_market_skips_leverage_requests_for_non_alert_symbols():
+    provider = BinanceKlineProvider()
+    provider.fetch_and_cache = lambda symbol, **kwargs: {
+        "status": "success",
+        "symbol": symbol,
+        "data": [
+            {
+                "open": 100,
+                "high": 101,
+                "low": 99,
+                "close": 100,
+                "volume": 100,
+            }
+            for _ in range(40)
+        ],
+    }
+
+    def unexpected_leverage_request(*args, **kwargs):
+        raise AssertionError("普通候选币不应请求杠杆背景数据")
+
+    scanner = AltcoinAnomalyScanner(
+        kline_provider=provider,
+        ticker_source=lambda: {
+            "status": "success",
+            "data": [{
+                "symbol": "DOGEUSDT",
+                "quote_volume": 10_000_000,
+                "price_change_percent": 1,
+                "last_price": 0.2,
+            }],
+        },
+        leverage_context_source=unexpected_leverage_request,
+    )
+
+    result = scanner.scan_market(min_quote_volume=0, max_symbols=1)
+
+    assert result["status"] == "success"
+    assert result["leverage_context_error_count"] == 0
+    assert result["alerts"] == []
+    assert result["results"][0]["leverage_context"]["status"] == "not_requested"
