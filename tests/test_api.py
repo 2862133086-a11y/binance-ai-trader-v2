@@ -145,3 +145,44 @@ def test_api_and_admin_secrets_must_be_distinct():
 
     with pytest.raises(ValueError, match="必须使用不同密钥"):
         create_app(api_key=READ_KEY, admin_key=READ_KEY)
+
+
+def test_api_serializes_actual_paper_trader_dataclass_position():
+    from dataclasses import dataclass
+
+    @dataclass
+    class Position:
+        symbol: str = "BTCUSDT"
+        side: str = "long"
+        quantity: float = 0.01
+
+    trader = SimpleNamespace(
+        balance=198.0,
+        initial_balance=200.0,
+        position=Position(),
+        bankrupt=False,
+        history=[{"net_pnl": -2.0}],
+    )
+    store = SimpleNamespace(
+        list_orders=lambda **kwargs: [],
+        get_account_control=lambda account_key: {
+            "paused": True, "version": 3,
+        },
+    )
+    service = SimpleNamespace(
+        account_key="paper-live-object",
+        trading_engine=SimpleNamespace(paper_trader=trader),
+        order_state_store=store,
+        get_market_data_health=lambda: {"status": "healthy"},
+    )
+    client = TestClient(create_app(
+        service=service, api_key=READ_KEY, admin_key=ADMIN_KEY,
+    ))
+    response = client.get(
+        "/api/v1/paper/account", headers=auth(READ_KEY),
+    )
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["position"]["symbol"] == "BTCUSDT"
+    assert payload["trading_paused"] is True
+    assert payload["history_count"] == 1
