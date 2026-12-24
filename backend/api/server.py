@@ -6,6 +6,8 @@ import time
 
 import uvicorn
 
+from backend.security.redaction import install_secret_redaction
+
 from backend.api.app import create_app
 from backend.trading.paper_runtime import (
     PaperRuntimeConfig, PaperTradingRuntime, runtime_exit_code,
@@ -13,6 +15,7 @@ from backend.trading.paper_runtime import (
 
 
 def main():
+    install_secret_redaction()
     api_key = os.getenv("PAPER_API_KEY", "")
     admin_key = os.getenv("PAPER_ADMIN_KEY", "")
     if len(api_key) < 24 or len(admin_key) < 24:
