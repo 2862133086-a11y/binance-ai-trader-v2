@@ -347,15 +347,34 @@ class PaperTradingService:
             )
             order_context["order_id"] = order_id
             order_context["submitted_at"] = created_at
+            submitted = self.order_state_store.get_order(order_id)
+            return {
+                "order_id": order_id,
+                "version": submitted.version,
+                "fill_event_id": f"{order_id}:atomic-fill",
+            }
 
-        result = self.trading_engine.execute(
-            analysis=analysis,
-            entry_price=quote.get("price"),
-            entry_timestamp=quote.get("timestamp"),
-            entry_symbol=quote.get("symbol"),
-            order_book=order_book,
-            order_registered_callback=register_paper_order,
-        )
+        try:
+            result = self.trading_engine.execute(
+                analysis=analysis,
+                entry_price=quote.get("price"),
+                entry_timestamp=quote.get("timestamp"),
+                entry_symbol=quote.get("symbol"),
+                order_book=order_book,
+                order_registered_callback=register_paper_order,
+            )
+        except RuntimeError as error:
+            order_id = order_context.get("order_id")
+            if order_id is None:
+                raise
+            return {
+                "status": "reconciliation_required",
+                "reason": f"账户与订单原子提交失败，禁止重放：{error}",
+                "order_id": order_id,
+                "account_position_open": (
+                    self.trading_engine.paper_trader.position is not None
+                ),
+            }
 
         order_id = order_context.get("order_id")
         if order_id is None:
@@ -363,6 +382,9 @@ class PaperTradingService:
 
         try:
             if result.get("status") == "executed":
+                persisted_order = self.order_state_store.get_order(order_id)
+                if persisted_order is not None and persisted_order.status == "FILLED":
+                    return {**result, "order_id": order_id}
                 self.order_state_store.apply_event(
                     order_id,
                     event_id=f"{order_id}:filled",
@@ -383,8 +405,8 @@ class PaperTradingService:
             )
             return {**result, "order_id": order_id}
         except Exception as error:
-            # PaperTrader账户快照与SQLite订单库是两个独立持久化介质，
-            # 不能声称跨库原子提交；保留SUBMITTED状态，要求人工核对。
+            # 非共享存储模式仍可能出现跨存储不一致；保留SUBMITTED状态，
+            # 要求人工核对，禁止自动重放。
             return {
                 "status": "reconciliation_required",
                 "reason": f"订单状态落库失败，禁止自动重放：{error}",

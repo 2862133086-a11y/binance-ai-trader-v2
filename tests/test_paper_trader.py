@@ -1,6 +1,7 @@
 
 import json
 import math
+import time
 
 import pytest
 from concurrent.futures import ThreadPoolExecutor
@@ -1325,3 +1326,118 @@ def test_negative_equity_gap_exit_persists_and_restores_bankruptcy(tmp_path):
             entry_price=100,
             stop_loss=95,
         )
+
+
+
+def test_paper_trader_commits_open_position_and_order_fill_atomically(tmp_path):
+    from backend.trading.paper_order_state import PaperOrderStateStore
+
+    store = PaperOrderStateStore(tmp_path / "paper.sqlite3")
+    trader = PaperTrader(
+        initial_balance=200,
+        fee_rate=0,
+        slippage_rate=0,
+        state_store=store,
+        account_key="paper-test",
+    )
+    store.register_order("atomic-open", "BTCUSDT", "BUY", 0.1, created_at=time.time())
+    submitted = store.apply_event(
+        "atomic-open", event_id="atomic-open:submitted",
+        status="SUBMITTED", expected_version=0,
+    )
+
+    trader.open_position(
+        symbol="BTCUSDT", side="long", quantity=0.1,
+        entry_price=100, stop_loss=95,
+        paper_order_id="atomic-open",
+        paper_order_version=submitted.version,
+        paper_order_event_id="atomic-open:atomic-fill",
+    )
+
+    assert store.get_order("atomic-open").status == "FILLED"
+    snapshot = store.load_account_snapshot("paper-test")
+    assert snapshot["state"]["position"]["symbol"] == "BTCUSDT"
+    assert snapshot["version"] == 2
+    assert [event["to_status"] for event in store.list_events("atomic-open")] == [
+        "SUBMITTED", "FILLED"
+    ]
+
+
+def test_paper_trader_atomic_open_failure_does_not_mutate_account_or_order(tmp_path):
+    from backend.trading.paper_order_state import PaperOrderStateStore
+
+    store = PaperOrderStateStore(tmp_path / "paper.sqlite3")
+    trader = PaperTrader(
+        initial_balance=200, fee_rate=0, slippage_rate=0,
+        state_store=store, account_key="paper-test",
+    )
+    store.register_order("atomic-fail", "BTCUSDT", "BUY", 0.1, created_at=time.time())
+    submitted = store.apply_event(
+        "atomic-fail", event_id="atomic-fail:submitted",
+        status="SUBMITTED", expected_version=0,
+    )
+    with pytest.raises(RuntimeError, match="SQLite事务提交失败"):
+        trader.open_position(
+            symbol="BTCUSDT", side="long", quantity=0.1,
+            entry_price=100, stop_loss=95,
+            paper_order_id="atomic-fail",
+            paper_order_version=submitted.version + 1,
+            paper_order_event_id="atomic-fail:atomic-fill",
+        )
+    assert trader.position is None
+    assert trader.balance == 200
+    assert store.get_order("atomic-fail").status == "SUBMITTED"
+    assert store.load_account_snapshot("paper-test")["version"] == 1
+
+
+def test_paper_trader_restores_sqlite_account_snapshot(tmp_path):
+    from backend.trading.paper_order_state import PaperOrderStateStore
+
+    path = tmp_path / "paper.sqlite3"
+    store = PaperOrderStateStore(path)
+    trader = PaperTrader(
+        initial_balance=200, fee_rate=0, slippage_rate=0,
+        state_store=store, account_key="paper-restart",
+    )
+    trader.open_position(
+        symbol="BTCUSDT", side="long", quantity=0.1,
+        entry_price=100, stop_loss=95,
+    )
+    restored = PaperTrader(
+        initial_balance=200, fee_rate=0, slippage_rate=0,
+        state_store=PaperOrderStateStore(path), account_key="paper-restart",
+    )
+    assert restored.balance == trader.balance
+    assert restored.position is not None
+    assert restored.position.quantity == 0.1
+
+
+
+def test_sqlite_close_persistence_failure_restores_risk_and_position(monkeypatch, tmp_path):
+    from backend.trading.paper_order_state import PaperOrderStateStore
+
+    store = PaperOrderStateStore(tmp_path / "paper.sqlite3")
+    trader = PaperTrader(
+        initial_balance=200, fee_rate=0, slippage_rate=0,
+        state_store=store, account_key="close-failure",
+    )
+    trader.open_position(
+        symbol="BTCUSDT", side="long", quantity=0.1,
+        entry_price=100, stop_loss=95,
+    )
+    risk_before = trader.account_risk_manager.snapshot()
+    balance_before = trader.balance
+    position_before = trader.position
+    original_save = store.save_account_snapshot
+
+    def fail_save(*args, **kwargs):
+        raise OSError("disk unavailable")
+
+    monkeypatch.setattr(store, "save_account_snapshot", fail_save)
+    with pytest.raises(RuntimeError, match="SQLite事务提交失败"):
+        trader.close_position(exit_price=110, reason="manual")
+    assert trader.balance == balance_before
+    assert trader.position == position_before
+    assert trader.history == []
+    assert trader.account_risk_manager.snapshot() == risk_before
+    monkeypatch.setattr(store, "save_account_snapshot", original_save)
