@@ -103,8 +103,6 @@ class PaperOrderStateStore:
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
         connection.execute("PRAGMA busy_timeout = 10000")
-        if self.database_path != ":memory:":
-            connection.execute("PRAGMA journal_mode = WAL")
         try:
             yield connection
         finally:
@@ -112,6 +110,18 @@ class PaperOrderStateStore:
 
     def _initialize(self):
         with self._connect() as db:
+            if self.database_path != ":memory:":
+                # WAL mode is a database-level setting, not a per-connection
+                # setting. Concurrent process startup can otherwise race while
+                # repeatedly changing the journal mode on every connection.
+                for attempt in range(20):
+                    try:
+                        db.execute("PRAGMA journal_mode = WAL")
+                        break
+                    except sqlite3.OperationalError as error:
+                        if "locked" not in str(error).lower() or attempt == 19:
+                            raise
+                        time.sleep(min(0.025 * (attempt + 1), 0.25))
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS paper_orders (
                     order_id TEXT PRIMARY KEY,
