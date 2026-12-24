@@ -8,6 +8,7 @@ import os
 import sqlite3
 import threading
 import time
+from pathlib import Path
 
 
 class FundingArbitrageAccountStore:
@@ -21,12 +22,7 @@ class FundingArbitrageAccountStore:
             or timeout_seconds > 60
         ):
             raise ValueError("SQLite超时参数无效")
-        self.database_path = (
-            ":memory:" if database_path == ":memory:"
-            else os.path.abspath(database_path)
-        )
-        if self.database_path != ":memory:":
-            os.makedirs(os.path.dirname(self.database_path), exist_ok=True)
+        self.database_path = self._prepare_database_path(database_path)
         self._lock = threading.RLock()
         self._closed = False
         self._connection = sqlite3.connect(
@@ -36,7 +32,8 @@ class FundingArbitrageAccountStore:
             check_same_thread=False,
         )
         self._connection.row_factory = sqlite3.Row
-        self._connection.execute("PRAGMA journal_mode=WAL")
+        if self.database_path != ":memory:":
+            self._enable_wal_with_retry()
         self._connection.execute("PRAGMA synchronous=FULL")
         self._connection.execute(
             """
@@ -59,6 +56,37 @@ class FundingArbitrageAccountStore:
             )
             """
         )
+
+    @staticmethod
+    def _prepare_database_path(database_path):
+        """拒绝数据库文件或其现有父目录经过符号链接。"""
+        if database_path == ":memory:":
+            return ":memory:"
+        candidate = Path(database_path).expanduser()
+        absolute = Path(os.path.abspath(candidate))
+        if absolute.is_symlink():
+            raise ValueError("模拟账户数据库不能是符号链接")
+        for parent in absolute.parents:
+            if parent.is_symlink():
+                raise ValueError("模拟账户数据库路径不能经过符号链接目录")
+        absolute.parent.mkdir(parents=True, exist_ok=True)
+        if absolute.is_symlink() or any(parent.is_symlink() for parent in absolute.parents):
+            raise ValueError("模拟账户数据库路径不能经过符号链接")
+        return str(absolute)
+
+    def _enable_wal_with_retry(self):
+        """WAL 是数据库级设置；并发首次启动时对 SQLITE_BUSY 有界重试。"""
+        for attempt in range(20):
+            try:
+                self._connection.execute("PRAGMA journal_mode=WAL")
+                return
+            except sqlite3.OperationalError as error:
+                message = str(error).lower()
+                if "locked" not in message and "busy" not in message:
+                    raise
+                if attempt == 19:
+                    raise
+                time.sleep(min(0.025 * (attempt + 1), 0.25))
 
     @staticmethod
     def _account_key(value):
