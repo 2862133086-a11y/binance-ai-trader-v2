@@ -47,3 +47,34 @@ def test_account_store_rejects_invalid_account_keys_and_closed_access():
         store.load_snapshot("")
     with pytest.raises(RuntimeError, match="已关闭"):
         store.load_snapshot("paper")
+
+
+def test_account_store_rejects_symlink_database_and_parent(tmp_path):
+    real_database = tmp_path / "real.sqlite3"
+    FundingArbitrageAccountStore(str(real_database)).close()
+
+    database_link = tmp_path / "database-link.sqlite3"
+    database_link.symlink_to(real_database)
+    with pytest.raises(ValueError, match="符号链接"):
+        FundingArbitrageAccountStore(str(database_link))
+
+    real_directory = tmp_path / "real-directory"
+    real_directory.mkdir()
+    directory_link = tmp_path / "directory-link"
+    directory_link.symlink_to(real_directory, target_is_directory=True)
+    with pytest.raises(ValueError, match="符号链接目录"):
+        FundingArbitrageAccountStore(str(directory_link / "paper.sqlite3"))
+
+
+def test_account_store_initializes_wal_only_for_file_database(tmp_path):
+    path = str(tmp_path / "wal.sqlite3")
+    with FundingArbitrageAccountStore(path) as store:
+        mode = store._connection.execute("PRAGMA journal_mode").fetchone()[0]
+        assert mode.lower() == "wal"
+
+    memory = FundingArbitrageAccountStore(":memory:")
+    try:
+        mode = memory._connection.execute("PRAGMA journal_mode").fetchone()[0]
+        assert mode.lower() == "memory"
+    finally:
+        memory.close()
