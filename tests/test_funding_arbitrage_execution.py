@@ -729,12 +729,11 @@ def test_order_state_commit_failure_requires_manual_reconciliation_without_repla
         order_update(machine, "perpetual", "FILLED", 0.0008, 99_900, 1_004)
 
         monkeypatch.setattr(
-            machine,
-            "complete_execution",
-            lambda result: {
-                "status": "rejected",
-                "reason": "simulated crash after account commit",
-            },
+            store,
+            "save_account_and_order_state",
+            lambda *args, **kwargs: (_ for _ in ()).throw(
+                RuntimeError("simulated atomic commit failure")
+            ),
         )
         first = coordinator.execute_from_order_state(
             make_candidate(),
@@ -758,7 +757,68 @@ def test_order_state_commit_failure_requires_manual_reconciliation_without_repla
         assert second["execution_state"] == "in_progress"
         assert second["automatic_replay_allowed"] is False
         assert trader.balance == balance_after_account_commit
-        assert trader.position is not None
+        assert trader.position is None
+        assert trader.balance == 200
         assert machine.get_state()["execution"]["status"] == "processing"
+        assert store.load_snapshot("recovery-account")["state"]["account"]["position"] is None
+    finally:
+        store.close()
+
+
+def test_order_state_settlement_atomically_persists_account_and_completed_result():
+    store = FundingArbitrageAccountStore(":memory:")
+    try:
+        trader = FundingArbitragePaperTrader(
+            initial_balance=200,
+            fee_rate=0.0002,
+            slippage_rate=0.0001,
+            max_notional_percent=0.5,
+            state_store=store,
+            account_key="atomic-account",
+        )
+        coordinator = FundingArbitrageExecutionCoordinator(trader)
+        machine = FundingArbitrageOrderStateMachine(
+            symbol="BTCUSDT",
+            spot_order_id="spot-atomic",
+            perpetual_order_id="perp-atomic",
+            spot_side="BUY",
+            perpetual_side="SELL",
+            spot_quantity=0.0008,
+            perpetual_quantity=0.0008,
+            created_at_ms=1_000,
+            state_store=store,
+            order_key="BTCUSDT-atomic",
+        )
+        order_update(machine, "spot", "SUBMITTED", 0, None, 1_001)
+        order_update(machine, "perpetual", "SUBMITTED", 0, None, 1_002)
+        order_update(machine, "spot", "FILLED", 0.0008, 100_100, 1_003)
+        order_update(machine, "perpetual", "FILLED", 0.0008, 99_900, 1_004)
+
+        result = coordinator.execute_from_order_state(
+            make_candidate(),
+            machine,
+            timestamp_ms=1_005,
+            spot_reference_price=100_000,
+            perpetual_reference_price=100_000,
+        )
+        account_snapshot = store.load_snapshot("atomic-account")
+        order_snapshot = store.load_order_state("BTCUSDT-atomic")
+
+        assert result["status"] == "opened"
+        assert account_snapshot["version"] == 2
+        assert account_snapshot["state"]["account"]["position"] is not None
+        assert order_snapshot["state"]["execution"]["status"] == "completed"
+        assert order_snapshot["state"]["execution"]["result"]["status"] == "opened"
+        assert machine.get_state()["execution"]["status"] == "completed"
+
+        replay = coordinator.execute_from_order_state(
+            make_candidate(),
+            machine,
+            timestamp_ms=1_006,
+            spot_reference_price=100_000,
+            perpetual_reference_price=100_000,
+        )
+        assert replay["idempotent_replay"] is True
+        assert store.load_snapshot("atomic-account")["version"] == 2
     finally:
         store.close()
