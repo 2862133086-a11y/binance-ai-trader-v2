@@ -65,23 +65,30 @@ def main(argv=None):
         return 1
 
     events = result.get("data")
-    if not isinstance(events, list) or not events:
-        print(json.dumps({"status": "error", "message": "下载结果没有有效结算事件"}, ensure_ascii=False))
+    if not isinstance(events, list):
+        print(json.dumps({"status": "error", "message": "下载结果格式无效"}, ensure_ascii=False))
         return 1
 
-    try:
-        with FundingArbitrageHistoryStore(args.database) as store:
-            stored = store.record_settlement_events(args.symbol, events)
-    except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
-        print(json.dumps({"status": "error", "message": str(exc)}, ensure_ascii=False))
-        return 1
+    if events:
+        try:
+            with FundingArbitrageHistoryStore(args.database) as store:
+                stored = store.record_settlement_events(args.symbol, events)
+        except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
+            print(json.dumps({"status": "error", "message": str(exc)}, ensure_ascii=False))
+            return 1
+        inserted_events = stored["inserted"]
+        duplicate_events = stored["duplicates"]
+    else:
+        # 分页游标可能正好落在最后一条记录之后；空页表示本时间范围已采集完毕。
+        inserted_events = 0
+        duplicate_events = 0
 
     output = {
-        "status": result["status"],
+        "status": "success" if result["status"] == "success" else "partial",
         "symbol": args.symbol.strip().upper(),
         "downloaded_events": len(events),
-        "inserted_events": stored["inserted"],
-        "duplicate_events": stored["duplicates"],
+        "inserted_events": inserted_events,
+        "duplicate_events": duplicate_events,
         "database": args.database,
         "warning": result.get("warning"),
         "has_more": result.get("has_more", False),
