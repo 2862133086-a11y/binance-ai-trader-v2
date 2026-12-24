@@ -18,6 +18,7 @@ from backend.market_data.binance_depth_websocket import BinanceFuturesDepthWebSo
 from backend.security.redaction import install_secret_redaction
 from backend.security.runtime_mode import enforce_paper_only_mode
 from backend.trading.paper_order_state import PaperOrderStateStore
+from backend.strategy.registry import StrategyRegistry
 from backend.trading.paper_trading_service import PaperTradingService
 
 
@@ -68,6 +69,8 @@ class PaperRuntimeConfig:
     account_key: str = "paper-main"
     execute: bool = False
     confirmation_intervals: tuple[str, ...] = ()
+    strategy_registry_path: str | None = None
+    strategy_id: str | None = None
 
     def __post_init__(self):
         if (
@@ -119,6 +122,18 @@ class PaperRuntimeConfig:
             )
         ):
             raise ValueError("confirmation_intervals必须是唯一且高于基础周期的受支持周期")
+        if (self.strategy_registry_path is None) != (self.strategy_id is None):
+            raise ValueError("strategy_registry_path与strategy_id必须同时配置")
+        if self.strategy_registry_path is not None:
+            if not isinstance(self.strategy_registry_path, str) or not self.strategy_registry_path.strip():
+                raise ValueError("strategy_registry_path不能为空")
+            if (
+                not isinstance(self.strategy_id, str)
+                or not self.strategy_id
+                or not self.strategy_id.replace("_", "").replace("-", "").isalnum()
+                or self.strategy_id.lower() != self.strategy_id
+            ):
+                raise ValueError("strategy_id格式无效")
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> "PaperRuntimeConfig":
@@ -181,6 +196,14 @@ class PaperRuntimeConfig:
                 ).split(",")
                 if item.strip()
             ),
+            strategy_registry_path=(
+                str(Path(values["PAPER_STRATEGY_REGISTRY_PATH"]).expanduser())
+                if values.get("PAPER_STRATEGY_REGISTRY_PATH", "").strip()
+                else None
+            ),
+            strategy_id=(
+                values.get("PAPER_STRATEGY_ID", "").strip() or None
+            ),
         )
 
 
@@ -216,6 +239,24 @@ class PaperTradingRuntime:
                 confirmation_intervals=config.confirmation_intervals,
             )
         self.service = service
+        self.active_strategy = None
+        if config.strategy_id is not None:
+            registry = StrategyRegistry(config.strategy_registry_path)
+            active = registry.get_active(config.strategy_id)
+            if active is None:
+                raise RuntimeError("指定策略没有已人工激活的版本，运行器拒绝启动")
+            engine = getattr(self.service, "trading_engine", None)
+            apply_parameters = getattr(engine, "apply_strategy_parameters", None)
+            if not callable(apply_parameters):
+                raise RuntimeError("模拟交易引擎不支持受控策略参数加载")
+            applied = apply_parameters(active["config"])
+            if applied.get("status") != "applied":
+                raise RuntimeError("已批准策略参数加载失败")
+            self.active_strategy = {
+                "strategy_id": config.strategy_id,
+                "version": active["version"],
+                "config_sha256": active["config_sha256"],
+            }
         if getattr(self.service, "depth_websocket", self.depth_websocket) is not self.depth_websocket:
             raise ValueError("PaperTradingService必须使用运行器持有的实时深度WebSocket")
         self.depth_websocket.on_gap = self.service.handle_market_data_gap
@@ -367,6 +408,7 @@ class PaperTradingRuntime:
             "execute_enabled": self.config.execute,
             "mode": "paper_only",
             "account_key": self.config.account_key,
+            "active_strategy": self.active_strategy,
             "shutdown_clean": clean,
             "background_error": self._background_error,
             "runtime_error": run_error,
