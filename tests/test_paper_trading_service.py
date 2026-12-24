@@ -3481,3 +3481,53 @@ def test_fill_after_confirmed_cancel_is_rejected_without_account_mutation(tmp_pa
     assert store.get_order(registered["order_id"]).filled_quantity == 0
     assert store.load_account_snapshot("partial-service-test") == before
     assert trader.position is None
+
+
+
+def test_partial_close_commit_then_process_crash_recovers_without_double_realization(tmp_path, monkeypatch):
+    service, trader, store = make_store_backed_service(tmp_path)
+    trader.open_position("BTCUSDT", "long", 0.1, 100, 90)
+    registered = service.register_partial_close_order(0.1)
+    original_commit = store.commit_account_partial_fill
+
+    def commit_then_crash(*args, **kwargs):
+        original_commit(*args, **kwargs)
+        raise RuntimeError("simulated process death after close fill commit")
+
+    monkeypatch.setattr(store, "commit_account_partial_fill", commit_then_crash)
+    failed = service.apply_close_fill(
+        registered["order_id"], 0.04, 110,
+        expected_order_version=registered["version"],
+        event_id="close-fill-commit-before-crash",
+    )
+    assert failed["status"] == "reconciliation_required"
+    assert trader.position.quantity == pytest.approx(0.1)
+    assert len(trader.history) == 0
+
+    persisted = store.load_account_snapshot("partial-service-test")
+    assert persisted["state"]["position"]["quantity"] == pytest.approx(0.06)
+    assert store.get_order(registered["order_id"]).filled_quantity == pytest.approx(0.04)
+
+    recovered_store = PaperOrderStateStore(tmp_path / "paper-service-partial.sqlite3")
+    recovered_trader = PaperTrader(
+        initial_balance=200, fee_rate=0, slippage_rate=0,
+        state_store=recovered_store, account_key="partial-service-test",
+    )
+    recovered_service = PaperTradingService(
+        trading_engine=TradingEngine(paper_trader=recovered_trader),
+        order_state_store=recovered_store,
+        account_key="partial-service-test",
+    )
+    assert recovered_trader.position.quantity == pytest.approx(0.06)
+    assert recovered_trader.position.realized_quantity == pytest.approx(0.04)
+    assert len(recovered_trader.history) == 0
+
+    replay = recovered_service.apply_close_fill(
+        registered["order_id"], 0.04, 110,
+        expected_order_version=registered["version"],
+        event_id="close-fill-commit-before-crash",
+    )
+    assert replay["status"] == "duplicate"
+    assert recovered_trader.position.quantity == pytest.approx(0.06)
+    assert recovered_trader.position.realized_quantity == pytest.approx(0.04)
+    assert store.get_order(registered["order_id"]).filled_quantity == pytest.approx(0.04)
