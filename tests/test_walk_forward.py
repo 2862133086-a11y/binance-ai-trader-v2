@@ -53,6 +53,8 @@ def test_walk_forward_uses_independent_chronological_test_windows():
             "initial_balance": 200,
             "fee_rate": 0,
             "slippage_rate": 0,
+            "min_risk_reward_ratio": 1.0,
+            "min_altcoin_risk_reward_ratio": 1.0,
         },
     )
 
