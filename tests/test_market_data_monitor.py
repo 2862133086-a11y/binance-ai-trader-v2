@@ -197,3 +197,29 @@ def test_reset_symbol_is_case_insensitive():
     assert monitor.check(
         make_data("BTCUSDT", timestamp=timestamp)
     ) is True
+
+
+def test_mixed_seconds_and_milliseconds_timestamps_are_normalized():
+    monitor = MarketDataMonitor()
+    now = time.time()
+
+    assert monitor.check(
+        make_data(timestamp=now)
+    ) is True
+
+    assert monitor.check(
+        make_data(timestamp=(now + 0.5) * 1000)
+    ) is True
+
+
+def test_mixed_timestamp_units_still_reject_older_data():
+    monitor = MarketDataMonitor()
+    now = time.time()
+
+    assert monitor.check(
+        make_data(timestamp=now * 1000)
+    ) is True
+
+    assert monitor.check(
+        make_data(timestamp=now - 1)
+    ) is False
