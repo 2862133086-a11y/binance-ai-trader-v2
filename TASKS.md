@@ -477,3 +477,16 @@
 
 - [x] 在部分平仓订单上补齐撤单竞态两种顺序：CANCEL_PENDING期间已确认的部分平仓成交必须先记入实现盈亏和剩余持仓，随后撤单只解除未成交余量绑定；CANCELLED终态之后的新成交回报必须拒绝，不能重复实现盈亏或改变账户快照。
 - [x] 部分平仓撤单竞态测试提交 `9fdaf1b8d8812364ff5d51a9254fda6b70008f63` 的Actions run #1418成功，1857 passed；Docker构建、pip-audit及CycloneDX SBOM生成/上传通过。
+
+
+### 2026-12-24 普通模拟交易应用层运行入口
+
+- [x] 新增 `backend/trading/paper_runtime.py`：为普通PaperTradingService提供显式启动的持续运行生命周期，按配置交易对定期调用策略分析；仅通过现有PaperTradingService/TradingEngine/PaperTrader纸面执行路径，不创建真实下单客户端。
+- [x] 默认关闭：必须显式设置 `PAPER_RUNTIME_ENABLED=true`；`PAPER_RUNTIME_EXECUTE=false`默认只做策略分析，不生成模拟订单。只有进一步显式设置 `PAPER_RUNTIME_EXECUTE=true` 才会触发模拟成交路径。
+- [x] 强制paper模式与禁用LIVE；要求显式配置最多20个交易对，限制K线周期和扫描/保护间隔；BTC/ETH以外按山寨币规则评估；新账户沿用200 USDT初始余额、单仓位、默认禁空。
+- [x] 运行器强制启用账户SQLite租约；自动启动ticker与实时深度WebSocket、独立REST持仓保护；账户未通过执行就绪检查、出现未决订单或需要人工对账时停止策略调度。
+- [x] 完成信号/异常退出生命周期：先停止行情生产者并等待回调线程退出，再由服务停止持仓保护并释放租约；行情线程无法退出时拒绝释放租约；启动阶段异常也进入统一清理路径。
+- [x] 新增配置、显式开关、纸面模式、运行周期、单轮扫描、山寨币标记、未就绪阻断、后台线程意外退出和启动失败清理测试。
+- [x] 运行器代码测试CI #1429成功，1867 passed；Docker构建、pip-audit、CycloneDX SBOM生成/上传全部成功：https://github.com/2862133086-a11y/binance-ai-trader-v2/actions/runs/51617822087
+- [x] README与.env.example已补充启动方法和安全配置默认值。
+- [!] 运行器尚未在真实Linux服务器上进行网络长时间运行、进程强杀、断电、磁盘满和异地备份恢复演练；默认分析模式，不会自行启动。该入口不解决重启后未决订单，也不做真实交易所账户成交对账。长期模拟运行验收仍未完成。
