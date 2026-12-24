@@ -25,6 +25,10 @@ def _valid_positive_int(value):
     )
 
 
+def _valid_nonnegative_count(value):
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
 def _env_int(values, name, default, minimum, maximum):
     raw = values.get(name)
     if raw is None or not str(raw).strip():
@@ -199,7 +203,7 @@ class FundingHistoryArchiveRuntime:
             )
         else:
             latest_timestamp = latest.get("timestamp_ms") if isinstance(latest, dict) else None
-            if not _valid_positive_int(latest_timestamp) or latest_timestamp >= now_ms:
+            if not _valid_positive_int(latest_timestamp) or latest_timestamp > now_ms:
                 return self._symbol_report(
                     symbol, "error", reason="最近归档事件时间戳无效或不早于当前时间"
                 )
@@ -251,6 +255,17 @@ class FundingHistoryArchiveRuntime:
                     return self._symbol_report(
                         symbol, "error", downloaded, inserted, duplicates,
                         reason=f"写入结算事件失败：{type(error).__name__}",
+                        next_start_time_ms=cursor,
+                    )
+                if (
+                    not isinstance(stored, dict)
+                    or stored.get("status") != "stored"
+                    or not _valid_nonnegative_count(stored.get("inserted"))
+                    or not _valid_nonnegative_count(stored.get("duplicates"))
+                ):
+                    return self._symbol_report(
+                        symbol, "error", downloaded, inserted, duplicates,
+                        reason="结算事件存储返回格式无效",
                         next_start_time_ms=cursor,
                     )
                 downloaded += len(events)
