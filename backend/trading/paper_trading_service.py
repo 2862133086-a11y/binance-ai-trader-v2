@@ -279,16 +279,63 @@ class PaperTradingService:
         )
 
     def handle_websocket_price(self, data):
-        """处理WebSocket回调；异常候选不会直接触发模拟平仓。"""
+        """处理WebSocket行情；异常跳变需通过REST独立报价确认。"""
 
-        if (
-            not isinstance(data, dict)
-            or data.get("status") != "success"
-            or data.get("price_anomaly") is True
-        ):
+        if not isinstance(data, dict):
             return {
                 "status": "rejected",
-                "reason": "WebSocket行情异常或格式无效",
+                "reason": "WebSocket行情格式无效",
+            }
+
+        if (
+            data.get("status") == "anomaly"
+            or data.get("price_anomaly") is True
+        ):
+            symbol = data.get("symbol")
+
+            if not isinstance(symbol, str) or not symbol.strip():
+                return {
+                    "status": "rejected",
+                    "reason": "异常行情缺少有效交易对",
+                }
+
+            confirmation = self.price_source(symbol.strip().upper())
+
+            if (
+                not isinstance(confirmation, dict)
+                or confirmation.get("status") != "success"
+                or confirmation.get("symbol") != symbol.strip().upper()
+            ):
+                return {
+                    "status": "rejected",
+                    "reason": "异常价格未能通过REST行情确认",
+                }
+
+            try:
+                still_anomalous = is_price_jump(
+                    data.get("price"),
+                    confirmation.get("price"),
+                    0.01,
+                )
+            except ValueError:
+                still_anomalous = True
+
+            if still_anomalous:
+                return {
+                    "status": "rejected",
+                    "reason": "WebSocket异常价格与REST报价不一致",
+                }
+
+            return self.update_price(
+                confirmation.get("symbol"),
+                confirmation.get("price"),
+                confirmation.get("timestamp"),
+            )
+
+        if data.get("status") != "success":
+            return {
+                "status": "rejected",
+                "reason": "WebSocket行情状态无效",
             }
 
         return self.update_price(
