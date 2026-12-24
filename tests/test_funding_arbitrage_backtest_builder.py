@@ -218,3 +218,49 @@ def test_store_backed_signal_runs_end_to_end_in_historical_backtest():
     finally:
         store.close()
 
+def test_builder_and_backtest_support_per_event_forecasts_for_multiple_settlements():
+    store = make_store()
+    try:
+        second_time = NEXT + 8 * 60 * 60 * 1000
+        store.record_forecast_snapshot(
+            symbol="BTCUSDT",
+            forecast_timestamp_ms=ENTRY - 500,
+            target_funding_time_ms=second_time,
+            predicted_funding_rate=0.0005,
+            source="forecast-v2",
+        )
+        store.record_settlement_events(
+            "BTCUSDT",
+            [{
+                "timestamp_ms": second_time,
+                "funding_rate": 0.0005,
+                "mark_price": 100_020.0,
+                "spot_price": 100_015.0,
+                "spot_price_timestamp_ms": second_time - 1,
+                "spot_price_source": "previous_closed_1m",
+            }],
+        )
+        built = build(
+            store,
+            exit_timestamp_ms=ENTRY + 10 * 60 * 60 * 1000,
+        )
+        assert built["status"] == "ready"
+        signal = built["signal"]
+        assert len(signal["predicted_funding_events"]) == 2
+        assert [item["source"] for item in signal["predicted_funding_events"]] == [
+            "forecast-v1", "forecast-v2"
+        ]
+
+        result = run_funding_arbitrage_backtest(
+            [signal],
+            initial_balance=200,
+            fee_rate=0.00002,
+            slippage_rate=0.00001,
+            max_notional_percent=0.5,
+        )
+        assert result["closed_trades"] == 1
+        assert result["trades"][0]["actual_funding_events"] == 2
+        assert len(result["trades"][0]["predicted_funding_events"]) == 2
+    finally:
+        store.close()
+
