@@ -117,7 +117,8 @@ def test_lifecycle_runtime_pauses_when_margin_context_is_missing():
 
     result = runtime.run_once()
 
-    assert result["status"] == "pause_and_refresh"
+    assert result["status"] == "reconciliation_required"
+    assert result["automatic_retry_allowed"] is False
     assert trader.position is not None
 
 
