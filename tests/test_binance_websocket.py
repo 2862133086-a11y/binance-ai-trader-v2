@@ -859,3 +859,63 @@ def test_websocket_rejects_invalid_gap_threshold():
     for value in [True, 0, -1, 999, 1000.5, "5000"]:
         with pytest.raises(ValueError):
             BinanceFuturesWebSocket(max_event_gap_ms=value)
+
+
+
+def test_reconcile_from_public_rest_restores_gap_with_verified_snapshot(monkeypatch):
+    client = BinanceFuturesWebSocket(max_event_gap_ms=1000)
+    allow_timestamp(monkeypatch)
+    base = 1760000000000
+    client.on_message(None, make_message(price="90000", timestamp=base))
+    client.on_message(
+        None, make_message(price="95000", timestamp=base + 5000),
+    )
+    assert client.market_data_cache.get_latest_price("BTCUSDT") == 90000
+
+    result = client.reconcile_from_public_rest(
+        "BTCUSDT",
+        price_fetcher=lambda symbol: {
+            "symbol": symbol,
+            "price": "93000",
+            "timestamp": base + 5500,
+            "status": "success",
+        },
+    )
+    assert result["status"] == "reconciled"
+    assert client.market_data_cache.get_latest_price("BTCUSDT") == 93000
+    assert "btcusdt" not in client.gap_pending
+
+
+def test_reconcile_from_public_rest_failure_keeps_gap_blocked(monkeypatch):
+    import pytest
+
+    client = BinanceFuturesWebSocket(max_event_gap_ms=1000)
+    allow_timestamp(monkeypatch)
+    base = 1760000000000
+    client.on_message(None, make_message(price="90000", timestamp=base))
+    client.on_message(
+        None, make_message(price="95000", timestamp=base + 5000),
+    )
+
+    with pytest.raises(RuntimeError, match="快照获取失败"):
+        client.reconcile_from_public_rest(
+            "BTCUSDT",
+            price_fetcher=lambda symbol: {"status": "error", "symbol": symbol},
+        )
+    assert "btcusdt" in client.gap_pending
+    assert client.market_data_cache.get_latest_price("BTCUSDT") == 90000
+
+
+def test_reconcile_from_public_rest_rejects_mismatched_symbol(monkeypatch):
+    import pytest
+
+    client = BinanceFuturesWebSocket(symbols=["BTCUSDT"])
+    allow_timestamp(monkeypatch)
+    with pytest.raises(RuntimeError, match="交易对不匹配"):
+        client.reconcile_from_public_rest(
+            "BTCUSDT",
+            price_fetcher=lambda symbol: {
+                "status": "success", "symbol": "ETHUSDT",
+                "price": 3000, "timestamp": 1760000000000,
+            },
+        )
