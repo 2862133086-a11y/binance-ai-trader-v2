@@ -7,6 +7,7 @@
 import argparse
 import json
 import math
+import sys
 
 from backend.market_data.binance_futures import get_futures_24h_tickers
 from backend.market_data.kline_provider import BinanceKlineProvider
@@ -445,6 +446,8 @@ def main():
             indent=2,
         )
     )
+    if result.get("status") == "error":
+        sys.exit(1)
 
 
 if __name__ == "__main__":
