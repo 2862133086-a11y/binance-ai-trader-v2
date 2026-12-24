@@ -25,6 +25,8 @@ class RuleBasedBacktestStrategy:
         atr_period=14,
         volume_period=20,
         atr_multiplier=1.5,
+        min_risk_reward_ratio=1.5,
+        min_altcoin_risk_reward_ratio=2.0,
     ):
         if not isinstance(is_altcoin, bool):
             raise ValueError("is_altcoin必须是布尔值")
@@ -56,8 +58,22 @@ class RuleBasedBacktestStrategy:
         self.trend_short_period = trend_short_period
         self.trend_long_period = trend_long_period
         self.atr_period = atr_period
+        if (
+            isinstance(min_risk_reward_ratio, bool)
+            or not isinstance(min_risk_reward_ratio, (int, float))
+            or not 0 < min_risk_reward_ratio
+            or isinstance(min_altcoin_risk_reward_ratio, bool)
+            or not isinstance(min_altcoin_risk_reward_ratio, (int, float))
+            or min_altcoin_risk_reward_ratio < min_risk_reward_ratio
+        ):
+            raise ValueError("风险收益比阈值无效")
+
         self.volume_period = volume_period
         self.atr_multiplier = float(atr_multiplier)
+        self.min_risk_reward_ratio = float(min_risk_reward_ratio)
+        self.min_altcoin_risk_reward_ratio = float(
+            min_altcoin_risk_reward_ratio
+        )
 
     def __call__(self, history):
         """接收 StrategyHistory，返回下一根K线开盘执行的信号。"""
@@ -144,6 +160,19 @@ class RuleBasedBacktestStrategy:
             if take_profit is None or take_profit >= current_price:
                 return "hold"
 
+        risk_reward_ratio = (
+            abs(take_profit - current_price)
+            / stop["risk_distance"]
+        )
+        minimum_ratio = (
+            self.min_altcoin_risk_reward_ratio
+            if self.is_altcoin
+            else self.min_risk_reward_ratio
+        )
+
+        if risk_reward_ratio < minimum_ratio:
+            return "hold"
+
         short_approved = False
 
         if side == "short":
@@ -174,8 +203,5 @@ class RuleBasedBacktestStrategy:
             "take_profit": take_profit,
             "is_altcoin": self.is_altcoin,
             "short_approved": short_approved,
-            "risk_reward_ratio": (
-                abs(take_profit - current_price)
-                / stop["risk_distance"]
-            ),
+            "risk_reward_ratio": risk_reward_ratio,
         }
