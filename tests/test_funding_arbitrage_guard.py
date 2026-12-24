@@ -97,6 +97,8 @@ def test_stale_or_future_market_data_pauses_instead_of_using_old_quote():
         {"max_holding_hours": -1},
         {"max_data_age_ms": True},
         {"max_loss_usdt": 0},
+        {"estimated_close_fee_rate": -0.1},
+        {"estimated_close_slippage_rate": 0.1},
     ],
 )
 def test_invalid_risk_inputs_fail_closed(kwargs):
@@ -112,4 +114,6 @@ def test_short_spot_and_long_perpetual_direction_is_supported():
     pos = position(spot_side="short", perpetual_side="long")
     result = assess(pos)
     assert result["decision"] == "HOLD"
-    assert result["metrics"]["unrealized_net_pnl_usdt"] == pytest.approx(0.16)
+    assert result["metrics"]["unrealized_net_pnl_usdt"] == pytest.approx(
+        0.16 - 200.01 * (0.001 + 0.0005)
+    )
