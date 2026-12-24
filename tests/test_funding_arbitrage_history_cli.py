@@ -119,21 +119,17 @@ def test_history_cli_persists_partial_paginated_result_and_next_cursor(tmp_path,
     assert output["next_start_time_ms"] == 2_001
 
 
-def test_history_cli_rejects_max_events_outside_bounds_without_network(capsys):
+def test_history_cli_rejects_max_events_outside_bounds_without_network(monkeypatch, capsys):
     def unexpected(*args, **kwargs):
         raise AssertionError("network must not be called")
 
-    monkeypatch = __import__("pytest").MonkeyPatch()
-    try:
-        monkeypatch.setattr(cli, "get_historical_funding_settlement_events_paginated", unexpected)
-        result = cli.main([
-            "--symbol", "BTCUSDT",
-            "--start-time-ms", "1000",
-            "--end-time-ms", "3000",
-            "--max-events", "49",
-        ])
-        assert result == 2
-        assert "50至200" in capsys.readouterr().err
-    finally:
-        monkeypatch.undo()
+    monkeypatch.setattr(cli, "get_historical_funding_settlement_events_paginated", unexpected)
+    result = cli.main([
+        "--symbol", "BTCUSDT",
+        "--start-time-ms", "1000",
+        "--end-time-ms", "3000",
+        "--max-events", "49",
+    ])
+    assert result == 2
+    assert "50至200" in capsys.readouterr().err
 
