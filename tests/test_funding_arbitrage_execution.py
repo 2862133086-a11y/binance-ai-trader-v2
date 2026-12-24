@@ -64,6 +64,9 @@ def test_single_leg_fill_triggers_emergency_unwind_without_position():
     assert result["status"] == "emergency_unwind"
     assert result["position_opened"] is False
     assert result["estimated_emergency_cost_usdt"] > 0
+    assert result["ledger_cost_booked_usdt"] == result["estimated_emergency_cost_usdt"]
+    assert trader.balance == 200 - result["estimated_emergency_cost_usdt"]
+    assert trader.get_state()["execution_event_count"] == 1
     assert trader.position is None
 
 
@@ -133,3 +136,17 @@ def test_single_leg_emergency_cost_includes_entry_and_exit():
     expected = 80 * (2 * 0.0002 + 2 * 0.0001)
     assert result["estimated_emergency_cost_usdt"] == expected
 
+def test_invalid_execution_timestamp_does_not_charge_emergency_cost():
+    coordinator, trader = make_coordinator()
+    result = coordinator.execute_open(
+        make_candidate(),
+        timestamp_ms=True,
+        spot_reference_price=100_000,
+        perpetual_reference_price=100_000,
+        spot_fill_fraction=1.0,
+        perpetual_fill_fraction=0.0,
+    )
+    assert result["status"] == "rejected"
+    assert trader.balance == 200
+    assert trader.get_state()["execution_event_count"] == 0
+\n
