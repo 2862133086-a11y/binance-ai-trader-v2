@@ -412,6 +412,7 @@ python -m backend.trading.paper_runtime
 
 - 仅支持 `TRADING_MODE=paper`，强制拒绝 `LIVE_TRADING_ENABLED=true`；不读取或使用私有API密钥，也没有真实下单客户端。
 - 必须显式配置 `PAPER_RUNTIME_SYMBOLS`，最多20个唯一交易对；支持5m、15m、1h K线。
+- 默认执行多周期趋势确认：5m基础周期核对15m/1h，15m核对1h/4h，1h核对4h/1d；可通过 `PAPER_RUNTIME_CONFIRMATION_INTERVALS` 显式覆盖。任一高周期数据缺失、过期、时间错位或方向冲突时只返回HOLD，不创建模拟订单。
 - 新账户初始余额沿用普通PaperTrader默认值 **200 USDT**；已存在账户会恢复其持久化快照，不会重置余额。
 - 账户租约在运行器中强制启用；单仓位约束和普通账户默认禁空保持不变。BTC/ETH以外的交易对统一按山寨币风险规则评估。
 - 自动启动永续ticker与实时深度WebSocket，并启动独立REST持仓保护线程；深度未同步/过期时策略开仓会被拒绝。
