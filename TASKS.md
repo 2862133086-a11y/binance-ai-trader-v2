@@ -518,3 +518,11 @@
 
 - [x] 部分平仓事务中途强杀回归也已通过：真实终止子进程后，SQLite恢复保持原持仓和原订单账本，不产生虚假实现盈亏。
 - [x] 最新文档与完整测试CI #1451成功，1878 passed；Docker构建、pip-audit、CycloneDX SBOM生成/上传全部通过：https://github.com/2862133086-a11y/binance-ai-trader-v2/actions/runs/51619838955
+
+### 2026-12-25 备份订单成交状态语义校验
+
+- [x] 强化 PaperOrderStateStore.verify_backup：不仅校验SQLite完整性、订单事件状态链和成交数量上限，还交叉校验订单终态与累计成交量/成交均价语义。
+- [x] FILLED必须累计成交量等于订单量；PARTIALLY_FILLED必须满足0<累计成交量<订单量；NEW/SUBMITTED不得带成交量；零成交量不得出现成交均价；有成交量必须存在有效成交均价；REJECTED不得有成交且必须保留拒绝原因。
+- [x] 新增结构完整、事件链合法但订单状态与成交量不可能匹配的备份篡改回归，验证备份恢复前拒绝此类逻辑损坏。
+- [x] 代码与测试CI #1456成功：1880 passed；Docker构建、pip-audit和CycloneDX SBOM步骤通过：https://github.com/2862133086-a11y/binance-ai-trader-v2/actions/runs/51621368206
+- [!] 此检查增强备份拒绝能力，但不等于完整的账户快照—订单—持仓跨表语义对账；恢复后仍必须执行服务层执行就绪检查与订单核对。真实Linux灾备演练、异地备份和长时间纸面运行尚未完成。
