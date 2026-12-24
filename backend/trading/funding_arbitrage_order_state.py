@@ -1,0 +1,259 @@
+"""双腿资金费率套利模拟订单状态机。
+
+只处理模拟订单事件，不提交真实订单、不调用交易所私有接口。
+当两腿状态不再能形成完整对冲时，显式输出紧急修复要求。
+"""
+import math
+import threading
+
+
+LEG_STATES = {
+    "NEW",
+    "SUBMITTED",
+    "PARTIALLY_FILLED",
+    "FILLED",
+    "CANCEL_PENDING",
+    "CANCELLED",
+    "REJECTED",
+    "EXPIRED",
+}
+
+_TRANSITIONS = {
+    "NEW": {"SUBMITTED", "REJECTED", "EXPIRED"},
+    "SUBMITTED": {
+        "PARTIALLY_FILLED", "FILLED", "CANCEL_PENDING",
+        "CANCELLED", "REJECTED", "EXPIRED",
+    },
+    "PARTIALLY_FILLED": {
+        "PARTIALLY_FILLED", "FILLED", "CANCEL_PENDING",
+        "CANCELLED", "REJECTED", "EXPIRED",
+    },
+    "CANCEL_PENDING": {
+        "PARTIALLY_FILLED", "FILLED", "CANCELLED", "REJECTED", "EXPIRED",
+    },
+    "FILLED": set(),
+    "CANCELLED": set(),
+    "REJECTED": set(),
+    "EXPIRED": set(),
+}
+
+
+def _finite(value):
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(float(value))
+    )
+
+
+def _positive(value):
+    return _finite(value) and value > 0
+
+
+class FundingArbitrageOrderStateMachine:
+    """追踪现货腿和永续腿的模拟订单状态与成交数量。"""
+
+    def __init__(
+        self,
+        *,
+        symbol,
+        spot_order_id,
+        perpetual_order_id,
+        spot_side,
+        perpetual_side,
+        spot_quantity,
+        perpetual_quantity,
+        created_at_ms,
+        max_order_age_ms=10_000,
+    ):
+        if not isinstance(symbol, str) or not symbol.strip():
+            raise ValueError("交易对无效")
+        if not isinstance(spot_order_id, str) or not spot_order_id.strip():
+            raise ValueError("现货模拟订单ID无效")
+        if not isinstance(perpetual_order_id, str) or not perpetual_order_id.strip():
+            raise ValueError("永续模拟订单ID无效")
+        if spot_side not in ("BUY", "SELL") or perpetual_side not in ("BUY", "SELL"):
+            raise ValueError("双腿订单方向无效")
+        if spot_side == perpetual_side:
+            raise ValueError("套利双腿订单方向必须相反")
+        if not _positive(spot_quantity) or not _positive(perpetual_quantity):
+            raise ValueError("双腿订单数量必须为有限正数")
+        if (
+            isinstance(created_at_ms, bool)
+            or not isinstance(created_at_ms, int)
+            or created_at_ms <= 0
+        ):
+            raise ValueError("订单创建时间戳无效")
+        if (
+            isinstance(max_order_age_ms, bool)
+            or not isinstance(max_order_age_ms, int)
+            or max_order_age_ms <= 0
+        ):
+            raise ValueError("订单最大有效时间无效")
+
+        self.symbol = symbol.strip().upper()
+        self.created_at_ms = created_at_ms
+        self.max_order_age_ms = max_order_age_ms
+        self.legs = {
+            "spot": self._new_leg(
+                spot_order_id.strip(), spot_side, float(spot_quantity)
+            ),
+            "perpetual": self._new_leg(
+                perpetual_order_id.strip(), perpetual_side, float(perpetual_quantity)
+            ),
+        }
+        self.events = []
+        self._lock = threading.RLock()
+
+    @staticmethod
+    def _new_leg(order_id, side, quantity):
+        return {
+            "order_id": order_id,
+            "side": side,
+            "quantity": quantity,
+            "filled_quantity": 0.0,
+            "average_fill_price": None,
+            "status": "NEW",
+            "updated_at_ms": None,
+            "reason": None,
+        }
+
+    def _aggregate_status(self):
+        statuses = [leg["status"] for leg in self.legs.values()]
+        fills = [leg["filled_quantity"] for leg in self.legs.values()]
+        if all(status == "FILLED" for status in statuses):
+            return "HEDGED_FILLED"
+        if all(status in {"CANCELLED", "REJECTED", "EXPIRED"} for status in statuses):
+            if all(quantity == 0 for quantity in fills):
+                return "CLOSED_NO_FILL"
+            return "EMERGENCY_UNWIND_REQUIRED"
+        if any(
+            status in {"CANCELLED", "REJECTED", "EXPIRED"}
+            for status in statuses
+        ) and any(quantity > 0 for quantity in fills):
+            return "EMERGENCY_UNWIND_REQUIRED"
+        if any(status == "PARTIALLY_FILLED" for status in statuses):
+            return "PARTIALLY_FILLED"
+        if any(status == "CANCEL_PENDING" for status in statuses):
+            return "CANCEL_PENDING"
+        if all(status == "NEW" for status in statuses):
+            return "NEW"
+        return "SUBMITTED"
+
+    def apply_update(
+        self,
+        leg,
+        *,
+        status,
+        filled_quantity,
+        average_fill_price,
+        timestamp_ms,
+        reason=None,
+    ):
+        """应用一条模拟交易所回报；成交数量只能单调增加。"""
+        with self._lock:
+            if leg not in self.legs:
+                return {"status": "rejected", "reason": "未知套利腿"}
+            if status not in LEG_STATES or status == "NEW":
+                return {"status": "rejected", "reason": "订单状态无效"}
+            if (
+                isinstance(timestamp_ms, bool)
+                or not isinstance(timestamp_ms, int)
+                or timestamp_ms < self.created_at_ms
+            ):
+                return {"status": "rejected", "reason": "订单事件时间戳无效"}
+            if timestamp_ms - self.created_at_ms > self.max_order_age_ms:
+                if status not in {"EXPIRED", "CANCELLED"}:
+                    return {"status": "rejected", "reason": "订单事件超过最大有效时间"}
+            if reason is not None and (
+                not isinstance(reason, str) or not reason.strip()
+            ):
+                return {"status": "rejected", "reason": "订单事件原因无效"}
+
+            current = self.legs[leg]
+            if current["updated_at_ms"] is not None and timestamp_ms <= current["updated_at_ms"]:
+                return {"status": "rejected", "reason": "订单事件时间重复或倒退"}
+            if status not in _TRANSITIONS[current["status"]]:
+                return {"status": "rejected", "reason": "订单状态转换不允许"}
+            if not _finite(filled_quantity) or filled_quantity < current["filled_quantity"]:
+                return {"status": "rejected", "reason": "累计成交数量无效或发生倒退"}
+            if filled_quantity > current["quantity"]:
+                return {"status": "rejected", "reason": "累计成交数量超过委托数量"}
+            if status == "SUBMITTED" and filled_quantity != 0:
+                return {"status": "rejected", "reason": "刚提交订单不能已有成交数量"}
+            if status == "PARTIALLY_FILLED" and not 0 < filled_quantity < current["quantity"]:
+                return {"status": "rejected", "reason": "部分成交数量必须大于零且小于委托数量"}
+            if status == "FILLED" and filled_quantity != current["quantity"]:
+                return {"status": "rejected", "reason": "完全成交数量必须等于委托数量"}
+            if status in {"CANCELLED", "REJECTED", "EXPIRED"} and filled_quantity > 0:
+                if not _positive(average_fill_price):
+                    return {"status": "rejected", "reason": "已有成交的终态订单必须提供有效均价"}
+            if filled_quantity > 0 and not _positive(average_fill_price):
+                return {"status": "rejected", "reason": "累计成交数量大于零时必须提供有效均价"}
+            if filled_quantity == 0 and average_fill_price is not None:
+                return {"status": "rejected", "reason": "零成交订单不能提供成交均价"}
+
+            current.update({
+                "status": status,
+                "filled_quantity": float(filled_quantity),
+                "average_fill_price": (
+                    float(average_fill_price) if average_fill_price is not None else None
+                ),
+                "updated_at_ms": timestamp_ms,
+                "reason": reason.strip() if isinstance(reason, str) else None,
+            })
+            event = {
+                "leg": leg,
+                "order_id": current["order_id"],
+                "status": status,
+                "filled_quantity": current["filled_quantity"],
+                "average_fill_price": current["average_fill_price"],
+                "timestamp_ms": timestamp_ms,
+                "aggregate_status": self._aggregate_status(),
+            }
+            self.events.append(event)
+            return {"status": "accepted", **event}
+
+    def expire_overdue(self, *, timestamp_ms):
+        """将超时且仍未终结的订单腿标记为 EXPIRED。"""
+        with self._lock:
+            if (
+                isinstance(timestamp_ms, bool)
+                or not isinstance(timestamp_ms, int)
+                or timestamp_ms <= 0
+            ):
+                return {"status": "rejected", "reason": "超时检查时间戳无效"}
+            expired = []
+            for leg_name, leg in self.legs.items():
+                if (
+                    leg["status"] in {"NEW", "SUBMITTED", "PARTIALLY_FILLED", "CANCEL_PENDING"}
+                    and timestamp_ms - self.created_at_ms > self.max_order_age_ms
+                ):
+                    result = self.apply_update(
+                        leg_name,
+                        status="EXPIRED",
+                        filled_quantity=leg["filled_quantity"],
+                        average_fill_price=leg["average_fill_price"],
+                        timestamp_ms=timestamp_ms,
+                        reason="simulated_order_timeout",
+                    )
+                    if result.get("status") == "accepted":
+                        expired.append(leg_name)
+            return {
+                "status": "expired" if expired else "no_change",
+                "expired_legs": expired,
+                "aggregate_status": self._aggregate_status(),
+            }
+
+    def get_state(self):
+        with self._lock:
+            return {
+                "mode": "paper_only",
+                "symbol": self.symbol,
+                "created_at_ms": self.created_at_ms,
+                "aggregate_status": self._aggregate_status(),
+                "legs": {name: dict(value) for name, value in self.legs.items()},
+                "event_count": len(self.events),
+                "events": [dict(event) for event in self.events],
+                "warning": "该状态机仅验证模拟订单事件，不代表真实交易所订单状态。",
+            }
