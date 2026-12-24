@@ -948,6 +948,10 @@ class PaperOrderStateStore:
                     "SELECT owner_id, lease_until FROM paper_account_leases WHERE account_key=?",
                     (key,),
                 ).fetchone()
+                if row is not None and timestamp < row["updated_at"]:
+                    # Wall-clock rollback must not extend or transfer an existing lease.
+                    db.commit()
+                    return False
                 if row is not None and row["lease_until"] > timestamp and row["owner_id"] != owner:
                     db.commit()
                     return False
@@ -981,8 +985,9 @@ class PaperOrderStateStore:
         with self._connect() as db:
             changed = db.execute(
                 """UPDATE paper_account_leases SET lease_until=?, updated_at=?
-                   WHERE account_key=? AND owner_id=? AND lease_until>?""",
-                (timestamp + ttl, timestamp, key, owner_id.strip(), timestamp),
+                   WHERE account_key=? AND owner_id=? AND lease_until>?
+                     AND updated_at<=?""",
+                (timestamp + ttl, timestamp, key, owner_id.strip(), timestamp, timestamp),
             ).rowcount
         return changed == 1
 
@@ -1135,6 +1140,8 @@ class PaperOrderStateStore:
             if owner_id is not None:
                 raise RuntimeError("账户租约不存在，拒绝写入")
             return
+        if current_time < row["updated_at"]:
+            raise RuntimeError("系统时钟回拨，账户租约时间不可信，拒绝写入")
         if row["lease_until"] <= current_time or owner_id != row["owner_id"]:
             raise RuntimeError("账户租约已过期或owner不匹配，拒绝写入")
 
