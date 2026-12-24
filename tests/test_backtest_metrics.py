@@ -810,3 +810,23 @@ def test_equity_curve_partially_recovers_after_drawdown():
     assert metrics["net_profit"] == -10
     assert metrics["max_drawdown"] == 20
     assert metrics["total_return"] == -5
+def test_equity_curve_reaches_new_high_after_drawdown():
+    """资金回撤后再次突破历史最高点。"""
+    result = make_result(
+        trades=[
+            make_trade(20, 220),
+            make_trade(-30, 190),
+            make_trade(20, 210),
+            make_trade(20, 230),
+        ],
+        initial_balance=200,
+    )
+
+    result["equity_curve"] = [200, 220, 190, 210, 230]
+
+    metrics = calculate_backtest_metrics(result)
+
+    assert metrics["total_trades"] == 4
+    assert metrics["net_profit"] == 30
+    assert metrics["max_drawdown"] == 13.64
+    assert metrics["total_return"] == 15
