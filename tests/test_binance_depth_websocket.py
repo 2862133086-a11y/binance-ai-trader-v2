@@ -115,3 +115,29 @@ def test_depth_stream_stale_event_invalidates_book_and_requests_snapshot():
     join_workers(client)
     assert gaps[0]["status"] == "stale_depth_event"
     assert client.synchronizers["BTCUSDT"].snapshot()["status"] == "success"
+
+
+def test_depth_stream_disconnect_invalidates_previously_synchronized_book():
+    gaps = []
+    client = BinanceFuturesDepthWebSocket(
+        ["BTCUSDT"],
+        snapshot_fetcher=lambda symbol: rest_snapshot(),
+        on_gap=gaps.append,
+    )
+    client.synchronizers["BTCUSDT"].load_snapshot(rest_snapshot())
+    client.on_close(None, 1006, "connection lost")
+    assert client.synchronizers["BTCUSDT"].snapshot()["status"] == "error"
+    assert gaps[-1]["status"] == "websocket_closed"
+
+
+def test_depth_stream_error_invalidates_previously_synchronized_book():
+    gaps = []
+    client = BinanceFuturesDepthWebSocket(
+        ["BTCUSDT"],
+        snapshot_fetcher=lambda symbol: rest_snapshot(),
+        on_gap=gaps.append,
+    )
+    client.synchronizers["BTCUSDT"].load_snapshot(rest_snapshot())
+    client.on_error(None, RuntimeError("socket failed"))
+    assert client.synchronizers["BTCUSDT"].snapshot()["status"] == "error"
+    assert gaps[-1]["status"] == "websocket_error"
