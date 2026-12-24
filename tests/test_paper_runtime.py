@@ -6,6 +6,7 @@ import pytest
 from backend.trading.paper_runtime import (
     PaperRuntimeConfig,
     PaperTradingRuntime,
+    runtime_exit_code,
 )
 
 
@@ -259,3 +260,18 @@ def test_runtime_always_closes_service_after_startup_failure(failure):
     assert service.closed is True
     assert depth.stopped.is_set()
     assert ticker.stopped.is_set()
+
+
+@pytest.mark.parametrize(
+    "result,expected",
+    [
+        ({"status": "stopped", "shutdown_clean": True}, 0),
+        ({"status": "reconciliation_required", "shutdown_clean": True}, 0),
+        ({"status": "background_error", "shutdown_clean": True}, 1),
+        ({"status": "runtime_error", "shutdown_clean": True}, 1),
+        ({"status": "shutdown_blocked", "shutdown_clean": False}, 1),
+        (None, 1),
+    ],
+)
+def test_runtime_exit_code_distinguishes_clean_stop_from_service_failure(result, expected):
+    assert runtime_exit_code(result) == expected
