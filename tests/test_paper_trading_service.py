@@ -557,3 +557,38 @@ def test_service_returns_rejection_when_order_book_source_raises(monkeypatch):
     assert result["stage"] == "order_book"
     assert "order book source failed" in result["reason"]
     assert trader.position is None
+
+
+
+def test_service_returns_error_for_invalid_kline_interval():
+    service = PaperTradingService()
+
+    result = service.evaluate_symbol(
+        "BTCUSDT",
+        interval="10m",
+        execute=True,
+    )
+
+    assert result["status"] == "error"
+    assert result["stage"] == "klines"
+    assert "周期" in result["reason"]
+
+
+def test_service_returns_error_when_kline_provider_raises(monkeypatch):
+    provider = BinanceKlineProvider()
+
+    def broken_provider(**kwargs):
+        raise RuntimeError("kline provider failed")
+
+    monkeypatch.setattr(
+        provider,
+        "fetch_and_cache",
+        broken_provider,
+    )
+    service = PaperTradingService(kline_provider=provider)
+
+    result = service.evaluate_symbol("BTCUSDT", execute=True)
+
+    assert result["status"] == "error"
+    assert result["stage"] == "klines"
+    assert "kline provider failed" in result["reason"]
