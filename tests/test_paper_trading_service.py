@@ -1615,3 +1615,41 @@ def test_account_lease_heartbeat_failure_fences_service(tmp_path, monkeypatch):
     assert blocked["status"] == "reconciliation_required"
     assert blocked["reason"]
     service.close()
+
+
+def test_default_service_take_profit_atomically_fills_close_order_and_persists_intent(tmp_path):
+    store = PaperOrderStateStore(tmp_path / "close-take-profit.sqlite3")
+    service = PaperTradingService(order_state_store=store, account_key="close-take-profit")
+    trader = service.trading_engine.paper_trader
+    trader.open_position(
+        symbol="BTCUSDT",
+        side="long",
+        quantity=0.1,
+        entry_price=100,
+        stop_loss=95,
+        take_profit=105,
+    )
+
+    result = service.update_price(
+        "BTCUSDT",
+        106,
+        int(time.time() * 1000),
+    )
+
+    assert result["status"] == "closed"
+    assert result["trade"]["reason"] == "take_profit"
+    order = store.get_order(result["order_id"])
+    assert order.status == "FILLED"
+    assert order.side == "SELL"
+    assert order.filled_quantity == 0.1
+    assert order.average_fill_price == result["trade"]["exit_price"]
+    intent = store.get_order_intent("close-take-profit", result["order_id"])
+    assert intent["intent_type"] == "CLOSE"
+    assert intent["payload"]["reason"] == "take_profit"
+    assert intent["payload"]["position_identity"]
+    assert trader.position is None
+    snapshot = store.load_account_snapshot("close-take-profit")
+    assert snapshot["state"]["position"] is None
+    assert [event["to_status"] for event in store.list_events(order.order_id)] == [
+        "SUBMITTED", "FILLED"
+    ]
