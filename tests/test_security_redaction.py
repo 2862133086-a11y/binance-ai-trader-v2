@@ -2,6 +2,7 @@ import logging
 
 from backend.security.redaction import (
     SecretRedactionFilter,
+    install_secret_redaction,
     redact_sensitive_data,
 )
 
