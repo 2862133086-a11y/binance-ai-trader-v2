@@ -473,3 +473,26 @@ def test_all_breakeven_trades_have_zero_average_losses():
     metrics = calculate_backtest_metrics(result)
 
     assert metrics["average_consecutive_losses"] == 0
+
+def test_inconsistent_equity_curve_final_balance_is_rejected():
+    """资金曲线最终余额与交易记录不一致时应报错。"""
+    result = make_result([
+        make_trade(10, 210),
+    ])
+
+    result["equity_curve"] = [200, 220]
+
+    with pytest.raises(ValueError):
+        calculate_backtest_metrics(result)
+
+
+def test_equity_curve_initial_balance_mismatch_is_rejected():
+    """资金曲线初始余额不一致时应报错。"""
+    result = make_result([
+        make_trade(10, 210),
+    ])
+
+    result["equity_curve"] = [300, 210]
+
+    with pytest.raises(ValueError):
+        calculate_backtest_metrics(result)
