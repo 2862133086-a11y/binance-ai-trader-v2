@@ -757,3 +757,53 @@ def test_service_uses_shared_sqlite_transaction_for_open_order_and_account(monke
     assert order.status == "FILLED"
     assert account["state"]["position"]["symbol"] == "BTCUSDT"
     assert account["state"]["balance"] == trader.balance
+
+
+
+def test_service_atomic_open_failure_keeps_order_submitted_and_account_flat(monkeypatch, tmp_path):
+    provider = BinanceKlineProvider()
+    klines = make_trending_klines()
+    monkeypatch.setattr(
+        provider, "fetch_and_cache",
+        lambda **kwargs: {
+            "status": "success", "symbol": kwargs["symbol"],
+            "interval": kwargs["interval"], "count": len(klines), "data": klines,
+        },
+    )
+    store = PaperOrderStateStore(tmp_path / "shared-failure.sqlite3")
+    trader = PaperTrader(
+        initial_balance=200, fee_rate=0, slippage_rate=0,
+        state_store=store, account_key="service-failure",
+    )
+    engine = TradingEngine(
+        paper_trader=trader,
+        min_risk_reward_ratio=0.1,
+        min_altcoin_risk_reward_ratio=0.1,
+    )
+    price = klines[-1]["close"]
+    service = PaperTradingService(
+        kline_provider=provider,
+        trading_engine=engine,
+        order_state_store=store,
+        price_source=lambda symbol: {
+            "status": "success", "symbol": symbol, "price": price,
+            "timestamp": int(time.time() * 1000),
+        },
+        order_book_source=lambda symbol: make_order_book(symbol, price),
+    )
+    original_commit = store.commit_account_fill
+
+    def fail_commit(*args, **kwargs):
+        raise OSError("simulated transaction failure")
+
+    monkeypatch.setattr(store, "commit_account_fill", fail_commit)
+    result = service.evaluate_symbol("BTCUSDT", execute=True)
+    monkeypatch.setattr(store, "commit_account_fill", original_commit)
+
+    assert result["status"] == "reconciliation_required"
+    assert trader.position is None
+    assert trader.balance == 200
+    order = store.get_order(result["order_id"])
+    assert order.status == "SUBMITTED"
+    assert store.load_account_snapshot("service-failure")["state"]["position"] is None
+    assert store.get_recovery_status(result["order_id"])["automatic_resubmit_allowed"] is False

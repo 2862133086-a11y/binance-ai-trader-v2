@@ -1409,3 +1409,34 @@ def test_paper_trader_restores_sqlite_account_snapshot(tmp_path):
     assert restored.balance == trader.balance
     assert restored.position is not None
     assert restored.position.quantity == 0.1
+
+
+
+def test_sqlite_close_persistence_failure_restores_risk_and_position(monkeypatch, tmp_path):
+    from backend.trading.paper_order_state import PaperOrderStateStore
+
+    store = PaperOrderStateStore(tmp_path / "paper.sqlite3")
+    trader = PaperTrader(
+        initial_balance=200, fee_rate=0, slippage_rate=0,
+        state_store=store, account_key="close-failure",
+    )
+    trader.open_position(
+        symbol="BTCUSDT", side="long", quantity=0.1,
+        entry_price=100, stop_loss=95,
+    )
+    risk_before = trader.account_risk_manager.snapshot()
+    balance_before = trader.balance
+    position_before = trader.position
+    original_save = store.save_account_snapshot
+
+    def fail_save(*args, **kwargs):
+        raise OSError("disk unavailable")
+
+    monkeypatch.setattr(store, "save_account_snapshot", fail_save)
+    with pytest.raises(RuntimeError, match="SQLite事务提交失败"):
+        trader.close_position(exit_price=110, reason="manual")
+    assert trader.balance == balance_before
+    assert trader.position == position_before
+    assert trader.history == []
+    assert trader.account_risk_manager.snapshot() == risk_before
+    monkeypatch.setattr(store, "save_account_snapshot", original_save)
