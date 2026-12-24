@@ -162,3 +162,59 @@ def test_depth_stream_reconnect_fetches_fresh_snapshots_for_all_symbols():
         client.synchronizers[symbol].snapshot()["last_update_id"] == 200
         for symbol in client.symbols
     )
+
+
+def test_inflight_snapshot_cannot_restore_book_after_disconnect():
+    import threading
+
+    fetch_started = threading.Event()
+    release_fetch = threading.Event()
+
+    def delayed_snapshot(symbol):
+        fetch_started.set()
+        assert release_fetch.wait(timeout=2)
+        return rest_snapshot(200)
+
+    client = BinanceFuturesDepthWebSocket(
+        ["BTCUSDT"],
+        snapshot_fetcher=delayed_snapshot,
+        snapshot_retries=0,
+    )
+    client.on_open(None)
+    assert fetch_started.wait(timeout=2)
+    client.on_close(None, 1006, "connection lost")
+    release_fetch.set()
+    join_workers(client)
+    assert client.synchronizers["BTCUSDT"].snapshot()["status"] == "error"
+
+
+def test_reconnect_starts_new_snapshot_and_old_worker_cannot_overwrite_it():
+    import threading
+
+    first_started = threading.Event()
+    release_first = threading.Event()
+    second_started = threading.Event()
+    calls = []
+
+    def versioned_snapshot(symbol):
+        calls.append(1)
+        if len(calls) == 1:
+            first_started.set()
+            assert release_first.wait(timeout=2)
+            return rest_snapshot(100)
+        second_started.set()
+        return rest_snapshot(200)
+
+    client = BinanceFuturesDepthWebSocket(
+        ["BTCUSDT"],
+        snapshot_fetcher=versioned_snapshot,
+        snapshot_retries=0,
+    )
+    client.on_open(None)
+    assert first_started.wait(timeout=2)
+    client.on_close(None, 1006, "connection lost")
+    client.on_open(None)
+    assert second_started.wait(timeout=2)
+    release_first.set()
+    join_workers(client)
+    assert client.synchronizers["BTCUSDT"].snapshot()["last_update_id"] == 200
