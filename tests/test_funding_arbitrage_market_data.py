@@ -115,3 +115,78 @@ def test_snapshot_rejects_invalid_symbol_without_network(monkeypatch, symbol):
     result = market.get_funding_arbitrage_market_snapshot(symbol)
 
     assert result["status"] == "error"
+
+@pytest.mark.parametrize(
+    "market_type,expected_url",
+    [
+        ("spot", "https://api.binance.com/api/v3/depth"),
+        ("perpetual", "https://fapi.binance.com/fapi/v1/depth"),
+    ],
+)
+def test_order_book_fetch_uses_correct_public_market_endpoint(monkeypatch, market_type, expected_url):
+    payload = {
+        "lastUpdateId": 123,
+        "bids": [["99.9", "2"], ["99.8", "3"]],
+        "asks": [["100.1", "4"], ["100.2", "5"]],
+    }
+    seen = {}
+
+    def fake_get(url):
+        seen["url"] = url
+        return payload
+
+    monkeypatch.setattr(market, "_get_json", fake_get)
+    monkeypatch.setattr(market.time, "time", lambda: 123.456)
+    result = market.get_funding_arbitrage_order_book(
+        "btcusdt", market_type=market_type, limit=20
+    )
+
+    assert result["status"] == "success"
+    assert result["symbol"] == "BTCUSDT"
+    assert result["last_update_id"] == 123
+    assert result["timestamp_ms"] == 123456
+    assert result["timestamp_semantics"] == "local_receive_time_not_exchange_event_time"
+    assert seen["url"].startswith(expected_url)
+
+
+def test_order_book_fetch_rejects_invalid_payload(monkeypatch):
+    monkeypatch.setattr(
+        market,
+        "_get_json",
+        lambda _url: {
+            "lastUpdateId": 1,
+            "bids": [["100", "1"], ["100", "2"]],
+            "asks": [["101", "1"]],
+        },
+    )
+    result = market.get_funding_arbitrage_order_book(
+        "BTCUSDT", market_type="spot"
+    )
+
+    assert result["status"] == "error"
+    assert "排序无效" in result["message"]
+
+
+@pytest.mark.parametrize(
+    "symbol,market_type,limit",
+    [
+        ("", "spot", 100),
+        ("BTC/USDT", "spot", 100),
+        ("BTCUSDT", "margin", 100),
+        ("BTCUSDT", "spot", True),
+        ("BTCUSDT", "spot", 101),
+    ],
+)
+def test_order_book_fetch_rejects_invalid_arguments_without_network(
+    monkeypatch, symbol, market_type, limit
+):
+    def unexpected(_url):
+        raise AssertionError("network must not be called")
+
+    monkeypatch.setattr(market, "_get_json", unexpected)
+    result = market.get_funding_arbitrage_order_book(
+        symbol, market_type=market_type, limit=limit
+    )
+
+    assert result["status"] == "error"
+
