@@ -522,6 +522,69 @@ class FundingArbitrageExecutionCoordinator:
         spot_reference_price,
         perpetual_reference_price,
     ):
+        """对订单终态执行持久化一次性结算，重复调用只返回缓存结果。"""
+        if not isinstance(order_state_machine, FundingArbitrageOrderStateMachine):
+            return self._reject("订单状态机类型无效")
+        state = order_state_machine.get_state()
+        if (
+            isinstance(timestamp_ms, bool)
+            or not isinstance(timestamp_ms, int)
+            or timestamp_ms <= 0
+        ):
+            return self._reject("模拟成交时间戳无效")
+        if state.get("aggregate_status") not in {
+            "HEDGED_FILLED",
+            "CLOSED_NO_FILL",
+            "EMERGENCY_UNWIND_REQUIRED",
+        }:
+            return self._execute_from_order_state_once(
+                candidate,
+                order_state_machine,
+                timestamp_ms=timestamp_ms,
+                spot_reference_price=spot_reference_price,
+                perpetual_reference_price=perpetual_reference_price,
+            )
+
+        claim = order_state_machine.claim_execution()
+        if claim.get("status") == "completed":
+            return {
+                **claim["result"],
+                "idempotent_replay": True,
+            }
+        if claim.get("status") != "claimed":
+            return {
+                **self._reject(
+                    claim.get("reason", "该订单终态正在处理，禁止重复执行")
+                ),
+                "execution_state": claim.get("status"),
+            }
+
+        result = self._execute_from_order_state_once(
+            candidate,
+            order_state_machine,
+            timestamp_ms=timestamp_ms,
+            spot_reference_price=spot_reference_price,
+            perpetual_reference_price=perpetual_reference_price,
+        )
+        completed = order_state_machine.complete_execution(result)
+        if completed.get("status") != "completed":
+            return {
+                "status": "execution_result_persistence_failed",
+                "reason": completed.get("reason", "无法持久化订单执行结果"),
+                "underlying_result": result,
+                "mode": "paper_only",
+            }
+        return result
+
+    def _execute_from_order_state_once(
+        self,
+        candidate,
+        order_state_machine,
+        *,
+        timestamp_ms,
+        spot_reference_price,
+        perpetual_reference_price,
+    ):
         """根据双腿模拟订单状态机结果路由开仓、等待或紧急退出。"""
         if not isinstance(order_state_machine, FundingArbitrageOrderStateMachine):
             return self._reject("订单状态机类型无效")
