@@ -123,4 +123,4 @@ def test_same_direction_legs_are_rejected_as_unhedged():
     result = assess(pos)
     assert result["decision"] == "PAUSE_AND_REFRESH"
     assert any("方向相反" in reason for reason in result["reasons"])
-\n
+
