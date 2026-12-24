@@ -1594,3 +1594,21 @@ def test_partial_close_rejects_wrong_order_direction_and_overlapping_position(tm
         )
     assert trader.position.quantity == 0.1
 
+
+
+def test_paper_trader_rejects_symlink_state_file(tmp_path):
+    real_state = tmp_path / "real-state.json"
+    PaperTrader(state_file=real_state)
+    linked_state = tmp_path / "linked-state.json"
+    linked_state.symlink_to(real_state)
+    with pytest.raises(ValueError, match="符号链接"):
+        PaperTrader(state_file=linked_state)
+
+
+def test_paper_trader_rejects_symlink_state_parent(tmp_path):
+    real_directory = tmp_path / "real-state-dir"
+    real_directory.mkdir()
+    linked_directory = tmp_path / "linked-state-dir"
+    linked_directory.symlink_to(real_directory, target_is_directory=True)
+    with pytest.raises(ValueError, match="符号链接目录"):
+        PaperTrader(state_file=linked_directory / "paper.json")
