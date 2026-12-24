@@ -1357,78 +1357,62 @@ class PaperTradingService:
 
             position_matches = False
             position_identity_matches = None
+            position_fill_quantity_matches = None
             if isinstance(position, dict):
                 if intent_status == "valid" and intent_type == "OPEN":
+                    position_fill_quantity_matches = (
+                        math.isclose(float(position.get("quantity", 0)), order.filled_quantity, rel_tol=1e-9, abs_tol=1e-12)
+                        or (
+                            order.status == "SUBMITTED"
+                            and math.isclose(order.filled_quantity, 0.0, abs_tol=1e-12)
+                            and math.isclose(float(position.get("quantity", 0)), order.quantity, rel_tol=1e-9, abs_tol=1e-12)
+                        )
+                    )
                     position_matches = (
                         position.get("entry_order_id") == order.order_id
                         and position.get("symbol") == order.symbol
                         and position.get("side") == intent.get("side")
-                        and (
-                            math.isclose(
-                                float(position.get("quantity", 0)),
-                                order.filled_quantity,
-                                rel_tol=1e-9,
-                                abs_tol=1e-12,
-                            )
-                            or (
-                                order.status == "SUBMITTED"
-                                and math.isclose(order.filled_quantity, 0.0, abs_tol=1e-12)
-                                and math.isclose(
-                                    float(position.get("quantity", 0)),
-                                    order.quantity,
-                                    rel_tol=1e-9,
-                                    abs_tol=1e-12,
-                                )
-                            )
-                        )
+                        and position_fill_quantity_matches
                     )
-                    position_identity_matches = bool(
-                        position_matches and position.get("position_id")
-                    )
+                    position_identity_matches = bool(position_matches and position.get("position_id"))
                 elif intent_status == "valid" and intent_type == "CLOSE":
-                    position_identity_matches = (
-                        position.get("position_id")
-                        == intent.get("position_identity")
+                    position_identity_matches = position.get("position_id") == intent.get("position_identity")
+                    position_fill_quantity_matches = math.isclose(
+                        float(position.get("close_order_filled_quantity", 0)),
+                        order.filled_quantity, rel_tol=1e-9, abs_tol=1e-12,
                     )
                     position_matches = bool(
                         position_identity_matches
                         and position.get("close_order_id") == order.order_id
+                        and position_fill_quantity_matches
                     )
             elif position is not None:
                 if intent_status == "valid" and intent_type == "OPEN":
+                    position_fill_quantity_matches = (
+                        math.isclose(position.quantity, order.filled_quantity, rel_tol=1e-9, abs_tol=1e-12)
+                        or (
+                            order.status == "SUBMITTED"
+                            and math.isclose(order.filled_quantity, 0.0, abs_tol=1e-12)
+                            and math.isclose(position.quantity, order.quantity, rel_tol=1e-9, abs_tol=1e-12)
+                        )
+                    )
                     position_matches = (
                         position.entry_order_id == order.order_id
                         and position.symbol == order.symbol
                         and position.side == intent.get("side")
-                        and (
-                            math.isclose(
-                                position.quantity,
-                                order.filled_quantity,
-                                rel_tol=1e-9,
-                                abs_tol=1e-12,
-                            )
-                            or (
-                                order.status == "SUBMITTED"
-                                and math.isclose(order.filled_quantity, 0.0, abs_tol=1e-12)
-                                and math.isclose(
-                                    position.quantity,
-                                    order.quantity,
-                                    rel_tol=1e-9,
-                                    abs_tol=1e-12,
-                                )
-                            )
-                        )
+                        and position_fill_quantity_matches
                     )
-                    position_identity_matches = bool(
-                        position_matches and position.position_id
-                    )
+                    position_identity_matches = bool(position_matches and position.position_id)
                 elif intent_status == "valid" and intent_type == "CLOSE":
-                    position_identity_matches = (
-                        position.position_id == intent.get("position_identity")
+                    position_identity_matches = position.position_id == intent.get("position_identity")
+                    position_fill_quantity_matches = math.isclose(
+                        position.close_order_filled_quantity,
+                        order.filled_quantity, rel_tol=1e-9, abs_tol=1e-12,
                     )
                     position_matches = bool(
                         position_identity_matches
                         and position.close_order_id == order.order_id
+                        and position_fill_quantity_matches
                     )
                 elif intent_status == "missing":
                     expected_side = "long" if order.side == "BUY" else "short"
@@ -1456,6 +1440,7 @@ class PaperTradingService:
                 "intent_type": intent_type,
                 "account_position_matches_order": position_matches,
                 "position_identity_matches": position_identity_matches,
+                "position_fill_quantity_matches": position_fill_quantity_matches,
                 "recovery_action": "manual_reconciliation_required",
                 "automatic_replay_allowed": False,
             })
