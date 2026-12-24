@@ -6,6 +6,7 @@ import time
 import pytest
 
 from backend.trading.paper_order_state import PaperOrderStateStore
+from backend.trading.paper_trader import PaperTrader
 
 
 
@@ -1396,3 +1397,43 @@ def test_backup_rejects_position_detached_from_close_order_fill_ledger(tmp_path)
 
     with pytest.raises(ValueError, match="备份持仓与平仓订单/intent身份或累计成交量不一致"):
         PaperOrderStateStore.verify_backup(backup)
+
+
+def test_backup_accepts_consistent_partially_filled_open_position(tmp_path):
+    source = tmp_path / "valid-position-source.sqlite3"
+    backup = tmp_path / "valid-position-backup.sqlite3"
+    store = PaperOrderStateStore(source)
+    trader = PaperTrader(
+        initial_balance=200, state_store=store,
+        account_key="valid-position-account",
+        fee_rate=0.001, slippage_rate=0.001,
+    )
+    order = store.register_order_with_intent(
+        "valid-position-open", "BTCUSDT", "BUY", 0.1,
+        account_key="valid-position-account",
+        intent={
+            "intent_type": "OPEN", "symbol": "BTCUSDT", "side": "long",
+            "quantity": 0.1, "stop_loss": 90, "take_profit": None,
+            "is_altcoin": False, "short_approved": False,
+        },
+        created_at=1,
+    )
+    submitted = store.apply_event(
+        order.order_id, event_id="valid-position-submit",
+        status="SUBMITTED", expected_version=0, event_time=2,
+        account_key="valid-position-account",
+    )
+    fill = trader.apply_partial_open_fill(
+        order.order_id, 0.05, 100,
+        expected_order_version=submitted.version,
+        event_id="valid-position-fill", stop_loss=90, event_time=3,
+    )
+    assert fill["status"] == "partially_filled"
+    assert fill["position"].quantity == pytest.approx(0.05)
+
+    result = store.backup_to(backup)
+    verified = PaperOrderStateStore.verify_backup(backup)
+    assert result["valid"] is True
+    assert verified["valid"] is True
+    assert verified["account_count"] == 1
+    assert verified["order_count"] == 1
