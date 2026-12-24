@@ -54,14 +54,16 @@ def test_negative_funding_selects_spot_short_perpetual_long():
     assert result["spot_borrow_cost_usdt"] > 0
 
 
-def test_funding_events_use_actual_next_time_and_interval():
+def test_multiple_settlement_events_require_per_event_forecasts():
     args = make_args(
         next_funding_time_ms=int(time.time() * 1000) + 60 * 60 * 1000,
         holding_period_hours=17,
     )
     result = evaluate_funding_arbitrage(**args)
 
-    assert result["funding_events"] == 3
+    assert result["status"] == "hold"
+    assert result["decision"] == "HOLD"
+    assert "逐次预测快照" in result["reason"]
 
 
 def test_no_funding_event_means_hold():
@@ -132,3 +134,14 @@ def test_negative_funding_without_confirmed_borrow_is_rejected():
 
     assert result["status"] == "hold"
     assert "借币可用" in result["reason"]
+
+def test_single_settlement_forecast_is_not_extrapolated_to_later_events():
+    args = make_args(
+        funding_interval_hours=4,
+        holding_period_hours=8,
+        next_funding_time_ms=int(time.time() * 1000) + 60 * 60 * 1000,
+    )
+    result = evaluate_funding_arbitrage(**args)
+    assert result["decision"] == "HOLD"
+    assert "不能重复外推" in result["reason"]
+
