@@ -120,7 +120,8 @@ python -m backend.market_data.funding_arbitrage_history_cli \
   --symbol BTCUSDT \
   --start-time-ms 1700000000000 \
   --end-time-ms 1700100000000 \
+  --max-events 100 \
   --database data/funding_arbitrage_history.sqlite3
 ```
 
-该命令只访问币安公开行情，不需要 API 密钥或账户权限；单批最多50个结算事件，较长区间应按时间范围分批运行。数据库文件应放在持久化数据卷中。
+该命令只访问币安公开行情，不需要 API 密钥或账户权限；支持50至200个事件的有界分页。达到上限时会返回 `next_start_time_ms`，可从该游标继续下载；任何中途网络/数据错误都会丢弃本次未完成批次，不报告为完整成功。数据库文件应放在持久化数据卷中。
