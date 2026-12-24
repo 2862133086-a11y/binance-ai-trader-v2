@@ -132,6 +132,11 @@ class FundingArbitrageOrderStateMachine:
             for status in statuses
         ) and any(quantity > 0 for quantity in fills):
             return "EMERGENCY_UNWIND_REQUIRED"
+        if any(
+            status in {"CANCELLED", "REJECTED", "EXPIRED"}
+            for status in statuses
+        ):
+            return "CANCEL_OTHER_LEG_REQUIRED"
         if "FILLED" in statuses:
             return "HEDGE_INCOMPLETE"
         if any(status == "PARTIALLY_FILLED" for status in statuses):
