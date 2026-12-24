@@ -347,7 +347,7 @@
 - [x] SQLite备份校验除 integrity_check、foreign_key_check、账户快照和intent哈希外，进一步验证intent语义及其与订单交易对、数量、买卖方向的绑定。
 - [x] 备份校验逐订单核对事件链：事件数量与订单version一致、from_status/to_status连续且转换合法、事件时间不倒退、最终事件状态/时间与订单当前状态一致，并校验事件ID/哈希格式和累计成交量边界。
 - [x] 回归测试覆盖缺失intent、intent哈希损坏、重新计算哈希后的语义篡改、订单与intent数量不一致、重复JSON键、非有限值、事件链断裂及version/事件数量漂移。
-- [x] 最新主分支提交 `2684f39d5e95bead11c05efcb9e39d71521d32ad`；Actions run #51608450920 全部 jobs 成功：1822 passed，Docker build、pip-audit、CycloneDX SBOM生成/上传成功。
+- [x] 代码验收提交 `2684f39d5e95bead11c05efcb9e39d71521d32ad`；Actions run #51608450920 全部 jobs 成功：1822 passed，Docker build、pip-audit、CycloneDX SBOM生成/上传成功。随后文档提交 `06a270721e21e8edada981fbbaafca677cbb680c` 的 Actions run #51608668118 也全部 jobs 成功，1822 passed。
 - [~] 备份验证属于离线一致性校验，不代替独立主机恢复演练、异地备份和恢复后的账户/订单人工核验。
 - [~] 事件表只持久化事件哈希和状态转移元数据，不保存可重算原始事件payload；当前能验证事件链结构，不能从事件表独立重算每个payload哈希。
 
