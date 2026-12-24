@@ -510,7 +510,7 @@ API不提供真实下单接口，OpenAPI文档默认关闭。未配置密钥或�
 
 运行器默认关闭，必须显式设置 `FUNDING_PAPER_EXECUTION_ENABLED=true`。盘口接收时间偏差、最大盘口年龄、滑点和深度档数均有上限配置。执行仅使用公开盘口数据，不读取账户凭证、不创建交易所订单、不连接真实账户。异常后不自动重试，以免未知记账结果被重复执行。
 
-当前阶段只完成合格候选到纸面开仓的受控编排；资金费实际结算、持仓周期风险监控、自动退出和异常恢复编排仍需后续完成。研究/纸面执行运行器应使用同一隔离的资金费模拟账户，不能与普通方向性 PaperTrader 混用。
+当前已完成合格候选到纸面开仓的受控编排，并将实际已结算资金费事件调度到独立模拟账本；持仓周期风险监控、自动退出和完整异常恢复编排仍需后续完成。资金结算使用稳定事件ID幂等记账，批次不完整或账本结果未知时停止运行并要求人工对账，不自动重放。研究/纸面执行运行器应使用同一隔离的资金费模拟账户，不能与普通方向性 PaperTrader 混用。
 
 启动前必须同时显式启用研究扫描与纸面执行，并确保历史资金费数据库已积累有效结算样本：
 
@@ -519,7 +519,8 @@ export FUNDING_RESEARCH_ENABLED=true
 export FUNDING_PAPER_EXECUTION_ENABLED=true
 export FUNDING_PAPER_DB_PATH=data/funding_arbitrage_paper.sqlite3
 export FUNDING_PAPER_ACCOUNT_KEY=funding-arbitrage-paper
+export FUNDING_PAPER_SETTLEMENT_MAX_EVENTS_PER_CYCLE=50
 python -m backend.strategy.funding_arbitrage_paper_runtime
 ```
 
-该入口只连接公开现货/永续盘口与独立资金费模拟账本；没有交易所账户凭证或真实下单路径。当前仅做模拟开仓，不会自动结算资金费、监控套利持仓风险或自动平仓，未完成完整生命周期前不得将其当作可持续运行的套利策略。
+该入口只连接公开现货/永续盘口、公开已结算资金费事件与独立资金费模拟账本；没有交易所账户凭证或真实下单路径。持仓存在时，每轮先补记实际结算事件；若数据暂不可用则暂停新开仓并等待下一轮，若结算结果未知则停止运行、禁止自动重试。当前仍不会自动监控套利持仓风险或自动平仓，未完成完整生命周期前不得将其当作可持续运行的套利策略。
