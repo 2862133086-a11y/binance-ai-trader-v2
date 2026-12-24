@@ -194,3 +194,33 @@ def test_runtime_rejects_invalid_cycle_limit():
     )
     with pytest.raises(ValueError, match="正整数"):
         runtime.run(max_cycles=0)
+
+
+
+def test_runtime_config_rejects_noncanonical_or_invalid_direct_construction():
+    with pytest.raises(ValueError, match="唯一、规范化"):
+        PaperRuntimeConfig(symbols=("btcusdt",))
+    with pytest.raises(ValueError, match="唯一、规范化"):
+        PaperRuntimeConfig(symbols=("BTCUSDT", "BTCUSDT"))
+    with pytest.raises(ValueError, match="scan_interval_seconds"):
+        PaperRuntimeConfig(symbols=("BTCUSDT",), scan_interval_seconds=True)
+
+
+def test_unexpected_background_worker_exit_stops_scheduler():
+    config = PaperRuntimeConfig(symbols=("BTCUSDT",))
+    depth = FakeWebSocket()
+    ticker = FakeWebSocket()
+    service = FakeService(depth)
+    stop_event = threading.Event()
+    runtime = PaperTradingRuntime(
+        config,
+        service=service,
+        depth_websocket=depth,
+        ticker_websocket=ticker,
+        stop_event=stop_event,
+    )
+
+    runtime._run_background("ticker", lambda: None)
+
+    assert stop_event.is_set()
+    assert runtime._background_error == "ticker:unexpected_exit"
