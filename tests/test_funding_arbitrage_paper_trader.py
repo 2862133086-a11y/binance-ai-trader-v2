@@ -1,5 +1,7 @@
 import time
 
+import pytest
+
 from backend.strategy.funding_rate_arbitrage import evaluate_funding_arbitrage
 from backend.trading.funding_arbitrage_paper_trader import (
     FundingArbitragePaperTrader,
