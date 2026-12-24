@@ -21,6 +21,7 @@ from backend.risk.position_sizer import (
     MAX_POSITION_PERCENT,
 )
 from backend.risk.trade_guard import check_trade_permission
+from backend.risk.account_risk import AccountRiskManager
 
 
 MAX_POSITION_RATIO = MAX_POSITION_PERCENT
@@ -56,8 +57,11 @@ class PaperTrader:
     initial_balance: float = 200.0
     fee_rate: float = 0.001
     slippage_rate: float = 0.0005
+    max_daily_loss_percent: float = 0.02
+    max_consecutive_losses: int = 3
 
     balance: float = field(init=False)
+    account_risk_manager: AccountRiskManager = field(init=False)
     position: Position | None = field(default=None, init=False)
     history: list = field(default_factory=list, init=False)
 
@@ -85,6 +89,10 @@ class PaperTrader:
             raise ValueError("滑点比例必须在0到2%之间")
 
         self.balance = self.initial_balance
+        self.account_risk_manager = AccountRiskManager(
+            max_daily_loss_percent=self.max_daily_loss_percent,
+            max_consecutive_losses=self.max_consecutive_losses,
+        )
 
     def open_position(
         self,
@@ -100,6 +108,12 @@ class PaperTrader:
 
         if self.position is not None:
             raise ValueError("当前已有持仓，不能重复开仓")
+
+        account_risk = self.account_risk_manager.can_open(
+            self.balance
+        )
+        if not account_risk["allowed"]:
+            raise ValueError(account_risk["reason"])
 
         if not isinstance(symbol, str) or not symbol.strip():
             raise ValueError("交易币种名称无效")
@@ -345,6 +359,7 @@ class PaperTrader:
         self.balance = new_balance
         self.history.append(result)
         self.position = None
+        self.account_risk_manager.record_trade(net_pnl)
 
         return result
 
