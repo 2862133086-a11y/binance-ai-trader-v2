@@ -570,3 +570,12 @@ def test_fetch_klines_rejects_duplicate_unclosed_candle(monkeypatch):
     assert result["status"] == "error"
     assert "重复" in result["message"]
     assert result["data"] == []
+
+
+
+@pytest.mark.parametrize("field_index", [0, 1, 2, 3, 4, 5, 6])
+def test_parse_kline_rejects_boolean_raw_fields(field_index):
+    raw = make_raw_kline()
+    raw[field_index] = True
+
+    assert BinanceKlineProvider._parse_kline(raw) is None
