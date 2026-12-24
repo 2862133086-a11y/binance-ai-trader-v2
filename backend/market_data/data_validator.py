@@ -8,6 +8,9 @@ import time
 def validate_price(price):
     """检查价格是否为有效正数。"""
 
+    if isinstance(price, bool):
+        return False
+
     try:
         value = float(price)
 
@@ -34,6 +37,9 @@ def validate_kline(kline):
     values = {}
 
     for field in required_fields:
+        if isinstance(kline.get(field), bool):
+            return False
+
         try:
             value = float(kline[field])
 
@@ -72,6 +78,9 @@ def validate_timestamp(timestamp, max_delay=30):
     支持秒和毫秒两种格式。
     max_delay：允许的最大行情延迟，单位为秒。
     """
+
+    if isinstance(timestamp, bool) or isinstance(max_delay, bool):
+        return False
 
     try:
         timestamp = float(timestamp)
