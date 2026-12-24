@@ -323,6 +323,47 @@ class FundingArbitrageOrderStateMachine:
                 return {"status": "rejected", "reason": f"执行结果持久化失败：{error}"}
             return {"status": "completed"}
 
+    def complete_execution_with_account(
+        self,
+        account_store,
+        account_key,
+        account_state,
+        *,
+        expected_account_version,
+        result,
+    ):
+        """将账户快照与订单完成结果作为一个SQLite事务提交。"""
+        if not isinstance(result, dict):
+            return {"status": "rejected", "reason": "执行结果必须为对象"}
+        if self._state_store is not account_store or self._order_key is None:
+            return {"status": "rejected", "reason": "账户与订单必须共享同一持久化存储"}
+        with self._lock:
+            if self.execution["status"] != "processing":
+                return {"status": "rejected", "reason": "当前订单没有待完成的执行领取"}
+            previous = copy.deepcopy(self.execution)
+            self.execution = {
+                "status": "completed",
+                "result": copy.deepcopy(result),
+            }
+            try:
+                account_version, order_version = account_store.save_account_and_order_state(
+                    account_key,
+                    account_state,
+                    expected_account_version=expected_account_version,
+                    order_key=self._order_key,
+                    order_state=self._export_persisted_state(),
+                    expected_order_version=self._state_version,
+                )
+            except Exception as exc:
+                self.execution = previous
+                return {"status": "rejected", "reason": f"账户与订单原子提交失败：{exc}"}
+            self._state_version = order_version
+            return {
+                "status": "completed",
+                "account_version": account_version,
+                "order_version": order_version,
+            }
+
     @staticmethod
     def _new_leg(order_id, side, quantity):
         return {
