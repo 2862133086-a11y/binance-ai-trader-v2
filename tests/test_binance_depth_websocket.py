@@ -1,0 +1,98 @@
+import json
+
+from backend.market_data.binance_depth_websocket import BinanceFuturesDepthWebSocket
+
+
+def depth_event(first, final, previous, bids=None, asks=None):
+    return {
+        "e": "depthUpdate",
+        "E": 1_800_000_000_000,
+        "s": "BTCUSDT",
+        "U": first,
+        "u": final,
+        "pu": previous,
+        "b": bids or [],
+        "a": asks or [],
+    }
+
+
+def rest_snapshot(update_id=100):
+    return {
+        "lastUpdateId": update_id,
+        "bids": [["100", "2"]],
+        "asks": [["101", "3"]],
+    }
+
+
+def join_workers(client):
+    for worker in list(client._snapshot_threads.values()):
+        worker.join(timeout=2)
+        assert not worker.is_alive()
+
+
+def test_depth_stream_buffers_events_and_publishes_after_snapshot():
+    published = []
+    client = BinanceFuturesDepthWebSocket(
+        ["BTCUSDT"],
+        snapshot_fetcher=lambda symbol: rest_snapshot(),
+        on_book=published.append,
+    )
+    result = client.handle_message(json.dumps({
+        "stream": "btcusdt@depth@100ms",
+        "data": depth_event(101, 102, 100, [["100", "1.5"]]),
+    }))
+    assert result["status"] == "buffered"
+    join_workers(client)
+    assert len(published) == 1
+    assert published[0]["status"] == "success"
+    assert published[0]["last_update_id"] == 102
+    assert published[0]["bids"][0] == ["100", "1.5"]
+
+
+def test_depth_stream_gap_triggers_background_snapshot_recovery():
+    published = []
+    gaps = []
+    client = BinanceFuturesDepthWebSocket(
+        ["BTCUSDT"],
+        snapshot_fetcher=lambda symbol: rest_snapshot(104),
+        on_book=published.append,
+        on_gap=gaps.append,
+    )
+    client.synchronizers["BTCUSDT"].load_snapshot(rest_snapshot(100))
+    result = client.handle_message(depth_event(103, 104, 102))
+    assert result["status"] == "gap"
+    join_workers(client)
+    assert client.synchronizers["BTCUSDT"].snapshot()["status"] == "success"
+    assert client.synchronizers["BTCUSDT"].last_update_id == 104
+    assert gaps[0]["status"] == "sequence_gap"
+
+
+def test_depth_stream_failed_snapshot_keeps_order_book_unavailable():
+    client = BinanceFuturesDepthWebSocket(
+        ["BTCUSDT"],
+        snapshot_fetcher=lambda symbol: (_ for _ in ()).throw(RuntimeError("offline")),
+        snapshot_retries=0,
+    )
+    assert client.handle_message(depth_event(101, 102, 100))["status"] == "buffered"
+    join_workers(client)
+    assert client.synchronizers["BTCUSDT"].snapshot()["status"] == "error"
+
+
+def test_depth_stream_rejects_invalid_constructor_settings():
+    import pytest
+
+    with pytest.raises(ValueError):
+        BinanceFuturesDepthWebSocket([])
+    with pytest.raises(ValueError):
+        BinanceFuturesDepthWebSocket(["BTCUSDT"], snapshot_retries=6)
+
+
+def test_depth_stream_ignores_unsubscribed_or_invalid_messages():
+    client = BinanceFuturesDepthWebSocket(
+        ["BTCUSDT"],
+        snapshot_fetcher=lambda symbol: rest_snapshot(),
+        snapshot_retries=0,
+    )
+    assert client.handle_message("not-json")["status"] == "ignored"
+    assert client.handle_message(depth_event(1, 2, 0) | {"s": "ETHUSDT"})["status"] == "ignored"
+    assert client.handle_message({"data": []})["status"] == "ignored"
