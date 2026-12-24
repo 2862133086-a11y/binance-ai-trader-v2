@@ -128,6 +128,9 @@ def test_supervisor_fails_closed_on_invalid_account_snapshot():
     assert result["status"] == "reconciliation_required"
     assert entry.calls == 0
     assert lifecycle.calls == 0
+    assert supervisor.stop_event.is_set()
+    assert entry.stopped is True
+    assert lifecycle.stopped is True
 
 def test_supervisor_enforces_persistent_reentry_cooldown_after_close():
     trader = FundingArbitragePaperTrader(initial_balance=200)
@@ -249,3 +252,23 @@ def test_supervisor_validates_position_poll_and_reentry_cooldown_bounds():
         pass
     else:
         raise AssertionError("must reject excessive reentry cooldown")
+
+def test_supervisor_stops_both_children_after_runtime_exception():
+    trader = FundingArbitragePaperTrader(initial_balance=200)
+
+    class RaisingRuntime(FakeRuntime):
+        def run_once(self):
+            self.calls += 1
+            raise OSError("unknown child runtime outcome")
+
+    entry = RaisingRuntime(trader)
+    lifecycle = FakeRuntime(trader)
+    supervisor = FundingArbitragePaperSupervisor(trader, entry, lifecycle)
+
+    result = supervisor.run_once()
+
+    assert result["status"] == "reconciliation_required"
+    assert supervisor.stop_event.is_set()
+    assert entry.stopped is True
+    assert lifecycle.stopped is True
+    assert lifecycle.calls == 0
