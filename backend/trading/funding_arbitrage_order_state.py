@@ -132,6 +132,8 @@ class FundingArbitrageOrderStateMachine:
             for status in statuses
         ) and any(quantity > 0 for quantity in fills):
             return "EMERGENCY_UNWIND_REQUIRED"
+        if "FILLED" in statuses:
+            return "HEDGE_INCOMPLETE"
         if any(status == "PARTIALLY_FILLED" for status in statuses):
             return "PARTIALLY_FILLED"
         if any(status == "CANCEL_PENDING" for status in statuses):
@@ -152,9 +154,9 @@ class FundingArbitrageOrderStateMachine:
     ):
         """应用一条模拟交易所回报；成交数量只能单调增加。"""
         with self._lock:
-            if leg not in self.legs:
+            if not isinstance(leg, str) or leg not in self.legs:
                 return {"status": "rejected", "reason": "未知套利腿"}
-            if status not in LEG_STATES or status == "NEW":
+            if not isinstance(status, str) or status not in LEG_STATES or status == "NEW":
                 return {"status": "rejected", "reason": "订单状态无效"}
             if (
                 isinstance(timestamp_ms, bool)
