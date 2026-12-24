@@ -628,6 +628,24 @@ class PaperTradingService:
             if supplied is not None and supplied != persisted:
                 return {"status": "rejected", "reason": f"成交回报参数不得覆盖已持久化{label}", "order_id": order_id}
 
+        try:
+            replay_price = float(fill_price) * (
+                1 + trader.slippage_rate if order.side == "BUY"
+                else 1 - trader.slippage_rate
+            )
+            replay = self.order_state_store.get_fill_event_replay(
+                self.account_key, order_id, fill_quantity, replay_price, event_id,
+            )
+        except (ValueError, RuntimeError) as error:
+            return {"status": "rejected", "reason": str(error), "order_id": order_id}
+        if replay is not None:
+            return {
+                "status": "duplicate", "order": replay["order"],
+                "position": trader.position, "balance": trader.balance,
+                "order_id": order_id,
+                "remaining_quantity": replay["order"].remaining_quantity,
+            }
+
         if order.status not in {"SUBMITTED", "PARTIALLY_FILLED", "CANCEL_PENDING"}:
             return {
                 "status": "rejected",
@@ -869,6 +887,24 @@ class PaperTradingService:
         if record is None or record["intent_type"] != "CLOSE":
             return {"status": "reconciliation_required", "reason": "平仓订单缺少当前账户的持久化intent", "order_id": order_id}
         intent = record["payload"]
+        if reason != "manual" and reason != intent["reason"]:
+            return {"status": "rejected", "reason": "成交回报不得覆盖持久化平仓原因", "order_id": order_id}
+        try:
+            replay_price = float(fill_price) * (
+                1 - trader.slippage_rate if order.side == "SELL"
+                else 1 + trader.slippage_rate
+            )
+            replay = self.order_state_store.get_fill_event_replay(
+                self.account_key, order_id, fill_quantity, replay_price, event_id,
+            )
+        except (ValueError, RuntimeError) as error:
+            return {"status": "rejected", "reason": str(error), "order_id": order_id}
+        if replay is not None:
+            return {
+                "status": "duplicate", "order": replay["order"],
+                "position": trader.position, "balance": trader.balance,
+                "order_id": order_id,
+            }
         position = trader.position
         if position is None or position.position_id != intent.get("position_identity"):
             return {"status": "reconciliation_required", "reason": "平仓intent绑定的持仓身份与当前持仓不一致", "order_id": order_id}

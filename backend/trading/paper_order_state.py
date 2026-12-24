@@ -881,6 +881,48 @@ class PaperOrderStateStore:
                 db.rollback()
                 raise
 
+    def get_fill_event_replay(
+        self, account_key: str, order_id: str, fill_quantity: float,
+        fill_price: float, event_id: str,
+    ) -> dict[str, Any] | None:
+        """检查增量成交事件是否已提交；仅返回原账本状态，不修改任何数据。"""
+        key = self._account_key(account_key)
+        if not isinstance(order_id, str) or not order_id.strip():
+            raise ValueError("order_id无效")
+        if not isinstance(event_id, str) or not event_id.strip():
+            raise ValueError("event_id无效")
+        increment = _number(fill_quantity, "fill_quantity")
+        price = _number(fill_price, "fill_price")
+        digest = hashlib.sha256(json.dumps({
+            "account_key": key,
+            "order_id": order_id,
+            "fill_quantity": increment,
+            "fill_price": price,
+        }, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        with self._connect() as db:
+            prior = db.execute(
+                "SELECT payload_hash, order_id FROM paper_order_events WHERE event_id=?",
+                (event_id,),
+            ).fetchone()
+            if prior is None:
+                return None
+            if prior["payload_hash"] != digest or prior["order_id"] != order_id:
+                raise ValueError("event_id已被不同账户/订单/成交内容使用")
+            account = db.execute(
+                "SELECT version FROM paper_account_snapshots WHERE account_key=?",
+                (key,),
+            ).fetchone()
+            row = db.execute(
+                "SELECT * FROM paper_orders WHERE order_id=?", (order_id,)
+            ).fetchone()
+        if account is None or row is None:
+            raise RuntimeError("成交幂等事件缺少账户快照或订单")
+        return {
+            "account_version": account["version"],
+            "order": self._from_row(row),
+            "idempotent_replay": True,
+        }
+
     def apply_fill(
         self,
         order_id: str,

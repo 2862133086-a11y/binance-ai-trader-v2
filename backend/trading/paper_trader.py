@@ -301,7 +301,8 @@ class PaperTrader:
                         event_id=paper_order_event_id,
                         event_time=paper_order_event_time,
                     )
-                    self._state_version = result["account_version"]
+                    if not result.get("idempotent_replay", False):
+                        self._state_version = result["account_version"]
                     return result
                 if paper_order_id is not None and paper_order_partial_fill_quantity is not None:
                     result = self.state_store.commit_account_partial_fill(
@@ -315,7 +316,8 @@ class PaperTrader:
                         event_id=paper_order_event_id,
                         event_time=paper_order_event_time,
                     )
-                    self._state_version = result["account_version"]
+                    if not result.get("idempotent_replay", False):
+                        self._state_version = result["account_version"]
                     return result
                 if paper_order_id is not None:
                     result = self.state_store.commit_account_fill(
@@ -329,7 +331,8 @@ class PaperTrader:
                         event_id=paper_order_event_id,
                         event_time=time.time(),
                     )
-                    self._state_version = result["account_version"]
+                    if not result.get("idempotent_replay", False):
+                        self._state_version = result["account_version"]
                     return result
                 else:
                     self._state_version = self.state_store.save_account_snapshot(
@@ -847,6 +850,14 @@ class PaperTrader:
             ):
                 raise ValueError("止盈方向与滑点后的成交价格不匹配")
 
+        replay = self.state_store.get_fill_event_replay(
+            self.account_key, order_id, quantity, execution_price, event_id,
+        )
+        if replay is not None:
+            return {
+                "status": "duplicate", "order": replay["order"],
+                "position": self.position, "balance": self.balance,
+            }
         current = self.position
         if current is None:
             if order.filled_quantity > 0:
@@ -961,8 +972,6 @@ class PaperTrader:
             getattr(self.state_store, "commit_account_partial_fill", None)
         ):
             raise RuntimeError("部分平仓要求配置支持原子增量成交的SQLite state_store")
-        if self.position is None:
-            raise ValueError("当前没有可平仓持仓")
         if not isinstance(order_id, str) or not order_id.strip():
             raise ValueError("order_id 无效")
         if not isinstance(event_id, str) or not event_id.strip():
@@ -978,10 +987,26 @@ class PaperTrader:
         ):
             raise ValueError("成交事件时间无效")
 
-        p = self.position
         order = self.state_store.get_order(order_id)
         if order is None:
             raise KeyError(f"平仓订单不存在：{order_id}")
+        quantity = float(fill_quantity)
+        reference_price = float(fill_price)
+        execution_price = reference_price * (
+            1 - self.slippage_rate if order.side == "SELL"
+            else 1 + self.slippage_rate
+        )
+        replay = self.state_store.get_fill_event_replay(
+            self.account_key, order_id, quantity, execution_price, event_id,
+        )
+        if replay is not None:
+            return {
+                "status": "duplicate", "order": replay["order"],
+                "position": self.position, "balance": self.balance,
+            }
+        p = self.position
+        if p is None:
+            raise ValueError("当前没有可平仓持仓")
         if p.close_order_id != order_id:
             raise RuntimeError("平仓订单未绑定当前持仓，需要人工对账")
         if order.symbol != p.symbol:
@@ -996,8 +1021,6 @@ class PaperTrader:
             rel_tol=1e-9, abs_tol=1e-12,
         ):
             raise RuntimeError("平仓订单累计成交量与持仓快照不一致，需要人工对账")
-        quantity = float(fill_quantity)
-        reference_price = float(fill_price)
         if quantity > p.quantity and not math.isclose(
             quantity, p.quantity, rel_tol=1e-9, abs_tol=1e-12
         ):
@@ -1008,10 +1031,6 @@ class PaperTrader:
         ):
             raise ValueError("平仓成交数量超过订单剩余数量")
 
-        execution_price = reference_price * (
-            1 - self.slippage_rate if p.side == "long"
-            else 1 + self.slippage_rate
-        )
         if not _valid_number(execution_price) or execution_price <= 0:
             raise ValueError("滑点后的平仓价格无效")
         gross_increment = (
