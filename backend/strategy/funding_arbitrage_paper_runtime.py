@@ -60,6 +60,8 @@ class FundingPaperExecutionConfig:
     max_levels: int = 100
     max_notional_percent: float = 0.10
     max_settlement_events_per_cycle: int = 50
+    position_poll_interval_seconds: int = 10
+    reentry_cooldown_seconds: int = 3600
 
     def __post_init__(self):
         if not isinstance(self.enabled, bool):
@@ -90,6 +92,18 @@ class FundingPaperExecutionConfig:
             or not 1 <= self.max_settlement_events_per_cycle <= 50
         ):
             raise ValueError("max_settlement_events_per_cycle必须在1到50之间")
+        if (
+            isinstance(self.position_poll_interval_seconds, bool)
+            or not isinstance(self.position_poll_interval_seconds, int)
+            or not 1 <= self.position_poll_interval_seconds <= 300
+        ):
+            raise ValueError("position_poll_interval_seconds必须在1到300秒之间")
+        if (
+            isinstance(self.reentry_cooldown_seconds, bool)
+            or not isinstance(self.reentry_cooldown_seconds, int)
+            or not 0 <= self.reentry_cooldown_seconds <= 86_400
+        ):
+            raise ValueError("reentry_cooldown_seconds必须在0到86400秒之间")
         if (
             isinstance(self.max_slippage_bps, bool)
             or not _valid_finite_number(self.max_slippage_bps)
@@ -124,6 +138,18 @@ class FundingPaperExecutionConfig:
                 ),
                 max_settlement_events_per_cycle=int(
                     values.get("FUNDING_PAPER_SETTLEMENT_MAX_EVENTS_PER_CYCLE", "50")
+                ),
+                position_poll_interval_seconds=int(
+                    values.get("FUNDING_PAPER_POSITION_POLL_SECONDS", "10")
+                ),
+                reentry_cooldown_seconds=int(
+                    values.get("FUNDING_PAPER_REENTRY_COOLDOWN_SECONDS", "3600")
+                ),
+                position_poll_interval_seconds=int(
+                    values.get("FUNDING_PAPER_POSITION_POLL_SECONDS", "10")
+                ),
+                reentry_cooldown_seconds=int(
+                    values.get("FUNDING_PAPER_REENTRY_COOLDOWN_SECONDS", "3600")
                 ),
             )
         except (TypeError, ValueError, OverflowError) as error:
@@ -501,8 +527,58 @@ class FundingArbitragePaperRuntime:
     def stop(self):
         self.stop_event.set()
 
+def _paper_margin_provider(position, account, snapshot):
+    """以独立纸面假设估算套利组合权益和维持保证金，不声称是交易所保证金回报。"""
+    balance = account.get("balance") if isinstance(account, dict) else None
+    spot_quantity = position.get("spot_quantity") if isinstance(position, dict) else None
+    perpetual_quantity = position.get("perpetual_quantity") if isinstance(position, dict) else None
+    spot_entry = position.get("spot_entry_price") if isinstance(position, dict) else None
+    perpetual_entry = position.get("perpetual_entry_price") if isinstance(position, dict) else None
+    spot_price = snapshot.get("spot_price") if isinstance(snapshot, dict) else None
+    perpetual_price = snapshot.get("perpetual_mark_price") if isinstance(snapshot, dict) else None
+    spot_side = position.get("spot_side") if isinstance(position, dict) else None
+    perpetual_side = position.get("perpetual_side") if isinstance(position, dict) else None
+    if (
+        not all(_valid_finite_number(value) for value in (
+            balance, spot_quantity, perpetual_quantity, spot_entry,
+            perpetual_entry, spot_price, perpetual_price,
+        ))
+        or min(spot_quantity, perpetual_quantity, spot_entry, perpetual_entry,
+               spot_price, perpetual_price) <= 0
+        or spot_side not in {"long", "short"}
+        or perpetual_side not in {"long", "short"}
+    ):
+        return {}
+
+    spot_sign = 1 if spot_side == "long" else -1
+    perpetual_sign = 1 if perpetual_side == "long" else -1
+    spot_unrealized = (spot_price - spot_entry) * spot_quantity * spot_sign
+    perpetual_unrealized = (
+        (perpetual_price - perpetual_entry)
+        * perpetual_quantity
+        * perpetual_sign
+    )
+    margin_equity = max(0.0, balance + spot_unrealized + perpetual_unrealized)
+    maintenance_margin = max(
+        abs(perpetual_quantity * perpetual_price) * 0.01,
+        0.01,
+    )
+    return {
+        "margin_equity_usdt": margin_equity,
+        "maintenance_margin_usdt": maintenance_margin,
+        "max_basis_deviation_rate": 0.01,
+        "max_leg_notional_mismatch_rate": 0.02,
+        "max_holding_hours": 72,
+        "max_data_age_ms": 30_000,
+        "max_loss_usdt": 1.0,
+        "estimated_close_fee_rate": 0.001,
+        "estimated_close_slippage_rate": 0.0005,
+        "spot_borrow_available": False,
+    }
+
+
 def main(argv=None):
-    """启动独立资金费率研究+纸面开仓进程；研究和执行开关均需显式开启。"""
+    """启动统一纸面总控：空仓研究入场，有仓位先结算再监控风险。"""
     del argv
     import json
 
@@ -513,6 +589,9 @@ def main(argv=None):
         from backend.market_data.funding_arbitrage_history_store import (
             FundingArbitrageHistoryStore,
         )
+        from backend.market_data.funding_arbitrage_market_data import (
+            get_funding_arbitrage_market_snapshot,
+        )
         from backend.strategy.funding_research_runtime import (
             FundingResearchConfig,
             FundingResearchRuntime,
@@ -522,6 +601,15 @@ def main(argv=None):
         )
         from backend.trading.funding_arbitrage_paper_settlement import (
             FundingArbitragePaperSettlementScheduler,
+        )
+        from backend.trading.funding_arbitrage_paper_supervisor import (
+            FundingArbitragePaperSupervisor,
+        )
+        from backend.trading.funding_arbitrage_position_lifecycle import (
+            FundingArbitragePositionLifecycleRuntime,
+        )
+        from backend.trading.funding_arbitrage_risk_controller import (
+            FundingArbitrageRiskController,
         )
 
         config = FundingPaperExecutionConfig.from_env()
@@ -563,25 +651,38 @@ def main(argv=None):
             history_store,
             max_events_per_cycle=config.max_settlement_events_per_cycle,
         )
-        runtime = FundingArbitragePaperRuntime(
+        entry_runtime = FundingArbitragePaperRuntime(
             config,
             research_runtime=research_runtime,
             coordinator=coordinator,
             settlement_scheduler=settlement_scheduler,
         )
+        lifecycle_runtime = FundingArbitragePositionLifecycleRuntime(
+            paper_trader,
+            settlement_scheduler,
+            FundingArbitrageRiskController(paper_trader),
+            market_snapshot_fetcher=get_funding_arbitrage_market_snapshot,
+            margin_provider=_paper_margin_provider,
+            poll_interval_seconds=config.position_poll_interval_seconds,
+        )
+        supervisor = FundingArbitragePaperSupervisor(
+            paper_trader,
+            entry_runtime,
+            lifecycle_runtime,
+            poll_interval_seconds=config.poll_interval_seconds,
+            position_poll_interval_seconds=config.position_poll_interval_seconds,
+            reentry_cooldown_seconds=config.reentry_cooldown_seconds,
+        )
 
         def request_stop(_signum, _frame):
-            runtime.stop()
+            supervisor.stop()
 
         for signum in (signal.SIGINT, signal.SIGTERM):
             previous_handlers[signum] = signal.signal(signum, request_stop)
-        result = runtime.run_forever()
+        result = supervisor.run_forever()
         print(json.dumps(result, ensure_ascii=False, indent=2))
         last_result = result.get("last_result") if isinstance(result, dict) else None
-        if (
-            isinstance(last_result, dict)
-            and last_result.get("status") in {"error", "reconciliation_required", "data_unavailable", "blocked"}
-        ):
+        if isinstance(last_result, dict) and last_result.get("status") == "reconciliation_required":
             return 1
         return 0 if result.get("status") == "stopped" else 1
     except Exception as error:
