@@ -174,3 +174,17 @@ def test_supervisor_fails_closed_on_malformed_latest_close_history():
     assert result["status"] == "reconciliation_required"
     assert entry.calls == 0
     assert lifecycle.calls == 0
+
+
+def test_supervisor_stops_after_reconciliation_required_child_result():
+    trader = FundingArbitragePaperTrader(initial_balance=200)
+    supervisor, entry, lifecycle = make_supervisor(
+        trader, entry_result={"status": "reconciliation_required"}
+    )
+
+    result = supervisor.run_once()
+
+    assert result["route"] == "entry"
+    assert supervisor.stop_event.is_set()
+    assert entry.stopped is True
+    assert lifecycle.stopped is True
