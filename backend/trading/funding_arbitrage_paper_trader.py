@@ -470,6 +470,26 @@ class FundingArbitragePaperTrader:
                 return self._reject(f"独立紧急退出成本持久化失败并已回滚：{persistence_error}")
             return {"status": "recorded", **event}
 
+    def handle_spot_borrow_recall(
+        self,
+        *,
+        timestamp_ms,
+        spot_reference_price,
+        perpetual_reference_price,
+    ):
+        """由调用方报告借币召回后，模拟立即平掉现货空头和永续对冲腿。"""
+        with self._lock:
+            if self.position is None:
+                return self._reject("当前没有待处理的套利仓位")
+            if self.position.get("spot_side") != "short":
+                return self._reject("当前套利仓位没有现货借币空头")
+            return self.close_position(
+                timestamp_ms=timestamp_ms,
+                spot_reference_price=spot_reference_price,
+                perpetual_reference_price=perpetual_reference_price,
+                reason="spot_borrow_recall",
+            )
+
     def close_position(
         self,
         *,
