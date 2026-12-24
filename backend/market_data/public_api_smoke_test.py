@@ -12,6 +12,7 @@ import time
 
 from backend.market_data.binance_futures import (
     get_futures_24h_tickers,
+    get_futures_leverage_context,
     get_futures_order_book,
     get_futures_price,
 )
@@ -48,6 +49,7 @@ def run_public_api_smoke_test(
     price_source=None,
     order_book_source=None,
     ticker_source=None,
+    leverage_context_source=None,
 ):
     """逐项检查公开价格、盘口、24小时统计和历史K线端点。"""
     if not _valid_symbol(symbol):
@@ -68,6 +70,9 @@ def run_public_api_smoke_test(
     price_source = price_source or get_futures_price
     order_book_source = order_book_source or get_futures_order_book
     ticker_source = ticker_source or get_futures_24h_tickers
+    leverage_context_source = (
+        leverage_context_source or get_futures_leverage_context
+    )
 
     checks = {}
 
@@ -186,6 +191,49 @@ def run_public_api_smoke_test(
         }
     except Exception as error:
         checks["ticker_24h"] = {
+            "status": "error",
+            "latency_ms": _elapsed_ms(started),
+            "reason": str(error),
+        }
+
+    started = time.perf_counter()
+    try:
+        leverage_result = leverage_context_source(
+            symbol,
+            period="5m",
+            limit=12,
+        )
+        valid = (
+            isinstance(leverage_result, dict)
+            and leverage_result.get("status") == "success"
+            and leverage_result.get("symbol") == symbol
+            and _valid_number(
+                leverage_result.get("open_interest_change_percent")
+            )
+            and _valid_number(leverage_result.get("funding_rate"))
+            and leverage_result.get("leverage_signal") in {
+                "long_leverage_crowded",
+                "short_leverage_crowded",
+                "open_interest_falling",
+                "neutral",
+            }
+        )
+        checks["leverage_context"] = {
+            "status": "success" if valid else "error",
+            "latency_ms": _elapsed_ms(started),
+            "open_interest_change_percent": (
+                leverage_result.get("open_interest_change_percent")
+                if valid
+                else None
+            ),
+            "funding_rate": (
+                leverage_result.get("funding_rate")
+                if valid
+                else None
+            ),
+        }
+    except Exception as error:
+        checks["leverage_context"] = {
             "status": "error",
             "latency_ms": _elapsed_ms(started),
             "reason": str(error),
