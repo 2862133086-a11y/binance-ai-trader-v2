@@ -1093,7 +1093,7 @@ def test_paper_trader_rejects_invalid_cooldown(cooldown_seconds):
 @pytest.mark.parametrize(
     "field,value,error_message",
     [
-        ("quantity", 1.0, "仓位超过账户仓位上限"),
+        ("quantity", 1.0, "账户仓位上限"),
         ("entry_fee", 999.0, "成交价格或费用不一致"),
         ("entry_slippage", 999.0, "成交价格或费用不一致"),
     ],
