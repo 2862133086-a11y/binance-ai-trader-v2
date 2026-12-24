@@ -956,3 +956,106 @@ def test_default_service_invalid_manual_close_does_not_register_order(tmp_path, 
     assert result["status"] == "rejected"
     assert calls == []
     assert trader.position is not None
+
+
+def make_store_backed_service(tmp_path):
+    store = PaperOrderStateStore(tmp_path / "paper-service-partial.sqlite3")
+    trader = PaperTrader(
+        initial_balance=200,
+        fee_rate=0,
+        slippage_rate=0,
+        state_store=store,
+        account_key="partial-service-test",
+    )
+    engine = TradingEngine(paper_trader=trader)
+    service = PaperTradingService(
+        trading_engine=engine,
+        order_state_store=store,
+        account_key="partial-service-test",
+    )
+    return service, trader, store
+
+
+def test_service_registers_and_applies_partial_open_fills_atomically(tmp_path):
+    service, trader, store = make_store_backed_service(tmp_path)
+    registered = service.register_partial_open_order("BTCUSDT", "long", 0.02)
+    assert registered["status"] == "submitted"
+
+    first = service.apply_open_fill(
+        registered["order_id"], 0.01, 100,
+        expected_order_version=registered["version"],
+        event_id="partial-open-fill-1",
+        stop_loss=95,
+    )
+    assert first["status"] == "partially_filled"
+    assert first["remaining_quantity"] == 0.01
+    assert trader.position.quantity == 0.01
+    assert store.get_order(registered["order_id"]).filled_quantity == 0.01
+
+    second = service.apply_open_fill(
+        registered["order_id"], 0.01, 102,
+        expected_order_version=first["order"].version,
+        event_id="partial-open-fill-2",
+        stop_loss=95,
+    )
+    assert second["status"] == "filled"
+    assert second["remaining_quantity"] == 0
+    assert trader.position.quantity == 0.02
+    assert math.isclose(trader.position.entry_price, 101)
+    assert store.get_order(registered["order_id"]).status == "FILLED"
+
+
+def test_service_partial_open_cancel_keeps_filled_position_and_rejects_late_fill(tmp_path):
+    service, trader, store = make_store_backed_service(tmp_path)
+    registered = service.register_partial_open_order("BTCUSDT", "long", 0.02)
+    first = service.apply_open_fill(
+        registered["order_id"], 0.01, 100,
+        expected_order_version=registered["version"],
+        event_id="partial-open-cancel-fill",
+        stop_loss=95,
+    )
+    pending = service.request_order_cancel(
+        registered["order_id"],
+        event_id="partial-open-cancel-request",
+        expected_order_version=first["order"].version,
+    )
+    assert pending["status"] == "cancel_pending"
+    cancelled = service.confirm_order_cancel(
+        registered["order_id"],
+        event_id="partial-open-cancel-confirm",
+        expected_order_version=pending["version"],
+    )
+    assert cancelled["status"] == "cancelled"
+    assert cancelled["filled_quantity"] == 0.01
+    assert cancelled["remaining_quantity"] == 0.01
+    assert trader.position.quantity == 0.01
+    late = service.apply_open_fill(
+        registered["order_id"], 0.005, 100,
+        expected_order_version=cancelled["version"],
+        event_id="partial-open-after-cancel",
+        stop_loss=95,
+    )
+    assert late["status"] == "rejected"
+    assert trader.position.quantity == 0.01
+
+
+def test_service_partial_open_duplicate_fill_is_reported_without_double_accounting(tmp_path):
+    service, trader, store = make_store_backed_service(tmp_path)
+    registered = service.register_partial_open_order("BTCUSDT", "long", 0.02)
+    first = service.apply_open_fill(
+        registered["order_id"], 0.01, 100,
+        expected_order_version=registered["version"],
+        event_id="partial-open-duplicate",
+        stop_loss=95,
+    )
+    before_balance = trader.balance
+    replay = service.apply_open_fill(
+        registered["order_id"], 0.01, 100,
+        expected_order_version=first["order"].version,
+        event_id="partial-open-duplicate",
+        stop_loss=95,
+    )
+    assert replay["status"] == "duplicate"
+    assert trader.balance == before_balance
+    assert trader.position.quantity == 0.01
+
