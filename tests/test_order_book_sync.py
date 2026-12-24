@@ -177,5 +177,5 @@ def test_snapshot_clears_exchange_timestamp_after_sequence_gap():
     update["E"] = 1_800_000_000_123
     assert book.add_event(update)["status"] == "updated"
     assert book.snapshot()["timestamp"] == 1_800_000_000_123
-    assert book.add_event(event(104, 105, 102))["status"] == "gap"
+    assert book.add_event(event(104, 105, 101))["status"] == "gap"
     assert book.snapshot()["status"] == "error"
