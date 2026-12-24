@@ -189,7 +189,7 @@ def test_account_snapshot_load_rejects_non_finite_json(tmp_path):
     import sqlite3
 
     database = tmp_path / "corrupt-snapshot.sqlite3"
-    store = make_store(tmp_path)
+    store = PaperOrderStateStore(database)
     store.save_account_snapshot(
         "corrupt-load", {"balance": 200.0, "position": None}, expected_version=0,
     )
