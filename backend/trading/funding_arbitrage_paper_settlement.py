@@ -49,7 +49,7 @@ class FundingArbitragePaperSettlementScheduler:
             or not isinstance(max_events_per_cycle, int)
             or not 1 <= max_events_per_cycle <= 200
         ):
-            raise ValueError("max_events_per_cycle必须在1到50之间")
+            raise ValueError("max_events_per_cycle必须在1到200之间")
         enforce_paper_only_mode()
         self.paper_trader = paper_trader
         self.history_store = history_store
@@ -88,7 +88,7 @@ class FundingArbitragePaperSettlementScheduler:
         if isinstance(now_value, bool) or not isinstance(now_value, int) or now_value <= 0:
             return self._result("error", "调度时钟必须返回正整数毫秒或纳秒")
         now_ms = now_value // 1_000_000 if now_value > 10**15 else now_value
-        if now_ms <= cursor:
+        if now_ms <= cursor + 1:
             return self._result("waiting", "尚未到达新的结算时间窗口")
 
         try:
@@ -119,9 +119,8 @@ class FundingArbitragePaperSettlementScheduler:
         events = fetched.get("data")
         if not isinstance(events, list):
             return self._result("reconciliation_required", "公开结算事件列表格式无效")
-        if fetched.get("status") == "empty" or not events:
+        if not events:
             return self._result("no_new_events", "当前会计区间没有已确认的资金费结算事件")
-        # 达到接口上限意味着可能还有未返回事件；不得把截断批次当作完整账期。
         downloaded = fetched.get("downloaded_events", len(events))
         if (
             isinstance(downloaded, bool)
