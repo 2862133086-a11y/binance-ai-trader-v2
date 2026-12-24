@@ -3173,3 +3173,115 @@ def test_market_data_gap_does_not_fetch_quote_for_unrelated_symbol(monkeypatch):
     assert result["status"] == "ignored"
     assert calls == []
     assert trader.position is not None
+
+
+def test_periodic_position_guard_uses_fresh_rest_quote_to_trigger_stop(monkeypatch):
+    calls = []
+    service, trader = make_service(
+        monkeypatch,
+        price_source=lambda symbol: (
+            calls.append(symbol)
+            or {
+                "status": "success",
+                "symbol": symbol,
+                "price": 90,
+                "timestamp": int(time.time() * 1000),
+            }
+        ),
+    )
+    trader.open_position(
+        symbol="BTCUSDT", side="long", quantity=0.1,
+        entry_price=100, stop_loss=95, take_profit=110,
+    )
+
+    result = service.monitor_open_position_once()
+
+    assert calls == ["BTCUSDT"]
+    assert result["status"] == "closed"
+    assert result["source"] == "periodic_rest_position_guard"
+    assert result["trade"]["reason"] == "stop_loss"
+    assert trader.position is None
+
+
+def test_periodic_position_guard_does_not_fetch_when_no_position(monkeypatch):
+    calls = []
+    service, trader = make_service(
+        monkeypatch,
+        price_source=lambda symbol: calls.append(symbol),
+    )
+
+    result = service.monitor_open_position_once()
+
+    assert result["status"] == "ignored"
+    assert calls == []
+    assert trader.position is None
+
+
+def test_periodic_position_guard_rest_failure_preserves_open_position(monkeypatch):
+    service, trader = make_service(
+        monkeypatch,
+        price_source=lambda symbol: {
+            "status": "error", "symbol": symbol,
+        },
+    )
+    trader.open_position(
+        symbol="BTCUSDT", side="long", quantity=0.1,
+        entry_price=100, stop_loss=95,
+    )
+
+    result = service.monitor_open_position_once()
+
+    assert result["status"] == "reconciliation_required"
+    assert trader.position is not None
+    assert trader.history == []
+
+
+def test_periodic_position_guard_rejects_wrong_symbol_and_stale_quote(monkeypatch):
+    service, trader = make_service(
+        monkeypatch,
+        price_source=lambda symbol: {
+            "status": "success",
+            "symbol": "ETHUSDT",
+            "price": 90,
+            "timestamp": int(time.time() * 1000) - 120000,
+        },
+    )
+    trader.open_position(
+        symbol="BTCUSDT", side="long", quantity=0.1,
+        entry_price=100, stop_loss=95,
+    )
+
+    result = service.monitor_open_position_once()
+
+    assert result["status"] == "reconciliation_required"
+    assert trader.position is not None
+    assert trader.history == []
+
+
+def test_position_guard_thread_starts_once_runs_and_stops(monkeypatch):
+    service, trader = make_service(monkeypatch)
+    called = threading.Event()
+    original = service.monitor_open_position_once
+
+    def observed_once():
+        called.set()
+        return original()
+
+    monkeypatch.setattr(service, "monitor_open_position_once", observed_once)
+
+    assert service.start_position_guard(interval_seconds=1) is True
+    assert called.wait(2)
+    assert service.start_position_guard(interval_seconds=1) is False
+    status = service.get_position_guard_status()
+    assert status["mode"] == "paper_only"
+    assert status["running"] is True
+    assert status["interval_seconds"] == 1.0
+    assert service.stop_position_guard(timeout=2) is True
+    assert service.get_position_guard_status()["running"] is False
+
+
+@pytest.mark.parametrize("interval", [0, 0.5, 301, float("nan"), True])
+def test_position_guard_rejects_invalid_polling_interval(monkeypatch, interval):
+    service, trader = make_service(monkeypatch)
+    with pytest.raises(ValueError):
+        service.start_position_guard(interval_seconds=interval)
