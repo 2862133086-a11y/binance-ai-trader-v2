@@ -380,3 +380,8 @@ python -m backend.trading.paper_account_backup emergency-close \
 ```
 
 恢复完成后，先检查订单恢复核对报告和账户净值，再由运维人员显式切换服务配置。恢复命令不会自动切换数据库、重放活动订单或启动交易。建议将备份复制到独立磁盘/主机，并定期执行校验；单机备份不能替代异地灾备。
+
+
+## 安全审计与实盘限制
+
+当前版本安全检查记录及实盘前阻断项见 [SECURITY_AUDIT.md](SECURITY_AUDIT.md)。当前仅支持 paper 模式，不得配置或使用真实交易密钥。
