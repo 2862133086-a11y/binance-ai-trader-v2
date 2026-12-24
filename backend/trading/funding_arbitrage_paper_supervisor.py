@@ -94,7 +94,7 @@ class FundingArbitragePaperSupervisor:
                 )
             position = account.get("position")
             if position is None:
-                remaining = self._reentry_cooldown_remaining_ms()
+                remaining = self._reentry_cooldown_remaining_ms(account)
                 if remaining is None:
                     self.stop()
                     return self._result(
@@ -210,11 +210,19 @@ class FundingArbitragePaperSupervisor:
         }
 
 
-    def _reentry_cooldown_remaining_ms(self):
+    def _reentry_cooldown_remaining_ms(self, account):
         if self.reentry_cooldown_seconds == 0:
             return 0
         history = getattr(self.paper_trader, "history", None)
-        if not isinstance(history, list):
+        if not isinstance(history, list) or not isinstance(account, dict):
+            return None
+        closed_count = account.get("closed_trades")
+        if (
+            isinstance(closed_count, bool)
+            or not isinstance(closed_count, int)
+            or closed_count < 0
+            or closed_count != len(history)
+        ):
             return None
         if not history:
             return 0
