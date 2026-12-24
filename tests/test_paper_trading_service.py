@@ -413,6 +413,7 @@ def test_service_creates_websocket_with_price_callback(monkeypatch):
 
     assert client.symbols == ["btcusdt"]
     assert client.on_price == service.handle_websocket_price
+    assert client.on_gap == service.handle_market_data_gap
     assert client.anomaly_threshold_pct == 0.03
 
 
@@ -3092,3 +3093,83 @@ def test_service_rejects_invalid_depth_websocket_configuration(monkeypatch, tmp_
         service.depth_websocket = object()
         # Constructor-level validation is tested with a fresh instance below.
         PaperTradingService(depth_websocket=object())
+
+
+def test_market_data_gap_uses_fresh_rest_quote_to_trigger_existing_position_stop(monkeypatch):
+    service, trader = make_service(
+        monkeypatch,
+        price_source=lambda symbol: {
+            "status": "success",
+            "symbol": symbol,
+            "price": 90,
+            "timestamp": int(time.time() * 1000),
+        },
+    )
+    trader.open_position(
+        symbol="BTCUSDT",
+        side="long",
+        quantity=0.1,
+        entry_price=100,
+        stop_loss=95,
+        take_profit=110,
+    )
+
+    result = service.handle_market_data_gap({
+        "symbol": "btcusdt",
+        "status": "websocket_closed",
+        "requires_rest_reconciliation": True,
+    })
+
+    assert result["status"] == "closed"
+    assert result["source"] == "public_rest_gap_protection"
+    assert result["trade"]["reason"] == "stop_loss"
+    assert trader.position is None
+
+
+def test_market_data_gap_rest_quote_failure_does_not_mutate_position(monkeypatch):
+    service, trader = make_service(
+        monkeypatch,
+        price_source=lambda symbol: {
+            "status": "error",
+            "symbol": symbol,
+            "message": "REST unavailable",
+        },
+    )
+    trader.open_position(
+        symbol="BTCUSDT",
+        side="long",
+        quantity=0.1,
+        entry_price=100,
+        stop_loss=95,
+        take_profit=110,
+    )
+
+    result = service.handle_market_data_gap({
+        "symbol": "BTCUSDT",
+        "requires_rest_reconciliation": True,
+    })
+
+    assert result["status"] == "reconciliation_required"
+    assert trader.position is not None
+    assert trader.history == []
+
+
+def test_market_data_gap_does_not_fetch_quote_for_unrelated_symbol(monkeypatch):
+    calls = []
+    service, trader = make_service(
+        monkeypatch,
+        price_source=lambda symbol: calls.append(symbol),
+    )
+    trader.open_position(
+        symbol="BTCUSDT",
+        side="long",
+        quantity=0.1,
+        entry_price=100,
+        stop_loss=95,
+    )
+
+    result = service.handle_market_data_gap({"symbol": "ETHUSDT"})
+
+    assert result["status"] == "ignored"
+    assert calls == []
+    assert trader.position is not None
