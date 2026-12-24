@@ -66,11 +66,10 @@ class PaperRuntimeConfig:
             raise RuntimeError(
                 "模拟运行入口默认关闭；显式设置PAPER_RUNTIME_ENABLED=true后才能启动"
             )
-        if not _env_bool(values, "LIVE_TRADING_ENABLED", False):
-            # enforce_paper_only_mode below rejects every truthy value; this
-            # explicit parse also rejects malformed environment values.
+        if _env_bool(values, "LIVE_TRADING_ENABLED", False):
             raise RuntimeError("当前运行入口禁止启用LIVE_TRADING_ENABLED")
-        if values.get("TRADING_MODE", "paper").strip().lower() != "paper":
+        mode = values.get("TRADING_MODE", "paper")
+        if not isinstance(mode, str) or mode.strip().lower() != "paper":
             raise RuntimeError("当前运行入口只允许TRADING_MODE=paper")
 
         raw_symbols = values.get("PAPER_RUNTIME_SYMBOLS", "")
