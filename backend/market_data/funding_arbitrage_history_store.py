@@ -4,6 +4,7 @@
 不生成预测、不提交订单、不保存账户密钥。
 """
 import math
+import json
 import os
 import sqlite3
 import threading
@@ -96,6 +97,21 @@ class FundingArbitrageHistoryStore:
             self._connection.execute(
                 "CREATE INDEX IF NOT EXISTS idx_funding_forecasts_time "
                 "ON funding_forecasts(symbol, forecast_timestamp_ms)"
+            )
+            self._connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS funding_opportunity_snapshots (
+                    symbol TEXT NOT NULL,
+                    evaluated_at_ms INTEGER NOT NULL,
+                    target_funding_time_ms INTEGER NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    PRIMARY KEY(symbol, evaluated_at_ms, target_funding_time_ms)
+                )
+                """
+            )
+            self._connection.execute(
+                "CREATE INDEX IF NOT EXISTS idx_funding_opportunities_time "
+                "ON funding_opportunity_snapshots(symbol, evaluated_at_ms)"
             )
 
     def __enter__(self):
@@ -415,6 +431,78 @@ class FundingArbitrageHistoryStore:
                 "target_funding_time_ms": row["target_funding_time_ms"],
                 "predicted_funding_rate": row["predicted_funding_rate"],
                 "source": row["source"],
+            }
+            for row in rows
+        ]
+
+
+    def record_opportunity_snapshot(
+        self, *, symbol, evaluated_at_ms, target_funding_time_ms, payload,
+    ):
+        """持久化资金费套利研究扫描结果；相同主键内容冲突时拒绝覆盖。"""
+        if not _symbol(symbol):
+            raise ValueError("交易对名称无效")
+        if not _timestamp(evaluated_at_ms) or not _timestamp(target_funding_time_ms):
+            raise ValueError("机会评估时间或目标结算时间无效")
+        if target_funding_time_ms <= evaluated_at_ms:
+            raise ValueError("目标结算时间必须晚于评估时间")
+        if not isinstance(payload, dict):
+            raise ValueError("机会快照payload必须是对象")
+        try:
+            payload_json = json.dumps(
+                payload, ensure_ascii=False, sort_keys=True,
+                separators=(",", ":"), allow_nan=False,
+            )
+        except (TypeError, ValueError, OverflowError) as error:
+            raise ValueError(f"机会快照无法规范化：{error}") from None
+        symbol = symbol.strip().upper()
+        with self._lock:
+            self._require_open()
+            existing = self._connection.execute(
+                """SELECT payload_json FROM funding_opportunity_snapshots
+                   WHERE symbol=? AND evaluated_at_ms=? AND target_funding_time_ms=?""",
+                (symbol, evaluated_at_ms, target_funding_time_ms),
+            ).fetchone()
+            if existing is not None:
+                if existing["payload_json"] != payload_json:
+                    raise ValueError("同一评估时间和目标结算时间已存在冲突机会快照")
+                return {"status": "stored", "inserted": 0, "duplicate": True}
+            self._connection.execute(
+                """INSERT INTO funding_opportunity_snapshots
+                   (symbol, evaluated_at_ms, target_funding_time_ms, payload_json)
+                   VALUES (?, ?, ?, ?)""",
+                (symbol, evaluated_at_ms, target_funding_time_ms, payload_json),
+            )
+        return {"status": "stored", "inserted": 1, "duplicate": False}
+
+    def load_opportunity_snapshots(
+        self, symbol, *, start_time_ms, end_time_ms, limit=500,
+    ):
+        if not _symbol(symbol):
+            raise ValueError("交易对名称无效")
+        if (
+            not _timestamp(start_time_ms)
+            or not _timestamp(end_time_ms)
+            or start_time_ms > end_time_ms
+        ):
+            raise ValueError("机会快照查询时间范围无效")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 5000:
+            raise ValueError("limit必须在1到5000之间")
+        with self._lock:
+            self._require_open()
+            rows = self._connection.execute(
+                """SELECT evaluated_at_ms, target_funding_time_ms, payload_json
+                   FROM funding_opportunity_snapshots
+                   WHERE symbol=? AND evaluated_at_ms>=? AND evaluated_at_ms<=?
+                   ORDER BY evaluated_at_ms DESC LIMIT ?""",
+                (symbol.strip().upper(), start_time_ms, end_time_ms, limit),
+            ).fetchall()
+        return [
+            {
+                "symbol": symbol.strip().upper(),
+                "evaluated_at_ms": row["evaluated_at_ms"],
+                "target_funding_time_ms": row["target_funding_time_ms"],
+                "payload": json.loads(row["payload_json"]),
             }
             for row in rows
         ]
