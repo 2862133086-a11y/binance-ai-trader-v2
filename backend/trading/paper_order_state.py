@@ -665,9 +665,7 @@ class PaperOrderStateStore:
                 version = row["version"]
                 if isinstance(version, bool) or not isinstance(version, int) or version < 0:
                     raise ValueError("账户快照版本无效")
-                payload = _load_strict_json(
-                    row["payload_json"], parse_constant=_reject_json_constant
-                )
+                payload = _load_strict_json(row["payload_json"])
                 if not isinstance(payload, dict):
                     raise ValueError("账户快照必须是JSON对象")
                 _ensure_finite_json(payload)
@@ -1203,9 +1201,7 @@ class PaperOrderStateStore:
         if row is None:
             return None
         try:
-            state = _load_strict_json(
-                row["payload_json"], parse_constant=_reject_json_constant
-            )
+            state = _load_strict_json(row["payload_json"])
             _ensure_finite_json(state)
         except (TypeError, ValueError) as error:
             raise ValueError("模拟账户快照损坏") from error
