@@ -35,7 +35,7 @@
 - [x] 容器非 root、只读根文件系统等基础加固。
 - [x] Docker smoke test 工作流。
 - [x] 本地数据和模拟账户文件加入忽略规则。
-- [x] 最近一次完整通过的 CI：SHA `9c944df15fe6ac24ebcf259354e95e45d4eecfd8`，1322 项测试通过，Docker build 与只读/非 root smoke test 通过；后续新提交仍需重新验收。
+- [x] 最近一次完整通过的 CI：SHA `c1b038bd9bbc8f9c808183dcd86fe18aa43ca97d`，1562 项测试通过，Docker build 与非 root/只读容器 smoke test 通过（Actions run #51569068364）；后续新提交仍需重新验收。
 - [ ] 依赖锁定、可复现构建和哈希校验。
 - [ ] lint、格式检查、静态类型检查纳入 CI。
 - [ ] 覆盖率报告和关键风控路径覆盖率门槛。
@@ -272,7 +272,7 @@
 ## 12. 部署、长期运行与最终验收
 - [x] Docker Compose 只读公开行情监控器部署配置。
 - [x] 基础容器安全配置和 smoke test 工作流。
-- [x] 最近一次完整通过的 CI（SHA `9c944df1`）Docker build 与非 root/只读容器 smoke test 成功。
+- [x] 最近一次完整通过的 CI（SHA `c1b038bd`，run #51569068364）Docker build 与非 root/只读容器 smoke test 成功。
 - [ ] 独立 Linux 主机实际部署。
 - [ ] 数周公开行情稳定性测试。
 - [ ] 数周模拟交易验证，不使用真实资金。
@@ -284,8 +284,9 @@
 - [ ] 达成安全门槛后再讨论是否另行设计真实交易权限；当前不实施真实下单。
 
 ## 当前验收快照
-- 最近一次完整通过的 CI：提交 `5ed62b29857ba68fa81ab3c68ef58c76dd3fa25d`。
-- 测试：1450 passed；Docker build 与非 root/只读容器 smoke test：success（GitHub Actions run #857）。
+- 最近一次完整通过的 CI：提交 `c1b038bd9bbc8f9c808183dcd86fe18aa43ca97d`。
+- 测试：1562 passed；Docker build 与非 root/只读容器 smoke test：success（GitHub Actions run #51569068364）。
+- 本次验收包含账户租约异常关闭隔离、跨账户订单写入隔离，以及撤单/迟到成交竞态相关回归测试。
 - 极端空单跳空破产结果、负净值绩效统计与零余额兼容性均已纳入回归测试。
 - 永续逐仓保证金研究估算器支持多空强平价、逐档连续性和标记价格下的未实现盈亏/强平阈值判断；仍未接入普通模拟账户。
 - 套利模拟账本可记录紧急退出成本导致的负权益，持久化恢复破产状态并禁止新开仓；已有负权益持仓可在重启后继续结算和平仓。
