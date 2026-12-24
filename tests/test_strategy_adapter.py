@@ -50,7 +50,10 @@ def test_rule_strategy_waits_for_sufficient_history():
 
 def test_rule_strategy_generates_long_with_dynamic_stop_and_target():
     klines = make_klines(100)
-    strategy = RuleBasedBacktestStrategy()
+    strategy = RuleBasedBacktestStrategy(
+        min_risk_reward_ratio=0.1,
+        min_altcoin_risk_reward_ratio=0.1,
+    )
 
     signal = strategy(make_history(klines))
 
@@ -66,6 +69,8 @@ def test_rule_strategy_requires_short_guard_approval():
     klines = make_klines(93, bearish=True)
     strategy = RuleBasedBacktestStrategy(
         atr_multiplier=0.5,
+        min_risk_reward_ratio=0.1,
+        min_altcoin_risk_reward_ratio=0.1,
     )
 
     signal = strategy(make_history(klines))
@@ -90,7 +95,10 @@ def test_backtest_engine_runs_shared_rule_strategy():
         "close_time": next_open_time + 299_999,
     })
 
-    adapter = RuleBasedBacktestStrategy()
+    adapter = RuleBasedBacktestStrategy(
+        min_risk_reward_ratio=0.1,
+        min_altcoin_risk_reward_ratio=0.1,
+    )
     engine = BacktestEngine(
         initial_balance=200,
         fee_rate=0,
@@ -114,7 +122,11 @@ def test_backtest_engine_runs_shared_rule_strategy():
 
 
 def test_rule_strategy_altcoin_flag_flows_into_backtest_signal():
-    strategy = RuleBasedBacktestStrategy(is_altcoin=True)
+    strategy = RuleBasedBacktestStrategy(
+        is_altcoin=True,
+        min_risk_reward_ratio=0.1,
+        min_altcoin_risk_reward_ratio=0.1,
+    )
 
     signal = strategy(make_history(make_klines(100)))
 
@@ -130,6 +142,8 @@ def test_rule_strategy_altcoin_flag_flows_into_backtest_signal():
         {"trend_short_period": 50, "trend_long_period": 20},
         {"atr_multiplier": 0},
         {"atr_multiplier": 6},
+        {"min_risk_reward_ratio": 0},
+        {"min_altcoin_risk_reward_ratio": 0.5, "min_risk_reward_ratio": 1},
     ],
 )
 def test_rule_strategy_rejects_invalid_configuration(kwargs):
