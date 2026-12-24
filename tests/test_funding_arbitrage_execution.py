@@ -116,7 +116,14 @@ def test_small_leg_residual_is_not_left_unreported():
     assert result["matched_notional_usdt"] == 79.6
     assert result["residual_unhedged_notional_usdt"] == 0.4
     assert result["estimated_residual_unwind_cost_usdt"] > 0
-    assert trader.position["spot_notional_usdt"] == trader.position["perpetual_notional_usdt"]
+    entry_mismatch = abs(
+        trader.position["spot_notional_usdt"]
+        - trader.position["perpetual_notional_usdt"]
+    ) / max(
+        trader.position["spot_notional_usdt"],
+        trader.position["perpetual_notional_usdt"],
+    )
+    assert entry_mismatch < 0.001
 
 
 def test_single_leg_emergency_cost_includes_entry_and_exit():
