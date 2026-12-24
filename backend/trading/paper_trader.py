@@ -218,11 +218,19 @@ class PaperTrader:
             ):
                 raise ValueError("state_file 必须是有效文件路径")
 
-            self.state_file = Path(self.state_file)
-            self.state_file.parent.mkdir(
-                parents=True,
-                exist_ok=True,
-            )
+            candidate = Path(self.state_file).expanduser()
+            self.state_file = Path(os.path.abspath(candidate))
+            if self.state_file.is_symlink():
+                raise ValueError("模拟账户状态文件不能是符号链接")
+            for parent in self.state_file.parents:
+                if parent.is_symlink():
+                    raise ValueError("模拟账户状态文件路径不能经过符号链接目录")
+            self.state_file.parent.mkdir(parents=True, exist_ok=True)
+            # Re-check after creating missing directories.
+            if self.state_file.is_symlink() or any(
+                parent.is_symlink() for parent in self.state_file.parents
+            ):
+                raise ValueError("模拟账户状态文件路径不能经过符号链接")
 
             if self.state_file.exists():
                 self._load_state()
