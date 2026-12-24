@@ -68,3 +68,27 @@ class SecretRedactionFilter(logging.Filter):
             if record.args:
                 record.args = redact_sensitive_data(record.args)
         return True
+
+
+
+def install_secret_redaction():
+    """幂等安装进程级日志脱敏，覆盖已有和未来创建的 Handler。"""
+    current_factory = logging.getLogRecordFactory()
+    if getattr(current_factory, "_secret_redaction_installed", False):
+        return False
+
+    def redacting_factory(*args, **kwargs):
+        record = current_factory(*args, **kwargs)
+        try:
+            rendered = record.getMessage()
+            record.msg = redact_sensitive_data(rendered)
+            record.args = ()
+        except (TypeError, ValueError, KeyError):
+            record.msg = redact_sensitive_data(record.msg)
+            if record.args:
+                record.args = redact_sensitive_data(record.args)
+        return record
+
+    redacting_factory._secret_redaction_installed = True
+    logging.setLogRecordFactory(redacting_factory)
+    return True
