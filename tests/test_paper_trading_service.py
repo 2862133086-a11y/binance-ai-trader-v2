@@ -2145,3 +2145,57 @@ def test_reconciliation_report_marks_snapshot_storage_failure_unavailable(tmp_pa
     assert report["account_snapshot_error"] == "OSError"
     assert report["position_status"] == "unknown"
     assert report["account_has_open_position"] is None
+
+def test_reconciliation_report_excludes_other_accounts_active_orders(tmp_path):
+    store = PaperOrderStateStore(tmp_path / "reconciliation-account-isolation.sqlite3")
+    owner = PaperTradingService(order_state_store=store, account_key="owner-account")
+    other = PaperTradingService(order_state_store=store, account_key="other-account")
+    owner_order = owner.register_partial_open_order(
+        "BTCUSDT", "long", 0.02, stop_loss=95,
+    )
+    foreign_order = other.register_partial_open_order(
+        "ETHUSDT", "long", 0.03, stop_loss=90,
+    )
+
+    report = owner.get_order_reconciliation_report()
+
+    assert report["account_key"] == "owner-account"
+    assert report["unresolved_count"] == 1
+    assert [item["order_id"] for item in report["items"]] == [owner_order["order_id"]]
+    assert foreign_order["order_id"] not in {
+        item["order_id"] for item in report["items"]
+    }
+
+
+def test_reconciliation_report_surfaces_legacy_orphan_without_foreign_events(tmp_path):
+    store = PaperOrderStateStore(tmp_path / "reconciliation-legacy-orphan.sqlite3")
+    service = PaperTradingService(
+        order_state_store=store,
+        account_key="audit-account",
+    )
+    orphan = store.register_order(
+        "legacy-orphan-order", "BTCUSDT", "BUY", 0.02, created_at=10,
+    )
+    store.apply_event(
+        orphan.order_id, event_id="legacy-orphan-submit", status="SUBMITTED",
+        expected_version=0, event_time=11,
+    )
+
+    report = service.get_order_reconciliation_report()
+
+    assert report["unresolved_count"] == 1
+    item = report["items"][0]
+    assert item["order_id"] == orphan.order_id
+    assert item["intent_status"] == "missing"
+    assert item["event_history_count"] == 0
+    assert item["event_history_status"] == "missing"
+    assert item["latest_event"] is None
+    assert item["automatic_replay_allowed"] is False
+    assert store.list_events(orphan.order_id) == [{
+        "event_id": "legacy-orphan-submit",
+        "order_id": orphan.order_id,
+        "from_status": "NEW",
+        "to_status": "SUBMITTED",
+        "created_at": 11.0,
+    }]
+
