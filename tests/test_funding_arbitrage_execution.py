@@ -150,3 +150,18 @@ def test_invalid_execution_timestamp_does_not_charge_emergency_cost():
     assert trader.balance == 200
     assert trader.get_state()["execution_event_count"] == 0
 \n
+
+def test_unhedged_candidate_above_account_limit_is_rejected_without_debit():
+    coordinator, trader = make_coordinator()
+    result = coordinator.execute_open(
+        make_candidate(notional=150),
+        timestamp_ms=1_000,
+        spot_reference_price=100_000,
+        perpetual_reference_price=100_000,
+        spot_fill_fraction=1.0,
+        perpetual_fill_fraction=0.0,
+    )
+    assert result["status"] == "rejected"
+    assert trader.balance == 200
+    assert trader.get_state()["execution_event_count"] == 0
+
