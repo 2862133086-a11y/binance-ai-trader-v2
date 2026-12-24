@@ -141,11 +141,12 @@ def test_altcoin_short_is_rejected_above_three_percent_atr(monkeypatch):
     assert "做空专项审核未通过" in result["reasons"][0]
 
 
-def test_analyze_rejects_stale_latest_kline():
+def test_analyze_rejects_stale_latest_kline(monkeypatch):
+    patch_analysis(monkeypatch)
     engine = TradingEngine(max_market_data_delay=30)
     now_ms = int(time.time() * 1000)
     stale_open_time = (
-        (now_ms - 600_000) // 300_000
+        (now_ms - 900_000) // 300_000
     ) * 300_000
     stale_close_time = stale_open_time + 299_999
 
