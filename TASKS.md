@@ -360,5 +360,5 @@
 - [x] 断线后即使 WebSocket 已重连，首批 tick 也保持 gap_pending，不会直接覆盖可信缓存；只有 reconcile_symbol 校验通过才解除隔离。
 - [x] 隔离回调异常不会恢复行情信任；连接错误和 close 的重复通知进行去重。
 - [x] 回归测试覆盖多币种断线、重连期间 tick 阻断、单币种 REST 恢复、REST 快照失败、历史 K 线保留，以及 run_forever 未触发 close 回调的异常退出。
-- [~] 代码提交：缓存 3f352c26304c3507119298ac6ac5580b279ecfbc；断线隔离 42dabc09801cfab551c747ea914652ff5570f3e0；回归测试 3499507b8a4424311db488afded147117a8078c1；异常退出兜底 5e3e60d2b8cc8f0e9b50f77101223391e111d3fc；测试隔离修正 e410e8af5f32e4e95ae2ca79bb6ea5b2404617d0。最新代码 CI run #51609782780 正在执行，最终验收以该 run 结果为准。
+- [~] 代码提交：缓存 3f352c26304c3507119298ac6ac5580b279ecfbc；断线隔离 42dabc09801cfab551c747ea914652ff5570f3e0；回归测试 3499507b8a4424311db488afded147117a8078c1；异常退出兜底 5e3e60d2b8cc8f0e9b50f77101223391e111d3fc；测试隔离修正 e410e8af5f32e4e95ae2ca79bb6ea5b2404617d0。最新代码 CI run #51609782780 已全部通过：1826 passed，Docker build、非 root/只读容器检查、pip-audit 和 CycloneDX SBOM 生成/上传均成功。
 - [~] 此改动只处理 ticker 缓存可信度；不替代 PaperTradingService 每次开仓时的 REST 报价校验、深度订单簿同步/新鲜度校验，也不代表已完成数周连续运行和真实主机网络故障演练。
