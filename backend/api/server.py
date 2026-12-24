@@ -1,0 +1,91 @@
+"""将PaperTradingRuntime与FastAPI控制面绑定的单进程入口。"""
+
+import os
+import threading
+
+import uvicorn
+
+from backend.api.app import create_app
+from backend.trading.paper_runtime import PaperRuntimeConfig, PaperTradingRuntime
+
+
+def main():
+    api_key = os.getenv("PAPER_API_KEY", "")
+    admin_key = os.getenv("PAPER_ADMIN_KEY", "")
+    if len(api_key) < 24 or len(admin_key) < 24:
+        raise SystemExit("启动API前必须配置至少24字符的PAPER_API_KEY和PAPER_ADMIN_KEY")
+
+    config = PaperRuntimeConfig.from_env()
+    runtime = PaperTradingRuntime(config)
+    runtime_result = {}
+    runtime_error = {}
+
+    def run_runtime():
+        try:
+            runtime_result.update(runtime.run())
+        except Exception as error:
+            runtime_error["error"] = str(error)
+
+    runtime_thread = threading.Thread(
+        target=run_runtime,
+        name="paper-runtime",
+        daemon=False,
+    )
+    runtime_thread.start()
+
+    def status_provider():
+        if runtime_error:
+            return {
+                "status": "runtime_error",
+                "mode": "paper_only",
+                "error": runtime_error["error"],
+                "active_strategy": runtime.active_strategy,
+            }
+        if runtime_result:
+            return runtime_result
+        return {
+            "status": "running" if runtime_thread.is_alive() else "stopped",
+            "mode": "paper_only",
+            "execute_enabled": config.execute,
+            "active_strategy": runtime.active_strategy,
+        }
+
+    hosts = [
+        item.strip()
+        for item in os.getenv("API_ALLOWED_HOSTS", "localhost,127.0.0.1").split(",")
+        if item.strip()
+    ]
+    origins = [
+        item.strip()
+        for item in os.getenv("API_CORS_ORIGINS", "").split(",")
+        if item.strip()
+    ]
+    application = create_app(
+        service=runtime.service,
+        runtime_status_provider=status_provider,
+        api_key=api_key,
+        admin_key=admin_key,
+        allowed_hosts=hosts,
+        cors_origins=origins,
+    )
+
+    server = uvicorn.Server(uvicorn.Config(
+        application,
+        host=os.getenv("API_HOST", "127.0.0.1"),
+        port=int(os.getenv("API_PORT", "8000")),
+        workers=1,
+        reload=False,
+        log_level=os.getenv("API_LOG_LEVEL", "info"),
+    ))
+    try:
+        server.run()
+    finally:
+        runtime.stop_event.set()
+        runtime_thread.join(timeout=15)
+        if runtime_thread.is_alive():
+            raise SystemExit("PaperTradingRuntime未能在15秒内正常停止")
+    return 0 if not runtime_error else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
