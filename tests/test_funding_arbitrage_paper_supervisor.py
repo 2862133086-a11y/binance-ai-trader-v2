@@ -275,3 +275,19 @@ def test_supervisor_stops_both_children_after_runtime_exception():
     assert entry.stopped is True
     assert lifecycle.stopped is True
     assert lifecycle.calls == 0
+
+def test_supervisor_halts_on_unresolved_partial_fill_unwind():
+    trader = FundingArbitragePaperTrader(initial_balance=200)
+    entry = FakeRuntime(
+        trader,
+        result={"status": "emergency_unwind_accounting_failed"},
+    )
+    lifecycle = FakeRuntime(trader)
+    supervisor = FundingArbitragePaperSupervisor(trader, entry, lifecycle)
+
+    result = supervisor.run_once()
+
+    assert result["status"] == "reconciliation_required"
+    assert supervisor.stop_event.is_set()
+    assert entry.calls == 1
+    assert lifecycle.calls == 0
