@@ -719,6 +719,24 @@ class PaperTradingService:
             "remaining_quantity": submitted.remaining_quantity,
         }
 
+    def _account_scoped_order_missing_result(self, order_id, *, purpose, missing_reason):
+        """区分真正不存在的订单与被账户隔离隐藏的订单；诊断结果不用于写操作。"""
+        try:
+            legacy_order = self.order_state_store.get_order(order_id)
+        except Exception as error:
+            return {
+                "status": "reconciliation_required",
+                "reason": f"{purpose}订单账户归属核验失败，禁止继续操作：{type(error).__name__}",
+                "order_id": order_id,
+            }
+        if legacy_order is not None:
+            return {
+                "status": "reconciliation_required",
+                "reason": f"{purpose}订单存在，但当前账户无权读取（可能跨账户或缺少有效intent），禁止继续操作",
+                "order_id": order_id,
+            }
+        return {"status": "rejected", "reason": missing_reason, "order_id": order_id}
+
     def apply_open_fill(
         self, order_id, fill_quantity, fill_price, *,
         expected_order_version, event_id, stop_loss=None,
@@ -734,7 +752,9 @@ class PaperTradingService:
             return {"status": "rejected", "reason": "账户与订单未共享同一SQLite存储"}
         order = self.order_state_store.get_order_for_account(self.account_key, order_id)
         if order is None:
-            return {"status": "rejected", "reason": "开仓订单不存在"}
+            return self._account_scoped_order_missing_result(
+                order_id, purpose="开仓", missing_reason="开仓订单不存在",
+            )
         try:
             record = self.order_state_store.get_order_intent(self.account_key, order_id)
         except ValueError as error:
@@ -813,7 +833,9 @@ class PaperTradingService:
             return lease_error
         order = self.order_state_store.get_order_for_account(self.account_key, order_id)
         if order is None:
-            return {"status": "rejected", "reason": "订单不存在"}
+            return self._account_scoped_order_missing_result(
+                order_id, purpose="撤单", missing_reason="订单不存在",
+            )
         try:
             intent_record = self.order_state_store.get_order_intent(self.account_key, order_id)
         except ValueError as error:
