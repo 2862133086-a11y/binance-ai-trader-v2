@@ -114,9 +114,9 @@ def test_extreme_short_gap_records_insolvency_and_stops_new_entries():
     prices = [
         make_candle(100, 101, 99, 100),
         make_candle(100, 102, 98, 99),
-        make_candle(1000, 1100, 990, 1050),
-        make_candle(1050, 1060, 1040, 1055),
-        make_candle(1055, 1065, 1045, 1060),
+        make_candle(2000, 2100, 1990, 2050),
+        make_candle(2050, 2060, 2040, 2055),
+        make_candle(2055, 2065, 2045, 2060),
     ]
     strategy_calls = []
 
