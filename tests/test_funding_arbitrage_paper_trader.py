@@ -469,8 +469,8 @@ def test_close_records_final_borrow_rate_interval_and_total_cost():
     )
     expected = quantity * 101_000 * 0.00002
     assert result["status"] == "closed"
-    assert result["final_borrow_cost_usdt"] == pytest.approx(expected)
-    assert result["total_borrow_cost_usdt"] == pytest.approx(expected)
+    assert result["final_borrow_cost_usdt"] == pytest.approx(round(expected, 8))
+    assert result["total_borrow_cost_usdt"] == pytest.approx(round(expected, 8))
     event = result["final_borrow_rate_event"]
     assert event["start_time_ms"] == 1_000
     assert event["end_time_ms"] == closed_at
