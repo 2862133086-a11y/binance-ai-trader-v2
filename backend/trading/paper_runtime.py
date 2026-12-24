@@ -1,0 +1,326 @@
+"""显式启用的普通模拟交易运行入口。
+
+默认不启动、不自动开仓。运行时必须同时显式设置 PAPER_RUNTIME_ENABLED=true；
+只有再设置 PAPER_RUNTIME_EXECUTE=true 才会调用策略模拟执行路径。
+仅使用公开行情、SQLite纸面账本和模拟成交，不存在真实下单客户端。
+"""
+from __future__ import annotations
+
+import logging
+import os
+import signal
+import threading
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Mapping, Sequence
+
+from backend.market_data.binance_depth_websocket import BinanceFuturesDepthWebSocket
+from backend.security.redaction import install_secret_redaction
+from backend.security.runtime_mode import enforce_paper_only_mode
+from backend.trading.paper_order_state import PaperOrderStateStore
+from backend.trading.paper_trading_service import PaperTradingService
+
+
+LOGGER = logging.getLogger("backend.trading.paper_runtime")
+_MAJOR_SYMBOLS = frozenset({"BTCUSDT", "ETHUSDT"})
+_ALLOWED_INTERVALS = frozenset({"5m", "15m", "1h"})
+
+
+def _env_bool(environ: Mapping[str, str], name: str, default: bool) -> bool:
+    raw = environ.get(name)
+    if raw is None:
+        return default
+    normalized = raw.strip().lower()
+    if normalized in {"1", "true", "yes", "on"}:
+        return True
+    if normalized in {"0", "false", "no", "off"}:
+        return False
+    raise ValueError(f"{name}必须明确设置为true或false")
+
+
+def _positive_int(environ: Mapping[str, str], name: str, default: int, minimum: int, maximum: int) -> int:
+    raw = environ.get(name, str(default))
+    try:
+        value = int(raw)
+    except (TypeError, ValueError, OverflowError) as error:
+        raise ValueError(f"{name}必须是整数") from error
+    if isinstance(value, bool) or not minimum <= value <= maximum:
+        raise ValueError(f"{name}必须在{minimum}到{maximum}之间")
+    return value
+
+
+@dataclass(frozen=True)
+class PaperRuntimeConfig:
+    symbols: tuple[str, ...]
+    interval: str = "5m"
+    scan_interval_seconds: int = 300
+    position_guard_seconds: int = 5
+    database_path: str = "data/paper_orders.sqlite3"
+    account_key: str = "paper-main"
+    execute: bool = False
+
+    @classmethod
+    def from_env(cls, environ: Mapping[str, str] | None = None) -> "PaperRuntimeConfig":
+        values = os.environ if environ is None else environ
+        if not _env_bool(values, "PAPER_RUNTIME_ENABLED", False):
+            raise RuntimeError(
+                "模拟运行入口默认关闭；显式设置PAPER_RUNTIME_ENABLED=true后才能启动"
+            )
+        if not _env_bool(values, "LIVE_TRADING_ENABLED", False):
+            # enforce_paper_only_mode below rejects every truthy value; this
+            # explicit parse also rejects malformed environment values.
+            raise RuntimeError("当前运行入口禁止启用LIVE_TRADING_ENABLED")
+        if values.get("TRADING_MODE", "paper").strip().lower() != "paper":
+            raise RuntimeError("当前运行入口只允许TRADING_MODE=paper")
+
+        raw_symbols = values.get("PAPER_RUNTIME_SYMBOLS", "")
+        symbols: list[str] = []
+        for raw in raw_symbols.split(","):
+            symbol = raw.strip().upper()
+            if not symbol:
+                continue
+            if not symbol.isalnum() or len(symbol) > 30:
+                raise ValueError(f"无效交易对：{raw!r}")
+            if symbol not in symbols:
+                symbols.append(symbol)
+        if not symbols:
+            raise ValueError("必须通过PAPER_RUNTIME_SYMBOLS显式配置至少一个交易对")
+        if len(symbols) > 20:
+            raise ValueError("单个模拟运行实例最多监控20个交易对")
+
+        interval = values.get("PAPER_RUNTIME_KLINE_INTERVAL", "5m").strip()
+        if interval not in _ALLOWED_INTERVALS:
+            raise ValueError("PAPER_RUNTIME_KLINE_INTERVAL仅支持5m、15m或1h")
+
+        database_path = values.get(
+            "PAPER_ORDER_DB_PATH", "data/paper_orders.sqlite3"
+        ).strip()
+        account_key = values.get("PAPER_ACCOUNT_KEY", "paper-main").strip()
+        if not database_path:
+            raise ValueError("PAPER_ORDER_DB_PATH不能为空")
+        if not account_key or len(account_key) > 128:
+            raise ValueError("PAPER_ACCOUNT_KEY无效")
+
+        return cls(
+            symbols=tuple(symbols),
+            interval=interval,
+            scan_interval_seconds=_positive_int(
+                values, "PAPER_RUNTIME_SCAN_INTERVAL_SECONDS", 300, 60, 3600
+            ),
+            position_guard_seconds=_positive_int(
+                values, "PAPER_RUNTIME_POSITION_GUARD_SECONDS", 5, 1, 300
+            ),
+            database_path=str(Path(database_path).expanduser()),
+            account_key=account_key,
+            execute=_env_bool(values, "PAPER_RUNTIME_EXECUTE", False),
+        )
+
+
+class PaperTradingRuntime:
+    """生命周期受控的单账户模拟运行器；任何未决账本状态均停止新扫描。"""
+
+    def __init__(
+        self,
+        config: PaperRuntimeConfig,
+        *,
+        service=None,
+        depth_websocket=None,
+        ticker_websocket=None,
+        stop_event: threading.Event | None = None,
+        logger: logging.Logger | None = None,
+    ):
+        if not isinstance(config, PaperRuntimeConfig):
+            raise ValueError("config必须是PaperRuntimeConfig")
+        self.config = config
+        self.stop_event = stop_event or threading.Event()
+        self.logger = logger or LOGGER
+
+        self.depth_websocket = depth_websocket or BinanceFuturesDepthWebSocket(
+            list(config.symbols)
+        )
+        if service is None:
+            store = PaperOrderStateStore(config.database_path)
+            service = PaperTradingService(
+                order_state_store=store,
+                account_key=config.account_key,
+                require_account_lease=True,
+                depth_websocket=self.depth_websocket,
+            )
+        self.service = service
+        if getattr(self.service, "depth_websocket", self.depth_websocket) is not self.depth_websocket:
+            raise ValueError("PaperTradingService必须使用运行器持有的实时深度WebSocket")
+        self.depth_websocket.on_gap = self.service.handle_market_data_gap
+        self.ticker_websocket = ticker_websocket or self.service.create_websocket(
+            list(config.symbols)
+        )
+        self._threads: list[threading.Thread] = []
+        self._background_error: str | None = None
+
+    def _run_background(self, name: str, target) -> None:
+        try:
+            target()
+        except Exception as error:  # pragma: no cover - guarded by lifecycle tests
+            self._background_error = f"{name}:{type(error).__name__}"
+            self.logger.exception("模拟运行后台行情线程异常，停止策略调度")
+            self.stop_event.set()
+
+    def _start_background(self, name: str, target) -> None:
+        thread = threading.Thread(
+            target=self._run_background,
+            args=(name, target),
+            name=f"paper-runtime-{name}",
+            daemon=True,
+        )
+        thread.start()
+        self._threads.append(thread)
+
+    def _scan_once(self) -> list[dict]:
+        results = []
+        for symbol in self.config.symbols:
+            if self.stop_event.is_set():
+                break
+            result = self.service.evaluate_symbol(
+                symbol=symbol,
+                interval=self.config.interval,
+                limit=100,
+                is_altcoin=symbol not in _MAJOR_SYMBOLS,
+                execute=self.config.execute,
+            )
+            if not isinstance(result, dict):
+                result = {
+                    "status": "error",
+                    "symbol": symbol,
+                    "reason": "策略服务返回格式无效",
+                }
+            results.append(result)
+            self.logger.info(
+                "模拟策略扫描 symbol=%s status=%s decision=%s",
+                symbol,
+                result.get("status"),
+                result.get("decision"),
+            )
+            if result.get("status") == "reconciliation_required":
+                self.logger.error("账户需要人工对账，停止本轮及后续策略扫描")
+                self.stop_event.set()
+                break
+        return results
+
+    def _shutdown(self) -> bool:
+        # Stop producers first, then wait for their callbacks to finish while
+        # the position guard and account lease are still active.
+        try:
+            self.ticker_websocket.stop()
+        except Exception:
+            self.logger.exception("停止ticker WebSocket失败")
+        try:
+            self.depth_websocket.stop()
+        except Exception:
+            self.logger.exception("停止depth WebSocket失败")
+
+        for thread in self._threads:
+            thread.join(timeout=10.0)
+        if any(thread.is_alive() for thread in self._threads):
+            self.logger.critical(
+                "行情线程未能安全退出；保留账户租约，不释放账户写权限"
+            )
+            return False
+
+        try:
+            self.service.close()
+        except Exception:
+            self.logger.exception("关闭模拟交易服务失败")
+            return False
+        return True
+
+    def run(self, *, max_cycles: int | None = None) -> dict:
+        if max_cycles is not None and (
+            isinstance(max_cycles, bool) or not isinstance(max_cycles, int) or max_cycles <= 0
+        ):
+            raise ValueError("max_cycles必须是正整数或None")
+
+        readiness = self.service.get_execution_readiness()
+        if readiness.get("status") != "ready":
+            return {
+                "status": "reconciliation_required",
+                "reason": readiness.get("reason", "账户尚未通过执行就绪检查"),
+                "shutdown_clean": self._shutdown(),
+            }
+
+        self.service.start_position_guard(
+            interval_seconds=float(self.config.position_guard_seconds)
+        )
+        self._start_background("depth", self.depth_websocket.run_forever)
+        self._start_background("ticker", self.ticker_websocket.start)
+
+        cycles = 0
+        results: list[dict] = []
+        try:
+            while not self.stop_event.is_set():
+                if self._background_error is not None:
+                    break
+                results.extend(self._scan_once())
+                cycles += 1
+                if max_cycles is not None and cycles >= max_cycles:
+                    break
+                self.stop_event.wait(self.config.scan_interval_seconds)
+        except KeyboardInterrupt:
+            self.logger.info("收到键盘停止信号，开始安全关闭")
+        except Exception:
+            self.logger.exception("模拟策略调度异常，停止运行")
+            self.stop_event.set()
+            raise
+        finally:
+            self.stop_event.set()
+            clean = self._shutdown()
+
+        status = "stopped" if clean and self._background_error is None else "shutdown_blocked"
+        if self._background_error is not None:
+            status = "background_error"
+        return {
+            "status": status,
+            "cycles": cycles,
+            "results": results,
+            "execute_enabled": self.config.execute,
+            "mode": "paper_only",
+            "account_key": self.config.account_key,
+            "shutdown_clean": clean,
+            "background_error": self._background_error,
+        }
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    del argv  # Reserved for future CLI flags; configuration is environment-only.
+    install_secret_redaction()
+    enforce_paper_only_mode()
+    try:
+        config = PaperRuntimeConfig.from_env()
+        runtime = PaperTradingRuntime(config)
+    except Exception as error:
+        LOGGER.error("模拟运行入口启动失败：%s", error)
+        return 2
+
+    stop_event = runtime.stop_event
+    previous_handlers = {}
+
+    def request_stop(signum, _frame):
+        LOGGER.info("收到停止信号 %s", signum)
+        stop_event.set()
+
+    for signum in (signal.SIGINT, signal.SIGTERM):
+        previous_handlers[signum] = signal.signal(signum, request_stop)
+
+    try:
+        result = runtime.run()
+        LOGGER.info("模拟运行结束：%s", result.get("status"))
+        return 0 if result.get("shutdown_clean") else 1
+    finally:
+        for signum, handler in previous_handlers.items():
+            signal.signal(signum, handler)
+
+
+if __name__ == "__main__":
+    logging.basicConfig(
+        level=os.getenv("LOG_LEVEL", "INFO").upper(),
+        format="%(asctime)s %(levelname)s %(name)s %(message)s",
+    )
+    raise SystemExit(main())
