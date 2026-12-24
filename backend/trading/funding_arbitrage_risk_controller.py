@@ -29,6 +29,7 @@ class FundingArbitrageRiskController:
         max_loss_usdt=None,
         estimated_close_fee_rate=0.001,
         estimated_close_slippage_rate=0.0005,
+        spot_borrow_available=None,
     ):
         state = self.paper_trader.get_state()
         position = state.get("position")
@@ -36,6 +37,14 @@ class FundingArbitrageRiskController:
             return {
                 "status": "no_position",
                 "decision": "HOLD",
+                "mode": "paper_only",
+            }
+
+        if spot_borrow_available is not None and not isinstance(spot_borrow_available, bool):
+            return {
+                "status": "invalid",
+                "decision": "PAUSE_AND_REFRESH",
+                "reasons": ["现货借币可用状态必须为布尔值或None"],
                 "mode": "paper_only",
             }
 
@@ -56,6 +65,43 @@ class FundingArbitrageRiskController:
             estimated_close_fee_rate=estimated_close_fee_rate,
             estimated_close_slippage_rate=estimated_close_slippage_rate,
         )
+
+        if (
+            spot_borrow_available is False
+            and position.get("spot_side") == "short"
+        ):
+            if risk.get("decision") == "PAUSE_AND_REFRESH":
+                return {
+                    **risk,
+                    "action": "pause_borrow_recall_exit_until_fresh_quotes",
+                    "mode": "paper_only",
+                    "warning": "已报告现货借币不可用/召回，但两腿行情无效或过期；不得使用陈旧报价模拟平仓。",
+                }
+            recall_close = self.paper_trader.handle_spot_borrow_recall(
+                timestamp_ms=timestamp_ms,
+                spot_reference_price=spot_price,
+                perpetual_reference_price=perpetual_price,
+            )
+            if recall_close.get("status") != "closed":
+                return {
+                    **risk,
+                    "status": "exit_failed",
+                    "decision": "EXIT_REQUIRED",
+                    "action": "none",
+                    "close_result": recall_close,
+                    "mode": "paper_only",
+                    "warning": "借币召回已触发，但模拟双腿平仓失败；仓位仍需人工检查。",
+                }
+            return {
+                **risk,
+                "status": "exited",
+                "decision": "EXIT_REQUIRED",
+                "reasons": list(risk.get("reasons", [])) + ["现货借币不可用或收到召回通知"],
+                "action": "paper_position_closed",
+                "close_result": recall_close,
+                "mode": "paper_only",
+            }
+
         if risk.get("decision") != "EXIT_REQUIRED":
             return {
                 **risk,
