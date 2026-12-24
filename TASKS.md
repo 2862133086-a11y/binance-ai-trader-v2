@@ -430,3 +430,10 @@
 - [x] 陈旧worker重放旧event后仍保留旧版本，下一笔新写入由SQLite账户CAS拒绝，避免覆盖其他worker已提交快照。
 - [x] 新增双PaperTrader实例回归测试，验证重复事件不重复计账且陈旧实例不能继续写入。
 - [~] 该保护让陈旧实例进入reconciliation_required；尚未实现自动从数据库刷新内存账户，必须重建PaperTrader或人工恢复。
+
+
+## 2026-12-24 陈旧模拟账户实例的显式安全刷新
+- [x] PaperTrader新增显式refresh_from_store，从已校验的持久化快照恢复余额、持仓、历史、风险状态和版本号。
+- [x] PaperTradingService仅在不存在任何活动订单时允许刷新；未终结订单存在时返回reconciliation_required及订单ID。
+- [x] 增加双实例测试：活动订单期间拒绝刷新，订单终结后刷新恢复最新账户状态和CAS版本。
+- [~] 刷新只更新当前进程内存，不自动对账或重放订单；活动订单必须先完成独立核对。

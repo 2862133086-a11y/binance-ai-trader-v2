@@ -781,6 +781,24 @@ class PaperTrader:
         self.position = position
 
     @_synchronized
+    def refresh_from_store(self):
+        """显式从持久化快照刷新本实例；不自动处理活动订单。"""
+        if self.state_store is None:
+            raise RuntimeError("当前PaperTrader未配置SQLite state_store")
+        snapshot = self.state_store.load_account_snapshot(self.account_key)
+        if snapshot is None:
+            raise RuntimeError("模拟账户快照不存在，拒绝猜测账户状态")
+        self._load_state(payload=snapshot["state"])
+        self._state_version = snapshot["version"]
+        return {
+            "account_key": self.account_key,
+            "account_version": self._state_version,
+            "balance": self.balance,
+            "position": self.position,
+            "bankrupt": self.bankrupt,
+        }
+
+    @_synchronized
     @_synchronized
     def apply_partial_open_fill(
         self, order_id, fill_quantity, fill_price, *,

@@ -1397,3 +1397,51 @@ def test_idempotent_replay_does_not_advance_stale_trader_account_version(tmp_pat
     assert store.get_order(registered["order_id"]).filled_quantity == 0.01
     snapshot = store.load_account_snapshot("stale-worker")
     assert snapshot["state"]["position"]["quantity"] == 0.01
+
+
+def test_stale_service_can_refresh_only_after_all_orders_are_terminal(tmp_path):
+    store = PaperOrderStateStore(tmp_path / "refresh-stale.sqlite3")
+    trader_a = PaperTrader(
+        initial_balance=200, fee_rate=0, slippage_rate=0,
+        state_store=store, account_key="refresh-stale",
+    )
+    service_a = PaperTradingService(
+        trading_engine=TradingEngine(paper_trader=trader_a),
+        order_state_store=store, account_key="refresh-stale",
+    )
+    trader_b = PaperTrader(
+        initial_balance=200, fee_rate=0, slippage_rate=0,
+        state_store=store, account_key="refresh-stale",
+    )
+    service_b = PaperTradingService(
+        trading_engine=TradingEngine(paper_trader=trader_b),
+        order_state_store=store, account_key="refresh-stale",
+    )
+    registered = service_a.register_partial_open_order(
+        "BTCUSDT", "long", 0.02, stop_loss=95,
+    )
+    first = service_a.apply_open_fill(
+        registered["order_id"], 0.01, 100,
+        expected_order_version=registered["version"],
+        event_id="refresh-stale-fill",
+    )
+    blocked = service_b.refresh_account_from_store()
+    assert blocked["status"] == "reconciliation_required"
+    assert blocked["active_order_ids"] == [registered["order_id"]]
+    assert trader_b.position is None
+
+    pending = service_a.request_order_cancel(
+        registered["order_id"], event_id="refresh-stale-cancel-request",
+        expected_order_version=first["order"].version,
+    )
+    cancelled = service_a.confirm_order_cancel(
+        registered["order_id"], event_id="refresh-stale-cancel-confirm",
+        expected_order_version=pending["version"],
+    )
+    assert cancelled["status"] == "cancelled"
+
+    refreshed = service_b.refresh_account_from_store()
+    assert refreshed["status"] == "refreshed"
+    assert trader_b.position.quantity == 0.01
+    assert trader_b.balance == trader_a.balance
+    assert trader_b._state_version == trader_a._state_version
