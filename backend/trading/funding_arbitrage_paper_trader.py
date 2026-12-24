@@ -171,6 +171,7 @@ class FundingArbitragePaperTrader:
                 "opening_fees_usdt": opening_fees,
                 "funding_income_usdt": 0.0,
                 "borrow_cost_usdt": 0.0,
+                "execution_adjustment_cost_usdt": 0.0,
                 "last_accounting_timestamp_ms": timestamp_ms,
                 "opened_at_ms": timestamp_ms,
                 "funding_events": 0,
@@ -239,6 +240,30 @@ class FundingArbitragePaperTrader:
                     position["funding_income_usdt"], 8
                 ),
                 "balance": round(self.balance, 8),
+            }
+
+    def record_execution_adjustment_cost(self, amount_usdt, *, reason):
+        """记录双腿撮合尾差的模拟紧急退出成本。"""
+        with self._lock:
+            if self.position is None:
+                return self._reject("没有可记账的套利仓位")
+            if not _number(amount_usdt) or amount_usdt < 0:
+                return self._reject("执行调整成本必须是有限非负数字")
+            if not isinstance(reason, str) or not reason.strip():
+                return self._reject("执行调整成本原因无效")
+            amount = float(amount_usdt)
+            if amount > self.balance:
+                return self._reject("执行调整成本超过模拟账户余额")
+            self.balance -= amount
+            self.position["execution_adjustment_cost_usdt"] = (
+                self.position.get("execution_adjustment_cost_usdt", 0.0) + amount
+            )
+            return {
+                "status": "recorded",
+                "amount_usdt": round(amount, 8),
+                "reason": reason.strip(),
+                "balance": round(self.balance, 8),
+                "mode": "paper_only",
             }
 
     def close_position(
@@ -310,6 +335,7 @@ class FundingArbitragePaperTrader:
                 - position["opening_fees_usdt"]
                 - closing_fees
                 - position["borrow_cost_usdt"]
+                - position.get("execution_adjustment_cost_usdt", 0.0)
                 - final_borrow_cost
             )
             values = (
@@ -383,6 +409,7 @@ class FundingArbitragePaperTrader:
                     + position["funding_income_usdt"]
                     - position["opening_fees_usdt"]
                     - position["borrow_cost_usdt"]
+                    - position.get("execution_adjustment_cost_usdt", 0.0)
                 )
                 state["mark_status"] = "success"
                 state["unrealized_net_pnl_usdt"] = round(unrealized, 8)
