@@ -661,7 +661,7 @@ def main(argv=None):
             FundingArbitrageHistoryStore,
         )
         from backend.market_data.funding_arbitrage_market_data import (
-            get_funding_arbitrage_market_snapshot,
+            get_funding_arbitrage_risk_market_snapshot,
         )
         from backend.strategy.funding_research_runtime import (
             FundingResearchConfig,
@@ -737,7 +737,7 @@ def main(argv=None):
             paper_trader,
             settlement_scheduler,
             FundingArbitrageRiskController(paper_trader),
-            market_snapshot_fetcher=get_funding_arbitrage_market_snapshot,
+            market_snapshot_fetcher=get_funding_arbitrage_risk_market_snapshot,
             margin_provider=margin_provider,
             poll_interval_seconds=config.poll_interval_seconds,
         )
