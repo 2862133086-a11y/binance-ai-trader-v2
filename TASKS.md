@@ -240,7 +240,7 @@
 - [ ] AI 研究结论与长期风险收益结果对照。
 
 ## 9. 服务端、数据库、前端和告警
-- [ ] FastAPI 服务化接口和统一 API 契约。
+- [~] 已新增FastAPI单进程模拟控制面、Bearer API/Admin密钥、TrustedHost/CORS默认关闭、账户/订单/行情健康查询和人工暂停/恢复；统一OpenAPI契约、认证轮换、限流与生产反向代理部署仍待完成。
 - [ ] PostgreSQL 持久化行情、策略、模拟账户、订单、资金费和审计数据。
 - [ ] 数据库迁移、备份、恢复和保留策略。
 - [ ] 任务调度、后台 worker 和健康检查。
@@ -584,3 +584,10 @@
 - [x] 输出bearish_sweep/bullish_sweep/ambiguous_sweep/none及摆动点确认位置、成交量倍数、影线比例；显式标记lookahead_safe=true、executable_signal=false。
 - [x] TradingEngine把扫单结果作为分析上下文，不把研究标签直接变成交易指令；仍需策略专项审核、独立样本标注和回测校准。
 - [x] 新增默认关闭的周期性K线归档运行器：按SQLite最后归档开盘时间增量续传，覆盖现货/永续、交易对与周期组合；每轮分页数有界、空数据不伪造、运行报告只保留最近一轮，支持显式停止。
+
+### 2026-12-25 FastAPI模拟交易控制面初版
+
+- [x] 固定FastAPI/Uvicorn/HTTPX版本；新增 `backend/api/app.py` 与 `backend/api/server.py`，同一进程托管PaperTradingRuntime与API，单worker运行。
+- [x] 读接口使用独立PAPER_API_KEY，暂停/恢复使用独立PAPER_ADMIN_KEY及X-Operator-ID审计标签；缺密钥/服务实例时返回503，错误凭证返回401。
+- [x] 提供存活、运行状态、行情质量、模拟账户、模拟订单、暂停新开仓和恢复新开仓接口；没有真实交易下单接口，OpenAPI文档默认关闭，CORS默认关闭，TrustedHost启用。
+- [!] 生产TLS反向代理、认证密钥轮换、限流、持久化用户/角色和API审计查询仍待实现；API与独立runtime systemd服务不可同时运行。
