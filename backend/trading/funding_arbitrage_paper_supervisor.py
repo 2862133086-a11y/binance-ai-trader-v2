@@ -71,12 +71,14 @@ class FundingArbitragePaperSupervisor:
             try:
                 account = self.paper_trader.get_state()
             except Exception as error:
+                self.stop()
                 return self._result(
                     "reconciliation_required",
                     f"读取模拟账户失败：{type(error).__name__}",
                     attempted=False,
                 )
             if not isinstance(account, dict):
+                self.stop()
                 return self._result(
                     "reconciliation_required",
                     "模拟账户快照格式无效",
@@ -86,6 +88,12 @@ class FundingArbitragePaperSupervisor:
             if position is None:
                 cooldown = self._entry_cooldown_result()
                 if cooldown is not None:
+                    if cooldown.get("status") in {
+                        "error",
+                        "blocked",
+                        "reconciliation_required",
+                    }:
+                        self.stop()
                     return cooldown
                 route = "entry"
                 runtime = self.entry_runtime
@@ -93,6 +101,7 @@ class FundingArbitragePaperSupervisor:
                 route = "position_lifecycle"
                 runtime = self.lifecycle_runtime
             else:
+                self.stop()
                 return self._result(
                     "reconciliation_required",
                     "模拟持仓快照格式无效",
