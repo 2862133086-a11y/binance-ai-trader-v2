@@ -740,22 +740,12 @@ class PaperTradingService:
         }
 
     def _account_scoped_order_missing_result(self, order_id, *, purpose, missing_reason):
-        """区分真正不存在的订单与被账户隔离隐藏的订单；诊断结果不用于写操作。"""
-        try:
-            legacy_order = self.order_state_store.get_order(order_id)
-        except Exception as error:
-            return {
-                "status": "reconciliation_required",
-                "reason": f"{purpose}订单账户归属核验失败，禁止继续操作：{type(error).__name__}",
-                "order_id": order_id,
-            }
-        if legacy_order is not None:
-            return {
-                "status": "reconciliation_required",
-                "reason": f"{purpose}订单存在，但当前账户无权读取（可能跨账户或缺少有效intent），禁止继续操作",
-                "order_id": order_id,
-            }
-        return {"status": "rejected", "reason": missing_reason, "order_id": order_id}
+        """不区分订单不存在、其他账户订单和legacy孤儿订单，避免泄露跨账户订单存在性。"""
+        return {
+            "status": "reconciliation_required",
+            "reason": f"{purpose}订单不存在或不属于当前账户，拒绝继续操作",
+            "order_id": order_id,
+        }
 
     @staticmethod
     def _restore_replayed_account_snapshot(trader, replay):

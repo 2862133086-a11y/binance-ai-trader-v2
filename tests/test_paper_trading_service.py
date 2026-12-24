@@ -1970,7 +1970,8 @@ def test_service_cannot_cancel_another_accounts_order(tmp_path):
         expected_order_version=pending["version"],
     )
     assert blocked["status"] == "reconciliation_required"
-    assert "跨账户" in blocked["reason"]
+    assert "不存在或不属于当前账户" in blocked["reason"]
+    assert "跨账户" not in blocked["reason"]
     assert store.get_order(registered["order_id"]).status == "CANCEL_PENDING"
     assert store.load_account_snapshot("other-account") == other_snapshot_before
 
