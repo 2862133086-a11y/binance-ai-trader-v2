@@ -31,8 +31,13 @@ def _safe_sum(values):
     return total
 
 
-def calculate_max_drawdown(equity_curve):
-    """计算最大资金回撤率，返回百分比。"""
+def calculate_max_drawdown(equity_curve, allow_negative=False):
+    """计算最大资金回撤率，返回百分比。
+
+    负净值仅供明确标记破产的研究回测使用；普通资金曲线默认拒绝。
+    """
+    if not isinstance(allow_negative, bool):
+        raise ValueError("allow_negative必须是布尔值")
 
     if not isinstance(equity_curve, list):
         raise ValueError("资金曲线必须是列表")
@@ -48,7 +53,7 @@ def calculate_max_drawdown(equity_curve):
 
         value = float(value)
 
-        if value < 0:
+        if value < 0 and not allow_negative:
             raise ValueError("资金曲线不能为负数")
 
         values.append(value)
@@ -87,6 +92,10 @@ def calculate_backtest_metrics(result):
 
     initial_balance = float(initial_balance)
 
+    bankrupt = result.get("bankrupt", False)
+    if not isinstance(bankrupt, bool):
+        raise ValueError("bankrupt标记必须是布尔值")
+
     profits = []
     losses = []
     gross_profits = []
@@ -123,7 +132,7 @@ def calculate_backtest_metrics(result):
 
         if (
             not _valid_number(balance)
-            or balance < 0
+            or (balance < 0 and not bankrupt)
         ):
             raise ValueError(
                 f"第{index + 1}笔交易账户余额无效"
@@ -400,7 +409,10 @@ def calculate_backtest_metrics(result):
     ):
         raise ValueError("资金曲线初始余额不一致")
 
-    max_drawdown = calculate_max_drawdown(equity_curve)
+    max_drawdown = calculate_max_drawdown(
+        equity_curve,
+        allow_negative=bankrupt,
+    )
 
     # 无论是否提供 final_balance，都检查资金曲线最终余额。
     if not _valid_number(equity_curve[-1]):
@@ -420,7 +432,7 @@ def calculate_backtest_metrics(result):
 
         if (
             not _valid_number(final_balance)
-            or final_balance < 0
+            or (final_balance < 0 and not bankrupt)
         ):
             raise ValueError("最终账户余额无效")
 
@@ -440,7 +452,11 @@ def calculate_backtest_metrics(result):
         ):
             raise ValueError("资金曲线最终余额不一致")
 
+        if bankrupt != (float(final_balance) <= 0):
+            raise ValueError("破产标记与最终账户余额不一致")
+
     return {
+        "bankrupt": bankrupt,
         "total_trades": total_trades,
         "winning_trades": winning_trades,
         "losing_trades": losing_trades,
