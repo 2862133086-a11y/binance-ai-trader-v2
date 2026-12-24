@@ -253,3 +253,33 @@ def test_as_of_forecast_lookup_can_reject_stale_forecasts(tmp_path):
     finally:
         store.close()
 
+def test_load_forecasts_can_filter_by_target_settlement_window(tmp_path):
+    store = FundingArbitrageHistoryStore(str(tmp_path / "history.sqlite3"))
+    try:
+        store.record_forecast_snapshot(
+            symbol="BTCUSDT",
+            forecast_timestamp_ms=1_000,
+            target_funding_time_ms=2_000,
+            predicted_funding_rate=0.001,
+            source="model",
+        )
+        store.record_forecast_snapshot(
+            symbol="BTCUSDT",
+            forecast_timestamp_ms=1_500,
+            target_funding_time_ms=3_000,
+            predicted_funding_rate=0.002,
+            source="model",
+        )
+        result = store.load_forecast_snapshots(
+            "BTCUSDT",
+            start_time_ms=1,
+            end_time_ms=3_000,
+            target_start_time_ms=2_500,
+            target_end_time_ms=3_500,
+        )
+        assert len(result) == 1
+        assert result[0]["target_funding_time_ms"] == 3_000
+        assert result[0]["symbol"] == "BTCUSDT"
+    finally:
+        store.close()
+
