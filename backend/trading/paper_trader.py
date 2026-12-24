@@ -18,6 +18,7 @@ import math
 import os
 import tempfile
 import threading
+import time
 from functools import wraps
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -107,8 +108,10 @@ class PaperTrader:
     max_daily_loss_percent: float = 0.02
     max_consecutive_losses: int = 3
     state_file: str | None = None
+    cooldown_seconds: float = 300.0
 
     balance: float = field(init=False)
+    last_stop_loss_timestamp: float | None = field(default=None, init=False)
     account_risk_manager: AccountRiskManager = field(init=False)
     position: Position | None = field(default=None, init=False)
     history: list = field(default_factory=list, init=False)
@@ -125,9 +128,17 @@ class PaperTrader:
         if not _valid_number(self.slippage_rate):
             raise ValueError("滑点比例无效")
 
+        if (
+            not _valid_number(self.cooldown_seconds)
+            or self.cooldown_seconds < 0
+            or self.cooldown_seconds > 86400
+        ):
+            raise ValueError("止损后冷却时间必须在0到86400秒之间")
+
         self.initial_balance = float(self.initial_balance)
         self.fee_rate = float(self.fee_rate)
         self.slippage_rate = float(self.slippage_rate)
+        self.cooldown_seconds = float(self.cooldown_seconds)
 
         if self.initial_balance <= 0:
             raise ValueError("初始资金必须大于零")
@@ -201,6 +212,8 @@ class PaperTrader:
             "slippage_rate": self.slippage_rate,
             "max_daily_loss_percent": self.max_daily_loss_percent,
             "max_consecutive_losses": self.max_consecutive_losses,
+            "cooldown_seconds": self.cooldown_seconds,
+            "last_stop_loss_timestamp": self.last_stop_loss_timestamp,
             "balance": selected_balance,
             "position": (
                 asdict(selected_position)
@@ -270,6 +283,7 @@ class PaperTrader:
             ("fee_rate", self.fee_rate),
             ("slippage_rate", self.slippage_rate),
             ("max_daily_loss_percent", self.max_daily_loss_percent),
+            ("cooldown_seconds", self.cooldown_seconds),
         ):
             stored = payload.get(key)
             if (
@@ -378,9 +392,23 @@ class PaperTrader:
             ):
                 raise ValueError("持久化持仓价格或数量关系无效")
 
+        last_stop_loss_timestamp = payload.get(
+            "last_stop_loss_timestamp"
+        )
+        if last_stop_loss_timestamp is not None:
+            if (
+                not _valid_number(last_stop_loss_timestamp)
+                or last_stop_loss_timestamp < 0
+            ):
+                raise ValueError("持久化止损时间无效")
+            last_stop_loss_timestamp = float(
+                last_stop_loss_timestamp
+            )
+
         risk_state = payload.get("account_risk")
         self.account_risk_manager.restore(risk_state)
 
+        self.last_stop_loss_timestamp = last_stop_loss_timestamp
         self.balance = balance
         self.history = history
         self.position = position
@@ -401,6 +429,20 @@ class PaperTrader:
 
         if self.position is not None:
             raise ValueError("当前已有持仓，不能重复开仓")
+
+        if (
+            self.cooldown_seconds > 0
+            and self.last_stop_loss_timestamp is not None
+        ):
+            remaining = (
+                self.cooldown_seconds
+                - (time.time() - self.last_stop_loss_timestamp)
+            )
+
+            if remaining > 0:
+                raise ValueError(
+                    f"止损后观察冷却期尚未结束，剩余{remaining:.0f}秒"
+                )
 
         account_risk = self.account_risk_manager.can_open(
             self.balance
@@ -677,7 +719,11 @@ class PaperTrader:
         }
 
         previous_risk_state = self.account_risk_manager.snapshot()
+        previous_stop_loss_timestamp = self.last_stop_loss_timestamp
         self.account_risk_manager.record_trade(net_pnl)
+
+        if reason.strip() == "stop_loss":
+            self.last_stop_loss_timestamp = time.time()
 
         try:
             self._persist_state(
@@ -687,6 +733,9 @@ class PaperTrader:
             )
         except ValueError:
             self.account_risk_manager.restore(previous_risk_state)
+            self.last_stop_loss_timestamp = (
+                previous_stop_loss_timestamp
+            )
             raise
 
         self.balance = new_balance
