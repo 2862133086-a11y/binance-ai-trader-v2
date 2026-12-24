@@ -1,0 +1,35 @@
+name: Public Binance Market Smoke Test
+
+on:
+  workflow_dispatch:
+    inputs:
+      symbol:
+        description: "USDT perpetual symbol, for example BTCUSDT"
+        required: true
+        default: "BTCUSDT"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  public-market-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Check public Binance endpoints
+        run: |
+          python -m backend.market_data.public_api_smoke_test --symbol "${{ inputs.symbol }}"
