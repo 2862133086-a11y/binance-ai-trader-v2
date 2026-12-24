@@ -1,0 +1,246 @@
+"""山寨币异常波动研究模块。
+
+只识别异动、冲高衰竭和潜在反转，不生成可直接执行的交易信号。
+反转观察结果仍必须经过 TradingEngine 和做空专项风控审核。
+"""
+
+import math
+from statistics import median
+
+from backend.market_data.data_validator import validate_kline
+
+
+def _valid_number(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(float(value))
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
+def _validate_configuration(
+    lookback,
+    volume_period,
+    pump_return_threshold,
+    volume_surge_threshold,
+    exhaustion_wick_ratio,
+    exhaustion_close_location,
+):
+    if (
+        isinstance(lookback, bool)
+        or not isinstance(lookback, int)
+        or lookback < 2
+    ):
+        raise ValueError("lookback必须是至少2的整数")
+
+    if (
+        isinstance(volume_period, bool)
+        or not isinstance(volume_period, int)
+        or volume_period < 3
+    ):
+        raise ValueError("volume_period必须是至少3的整数")
+
+    for name, value in (
+        ("pump_return_threshold", pump_return_threshold),
+        ("volume_surge_threshold", volume_surge_threshold),
+        ("exhaustion_wick_ratio", exhaustion_wick_ratio),
+        ("exhaustion_close_location", exhaustion_close_location),
+    ):
+        if not _valid_number(value):
+            raise ValueError(f"{name}必须是有限数字")
+
+    if not 0 < pump_return_threshold < 5:
+        raise ValueError("pump_return_threshold必须在0和5之间")
+
+    if volume_surge_threshold <= 1:
+        raise ValueError("volume_surge_threshold必须大于1")
+
+    if not 0 < exhaustion_wick_ratio < 1:
+        raise ValueError("exhaustion_wick_ratio必须在0和1之间")
+
+    if not 0 < exhaustion_close_location < 1:
+        raise ValueError("exhaustion_close_location必须在0和1之间")
+
+
+def analyze_altcoin_anomaly(
+    klines,
+    lookback=12,
+    volume_period=20,
+    pump_return_threshold=0.20,
+    volume_surge_threshold=3.0,
+    exhaustion_wick_ratio=0.45,
+    exhaustion_close_location=0.35,
+):
+    """识别山寨币放量急涨、冲高衰竭和潜在反转。
+
+    参数：
+    - klines：按时间升序排列的已收盘OHLCV字典列表。
+    - lookback：用于计算急涨幅度的最近K线数量。
+    - volume_period：泵升窗口之前的成交量基准周期。
+    - pump_return_threshold：窗口内最高价相对窗口前收盘价的涨幅阈值。
+    - volume_surge_threshold：泵升窗口平均成交量相对历史中位数的倍数。
+    - exhaustion_wick_ratio：上影线占整根K线振幅的最低比例。
+    - exhaustion_close_location：收盘价处于K线振幅下方的比例阈值。
+
+    输出仅用于研究和预警，不代表上涨/下跌概率，也不授权自动做空。
+    """
+    _validate_configuration(
+        lookback,
+        volume_period,
+        pump_return_threshold,
+        volume_surge_threshold,
+        exhaustion_wick_ratio,
+        exhaustion_close_location,
+    )
+
+    required_count = lookback + volume_period + 1
+    if not isinstance(klines, list) or len(klines) < required_count:
+        return {
+            "status": "insufficient_data",
+            "stage": "unknown",
+            "reason": f"至少需要{required_count}根已收盘K线",
+            "short_executable": False,
+        }
+
+    for index, candle in enumerate(klines):
+        if not validate_kline(candle):
+            return {
+                "status": "error",
+                "stage": "invalid_data",
+                "reason": f"第{index}根K线OHLCV数据无效",
+                "short_executable": False,
+            }
+
+    recent = klines[-lookback:]
+    reference_close = float(klines[-lookback - 1]["close"])
+    if reference_close <= 0:
+        return {
+            "status": "error",
+            "stage": "invalid_data",
+            "reason": "泵升窗口参考收盘价无效",
+            "short_executable": False,
+        }
+
+    baseline = [
+        float(item["volume"])
+        for item in klines[
+            -(lookback + volume_period + 1):-lookback
+        ]
+    ]
+    baseline_volume = median(baseline)
+    if not math.isfinite(baseline_volume) or baseline_volume <= 0:
+        return {
+            "status": "insufficient_data",
+            "stage": "unknown",
+            "reason": "历史成交量基准为零或无效",
+            "short_executable": False,
+        }
+
+    recent_volume = math.fsum(
+        float(item["volume"])
+        for item in recent
+    ) / lookback
+    volume_surge = recent_volume / baseline_volume
+
+    peak_price = max(float(item["high"]) for item in recent)
+    pump_return = peak_price / reference_close - 1.0
+
+    latest = klines[-1]
+    latest_open = float(latest["open"])
+    latest_high = float(latest["high"])
+    latest_low = float(latest["low"])
+    latest_close = float(latest["close"])
+    latest_range = latest_high - latest_low
+
+    if latest_range > 0:
+        upper_wick_ratio = (
+            latest_high - max(latest_open, latest_close)
+        ) / latest_range
+        close_location = (
+            latest_close - latest_low
+        ) / latest_range
+    else:
+        upper_wick_ratio = 0.0
+        close_location = 0.5
+
+    previous = klines[-2]
+    previous_low = float(previous["low"])
+    previous_close = float(previous["close"])
+
+    pump_detected = (
+        pump_return >= pump_return_threshold
+        and volume_surge >= volume_surge_threshold
+    )
+
+    exhaustion_signal = (
+        upper_wick_ratio >= exhaustion_wick_ratio
+        or close_location <= exhaustion_close_location
+        or (
+            latest_close < previous_close
+            and volume_surge >= volume_surge_threshold
+        )
+    )
+
+    reversal_confirmed = (
+        pump_detected
+        and latest_close < previous_low
+        and latest_close < latest_open
+        and latest_close < previous_close
+        and volume_surge >= 1.0
+    )
+
+    if reversal_confirmed:
+        stage = "reversal_confirmed"
+    elif pump_detected and exhaustion_signal:
+        stage = "exhaustion_watch"
+    elif pump_detected:
+        stage = "pump_detected"
+    else:
+        stage = "normal"
+
+    price_score = min(
+        35.0,
+        max(0.0, pump_return / pump_return_threshold * 35.0),
+    )
+    volume_score = min(
+        30.0,
+        max(
+            0.0,
+            (volume_surge - 1.0)
+            / (volume_surge_threshold - 1.0)
+            * 30.0,
+        ),
+    )
+    exhaustion_score = (
+        20.0 if pump_detected and exhaustion_signal else 0.0
+    )
+    reversal_score = 15.0 if reversal_confirmed else 0.0
+    score = round(
+        min(
+            100.0,
+            price_score
+            + volume_score
+            + exhaustion_score
+            + reversal_score,
+        ),
+        2,
+    )
+
+    return {
+        "status": "success",
+        "stage": stage,
+        "anomaly_score": score,
+        "pump_return": round(pump_return, 6),
+        "volume_surge": round(volume_surge, 4),
+        "upper_wick_ratio": round(upper_wick_ratio, 4),
+        "close_location": round(close_location, 4),
+        "pump_detected": pump_detected,
+        "exhaustion_signal": bool(exhaustion_signal and pump_detected),
+        "reversal_confirmed": reversal_confirmed,
+        "short_executable": False,
+        "warning": (
+            "反转确认仅是研究预警，不能单独作为做空依据；"
+            "仍须通过趋势、结构、流动性、波动率和做空专项审核。"
+        ),
+    }
