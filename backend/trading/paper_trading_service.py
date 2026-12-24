@@ -467,13 +467,27 @@ class PaperTradingService:
         def register_paper_order(symbol, side, quantity, entry_price):
             order_id = uuid.uuid4().hex
             created_at = time.time()
-            self.order_state_store.register_order(
-                account_key=self.account_key,
+            intent = {
+                "intent_type": "OPEN",
+                "symbol": symbol,
+                "side": side,
+                "quantity": float(quantity),
+                "stop_loss": float(analysis["stop_loss"]),
+                "take_profit": (
+                    None if analysis.get("take_profit") is None
+                    else float(analysis["take_profit"])
+                ),
+                "is_altcoin": analysis["is_altcoin"],
+                "short_approved": analysis["short_approved"],
+            }
+            self.order_state_store.register_order_with_intent(
                 lease_owner_id=(self.account_lease_owner_id if self.require_account_lease and self._account_lease_acquired else None),
                 order_id=order_id,
                 symbol=symbol,
                 side="BUY" if side == "long" else "SELL",
                 quantity=quantity,
+                account_key=self.account_key,
+                intent=intent,
                 created_at=created_at,
             )
             self.order_state_store.apply_event(
