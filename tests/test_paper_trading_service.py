@@ -1559,3 +1559,59 @@ def test_reconciliation_report_detects_close_fill_quantity_drift(tmp_path):
     assert item["position_fill_quantity_matches"] is False
     assert item["account_position_matches_order"] is False
     assert item["automatic_replay_allowed"] is False
+
+
+def test_account_lease_heartbeat_renews_while_service_is_idle(tmp_path, monkeypatch):
+    store = PaperOrderStateStore(tmp_path / "lease-heartbeat.sqlite3")
+    renew_called = __import__("threading").Event()
+    original_renew = store.renew_account_lease
+
+    def observed_renew(account_key, owner_id, *, ttl_seconds):
+        result = original_renew(
+            account_key, owner_id, ttl_seconds=ttl_seconds,
+        )
+        renew_called.set()
+        return result
+
+    monkeypatch.setattr(store, "renew_account_lease", observed_renew)
+    service = PaperTradingService(
+        order_state_store=store,
+        account_key="lease-heartbeat",
+        require_account_lease=True,
+        account_lease_ttl_seconds=5,
+    )
+    try:
+        initial = store.get_account_lease("lease-heartbeat")
+        assert renew_called.wait(timeout=3)
+        renewed = store.get_account_lease("lease-heartbeat")
+        assert renewed["owner_id"] == service.account_lease_owner_id
+        assert renewed["lease_until"] > initial["lease_until"]
+        assert service._account_lease_acquired is True
+    finally:
+        assert service.close() is True
+        assert service._lease_heartbeat_thread is None or not service._lease_heartbeat_thread.is_alive()
+
+
+def test_account_lease_heartbeat_failure_fences_service(tmp_path, monkeypatch):
+    store = PaperOrderStateStore(tmp_path / "lease-heartbeat-failure.sqlite3")
+    renew_called = __import__("threading").Event()
+
+    def failed_renew(account_key, owner_id, *, ttl_seconds):
+        renew_called.set()
+        return False
+
+    monkeypatch.setattr(store, "renew_account_lease", failed_renew)
+    service = PaperTradingService(
+        order_state_store=store,
+        account_key="lease-heartbeat-failure",
+        require_account_lease=True,
+        account_lease_ttl_seconds=5,
+    )
+    assert renew_called.wait(timeout=3)
+    assert service._account_lease_acquired is False
+    blocked = service.register_partial_open_order(
+        "BTCUSDT", "long", 0.01, stop_loss=95,
+    )
+    assert blocked["status"] == "reconciliation_required"
+    assert blocked["reason"]
+    service.close()
