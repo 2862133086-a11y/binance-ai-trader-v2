@@ -145,6 +145,8 @@ def test_runtime_runs_one_paper_only_cycle_and_shuts_down_all_workers():
     assert result["shutdown_clean"] is True
     assert result["execute_enabled"] is False
     assert result["cycles"] == 1
+    assert result["scanned_symbol_count"] == 2
+    assert len(result["results"]) == 2
     assert [call["symbol"] for call in service.symbol_calls] == [
         "BTCUSDT", "SOLUSDT"
     ]
