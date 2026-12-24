@@ -788,6 +788,7 @@ class FundingArbitragePaperTrader:
                 timestamp_ms - position["last_accounting_timestamp_ms"]
             ) / 3_600_000
             final_borrow_cost = 0.0
+            final_borrow_rate_event = None
             if position["spot_side"] == "short":
                 final_borrow_cost = (
                     position["spot_quantity"]
@@ -795,6 +796,14 @@ class FundingArbitragePaperTrader:
                     * position["spot_borrow_rate_per_hour"]
                     * elapsed_hours
                 )
+                final_borrow_rate_event = {
+                    "start_time_ms": position["last_accounting_timestamp_ms"],
+                    "end_time_ms": timestamp_ms,
+                    "effective_rate_per_hour": position["spot_borrow_rate_per_hour"],
+                    "borrow_cost_usdt": final_borrow_cost,
+                    "spot_price_usdt": float(spot_reference_price),
+                    "source": "final_close_interval_last_known_rate",
+                }
 
             gross_pnl = spot_pnl + perp_pnl
             net_pnl = (
@@ -838,6 +847,10 @@ class FundingArbitragePaperTrader:
                 "gross_pnl_usdt": round(gross_pnl, 8),
                 "closing_fees_usdt": round(closing_fees, 8),
                 "final_borrow_cost_usdt": round(final_borrow_cost, 8),
+                "total_borrow_cost_usdt": round(
+                    position["borrow_cost_usdt"] + final_borrow_cost, 8
+                ),
+                "final_borrow_rate_event": copy.deepcopy(final_borrow_rate_event),
                 "net_pnl_usdt": round(net_pnl, 8),
                 "final_balance": round(self.balance, 8),
                 "bankrupt": self.bankrupt,
