@@ -37,3 +37,11 @@ jobs:
 
       - name: 构建只读山寨币监控镜像
         run: docker build --tag binance-ai-trader-v2:ci .
+
+      - name: 验证容器非root运行和只读文件系统兼容性
+        run: |
+          docker run --rm --read-only \
+            --tmpfs /tmp:rw,noexec,nosuid,size=64m \
+            --tmpfs /app/data:rw,size=16m,mode=1777 \
+            --entrypoint python binance-ai-trader-v2:ci \
+            -c "import os; assert os.getuid() == 10001; from backend.strategy.altcoin_monitor import run_monitor; print('container smoke test passed')"
