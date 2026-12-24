@@ -48,6 +48,63 @@ def execute(coordinator, spot_fraction, perp_fraction):
     )
 
 
+
+def depth_book(*, timestamp_ms=1_000, bid_quantity=1.0, ask_quantity=1.0):
+    return {
+        "timestamp_ms": timestamp_ms,
+        "bids": [["99_900", str(bid_quantity)]],
+        "asks": [["100_100", str(ask_quantity)]],
+    }
+
+
+def test_order_book_depth_simulation_opens_with_actual_vwaps():
+    coordinator, trader = make_coordinator()
+    result = coordinator.execute_from_order_books(
+        make_candidate(),
+        timestamp_ms=1_001,
+        spot_order_book=depth_book(),
+        perpetual_order_book=depth_book(),
+    )
+
+    assert result["status"] == "opened"
+    assert result["execution_source"] == "static_order_book_depth_simulation"
+    assert result["spot_fill"]["side"] == "BUY"
+    assert result["perpetual_fill"]["side"] == "SELL"
+    assert trader.position["spot_entry_price"] == 100_100
+    assert trader.position["perpetual_entry_price"] == 99_900
+
+
+def test_order_book_depth_imbalance_triggers_emergency_unwind():
+    coordinator, trader = make_coordinator()
+    result = coordinator.execute_from_order_books(
+        make_candidate(),
+        timestamp_ms=1_001,
+        spot_order_book=depth_book(ask_quantity=1.0),
+        perpetual_order_book=depth_book(bid_quantity=0.0001),
+    )
+
+    assert result["status"] == "emergency_unwind"
+    assert result["position_opened"] is False
+    assert result["estimated_emergency_cost_usdt"] > 0
+    assert trader.position is None
+
+
+def test_order_book_invalid_leg_rejects_both_before_paper_execution():
+    coordinator, trader = make_coordinator()
+    invalid_perpetual = depth_book(timestamp_ms=1)
+    result = coordinator.execute_from_order_books(
+        make_candidate(),
+        timestamp_ms=10_000,
+        spot_order_book=depth_book(timestamp_ms=10_000),
+        perpetual_order_book=invalid_perpetual,
+    )
+
+    assert result["status"] == "rejected"
+    assert "双腿均不执行" in result["reason"]
+    assert trader.position is None
+    assert trader.balance == 200
+
+
 def test_balanced_partial_fills_open_scaled_paper_position():
     coordinator, trader = make_coordinator()
     result = execute(coordinator, 0.5, 0.5)
