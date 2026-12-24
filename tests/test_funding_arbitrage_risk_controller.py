@@ -181,3 +181,57 @@ def test_controller_handles_no_open_position():
 
     assert result["status"] == "no_position"
     assert result["decision"] == "HOLD"
+
+
+
+def valid_margin_assumptions():
+    return {
+        "spot_collateral_rate": 1.0,
+        "perpetual_initial_margin_rate": 0.10,
+        "perpetual_maintenance_margin_rate": 0.005,
+        "additional_buffer_rate": 0.10,
+        "minimum_maintenance_coverage": 1.5,
+    }
+
+
+def test_margin_assumptions_with_sufficient_equity_keep_position_open():
+    trader = make_trader()
+    result = monitor(
+        FundingArbitrageRiskController(trader),
+        margin_equity_usdt=200,
+        margin_assumptions=valid_margin_assumptions(),
+    )
+
+    assert result["decision"] == "HOLD"
+    assert result["margin_estimate"]["decision"] == "MARGIN_OK"
+    assert result["action"] == "none"
+    assert trader.position is not None
+
+
+def test_margin_assumptions_with_insufficient_equity_require_paper_exit():
+    trader = make_trader()
+    result = monitor(
+        FundingArbitrageRiskController(trader),
+        margin_equity_usdt=20,
+        margin_assumptions=valid_margin_assumptions(),
+    )
+
+    assert result["decision"] == "EXIT_REQUIRED"
+    assert result["margin_estimate"]["decision"] == "INSUFFICIENT_INITIAL_MARGIN"
+    assert result["status"] == "exited"
+    assert result["action"] == "paper_position_closed"
+    assert trader.position is None
+
+
+def test_margin_assumptions_reject_missing_or_unknown_fields_without_mutation():
+    trader = make_trader()
+    assumptions = valid_margin_assumptions()
+    assumptions["unverified_exchange_rule"] = 0.2
+    result = monitor(
+        FundingArbitrageRiskController(trader),
+        margin_assumptions=assumptions,
+    )
+
+    assert result["status"] == "invalid"
+    assert result["decision"] == "PAUSE_AND_REFRESH"
+    assert trader.position is not None
