@@ -50,6 +50,7 @@ def get_historical_funding_settlement_events(
     start_time_ms,
     end_time_ms,
     limit=50,
+    allow_empty=False,
 ):
     """下载历史实际资金费事件，并匹配结算前最后一根已收盘现货1m K线。
 
