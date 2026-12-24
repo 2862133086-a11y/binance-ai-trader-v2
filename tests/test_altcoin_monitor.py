@@ -131,6 +131,8 @@ def test_monitor_can_run_without_persistence():
         {"max_symbols": 51},
         {"min_quote_volume": -1},
         {"max_iterations": 0},
+        {"max_log_bytes": 100},
+        {"backup_count": 0},
     ],
 )
 def test_monitor_rejects_invalid_configuration(kwargs):
@@ -189,3 +191,40 @@ def test_monitor_reports_progress_after_each_scan():
     assert len(progress) == 2
     assert progress[0]["iteration"] == 1
     assert progress[1]["iteration"] == 2
+
+
+
+def test_monitor_rotates_jsonl_logs_to_bounded_backups(tmp_path):
+    output = tmp_path / "alerts.jsonl"
+
+    result = run_monitor(
+        scanner=make_scanner(),
+        interval_seconds=60,
+        max_iterations=20,
+        output_path=output,
+        max_log_bytes=1024,
+        backup_count=2,
+        wait_fn=lambda seconds: False,
+    )
+
+    assert result["iterations"] == 20
+    assert output.exists()
+    assert (tmp_path / "alerts.jsonl.1").exists()
+    assert (tmp_path / "alerts.jsonl.2").exists()
+    assert output.stat().st_size <= 1024
+
+
+def test_monitor_rejects_single_report_larger_than_log_limit(tmp_path):
+    scanner = make_scanner({
+        "status": "success",
+        "payload": "x" * 2000,
+    })
+
+    with pytest.raises(RuntimeError, match="单条扫描报告"):
+        run_monitor(
+            scanner=scanner,
+            interval_seconds=60,
+            max_iterations=1,
+            output_path=tmp_path / "alerts.jsonl",
+            max_log_bytes=1024,
+        )
