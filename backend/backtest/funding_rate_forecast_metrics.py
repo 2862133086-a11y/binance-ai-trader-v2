@@ -59,6 +59,17 @@ def evaluate_funding_forecast_accuracy(forecast_snapshots, actual_settlements):
     if not isinstance(forecast_snapshots, list) or not isinstance(actual_settlements, list):
         return {"status": "error", "reason": "预测快照和实际结算数据必须为列表"}
 
+    all_records = [*actual_settlements, *forecast_snapshots]
+    symbol_required = any(
+        isinstance(record, dict) and "symbol" in record
+        for record in all_records
+    )
+    if symbol_required and any(
+        not isinstance(record, dict) or "symbol" not in record
+        for record in all_records
+    ):
+        return {"status": "error", "reason": "混合交易对评估时每条记录都必须提供symbol"}
+
     actual_by_time = {}
     expected_symbol = None
     for index, event in enumerate(actual_settlements):
@@ -80,6 +91,7 @@ def evaluate_funding_forecast_accuracy(forecast_snapshots, actual_settlements):
             or not isinstance(timestamp, int)
             or timestamp <= 0
             or not _finite(rate)
+            or abs(float(rate)) > 0.05
             or timestamp in actual_by_time
         ):
             return {"status": "error", "reason": f"第{index}条实际结算时间重复或数据无效"}
@@ -114,6 +126,7 @@ def evaluate_funding_forecast_accuracy(forecast_snapshots, actual_settlements):
             or forecast_time <= 0
             or forecast_time >= target_time
             or not _finite(predicted)
+            or abs(float(predicted)) > 0.05
             or not isinstance(source, str)
             or not source.strip()
         ):
