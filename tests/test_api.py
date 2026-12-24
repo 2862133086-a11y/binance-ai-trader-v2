@@ -42,6 +42,15 @@ class FakeService:
         return {"status": "active", "actor": actor}
 
 
+    def emergency_close_position(self, *, reason, actor):
+        self.actions.append(("emergency_close", reason, actor))
+        return {
+            "status": "closed",
+            "operator_id": actor,
+            "mode": "paper_only",
+        }
+
+
 def auth(key):
     return {"Authorization": f"Bearer {key}"}
 
@@ -232,3 +241,65 @@ def test_api_exposes_funding_research_opportunities_read_only(tmp_path):
     assert response.status_code == 200
     assert response.json()["count"] == 1
     store.close()
+
+def test_emergency_close_is_admin_only_and_records_operator_and_reason():
+    service = FakeService()
+    client = TestClient(create_app(
+        service=service, api_key=READ_KEY, admin_key=ADMIN_KEY,
+    ))
+    body = {"reason": "manual risk shutdown"}
+    assert client.post(
+        "/api/v1/paper/emergency-close",
+        headers=auth(READ_KEY),
+        json=body,
+    ).status_code == 401
+    assert client.post(
+        "/api/v1/paper/emergency-close",
+        headers=auth(ADMIN_KEY),
+        json=body,
+    ).status_code == 400
+
+    headers = {**auth(ADMIN_KEY), "X-Operator-ID": "risk-operator"}
+    response = client.post(
+        "/api/v1/paper/emergency-close",
+        headers=headers,
+        json=body,
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "status": "closed",
+        "operator_id": "risk-operator",
+        "mode": "paper_only",
+    }
+    assert service.actions == [
+        ("emergency_close", "manual risk shutdown", "risk-operator"),
+    ]
+
+
+def test_emergency_close_fails_closed_when_service_action_is_unavailable():
+    client = TestClient(create_app(
+        service=SimpleNamespace(),
+        api_key=READ_KEY,
+        admin_key=ADMIN_KEY,
+    ))
+    headers = {**auth(ADMIN_KEY), "X-Operator-ID": "risk-operator"}
+    response = client.post(
+        "/api/v1/paper/emergency-close",
+        headers=headers,
+        json={"reason": "manual"},
+    )
+    assert response.status_code == 503
+
+
+def test_emergency_close_rejects_invalid_reason():
+    client = TestClient(create_app(
+        service=FakeService(), api_key=READ_KEY, admin_key=ADMIN_KEY,
+    ))
+    headers = {**auth(ADMIN_KEY), "X-Operator-ID": "risk-operator"}
+    response = client.post(
+        "/api/v1/paper/emergency-close",
+        headers=headers,
+        json={"reason": ""},
+    )
+    assert response.status_code == 422
