@@ -100,3 +100,29 @@ def test_coordinator_rejects_second_open_while_position_is_active():
 
     assert second["status"] == "rejected"
     assert trader.get_state()["has_open_position"] is True
+
+def test_small_leg_residual_is_not_left_unreported():
+    coordinator, trader = make_coordinator()
+    result = coordinator.execute_open(
+        make_candidate(),
+        timestamp_ms=1_000,
+        spot_reference_price=100_000,
+        perpetual_reference_price=100_000,
+        spot_fill_fraction=1.0,
+        perpetual_fill_fraction=0.995,
+    )
+
+    assert result["status"] == "opened"
+    assert result["matched_notional_usdt"] == 79.6
+    assert result["residual_unhedged_notional_usdt"] == 0.4
+    assert result["estimated_residual_unwind_cost_usdt"] > 0
+    assert trader.position["spot_notional_usdt"] == trader.position["perpetual_notional_usdt"]
+
+
+def test_single_leg_emergency_cost_includes_entry_and_exit():
+    coordinator, _ = make_coordinator()
+    result = execute(coordinator, 1.0, 0.0)
+
+    expected = 80 * (2 * 0.0002 + 2 * 0.0001)
+    assert result["estimated_emergency_cost_usdt"] == expected
+
