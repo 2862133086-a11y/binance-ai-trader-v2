@@ -103,3 +103,33 @@ def test_retry_delay_has_maximum():
     )
 
     assert next_delay == 30
+
+
+
+def test_stop_during_websocket_creation_prevents_run_forever(monkeypatch):
+    client = BinanceFuturesWebSocket()
+    run_calls = []
+    close_calls = []
+
+    class FakeWebSocket:
+        def __init__(self, **kwargs):
+            # 模拟stop发生在start循环检查后、WebSocket对象赋值前。
+            client.stop()
+
+        def close(self):
+            close_calls.append(True)
+
+        def run_forever(self, **kwargs):
+            run_calls.append(True)
+
+    monkeypatch.setattr(
+        "backend.market_data.binance_websocket.websocket.WebSocketApp",
+        lambda url, **kwargs: FakeWebSocket(**kwargs),
+    )
+
+    client.start()
+
+    assert run_calls == []
+    assert close_calls == [True]
+    assert client.running is False
+    assert client.connected is False
