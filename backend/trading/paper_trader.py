@@ -116,6 +116,7 @@ class PaperTrader:
     allow_short: bool = False
 
     balance: float = field(init=False)
+    bankrupt: bool = field(default=False, init=False)
     last_stop_loss_timestamp: float | None = field(default=None, init=False)
     account_risk_manager: AccountRiskManager = field(init=False)
     position: Position | None = field(default=None, init=False)
@@ -187,6 +188,7 @@ class PaperTrader:
         position=_UNSET,
         history=None,
         risk_state=None,
+        bankrupt=None,
     ):
         """原子保存余额、持仓、历史和账户风险状态。"""
         if self.state_file is None:
@@ -212,6 +214,11 @@ class PaperTrader:
             if risk_state is None
             else risk_state
         )
+        selected_bankrupt = (
+            self.bankrupt if bankrupt is None else bankrupt
+        )
+        if not isinstance(selected_bankrupt, bool):
+            raise ValueError("破产标记必须是布尔值")
 
         payload = {
             "version": 1,
@@ -224,6 +231,7 @@ class PaperTrader:
             "allow_short": self.allow_short,
             "last_stop_loss_timestamp": self.last_stop_loss_timestamp,
             "balance": selected_balance,
+            "bankrupt": selected_bankrupt,
             "position": (
                 asdict(selected_position)
                 if selected_position is not None
@@ -333,8 +341,14 @@ class PaperTrader:
             )
 
         balance = payload.get("balance")
-        if not _valid_number(balance) or balance < 0:
-            raise ValueError("持久化账户余额无效")
+        bankrupt = payload.get("bankrupt", False)
+        if (
+            not _valid_number(balance)
+            or not isinstance(bankrupt, bool)
+            or (balance < 0 and not bankrupt)
+            or (bankrupt and balance >= 0)
+        ):
+            raise ValueError("持久化账户余额或破产标记无效")
         balance = float(balance)
 
         history = payload.get("history")
@@ -624,6 +638,7 @@ class PaperTrader:
 
         self.last_stop_loss_timestamp = last_stop_loss_timestamp
         self.balance = balance
+        self.bankrupt = bankrupt
         self.history = history
         self.position = position
 
@@ -640,6 +655,9 @@ class PaperTrader:
         take_profit=None,
     ):
         """开设模拟仓位，必须通过风险审核并可选设置止盈。"""
+
+        if self.bankrupt or self.balance <= 0:
+            raise ValueError("模拟账户已破产或权益耗尽，禁止新开仓")
 
         if self.position is not None:
             raise ValueError("当前已有持仓，不能重复开仓")
@@ -912,8 +930,7 @@ class PaperTrader:
         if not all(_valid_number(value) for value in calculated_values):
             raise ValueError("平仓计算结果异常，拒绝更新账户")
 
-        if new_balance < 0:
-            raise ValueError("平仓后账户余额不能为负数")
+        new_bankrupt = new_balance < 0
 
         result = {
             "symbol": p.symbol,
@@ -933,6 +950,7 @@ class PaperTrader:
             "exit_slippage": round(exit_slippage, 8),
             "net_pnl": round(net_pnl, 8),
             "balance": round(new_balance, 8),
+            "bankrupt": new_bankrupt,
             "reason": reason.strip(),
             "is_altcoin": p.is_altcoin,
         }
@@ -949,6 +967,7 @@ class PaperTrader:
                 balance=new_balance,
                 position=None,
                 history=[*self.history, result],
+                bankrupt=new_bankrupt,
             )
         except ValueError:
             self.account_risk_manager.restore(previous_risk_state)
@@ -958,6 +977,7 @@ class PaperTrader:
             raise
 
         self.balance = new_balance
+        self.bankrupt = new_bankrupt
         self.history.append(result)
         self.position = None
 
