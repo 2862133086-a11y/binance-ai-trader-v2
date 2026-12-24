@@ -4,6 +4,8 @@
 本模块只生成对比报告，不自动挑选或部署策略。
 """
 
+import copy
+
 from backend.backtest.strategy_comparison import (
     compare_walk_forward_results,
 )
@@ -29,6 +31,8 @@ def run_strategy_experiments(
         engine_config = {}
     if not isinstance(engine_config, dict):
         raise ValueError("engine_config必须是字典")
+    if not isinstance(prices, list):
+        raise ValueError("prices必须是历史K线列表")
 
     results = {}
     for name, factory in strategy_factories.items():
@@ -39,7 +43,7 @@ def run_strategy_experiments(
 
         try:
             results[name] = run_walk_forward(
-                prices=prices,
+                prices=copy.deepcopy(prices),
                 strategy_factory=factory,
                 warmup_candles=warmup_candles,
                 test_candles=test_candles,
