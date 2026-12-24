@@ -531,3 +531,8 @@
 - [x] 新增“SQLite结构与订单事件链均合法、但账户持仓与开仓订单累计成交量脱节”的备份篡改测试；备份校验在恢复前拒绝该逻辑损坏。
 - [x] 跨表语义校验最终CI #1459成功：1881 passed；Docker构建、pip-audit和CycloneDX SBOM生成/上传通过：https://github.com/2862133086-a11y/binance-ai-trader-v2/actions/runs/51621891676
 - [!] 对于没有 entry_order_id 的旧版/手工持仓，校验保留兼容，不强行虚构订单关联；恢复后仍须进行PaperTrader语义校验与服务层执行就绪检查。
+
+- [x] 新增真实只读文件系统故障回归：将SQLite从WAL切换到DELETE日志模式后，对数据库文件和父目录撤销写权限，触发真实SQLite写入失败；确认PaperTrader不提前更新余额/持仓，订单仍保持SUBMITTED且成交量为零。
+- [x] 该测试验证文件系统权限拒绝路径，而不只是mock存储方法抛错；失败后恢复测试目录权限，避免污染后续测试清理。
+- [x] 只读文件系统回归CI #1461成功：1882 passed；Docker构建、pip-audit、CycloneDX SBOM生成及上传均通过：https://github.com/2862133086-a11y/binance-ai-trader-v2/actions/runs/51622182531
+- [!] 尚未模拟真正磁盘耗尽、I/O错误、断电与硬件缓存丢失；只读权限故障不能替代这些灾备演练。
