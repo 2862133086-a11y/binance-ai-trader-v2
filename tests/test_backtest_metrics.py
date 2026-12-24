@@ -496,3 +496,17 @@ def test_equity_curve_initial_balance_mismatch_is_rejected():
 
     with pytest.raises(ValueError):
         calculate_backtest_metrics(result)
+
+def test_inconsistent_gross_pnl_and_fees_are_rejected():
+    """毛盈亏减去手续费必须等于净盈亏。"""
+    result = make_result([
+        make_trade(
+            10,
+            210,
+            gross_pnl=15,
+            fees=2,
+        ),
+    ])
+
+    with pytest.raises(ValueError):
+        calculate_backtest_metrics(result)
