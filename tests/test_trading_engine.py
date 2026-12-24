@@ -1,3 +1,4 @@
+import math
 import time
 
 import pytest
@@ -420,3 +421,61 @@ def test_update_price_closes_position_on_fresh_stop_price():
     assert result["status"] == "closed"
     assert result["trade"]["reason"] == "stop_loss"
     assert trader.position is None
+
+
+def test_full_real_analysis_to_paper_execution_pipeline():
+    interval_ms = 300_000
+    now_ms = int(time.time() * 1000)
+    first_open_time = (
+        now_ms // interval_ms - 100
+    ) * interval_ms
+
+    klines = []
+
+    for index in range(100):
+        close = (
+            100
+            + index * 0.1
+            + 2 * math.sin(index * math.pi / 5)
+        )
+        open_time = first_open_time + index * interval_ms
+
+        klines.append({
+            "open_time": open_time,
+            "close_time": open_time + interval_ms - 1,
+            "open": close,
+            "high": close + 0.5,
+            "low": close - 0.5,
+            "close": close,
+            "volume": 1000,
+        })
+
+    trader = PaperTrader(
+        initial_balance=200,
+        fee_rate=0.001,
+        slippage_rate=0.0005,
+    )
+    engine = TradingEngine(paper_trader=trader)
+
+    analysis = engine.analyze(
+        "BTCUSDT",
+        klines,
+        interval="5m",
+    )
+
+    assert analysis["status"] == "success"
+    assert analysis["decision"] == "LONG"
+    assert analysis["stop_loss"] < analysis["current_price"]
+
+    execution = engine.execute(
+        analysis,
+        entry_price=analysis["current_price"],
+        entry_timestamp=time.time(),
+        entry_symbol="BTCUSDT",
+    )
+
+    assert execution["status"] == "executed"
+    assert trader.position is not None
+    assert trader.position.side == "long"
+    assert execution["risk_amount"] <= 1.0
+    assert execution["position_value"] <= 40.0
