@@ -1746,6 +1746,7 @@ class PaperTradingService:
                 name=f"paper-position-guard-{self.account_key}",
                 daemon=True,
             )
+            thread._paper_interval = float(interval_seconds)
             self._position_guard_thread = thread
             thread.start()
             return True
