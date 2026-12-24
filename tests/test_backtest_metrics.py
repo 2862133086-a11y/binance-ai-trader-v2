@@ -949,3 +949,21 @@ def test_equity_curve_drawdown_reaches_100_percent():
     assert metrics["net_profit"] == -200
     assert metrics["max_drawdown"] == 100
     assert metrics["total_return"] == -100
+def test_equity_curve_recovers_after_zero_balance():
+    """资金归零后恢复，历史最大回撤仍应保留100%。"""
+    result = make_result(
+        trades=[
+            make_trade(-200, 0),
+            make_trade(50, 50),
+        ],
+        initial_balance=200,
+    )
+
+    result["equity_curve"] = [200, 0, 50]
+
+    metrics = calculate_backtest_metrics(result)
+
+    assert metrics["total_trades"] == 2
+    assert metrics["net_profit"] == -150
+    assert metrics["max_drawdown"] == 100
+    assert metrics["total_return"] == -75
