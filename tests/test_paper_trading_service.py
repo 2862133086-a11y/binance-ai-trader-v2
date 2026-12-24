@@ -1615,7 +1615,37 @@ def test_account_lease_heartbeat_failure_fences_service(tmp_path, monkeypatch):
     )
     assert blocked["status"] == "reconciliation_required"
     assert blocked["reason"]
-    service.close()
+    trader = service.trading_engine.paper_trader
+    assert service.close() is True
+    assert store.get_account_lease("lease-heartbeat-failure") is None
+    # close后不能清空旧owner标识，否则直接调用PaperTrader会绕过租约fencing。
+    with pytest.raises(RuntimeError, match="账户租约不存在"):
+        trader._persist_state(balance=trader.balance - 1)
+
+
+def test_account_lease_guard_fails_closed_on_storage_error(tmp_path, monkeypatch):
+    import sqlite3
+
+    store = PaperOrderStateStore(tmp_path / "lease-storage-error.sqlite3")
+    service = PaperTradingService(
+        order_state_store=store,
+        account_key="lease-storage-error",
+        require_account_lease=True,
+        account_lease_ttl_seconds=60,
+    )
+
+    def broken_renew(*args, **kwargs):
+        raise sqlite3.OperationalError("database is temporarily unavailable")
+
+    monkeypatch.setattr(store, "renew_account_lease", broken_renew)
+    blocked = service.register_partial_open_order(
+        "BTCUSDT", "long", 0.01, stop_loss=95,
+    )
+    assert blocked["status"] == "reconciliation_required"
+    assert "租约续租失败" in blocked["reason"]
+    assert service._account_lease_acquired is False
+    assert service.close() is True
+    assert store.get_account_lease("lease-storage-error") is None
 
 
 def test_default_service_take_profit_atomically_fills_close_order_and_persists_intent(tmp_path):
