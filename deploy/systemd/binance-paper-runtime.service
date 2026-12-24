@@ -14,7 +14,7 @@ Environment=PYTHONDONTWRITEBYTECODE=1
 StateDirectory=binance-ai-trader
 StateDirectoryMode=0700
 UMask=0077
-ExecStart=/usr/bin/python3 -m backend.trading.paper_runtime
+ExecStart=/opt/binance-ai-trader-v2/.venv/bin/python -m backend.trading.paper_runtime
 Restart=on-failure
 RestartSec=15
 TimeoutStopSec=30
