@@ -139,6 +139,104 @@ class BinanceKlineProvider:
         return kline
 
     @staticmethod
+    def _validate_raw_kline_time(kline, interval, current_time):
+        """即使K线尚未收盘，也必须校验其周期边界和时间真实性。"""
+        open_time = kline["open_time"]
+        close_time = kline["close_time"]
+
+        if open_time > current_time:
+            raise ValueError("K线开盘时间位于未来")
+
+        if interval == "1M":
+            try:
+                open_date = datetime.fromtimestamp(
+                    open_time / 1000,
+                    tz=timezone.utc,
+                )
+            except (ValueError, OverflowError, OSError):
+                raise ValueError("月线开盘时间无效") from None
+
+            if (
+                open_date.day != 1
+                or open_date.hour != 0
+                or open_date.minute != 0
+                or open_date.second != 0
+                or open_date.microsecond != 0
+            ):
+                raise ValueError("月线开盘时间没有对齐UTC自然月")
+
+            if open_date.month == 12:
+                next_month = datetime(
+                    open_date.year + 1,
+                    1,
+                    1,
+                    tzinfo=timezone.utc,
+                )
+            else:
+                next_month = datetime(
+                    open_date.year,
+                    open_date.month + 1,
+                    1,
+                    tzinfo=timezone.utc,
+                )
+
+            expected_close_time = (
+                int(next_month.timestamp() * 1000) - 1
+            )
+        else:
+            checker = KlineIntegrityChecker(interval)
+            offset = 4 * 86_400_000 if interval == "1w" else 0
+
+            if (open_time - offset) % checker.interval_ms != 0:
+                raise ValueError("K线开盘时间没有对齐UTC周期边界")
+
+            expected_close_time = (
+                open_time + checker.interval_ms - 1
+            )
+
+        if close_time != expected_close_time:
+            raise ValueError("K线时间跨度与请求周期不匹配")
+
+    @staticmethod
+    def _validate_raw_kline_sequence(klines, interval):
+        """检查原始响应（包括未收盘K线）的顺序、重复和缺失周期。"""
+        if len(klines) < 2:
+            return
+
+        timestamps = [item["open_time"] for item in klines]
+
+        for index in range(1, len(timestamps)):
+            previous_time = timestamps[index - 1]
+            current_time_value = timestamps[index]
+
+            if current_time_value <= previous_time:
+                raise ValueError("原始K线存在重复时间戳或时间顺序倒退")
+
+            if interval == "1M":
+                previous_date = datetime.fromtimestamp(
+                    previous_time / 1000,
+                    tz=timezone.utc,
+                )
+                current_date = datetime.fromtimestamp(
+                    current_time_value / 1000,
+                    tz=timezone.utc,
+                )
+                month_difference = (
+                    (current_date.year - previous_date.year) * 12
+                    + current_date.month
+                    - previous_date.month
+                )
+                if month_difference != 1:
+                    raise ValueError("原始月线存在缺失周期")
+            else:
+                checker = KlineIntegrityChecker(interval)
+                if (
+                    current_time_value - previous_time
+                    != checker.interval_ms
+                ):
+                    raise ValueError("原始K线存在缺失或异常周期")
+
+    @staticmethod
     def _check_monthly_klines(klines, current_time):
         """按照 UTC 自然月检查月线完整性。"""
 
@@ -359,6 +457,7 @@ class BinanceKlineProvider:
         now_ms = int(time.time() * 1000)
 
         parsed = []
+        raw_klines = []
 
         for index, raw in enumerate(payload):
             kline = self._parse_kline(raw)
@@ -372,13 +471,42 @@ class BinanceKlineProvider:
                     "data": [],
                 }
 
-            # 未收盘的 K 线不进入后续检查和缓存
+            try:
+                self._validate_raw_kline_time(
+                    kline,
+                    interval,
+                    now_ms,
+                )
+            except ValueError as error:
+                return {
+                    "status": "error",
+                    "message": (
+                        f"第{index}条币安 K 线时间无效：{error}"
+                    ),
+                    "data": [],
+                }
+
+            raw_klines.append(kline)
+
+            # 未收盘的 K 线不进入指标计算，但必须先通过结构校验
             if kline["close_time"] >= now_ms:
                 continue
 
             parsed.append(kline)
 
-        # 先检查原始顺序、重复数据、缺失周期和时间边界
+        try:
+            self._validate_raw_kline_sequence(
+                raw_klines,
+                interval,
+            )
+        except (ValueError, TypeError, OverflowError) as error:
+            return {
+                "status": "error",
+                "message": f"原始K线序列检查失败：{error}",
+                "data": [],
+            }
+
+        # 再检查已收盘K线的连续性和完整性
         # 不提前排序，也不自动去重，避免掩盖异常
         try:
             integrity = self._validate_integrity(
