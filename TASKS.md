@@ -421,3 +421,12 @@
 - [x] 增加端到端回归测试，证明存在未终结订单时 evaluate_symbol(execute=True) 会在获取K线/行情之前返回 reconciliation_required，不会继续进入策略和模拟开仓流程。
 - [x] 最新代码提交 c25296f 的 CI #1396 成功：1846 passed；Docker构建、非root/只读容器检查、pip-audit、CycloneDX SBOM全部通过：https://github.com/2862133086-a11y/binance-ai-trader-v2/actions/runs/51612399137
 - [x] 就绪门禁文档提交 199d83e 的 CI #1395 成功：1845 passed；Docker与安全审计流水线通过：https://github.com/2862133086-a11y/binance-ai-trader-v2/actions/runs/51612374615
+
+
+### 2026-12-24 持久化快照语义校验补强
+
+- [x] 开仓就绪检查除SQLite JSON/哈希校验外，使用与当前账户相同的初始余额、手续费、滑点、风险限额、做空开关及冷却配置，创建无持久化副作用的校验实例并执行PaperTrader完整状态语义加载校验。
+- [x] 快照JSON结构虽合法但账户语义非法（例如余额为负且bankrupt=false）时，返回reconciliation_required并禁止新开仓。
+- [x] 新增语义损坏快照回归测试；最新代码CI #1399成功，1847 passed，Docker、非root/只读容器检查、pip-audit、CycloneDX SBOM全部通过：https://github.com/2862133086-a11y/binance-ai-trader-v2/actions/runs/51612694600
+- [x] 前置文档提交CI #1397成功（1846 passed）：https://github.com/2862133086-a11y/binance-ai-trader-v2/actions/runs/51612607954
+- [!] 就绪校验仍是本地账本一致性保护，不等于交易所实际成交核对；当前系统为纸面模拟，不存在真实交易所订单可自动核实。
