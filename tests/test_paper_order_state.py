@@ -509,6 +509,9 @@ def test_close_intent_requires_position_identity_and_reason(tmp_path):
 
 def test_commit_account_cancel_atomically_updates_snapshot_order_and_event(tmp_path):
     store = make_store(tmp_path)
+    store.save_account_snapshot(
+        "paper-main", {"balance": 200, "position": None}, expected_version=0,
+    )
     order = store.register_order("atomic-cancel", "BTCUSDT", "BUY", 2, created_at=1)
     submitted = store.apply_event(
         order.order_id, event_id="atomic-cancel-submit",
@@ -517,9 +520,6 @@ def test_commit_account_cancel_atomically_updates_snapshot_order_and_event(tmp_p
     pending = store.apply_event(
         order.order_id, event_id="atomic-cancel-pending",
         status="CANCEL_PENDING", expected_version=submitted.version, event_time=3,
-    )
-    store.save_account_snapshot(
-        "paper-main", {"balance": 200, "position": None}, expected_version=0,
     )
     result = store.commit_account_cancel(
         "paper-main", {"balance": 200, "position": None},
@@ -543,6 +543,7 @@ def test_commit_account_cancel_atomically_updates_snapshot_order_and_event(tmp_p
 
 def test_commit_account_cancel_rolls_back_on_stale_account_version(tmp_path):
     store = make_store(tmp_path)
+    store.save_account_snapshot("paper-main", {"balance": 200}, expected_version=0)
     order = store.register_order("atomic-cancel-cas", "BTCUSDT", "BUY", 1, created_at=1)
     submitted = store.apply_event(
         order.order_id, event_id="atomic-cancel-cas-submit",
@@ -552,7 +553,6 @@ def test_commit_account_cancel_rolls_back_on_stale_account_version(tmp_path):
         order.order_id, event_id="atomic-cancel-cas-pending",
         status="CANCEL_PENDING", expected_version=submitted.version, event_time=3,
     )
-    store.save_account_snapshot("paper-main", {"balance": 200}, expected_version=0)
     with pytest.raises(RuntimeError, match="账户版本冲突"):
         store.commit_account_cancel(
             "paper-main", {"balance": 199},
@@ -623,6 +623,10 @@ def test_unscoped_legacy_order_writes_are_blocked_while_any_account_lease_is_act
 def test_account_lease_fences_atomic_partial_fill_commit(tmp_path):
     store = make_store(tmp_path)
     assert store.acquire_account_lease("lease-fill", "owner-a", ttl_seconds=60)
+    store.save_account_snapshot(
+        "lease-fill", {"balance": 200, "position": None},
+        expected_version=0, lease_owner_id="owner-a",
+    )
     order = store.register_order_with_intent(
         "lease-fill-order", "BTCUSDT", "BUY", 1,
         account_key="lease-fill",
@@ -636,10 +640,6 @@ def test_account_lease_fences_atomic_partial_fill_commit(tmp_path):
     submitted = store.apply_event(
         order.order_id, event_id="lease-fill-submit", status="SUBMITTED",
         expected_version=0, account_key="lease-fill", lease_owner_id="owner-a",
-    )
-    store.save_account_snapshot(
-        "lease-fill", {"balance": 200, "position": None},
-        expected_version=0, lease_owner_id="owner-a",
     )
     with pytest.raises(RuntimeError, match="owner不匹配"):
         store.commit_account_partial_fill(
