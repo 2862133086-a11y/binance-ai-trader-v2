@@ -176,3 +176,6 @@ trader = FundingArbitragePaperTrader(
 
 
 若需要从公开市场数据直接走完整的**纸面撮合**链路，可调用 `FundingArbitrageExecutionCoordinator.execute_from_public_order_books(candidate, ...)`。该方法先并行获取币安现货和永续订单簿，校验双腿接收时间偏差，再以本机当前时间检查快照新鲜度，最后进行静态深度撮合并把结果交给 PaperTrader。任何一腿数据失败或过期都会拒绝开仓。该入口不提交真实订单，不连接用户账户；静态深度撮合仍不等同真实成交。
+
+
+双腿订单状态路由区分“首腿已成交、对腿仍在活动中”和“某腿终态且另一腿仍需撤销”：前者返回 `awaiting_counterleg_completion`，等待对腿继续完成对冲；后者返回 `cancel_other_leg_required`。只有对腿终态后仍存在未对冲成交量，才进入紧急退出记账，不会把仍在活动的对腿误判为应立即取消。
