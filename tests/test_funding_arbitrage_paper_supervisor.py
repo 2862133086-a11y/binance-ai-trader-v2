@@ -306,6 +306,6 @@ def test_supervisor_applies_reentry_cooldown_after_emergency_unwind():
     result = supervisor.run_once()
 
     assert result["status"] == "cooldown"
-    assert result["remaining_ms"] == 3_599_000
+    assert result["cooldown_remaining_ms"] == 3_599_000
     assert entry.calls == 0
     assert lifecycle.calls == 0
