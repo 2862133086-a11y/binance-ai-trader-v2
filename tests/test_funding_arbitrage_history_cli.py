@@ -133,3 +133,26 @@ def test_history_cli_rejects_max_events_outside_bounds_without_network(monkeypat
     assert result == 2
     assert "50至200" in capsys.readouterr().err
 
+def test_history_cli_treats_empty_continuation_page_as_complete(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(
+        cli,
+        "get_historical_funding_settlement_events_paginated",
+        lambda symbol, **kwargs: {
+            "status": "success",
+            "data": [],
+            "has_more": False,
+            "next_start_time_ms": None,
+        },
+    )
+    result = cli.main([
+        "--symbol", "BTCUSDT",
+        "--start-time-ms", "1000",
+        "--end-time-ms", "2000",
+        "--database", str(tmp_path / "funding.sqlite3"),
+    ])
+    output = json.loads(capsys.readouterr().out)
+    assert result == 0
+    assert output["status"] == "success"
+    assert output["downloaded_events"] == 0
+    assert output["inserted_events"] == 0
+
