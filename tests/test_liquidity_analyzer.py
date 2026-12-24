@@ -189,3 +189,16 @@ def test_liquidity_analyzer_does_not_generate_trade_signal():
 
     assert "decision" not in result
     assert "signal" not in result
+
+
+def test_liquidity_lists_only_contain_levels_on_correct_side_of_price():
+    result = analyze_liquidity(
+        make_klines(100),
+        swing_highs=[90, 95, 105, 110],
+        swing_lows=[90, 95, 105, 110],
+    )
+
+    assert result["buy_side_liquidity"] == [105, 110]
+    assert result["sell_side_liquidity"] == [90, 95]
+    assert result["nearest_buy_side"] == 105
+    assert result["nearest_sell_side"] == 95
