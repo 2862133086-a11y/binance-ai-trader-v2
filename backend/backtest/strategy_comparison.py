@@ -64,7 +64,9 @@ def _validate_fold(fold, strategy_name, index):
         metrics["total_trades"] < 0
         or int(metrics["total_trades"]) != metrics["total_trades"]
         or metrics["winning_trades"] < 0
+        or int(metrics["winning_trades"]) != metrics["winning_trades"]
         or metrics["losing_trades"] < 0
+        or int(metrics["losing_trades"]) != metrics["losing_trades"]
         or metrics["winning_trades"] + metrics["losing_trades"]
         > metrics["total_trades"]
         or metrics["total_profit"] < 0
@@ -202,6 +204,7 @@ def compare_walk_forward_results(strategy_results):
 
     validated = {}
     reference_windows = None
+    reference_engine_config = None
 
     for strategy_name, result in strategy_results.items():
         if not isinstance(strategy_name, str) or not strategy_name.strip():
@@ -217,10 +220,23 @@ def compare_walk_forward_results(strategy_results):
                 f"{strategy_name}的Walk-forward结果无效"
             )
 
+        engine_config = result.get("engine_config")
+        if not isinstance(engine_config, dict):
+            raise ValueError(
+                f"{strategy_name}缺少回测引擎配置，无法保证比较公平"
+            )
+
         windows = [
             _validate_fold(fold, strategy_name, index)
             for index, fold in enumerate(result["folds"])
         ]
+
+        if reference_engine_config is None:
+            reference_engine_config = engine_config
+        elif engine_config != reference_engine_config:
+            raise ValueError(
+                "策略必须使用相同回测引擎配置才能比较"
+            )
 
         if reference_windows is None:
             reference_windows = windows
@@ -240,6 +256,7 @@ def compare_walk_forward_results(strategy_results):
         "status": "success",
         "strategies_compared": len(summaries),
         "shared_test_windows": len(reference_windows),
+        "shared_engine_config": reference_engine_config,
         "summaries": summaries,
         "selection_status": "manual_review_required",
         "selected_strategy": None,
