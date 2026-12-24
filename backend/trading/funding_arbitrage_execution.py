@@ -151,6 +151,8 @@ class FundingArbitrageExecutionCoordinator:
                 timestamp_ms=timestamp_ms,
                 spot_reference_price=spot_reference_price,
                 perpetual_reference_price=perpetual_reference_price,
+                spot_execution_price=spot_execution_price,
+                perpetual_execution_price=perpetual_execution_price,
             )
             if result.get("status") != "opened":
                 event = {
