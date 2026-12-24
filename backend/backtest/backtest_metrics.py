@@ -407,3 +407,21 @@ def calculate_backtest_metrics(result):
         ),
         "max_drawdown": max_drawdown,
     }
+def test_all_losing_trades_have_zero_profit_ratios():
+    """全部亏损时，盈利因子和平均盈亏比应为0。"""
+    result = make_result([
+        make_trade(-10, 190),
+        make_trade(-20, 170),
+        make_trade(-30, 140),
+    ])
+
+    metrics = calculate_backtest_metrics(result)
+
+    assert metrics["winning_trades"] == 0
+    assert metrics["losing_trades"] == 3
+    assert metrics["total_profit"] == 0
+    assert metrics["total_loss"] == 60
+    assert metrics["average_profit"] == 0
+    assert metrics["average_loss"] == 20
+    assert metrics["profit_factor"] == 0
+    assert metrics["average_win_loss_ratio"] == 0
