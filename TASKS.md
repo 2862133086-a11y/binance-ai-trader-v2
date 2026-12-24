@@ -373,3 +373,14 @@
 - [x] 新增测试覆盖：断线前排队回调被fence、gap通知仍正常、REST报价触发已有模拟持仓止损、REST失败不改变持仓、无关交易对不触发请求。
 - [x] 验收：代际隔离代码 CI run #1379（1827 passed）；REST持仓保护 CI run #1381（1830 passed）；Docker构建、非root/只读容器检查、pip-audit、CycloneDX SBOM均通过。代码验收链接：https://github.com/2862133086-a11y/binance-ai-trader-v2/actions/runs/51610401857
 - [!] 边界：这是断线/缺口事件触发的一次REST尽力保护，不是持续轮询的独立止损守护进程；若REST同时不可用，系统只能拒绝错误报价并要求恢复/人工核对，不能保证在行情与网络完全中断时成交。
+
+
+### 2026-12-24 独立周期性REST持仓保护
+
+- [x] PaperTradingService新增 monitor_open_position_once：仅对当前已存在的模拟持仓拉取对应交易对公开REST报价；报价必须成功、币种匹配且未过期，之后复用统一 update_price 流程，确保手续费/滑点/订单持久化/止损止盈逻辑不分叉。
+- [x] 新增 start_position_guard / stop_position_guard / get_position_guard_status：支持独立后台守护线程、1-300秒轮询间隔校验、重复启动保护、可控停止和状态读取；线程异常fail closed并记录reconciliation_required状态。
+- [x] 无持仓不发起REST请求；REST异常、无效/过期报价不修改账户持仓；止损触发后按原有纸面订单账本完成平仓。
+- [x] 新增生命周期、无持仓、REST失败、过期/错币种报价及止损执行测试。
+- [x] 验收：最新代码 CI run #1385 成功，1840 passed；Docker构建、容器非root/只读检查、pip-audit和CycloneDX SBOM均通过：https://github.com/2862133086-a11y/binance-ai-trader-v2/actions/runs/51610882403
+- [!] 运行接入注意：该守护线程通过显式 start_position_guard() 启动，不在构造函数中自动启动；部署入口应在模拟服务启动后显式启动，并在关闭时调用 stop_position_guard()。当前仓库没有统一的长期运行PaperTradingService应用入口，因此尚未验证部署进程会自动调用这两个生命周期方法。
+- [!] 故障边界：REST轮询受网络可用性和HTTP超时约束，不构成交易所原生止损单，也不能保证完全断网期间成交；任何报价不可用都保持持仓状态并报告需要恢复核对，不伪造平仓。
