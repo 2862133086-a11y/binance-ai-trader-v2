@@ -128,8 +128,8 @@ def request_json(url, *, timeout, opener, max_retries=MAX_RETRIES,
         raise ValueError("backoff_base_seconds 必须是 0 到 5 秒之间的有限数字") from error
     if not math.isfinite(base) or not 0 <= base <= MAX_RETRY_AFTER_SECONDS:
         raise ValueError("backoff_base_seconds 必须是 0 到 5 秒之间的有限数字")
-    if budget is not None and not isinstance(budget, RestRequestBudget):
-        raise ValueError("budget 必须是 RestRequestBudget 实例或 None")
+    if budget is not None and not all(callable(getattr(budget, name, None)) for name in ("acquire", "record_response")):
+        raise ValueError("budget 必须提供 acquire 和 record_response 方法，或为 None")
     request_weight = estimate_binance_request_weight(url) if weight is None else weight
 
     for attempt in range(max_retries + 1):
