@@ -233,15 +233,12 @@ class BinanceFuturesDepthWebSocket:
         threshold = self.max_book_age_ms if max_age_ms is None else max_age_ms
         if isinstance(threshold, bool) or not isinstance(threshold, int) or not 100 <= threshold <= 60_000:
             return {"status": "error", "message": "max_age_ms 必须是 100 到 60000 毫秒之间的整数"}
-        book = synchronizer.snapshot()
-        if book.get("status") != "success":
-            return book
-        if book["age_ms"] > threshold:
-            synchronizer.invalidate("本地订单簿超过最大允许新鲜度，已隔离")
+        book = synchronizer.snapshot(max_age_ms=threshold)
+        if book.get("status") == "gap" and "最大允许新鲜度" in book.get("message", ""):
             self._notify_gap({
                 "symbol": normalized,
                 "status": "stale_order_book",
-                "age_ms": book["age_ms"],
+                "age_ms": book.get("age_ms"),
                 "max_age_ms": threshold,
                 "requires_new_snapshot": True,
             })
@@ -250,7 +247,7 @@ class BinanceFuturesDepthWebSocket:
             return {
                 "status": "stale",
                 "message": "本地订单簿已过期并被隔离，等待 REST 快照恢复",
-                "age_ms": book["age_ms"],
+                "age_ms": book.get("age_ms"),
                 "synchronized": False,
             }
         return book
