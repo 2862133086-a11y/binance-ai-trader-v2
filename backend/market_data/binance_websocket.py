@@ -319,15 +319,23 @@ class BinanceFuturesWebSocket:
             try:
                 print("正在连接币安实时行情...")
 
-                self.ws = websocket.WebSocketApp(
+                ws_app = websocket.WebSocketApp(
                     url,
                     on_open=self.on_open,
                     on_message=self.on_message,
                     on_error=self.on_error,
                     on_close=self.on_close,
                 )
+                self.ws = ws_app
 
-                self.ws.run_forever(
+                # stop()可能恰好发生在循环检查后、连接对象创建前。
+                # 创建完成后再次检查停止信号，避免停止后仍启动新连接。
+                if not self.running or self._stop_event.is_set():
+                    ws_app.close()
+                    self.ws = None
+                    break
+
+                ws_app.run_forever(
                     ping_interval=20,
                     ping_timeout=10,
                 )
