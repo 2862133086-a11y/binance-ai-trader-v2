@@ -9,6 +9,8 @@ from backend.market_data.binance_futures import (
     get_futures_price,
 )
 from backend.market_data.kline_provider import BinanceKlineProvider
+from backend.market_data.market_data_monitor import MarketDataMonitor
+from backend.market_data.price_anomaly import is_price_jump
 from backend.trading.trading_engine import TradingEngine
 
 
@@ -21,6 +23,9 @@ class PaperTradingService:
         trading_engine=None,
         price_source=None,
         order_book_source=None,
+        market_data_monitor=None,
+        max_price_jump_pct=0.05,
+        max_altcoin_price_jump_pct=0.03,
     ):
         self.kline_provider = (
             kline_provider
@@ -42,6 +47,34 @@ class PaperTradingService:
             if order_book_source is not None
             else get_futures_order_book
         )
+        self.market_data_monitor = (
+            market_data_monitor
+            if market_data_monitor is not None
+            else MarketDataMonitor()
+        )
+        self.max_price_jump_pct = max_price_jump_pct
+        self.max_altcoin_price_jump_pct = (
+            max_altcoin_price_jump_pct
+        )
+
+        for threshold in (
+            self.max_price_jump_pct,
+            self.max_altcoin_price_jump_pct,
+        ):
+            if (
+                isinstance(threshold, bool)
+                or not isinstance(threshold, (int, float))
+                or not 0 < threshold < 1
+            ):
+                raise ValueError("价格异动阈值必须在0和1之间")
+
+        if not isinstance(
+            self.market_data_monitor,
+            MarketDataMonitor,
+        ):
+            raise ValueError(
+                "market_data_monitor 必须是 MarketDataMonitor 实例"
+            )
 
         if not isinstance(
             self.kline_provider,
@@ -127,6 +160,50 @@ class PaperTradingService:
                 "analysis": analysis,
             }
 
+        if quote.get("symbol") != symbol.strip().upper():
+            return {
+                "status": "rejected",
+                "reason": "最新价格交易对与请求交易对不一致",
+                "stage": "ticker",
+                "analysis": analysis,
+            }
+
+        if not self.market_data_monitor.check(quote):
+            return {
+                "status": "rejected",
+                "reason": "最新价格重复、过期或时间戳倒退",
+                "stage": "ticker",
+                "analysis": analysis,
+            }
+
+        threshold = (
+            self.max_altcoin_price_jump_pct
+            if is_altcoin
+            else self.max_price_jump_pct
+        )
+
+        try:
+            price_jump = is_price_jump(
+                klines_result["data"][-1]["close"],
+                quote["price"],
+                threshold,
+            )
+        except (KeyError, IndexError, TypeError, ValueError):
+            return {
+                "status": "rejected",
+                "reason": "价格异动检测数据无效",
+                "stage": "anomaly",
+                "analysis": analysis,
+            }
+
+        if price_jump:
+            return {
+                "status": "rejected",
+                "reason": "最新价格出现异常跳变，暂停追价开仓",
+                "stage": "anomaly",
+                "analysis": analysis,
+            }
+
         order_book = self.order_book_source(symbol)
 
         if (
@@ -153,7 +230,18 @@ class PaperTradingService:
         )
 
     def update_price(self, symbol, price, timestamp):
-        """将新鲜的公开行情推送给模拟账户，触发止损监控。"""
+        """校验新鲜行情后推送给模拟账户，监控止损和止盈。"""
+
+        if not self.market_data_monitor.check({
+            "symbol": symbol,
+            "price": price,
+            "timestamp": timestamp,
+        }):
+            return {
+                "status": "rejected",
+                "reason": "行情重复、过期、无效或时间戳倒退",
+            }
+
         return self.trading_engine.update_price(
             symbol,
             price,
