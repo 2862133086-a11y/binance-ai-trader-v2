@@ -498,6 +498,98 @@ class PaperTrader:
             ):
                 raise ValueError("持久化持仓超过单笔风险上限")
 
+        # 交易历史、账户余额和当前持仓必须能相互核对。
+        # 防止合法JSON中的余额被意外篡改后抬高后续仓位与风险额度。
+        cumulative_net_pnl = 0.0
+        history_tolerance = max(
+            1e-6,
+            (len(history) + 1) * 1e-8,
+        )
+
+        for index, trade in enumerate(history):
+            accounting_fields = (
+                "gross_pnl",
+                "entry_fee",
+                "exit_fee",
+                "fees",
+                "net_pnl",
+                "balance",
+            )
+            if not all(
+                _valid_number(trade.get(field))
+                for field in accounting_fields
+            ):
+                raise ValueError(
+                    f"第{index + 1}笔持久化交易缺少有效结算字段"
+                )
+
+            gross_pnl = float(trade["gross_pnl"])
+            entry_fee = float(trade["entry_fee"])
+            exit_fee = float(trade["exit_fee"])
+            fees = float(trade["fees"])
+            net_pnl = float(trade["net_pnl"])
+            recorded_balance = float(trade["balance"])
+
+            if (
+                entry_fee < 0
+                or exit_fee < 0
+                or fees < 0
+                or not math.isclose(
+                    fees,
+                    entry_fee + exit_fee,
+                    rel_tol=1e-8,
+                    abs_tol=history_tolerance,
+                )
+                or not math.isclose(
+                    net_pnl,
+                    gross_pnl - fees,
+                    rel_tol=1e-8,
+                    abs_tol=history_tolerance,
+                )
+            ):
+                raise ValueError(
+                    f"第{index + 1}笔持久化交易盈亏或费用不一致"
+                )
+
+            try:
+                cumulative_net_pnl = math.fsum(
+                    (cumulative_net_pnl, net_pnl)
+                )
+            except (OverflowError, ValueError):
+                raise ValueError("持久化交易历史累计盈亏异常") from None
+
+            expected_trade_balance = (
+                self.initial_balance + cumulative_net_pnl
+            )
+            if (
+                not _valid_number(expected_trade_balance)
+                or not math.isclose(
+                    recorded_balance,
+                    expected_trade_balance,
+                    rel_tol=1e-8,
+                    abs_tol=history_tolerance,
+                )
+            ):
+                raise ValueError(
+                    f"第{index + 1}笔持久化交易余额与历史盈亏不一致"
+                )
+
+        expected_account_balance = (
+            self.initial_balance
+            + cumulative_net_pnl
+            - (position.entry_fee if position is not None else 0.0)
+        )
+        if (
+            not _valid_number(expected_account_balance)
+            or not math.isclose(
+                balance,
+                expected_account_balance,
+                rel_tol=1e-8,
+                abs_tol=history_tolerance,
+            )
+        ):
+            raise ValueError("持久化账户余额与交易历史或当前持仓不一致")
+
         last_stop_loss_timestamp = payload.get(
             "last_stop_loss_timestamp"
         )
