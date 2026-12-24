@@ -59,23 +59,28 @@ class BinanceKlineProvider:
             else MarketDataCache()
         )
 
-        self.timeout = timeout
-        self.max_retries = max_retries
-        self.backoff_base_seconds = float(backoff_base_seconds)
-
         if (
             isinstance(max_retries, bool)
             or not isinstance(max_retries, int)
             or not 0 <= max_retries <= 5
         ):
             raise ValueError("max_retries 必须是 0 到 5 之间的整数")
-        if (
-            isinstance(backoff_base_seconds, bool)
-            or not isinstance(backoff_base_seconds, (int, float))
-            or not math.isfinite(backoff_base_seconds)
-            or not 0 <= backoff_base_seconds <= 5
+        if isinstance(backoff_base_seconds, bool) or not isinstance(
+            backoff_base_seconds, (int, float)
         ):
             raise ValueError("backoff_base_seconds 必须是 0 到 5 秒之间的有限数字")
+        try:
+            backoff_base_seconds = float(backoff_base_seconds)
+        except (TypeError, ValueError, OverflowError) as error:
+            raise ValueError(
+                "backoff_base_seconds 必须是 0 到 5 秒之间的有限数字"
+            ) from error
+        if not math.isfinite(backoff_base_seconds) or not 0 <= backoff_base_seconds <= 5:
+            raise ValueError("backoff_base_seconds 必须是 0 到 5 秒之间的有限数字")
+
+        self.timeout = timeout
+        self.max_retries = max_retries
+        self.backoff_base_seconds = backoff_base_seconds
 
     @staticmethod
     def _validate_symbol(symbol):
