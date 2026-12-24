@@ -846,3 +846,87 @@ def test_order_state_settlement_atomically_persists_account_and_completed_result
         assert store.load_snapshot("atomic-account")["version"] == 2
     finally:
         store.close()
+
+
+def test_competing_recovered_workers_only_one_can_claim_terminal_execution():
+    store = FundingArbitrageAccountStore(":memory:")
+    try:
+        now = int(time.time() * 1000)
+        machine = FundingArbitrageOrderStateMachine(
+            symbol="BTCUSDT",
+            spot_order_id="spot-competing-workers",
+            perpetual_order_id="perp-competing-workers",
+            spot_side="BUY",
+            perpetual_side="SELL",
+            spot_quantity=0.0008,
+            perpetual_quantity=0.0008,
+            created_at_ms=now,
+            state_store=store,
+            order_key="BTCUSDT-competing-workers",
+        )
+        order_update(machine, "spot", "SUBMITTED", 0, None, now + 1)
+        order_update(machine, "perpetual", "SUBMITTED", 0, None, now + 2)
+        order_update(machine, "spot", "FILLED", 0.0008, 100_000, now + 3)
+        order_update(machine, "perpetual", "FILLED", 0.0008, 100_000, now + 4)
+
+        worker_a = FundingArbitrageOrderStateMachine.restore_from_store(
+            store, "BTCUSDT-competing-workers"
+        )
+        worker_b = FundingArbitrageOrderStateMachine.restore_from_store(
+            store, "BTCUSDT-competing-workers"
+        )
+
+        first_claim = worker_a.claim_execution()
+        second_claim = worker_b.claim_execution()
+
+        assert first_claim == {"status": "claimed"}
+        assert second_claim["status"] == "rejected"
+        assert "版本冲突" in second_claim["reason"]
+
+        recovered = FundingArbitrageOrderStateMachine.restore_from_store(
+            store, "BTCUSDT-competing-workers"
+        )
+        recovery = recovered.get_execution_recovery_status()
+        assert recovery["execution_status"] == "processing"
+        assert recovery["aggregate_order_status"] == "HEDGED_FILLED"
+        assert recovery["has_fills"] is True
+        assert recovery["recovery_action"] == "manual_reconciliation_required"
+        assert recovery["automatic_replay_allowed"] is False
+    finally:
+        store.close()
+
+
+def test_execution_recovery_inspection_distinguishes_pending_and_completed():
+    store = FundingArbitrageAccountStore(":memory:")
+    try:
+        now = int(time.time() * 1000)
+        machine = FundingArbitrageOrderStateMachine(
+            symbol="BTCUSDT",
+            spot_order_id="spot-recovery-inspection",
+            perpetual_order_id="perp-recovery-inspection",
+            spot_side="BUY",
+            perpetual_side="SELL",
+            spot_quantity=0.0008,
+            perpetual_quantity=0.0008,
+            created_at_ms=now,
+            state_store=store,
+            order_key="BTCUSDT-recovery-inspection",
+        )
+        pending = machine.get_execution_recovery_status()
+        assert pending["execution_status"] == "pending"
+        assert pending["recovery_action"] == "safe_to_claim_if_terminal"
+        assert pending["automatic_replay_allowed"] is True
+        assert pending["durable"] is True
+
+        assert machine.claim_execution()["status"] == "claimed"
+        processing = machine.get_execution_recovery_status()
+        assert processing["recovery_action"] == "manual_reconciliation_required"
+        assert processing["automatic_replay_allowed"] is False
+
+        assert machine.complete_execution({"status": "no_fill"})["status"] == "completed"
+        completed = machine.get_execution_recovery_status()
+        assert completed["execution_status"] == "completed"
+        assert completed["recovery_action"] == "replay_cached_result"
+        assert completed["automatic_replay_allowed"] is True
+    finally:
+        store.close()
