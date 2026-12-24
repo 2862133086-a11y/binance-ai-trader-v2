@@ -791,7 +791,7 @@ class BacktestEngine:
                 self.balance - self.initial_balance,
                 8,
             ),
-            "bankrupt": self.balance <= 0,
+            "bankrupt": self.balance < 0,
             "total_trades": len(self.trades),
             "trades": self.trades,
             "equity_curve": self.equity_curve,
