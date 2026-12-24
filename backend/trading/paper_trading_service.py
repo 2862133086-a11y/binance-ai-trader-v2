@@ -472,8 +472,10 @@ class PaperTradingService:
         limit=100,
         is_altcoin=False,
         execute=False,
+        timeframe_klines=None,
     ):
-        """获取已收盘K线并分析；execute=True时只执行模拟交易。"""
+        """获取已收盘K线并分析；可选传入更高周期确认K线。"""
+
         if execute:
             readiness = self.get_execution_readiness()
             if readiness.get("status") != "ready":
@@ -544,6 +546,7 @@ class PaperTradingService:
                 klines=klines_result.get("data"),
                 interval=interval,
                 is_altcoin=is_altcoin,
+                timeframe_klines=timeframe_klines,
             )
         except Exception as error:
             return {
