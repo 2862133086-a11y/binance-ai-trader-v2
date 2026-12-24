@@ -296,3 +296,29 @@ def test_service_rejects_ticker_for_different_symbol(monkeypatch):
     assert result["status"] == "rejected"
     assert "交易对不一致" in result["reason"]
     assert trader.position is None
+
+
+def test_service_rejects_invalid_symbol_before_fetch(monkeypatch):
+    provider = BinanceKlineProvider()
+    calls = []
+    monkeypatch.setattr(
+        provider,
+        "fetch_and_cache",
+        lambda **kwargs: calls.append(kwargs),
+    )
+    service = PaperTradingService(kline_provider=provider)
+
+    result = service.evaluate_symbol(None)
+
+    assert result["status"] == "rejected"
+    assert calls == []
+
+
+def test_service_requires_stricter_altcoin_anomaly_threshold():
+    import pytest
+
+    with pytest.raises(ValueError, match="山寨币"):
+        PaperTradingService(
+            max_price_jump_pct=0.05,
+            max_altcoin_price_jump_pct=0.06,
+        )
