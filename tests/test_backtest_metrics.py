@@ -652,3 +652,10 @@ def test_equity_curve_final_balance_mismatch_is_rejected():
 
     with pytest.raises(ValueError):
         calculate_backtest_metrics(result)
+def test_empty_equity_curve_is_rejected():
+    """明确提供空资金曲线时应拒绝。"""
+    result = make_result()
+    result["equity_curve"] = []
+
+    with pytest.raises(ValueError):
+        calculate_backtest_metrics(result)
