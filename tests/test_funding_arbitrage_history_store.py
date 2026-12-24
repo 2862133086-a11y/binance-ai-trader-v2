@@ -154,3 +154,42 @@ def test_history_store_rejects_stale_spot_mark(tmp_path):
     finally:
         store.close()
 
+def test_latest_forecast_as_of_entry_never_returns_future_snapshot(tmp_path):
+    store = FundingArbitrageHistoryStore(str(tmp_path / "history.sqlite3"))
+    try:
+        for forecast_time, rate in ((1000, 0.001), (1500, 0.002), (1700, 0.003)):
+            store.record_forecast_snapshot(
+                symbol="BTCUSDT",
+                forecast_timestamp_ms=forecast_time,
+                target_funding_time_ms=3000,
+                predicted_funding_rate=rate,
+                source=f"model-{forecast_time}",
+            )
+
+        at_1600 = store.latest_forecast_as_of(
+            "BTCUSDT",
+            target_funding_time_ms=3000,
+            as_of_timestamp_ms=1600,
+        )
+        at_1200 = store.latest_forecast_as_of(
+            "BTCUSDT",
+            target_funding_time_ms=3000,
+            as_of_timestamp_ms=1200,
+        )
+        assert at_1600["forecast_timestamp_ms"] == 1500
+        assert at_1600["predicted_funding_rate"] == 0.002
+        assert at_1200["forecast_timestamp_ms"] == 1000
+        assert store.latest_forecast_as_of(
+            "BTCUSDT",
+            target_funding_time_ms=3000,
+            as_of_timestamp_ms=999,
+        ) is None
+        with pytest.raises(ValueError, match="早于目标"):
+            store.latest_forecast_as_of(
+                "BTCUSDT",
+                target_funding_time_ms=3000,
+                as_of_timestamp_ms=3000,
+            )
+    finally:
+        store.close()
+
