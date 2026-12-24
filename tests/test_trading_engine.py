@@ -1054,3 +1054,43 @@ def test_execute_rejects_stale_signed_analysis():
 
     assert result["status"] == "rejected"
     assert "分析结果已过期" in result["reason"]
+
+
+
+def test_execute_rejects_replay_of_previously_used_analysis():
+    trader = PaperTrader(fee_rate=0, slippage_rate=0)
+    engine = TradingEngine(paper_trader=trader)
+    analysis = {
+        "status": "success",
+        "symbol": "BTCUSDT",
+        "decision": "LONG",
+        "is_altcoin": False,
+        "short_approved": False,
+        "current_price": 100,
+        "atr": 1,
+        "stop_loss": 95,
+        "take_profit": 110,
+    }
+    engine._seal_analysis(analysis)
+
+    first = engine.execute(
+        analysis,
+        entry_price=100,
+        entry_timestamp=time.time(),
+        entry_symbol="BTCUSDT",
+        order_book=make_order_book(),
+    )
+    assert first["status"] == "executed"
+
+    trader.close_position(exit_price=105)
+
+    replay = engine.execute(
+        analysis,
+        entry_price=100,
+        entry_timestamp=time.time(),
+        entry_symbol="BTCUSDT",
+        order_book=make_order_book(),
+    )
+
+    assert replay["status"] == "rejected"
+    assert "已经尝试执行过" in replay["reason"]
