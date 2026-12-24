@@ -175,6 +175,11 @@ class FundingArbitragePaperTrader:
             self._defer_persistence = True
             return before
 
+    def _abort_order_execution_transaction(self, before):
+        with self._lock:
+            self._defer_persistence = False
+            self._restore_mutable_state(before)
+
     def _finish_order_execution_transaction(self, order_state_machine, result, before):
         """原子提交账户变更与订单执行结果；失败时恢复内存账户。"""
         with self._lock:
