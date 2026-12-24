@@ -103,6 +103,7 @@ class Position:
     take_profit: float | None = None
     entry_order_id: str | None = None
     realized_gross_pnl: float = 0.0
+    realized_quantity: float = 0.0
     realized_entry_fee: float = 0.0
     realized_exit_fee: float = 0.0
     realized_entry_slippage: float = 0.0
@@ -484,6 +485,7 @@ class PaperTrader:
                 position.entry_reference_price,
                 position.entry_slippage,
                 position.realized_gross_pnl,
+                position.realized_quantity,
                 position.realized_entry_fee,
                 position.realized_exit_fee,
                 position.realized_entry_slippage,
@@ -509,6 +511,7 @@ class PaperTrader:
                 or position.entry_fee < 0
                 or position.entry_reference_price <= 0
                 or position.entry_slippage < 0
+                or position.realized_quantity < 0
                 or position.realized_entry_fee < 0
                 or position.realized_exit_fee < 0
                 or position.realized_entry_slippage < 0
@@ -1023,6 +1026,7 @@ class PaperTrader:
             new_bankrupt = False
 
         realized_gross = p.realized_gross_pnl + gross_increment
+        realized_quantity = p.realized_quantity + quantity
         realized_entry_fee = p.realized_entry_fee + entry_fee_allocated
         realized_exit_fee = p.realized_exit_fee + exit_fee_increment
         realized_entry_slippage = p.realized_entry_slippage + entry_slippage_allocated
@@ -1045,6 +1049,7 @@ class PaperTrader:
                     "entry_fee": remaining_entry_fee,
                     "entry_slippage": remaining_entry_slippage,
                     "realized_gross_pnl": realized_gross,
+                    "realized_quantity": realized_quantity,
                     "realized_entry_fee": realized_entry_fee,
                     "realized_exit_fee": realized_exit_fee,
                     "realized_entry_slippage": realized_entry_slippage,
@@ -1068,10 +1073,16 @@ class PaperTrader:
             history_item = {
                 "symbol": p.symbol,
                 "side": p.side,
-                "quantity": p.quantity,
+                "quantity": p.quantity + p.realized_quantity,
                 "entry_price": p.entry_price,
                 "entry_reference_price": p.entry_reference_price,
-                "exit_price": execution_price,
+                "exit_price": (
+                    (p.entry_price * (p.quantity + p.realized_quantity) + realized_gross)
+                    / (p.quantity + p.realized_quantity)
+                    if p.side == "long"
+                    else (p.entry_price * (p.quantity + p.realized_quantity) - realized_gross)
+                    / (p.quantity + p.realized_quantity)
+                ),
                 "exit_reference_price": reference_price,
                 "stop_loss": p.stop_loss,
                 "take_profit": p.take_profit,

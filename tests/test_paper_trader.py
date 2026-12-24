@@ -1489,8 +1489,9 @@ def test_partial_close_fill_allocates_entry_costs_and_records_trade_only_at_fina
     assert trader.position is None
     assert len(trader.history) == 1
     trade = trader.history[0]
-    assert math.isclose(trade["entry_fee"], 0.1 * 100 * trader.fee_rate, rel_tol=1e-8)
-    assert math.isclose(trade["exit_fee"], 0.04 * 110 * 1.001 * trader.fee_rate + 0.06 * 112 * 1.001 * trader.fee_rate, rel_tol=1e-8)
+    assert math.isclose(trade["quantity"], 0.1, rel_tol=1e-8)
+    assert math.isclose(trade["entry_fee"], 0.1 * 100.1 * trader.fee_rate, rel_tol=1e-8)
+    assert math.isclose(trade["exit_fee"], 0.04 * 110 * 0.999 * trader.fee_rate + 0.06 * 112 * 0.999 * trader.fee_rate, rel_tol=1e-8)
     assert math.isclose(trade["net_pnl"], trade["gross_pnl"] - trade["fees"], abs_tol=1e-8)
     restored = PaperTrader(
         initial_balance=200, fee_rate=0.001, slippage_rate=0.001,
