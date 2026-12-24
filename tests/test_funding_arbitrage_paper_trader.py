@@ -1,0 +1,246 @@
+import time
+
+from backend.strategy.funding_rate_arbitrage import evaluate_funding_arbitrage
+from backend.trading.funding_arbitrage_paper_trader import (
+    FundingArbitragePaperTrader,
+)
+
+
+def candidate(rate=0.001, notional=80):
+    now = int(time.time() * 1000)
+    result = evaluate_funding_arbitrage(
+        symbol="BTCUSDT",
+        spot_price=100_000,
+        perpetual_mark_price=100_000,
+        predicted_funding_rate=rate,
+        funding_interval_hours=8,
+        next_funding_time_ms=now + 60 * 60 * 1000,
+        data_timestamp_ms=now,
+        now_ms=now,
+        holding_period_hours=8,
+        notional_usdt=notional,
+        fee_rate=0.00002,
+        slippage_rate=0.00001,
+        basis_risk_buffer_rate=0.00001,
+        funding_haircut=0.5,
+        spot_borrow_rate_per_hour=0.00001,
+        spot_borrow_available=True,
+    )
+    return result
+
+
+def make_trader(**kwargs):
+    return FundingArbitragePaperTrader(
+        initial_balance=200,
+        fee_rate=0.0002,
+        slippage_rate=0.0001,
+        max_notional_percent=0.5,
+        **kwargs,
+    )
+
+
+def test_open_positive_funding_creates_two_hedged_legs():
+    trader = make_trader()
+    result = trader.open_position(
+        candidate(),
+        timestamp_ms=1_000,
+        spot_reference_price=100_000,
+        perpetual_reference_price=100_000,
+    )
+
+    assert result["status"] == "opened"
+    assert result["spot_side"] == "long"
+    assert result["perpetual_side"] == "short"
+    assert result["mode"] == "paper_only"
+    assert trader.get_state()["has_open_position"] is True
+
+
+def test_open_rejects_non_candidate_and_duplicate_position():
+    trader = make_trader()
+    rejected = trader.open_position(
+        {"status": "hold", "decision": "HOLD"},
+        timestamp_ms=1_000,
+        spot_reference_price=100_000,
+        perpetual_reference_price=100_000,
+    )
+    assert rejected["status"] == "rejected"
+
+    assert trader.open_position(
+        candidate(), timestamp_ms=1_000,
+        spot_reference_price=100_000, perpetual_reference_price=100_000,
+    )["status"] == "opened"
+    duplicate = trader.open_position(
+        candidate(), timestamp_ms=2_000,
+        spot_reference_price=100_000, perpetual_reference_price=100_000,
+    )
+    assert duplicate["status"] == "rejected"
+
+
+def test_open_rejects_notional_above_account_cap():
+    trader = make_trader()
+    result = trader.open_position(
+        candidate(notional=101),
+        timestamp_ms=1_000,
+        spot_reference_price=100_000,
+        perpetual_reference_price=100_000,
+    )
+    assert result["status"] == "rejected"
+    assert trader.position is None
+
+
+def test_negative_funding_requires_borrow_confirmation():
+    trader = make_trader()
+    result = trader.open_position(
+        candidate(rate=-0.001),
+        timestamp_ms=1_000,
+        spot_reference_price=100_000,
+        perpetual_reference_price=100_000,
+    )
+    assert result["status"] == "rejected"
+
+    trader = make_trader(
+        spot_borrow_available=True,
+        spot_borrow_rate_per_hour=0.00001,
+    )
+    result = trader.open_position(
+        candidate(rate=-0.001),
+        timestamp_ms=1_000,
+        spot_reference_price=100_000,
+        perpetual_reference_price=100_000,
+    )
+    assert result["status"] == "opened"
+    assert result["spot_side"] == "short"
+    assert result["perpetual_side"] == "long"
+
+
+def test_positive_funding_pays_short_perpetual_leg():
+    trader = make_trader()
+    trader.open_position(
+        candidate(), timestamp_ms=1_000,
+        spot_reference_price=100_000, perpetual_reference_price=100_000,
+    )
+    result = trader.settle_funding(
+        funding_rate=0.001,
+        mark_price=100_000,
+        timestamp_ms=8 * 60 * 60 * 1000,
+    )
+    assert result["status"] == "settled"
+    assert result["funding_cashflow_usdt"] > 0
+
+
+def test_negative_funding_pays_long_perpetual_leg():
+    trader = make_trader(
+        spot_borrow_available=True,
+        spot_borrow_rate_per_hour=0.00001,
+    )
+    trader.open_position(
+        candidate(rate=-0.001), timestamp_ms=1_000,
+        spot_reference_price=100_000, perpetual_reference_price=100_000,
+    )
+    result = trader.settle_funding(
+        funding_rate=-0.001,
+        mark_price=100_000,
+        timestamp_ms=8 * 60 * 60 * 1000,
+    )
+    assert result["status"] == "settled"
+    assert result["funding_cashflow_usdt"] > 0
+    assert result["borrow_cost_usdt"] > 0
+
+
+def test_settlement_rejects_duplicate_timestamp_without_mutation():
+    trader = make_trader()
+    trader.open_position(
+        candidate(), timestamp_ms=1_000,
+        spot_reference_price=100_000, perpetual_reference_price=100_000,
+    )
+    first = trader.settle_funding(
+        funding_rate=0.001, mark_price=100_000,
+        timestamp_ms=8 * 60 * 60 * 1000,
+    )
+    before = trader.balance
+    second = trader.settle_funding(
+        funding_rate=0.001, mark_price=100_000,
+        timestamp_ms=8 * 60 * 60 * 1000,
+    )
+    assert first["status"] == "settled"
+    assert second["status"] == "rejected"
+    assert trader.balance == before
+
+
+def test_close_is_atomic_when_one_leg_quote_is_invalid():
+    trader = make_trader()
+    trader.open_position(
+        candidate(), timestamp_ms=1_000,
+        spot_reference_price=100_000, perpetual_reference_price=100_000,
+    )
+    before = trader.get_state()
+    result = trader.close_position(
+        timestamp_ms=2_000,
+        spot_reference_price=100_100,
+        perpetual_reference_price=float("nan"),
+    )
+    assert result["status"] == "rejected"
+    assert trader.get_state()["has_open_position"] is True
+    assert trader.get_state()["position"] == before["position"]
+
+
+def test_close_records_net_pnl_and_reconciles_balance():
+    trader = make_trader()
+    trader.open_position(
+        candidate(), timestamp_ms=1_000,
+        spot_reference_price=100_000, perpetual_reference_price=100_000,
+    )
+    trader.settle_funding(
+        funding_rate=0.001, mark_price=100_000,
+        timestamp_ms=8 * 60 * 60 * 1000,
+    )
+    before = trader.balance
+    result = trader.close_position(
+        timestamp_ms=8 * 60 * 60 * 1000 + 1,
+        spot_reference_price=100_000,
+        perpetual_reference_price=100_000,
+    )
+    assert result["status"] == "closed"
+    assert result["mode"] == "paper_only"
+    assert trader.position is None
+    assert len(trader.history) == 1
+    assert abs(
+        trader.balance - (200 + result["net_pnl_usdt"])
+    ) < 1e-7
+    assert trader.balance != before
+
+
+def test_close_rejects_time_reversal():
+    trader = make_trader()
+    trader.open_position(
+        candidate(), timestamp_ms=10_000,
+        spot_reference_price=100_000, perpetual_reference_price=100_000,
+    )
+    result = trader.close_position(
+        timestamp_ms=9_999,
+        spot_reference_price=100_000,
+        perpetual_reference_price=100_000,
+    )
+    assert result["status"] == "rejected"
+    assert trader.position is not None
+
+
+def test_mark_to_market_reports_combined_hedged_pnl():
+    trader = make_trader()
+    trader.open_position(
+        candidate(), timestamp_ms=1_000,
+        spot_reference_price=100_000, perpetual_reference_price=100_000,
+    )
+    state = trader.get_state(
+        spot_price=101_000,
+        perpetual_price=101_000,
+    )
+    assert state["mark_status"] == "success"
+    assert "unrealized_net_pnl_usdt" in state
+
+
+def test_invalid_account_configuration_is_rejected():
+    import pytest
+
+    with pytest.raises(ValueError):
+        FundingArbitragePaperTrader(initial_balance=0)
