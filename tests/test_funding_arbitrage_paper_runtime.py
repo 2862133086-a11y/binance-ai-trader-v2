@@ -464,3 +464,21 @@ def test_funding_paper_runtime_reads_conservative_notional_cap_from_env():
         "FUNDING_PAPER_MAX_NOTIONAL_PERCENT": "0.10",
     })
     assert config.max_notional_percent == 0.10
+
+def test_funding_paper_runtime_rejects_trader_cap_above_runtime_limit(tmp_path):
+    account_store = FundingArbitrageAccountStore(
+        str(tmp_path / "excessive-paper-account.sqlite3")
+    )
+    trader = FundingArbitragePaperTrader(
+        initial_balance=200,
+        max_notional_percent=0.2,
+        state_store=account_store,
+    )
+    research = FakeResearchRuntime([])
+    with pytest.raises(ValueError, match="风险上限"):
+        FundingArbitragePaperRuntime(
+            FundingPaperExecutionConfig(enabled=True, max_notional_percent=0.1),
+            research_runtime=research,
+            coordinator=FundingArbitrageExecutionCoordinator(trader),
+        )
+    account_store.close()
