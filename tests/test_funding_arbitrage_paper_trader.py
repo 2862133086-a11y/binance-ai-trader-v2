@@ -321,6 +321,43 @@ def test_funding_event_idempotency_survives_restart(tmp_path):
         store.close()
 
 
+def test_funding_event_ledger_rolls_back_when_snapshot_persistence_fails():
+    class FailingStore:
+        def __init__(self):
+            self.calls = 0
+
+        def load_snapshot(self, account_key):
+            return None
+
+        def save_snapshot(self, account_key, state, *, expected_version):
+            self.calls += 1
+            if self.calls == 1:
+                return 1
+            raise RuntimeError("disk unavailable")
+
+    store = FailingStore()
+    trader = make_trader(state_store=store)
+    opened = trader.open_position(
+        candidate(), timestamp_ms=1_000,
+        spot_reference_price=100_000, perpetual_reference_price=100_000,
+    )
+    assert opened["status"] == "opened"
+    balance_before = trader.balance
+    position_before = dict(trader.position)
+    result = trader.settle_funding(
+        funding_rate=0.001,
+        mark_price=100_000,
+        timestamp_ms=8 * 60 * 60 * 1000,
+        funding_event_id="BTCUSDT:funding:28800000",
+    )
+    assert result["status"] == "rejected"
+    assert "持久化失败" in result["reason"]
+    assert trader.balance == balance_before
+    assert trader.position["funding_events"] == position_before["funding_events"] == 0
+    assert trader.position["settled_funding_event_ids"] == []
+    assert trader.position["last_accounting_timestamp_ms"] == 1_000
+
+
 def test_funding_event_ids_are_scoped_to_each_new_position():
     trader = make_trader()
     trader.open_position(candidate(), timestamp_ms=1_000, spot_reference_price=100_000, perpetual_reference_price=100_000)
