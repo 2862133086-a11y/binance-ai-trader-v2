@@ -89,16 +89,24 @@ class BinanceFuturesDepthWebSocket:
             # Observability callback failures must not restore trust in bad data.
             return
 
-    def _publish_book(self, symbol):
+    def _publish_book(self, symbol, epoch=None):
         if self.on_book is None:
             return
-        snapshot = self.synchronizers[symbol].snapshot()
-        if snapshot.get("status") != "success":
-            return
-        try:
-            self.on_book(snapshot)
-        except Exception:
-            return
+        with self._lock:
+            if (
+                self._stop_event.is_set()
+                or (epoch is not None and epoch != self._connection_epoch)
+            ):
+                return
+            snapshot = self.synchronizers[symbol].snapshot()
+            if snapshot.get("status") != "success":
+                return
+            try:
+                # Hold the epoch lock through the short callback so a disconnect
+                # cannot race between snapshot validation and publication.
+                self.on_book(snapshot)
+            except Exception:
+                return
 
     def _schedule_snapshot(self, symbol, reason):
         with self._lock:
@@ -142,7 +150,7 @@ class BinanceFuturesDepthWebSocket:
                             return
                         result = self.synchronizers[symbol].load_snapshot(raw)
                     if result.get("status") == "synchronized":
-                        self._publish_book(symbol)
+                        self._publish_book(symbol, epoch)
                         return
                     last_error = result.get("message", "REST 深度快照无法与事件序列衔接")
                 except Exception as error:
@@ -182,6 +190,8 @@ class BinanceFuturesDepthWebSocket:
         synchronizer = self.synchronizers.get(symbol)
         if synchronizer is None:
             return {"status": "ignored", "message": "未订阅该交易对"}
+        with self._lock:
+            epoch = self._connection_epoch
 
         if not validate_timestamp(event.get("E"), max_delay=30):
             result = synchronizer.invalidate("深度事件时间戳无效、位于未来或超过30秒未更新")
@@ -196,7 +206,7 @@ class BinanceFuturesDepthWebSocket:
 
         result = synchronizer.add_event(event)
         if result.get("status") == "updated":
-            self._publish_book(symbol)
+            self._publish_book(symbol, epoch)
         elif result.get("status") == "buffered":
             self._schedule_snapshot(symbol, "initial_snapshot")
         elif result.get("status") == "gap":
