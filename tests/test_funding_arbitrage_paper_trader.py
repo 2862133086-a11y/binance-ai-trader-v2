@@ -333,6 +333,45 @@ def test_close_records_net_pnl_and_reconciles_balance():
     assert trader.balance != before
 
 
+
+def test_close_event_identity_distinguishes_reopened_positions():
+    trader = make_trader()
+    first_open = trader.open_position(
+        candidate(),
+        timestamp_ms=1_000,
+        spot_reference_price=100_000,
+        perpetual_reference_price=100_000,
+    )
+    assert first_open["status"] == "opened"
+    first_close = trader.close_position(
+        timestamp_ms=5_000,
+        spot_reference_price=100_000,
+        perpetual_reference_price=100_000,
+        reason="manual_paper_close",
+    )
+    assert first_close["status"] == "closed"
+
+    # 模拟导入/恢复的旧时间轴：不同仓位可有相同开仓时间，
+    # 但不能让新仓位误命中旧仓位的平仓幂等回执。
+    second_open = trader.open_position(
+        candidate(),
+        timestamp_ms=1_000,
+        spot_reference_price=100_000,
+        perpetual_reference_price=100_000,
+    )
+    assert second_open["status"] == "opened"
+    second_close = trader.close_position(
+        timestamp_ms=5_000,
+        spot_reference_price=100_000,
+        perpetual_reference_price=100_000,
+        reason="manual_paper_close",
+    )
+    assert second_close["status"] == "closed"
+    assert second_close.get("idempotent_replay") is not True
+    assert len(trader.history) == 2
+    assert trader.history[0]["close_event_id"] != trader.history[1]["close_event_id"]
+
+
 def test_close_rejects_time_reversal():
     trader = make_trader()
     trader.open_position(
