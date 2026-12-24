@@ -72,7 +72,7 @@ def main():
     funding_history_store = FundingArbitrageHistoryStore(
         os.getenv(
             "FUNDING_RESEARCH_DB_PATH",
-            "/var/lib/binance-ai-trader/funding_arbitrage_history.sqlite3",
+            "data/funding_arbitrage_history.sqlite3",
         )
     )
     application = create_app(
