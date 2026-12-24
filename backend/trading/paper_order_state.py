@@ -467,10 +467,10 @@ class PaperOrderStateStore:
             order_id = rows[0]["order_id"]
             intent_type = rows[0]["intent_type"]
             if (
-                intent_type == "OPEN"
+                intent_type in ("OPEN", None)
                 and position.get("entry_order_id") == order_id
             ) or (
-                intent_type == "CLOSE"
+                intent_type in ("CLOSE", None)
                 and position.get("close_order_id") == order_id
             ):
                 return
