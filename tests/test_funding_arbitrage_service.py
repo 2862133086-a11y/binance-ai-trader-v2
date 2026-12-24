@@ -1,6 +1,7 @@
 import time
 
 from backend.strategy import funding_arbitrage_service as service
+from backend.strategy.funding_rate_forecast import predict_next_funding_rate_ewma
 
 
 def market_snapshot(symbol="BTCUSDT", timestamp=None, interval_hours=8):
@@ -226,4 +227,43 @@ def test_service_rejects_mismatched_first_forecast_in_schedule(monkeypatch):
     )
     assert result["decision"] == "HOLD"
     assert "首期" in result["reason"]
+
+def test_ewma_research_forecast_can_feed_service_without_using_last_rate(monkeypatch):
+    now = int(time.time() * 1000)
+    interval_ms = 8 * 60 * 60 * 1000
+    history = [
+        {
+            "timestamp_ms": now - (5 - index) * interval_ms,
+            "funding_rate": 0.001,
+        }
+        for index in range(5)
+    ]
+    predicted = predict_next_funding_rate_ewma(
+        symbol="BTCUSDT",
+        history=history,
+        forecast_timestamp_ms=now,
+        target_funding_time_ms=now + 60 * 60 * 1000,
+        funding_interval_hours=8,
+    )
+    assert predicted["status"] == "success"
+    snapshot = market_snapshot(timestamp=now)
+    monkeypatch.setattr(
+        service,
+        "get_funding_arbitrage_market_snapshot",
+        lambda symbol: snapshot,
+    )
+
+    result = service.evaluate_funding_arbitrage_symbol(
+        "BTCUSDT",
+        forecast=predicted["forecast"],
+        holding_period_hours=8,
+        notional_usdt=80,
+        fee_rate=0.00002,
+        slippage_rate=0.00001,
+        basis_risk_buffer_rate=0.00001,
+    )
+
+    assert result["decision"] == "SIMULATED_CANDIDATE"
+    assert result["forecast_source"] == "ewma_baseline_v1"
+    assert result["observed_last_funding_rate"] == 0.0002
 
