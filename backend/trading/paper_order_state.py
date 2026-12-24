@@ -136,7 +136,7 @@ class PaperOrderStateStore:
     def _from_row(row: sqlite3.Row) -> PaperOrder:
         return PaperOrder(**dict(row))
 
-    def create_order(self, order_id: str, symbol: str, side: str, quantity: float,
+    def register_order(self, order_id: str, symbol: str, side: str, quantity: float,
                      *, created_at: float | None = None) -> PaperOrder:
         if not isinstance(order_id, str) or not order_id.strip():
             raise ValueError("order_id 不能为空")
