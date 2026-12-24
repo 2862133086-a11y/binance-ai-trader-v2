@@ -85,7 +85,7 @@ def test_public_order_book_orchestrator_fetches_and_executes_paper_only(monkeypa
     assert result["status"] == "opened"
     assert result["execution_source"] == "binance_public_order_books_paper_only"
     assert result["market_data_receive_skew_ms"] == 20
-    assert result["execution_timestamp_ms"] == 1_001
+    assert result["execution_timestamp_ms"] == 1_000
     assert trader.position is not None
 
 
