@@ -1059,3 +1059,67 @@ def test_service_partial_open_duplicate_fill_is_reported_without_double_accounti
     assert trader.balance == before_balance
     assert trader.position.quantity == 0.01
 
+
+
+def test_service_registers_and_applies_partial_close_fills(tmp_path):
+    service, trader, store = make_store_backed_service(tmp_path)
+    trader.open_position("BTCUSDT", "long", 0.1, 100, 90)
+    registered = service.register_partial_close_order(0.1)
+    assert registered["status"] == "submitted"
+    first = service.apply_close_fill(
+        registered["order_id"], 0.04, 110,
+        expected_order_version=registered["version"],
+        event_id="service-close-fill-1",
+    )
+    assert first["status"] == "partially_closed"
+    assert math.isclose(trader.position.quantity, 0.06)
+    assert first["order"].status == "PARTIALLY_FILLED"
+    second = service.apply_close_fill(
+        registered["order_id"], 0.06, 112,
+        expected_order_version=first["order"].version,
+        event_id="service-close-fill-2",
+    )
+    assert second["status"] == "closed"
+    assert trader.position is None
+    assert len(trader.history) == 1
+    assert store.get_order(registered["order_id"]).status == "FILLED"
+
+
+def test_service_blocks_overlapping_close_orders_and_supports_next_after_filled_partial_order(tmp_path):
+    service, trader, store = make_store_backed_service(tmp_path)
+    trader.open_position("BTCUSDT", "long", 0.1, 100, 90)
+    first = service.register_partial_close_order(0.04)
+    assert first["status"] == "submitted"
+    blocked = service.register_partial_close_order(0.02)
+    assert blocked["status"] == "rejected"
+    fill = service.apply_close_fill(
+        first["order_id"], 0.04, 110,
+        expected_order_version=first["version"],
+        event_id="service-close-first-complete",
+    )
+    assert fill["status"] == "partially_closed"
+    assert fill["order"].status == "FILLED"
+    assert trader.position.close_order_id is None
+    second = service.register_partial_close_order(0.06)
+    assert second["status"] == "submitted"
+
+
+def test_service_partial_close_duplicate_event_does_not_double_realize(tmp_path):
+    service, trader, store = make_store_backed_service(tmp_path)
+    trader.open_position("BTCUSDT", "long", 0.1, 100, 90)
+    registered = service.register_partial_close_order(0.1)
+    first = service.apply_close_fill(
+        registered["order_id"], 0.04, 110,
+        expected_order_version=registered["version"],
+        event_id="service-close-duplicate",
+    )
+    before = (trader.balance, trader.position.quantity, trader.position.realized_gross_pnl)
+    duplicate = service.apply_close_fill(
+        registered["order_id"], 0.04, 110,
+        expected_order_version=first["order"].version,
+        event_id="service-close-duplicate",
+    )
+    assert duplicate["status"] == "duplicate"
+    assert (trader.balance, trader.position.quantity, trader.position.realized_gross_pnl) == before
+
+
