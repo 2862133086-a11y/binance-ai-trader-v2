@@ -34,6 +34,9 @@ class MarketDataCache:
         if not isinstance(symbol, str) or not symbol.strip():
             raise ValueError("symbol 必须是非空字符串")
 
+        if isinstance(price, bool):
+            raise ValueError("price 不能是布尔值")
+
         try:
             price = float(price)
         except (TypeError, ValueError, OverflowError):
