@@ -57,7 +57,14 @@ class SecretRedactionFilter(logging.Filter):
     """对 LogRecord 的消息和参数执行脱敏，保留原始记录结构。"""
 
     def filter(self, record):
-        record.msg = redact_sensitive_data(record.msg)
-        if record.args:
-            record.args = redact_sensitive_data(record.args)
+        try:
+            # Format first so values passed through %s are associated with the
+            # sensitive key in the final message, then remove consumed args.
+            rendered = record.getMessage()
+            record.msg = redact_sensitive_data(rendered)
+            record.args = ()
+        except (TypeError, ValueError, KeyError):
+            record.msg = redact_sensitive_data(record.msg)
+            if record.args:
+                record.args = redact_sensitive_data(record.args)
         return True
