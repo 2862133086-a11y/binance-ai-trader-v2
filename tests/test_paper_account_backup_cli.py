@@ -248,6 +248,29 @@ def test_backup_verification_rejects_overflowing_snapshot_json(tmp_path):
         PaperOrderStateStore.verify_backup(backup)
 
 
+def test_restore_rejects_corrupt_backup_without_creating_destination(tmp_path):
+    import sqlite3
+    import pytest
+
+    store = PaperOrderStateStore(tmp_path / "source.sqlite3")
+    store.save_account_snapshot(
+        "restore-corrupt", {"balance": 200, "position": None}, expected_version=0,
+    )
+    backup = tmp_path / "corrupt-backup.sqlite3"
+    store.backup_to(backup)
+    with sqlite3.connect(backup) as connection:
+        connection.execute(
+            "UPDATE paper_account_snapshots SET payload_json=? WHERE account_key=?",
+            ('{"balance":NaN}', "restore-corrupt"),
+        )
+
+    destination = tmp_path / "must-not-exist.sqlite3"
+    with pytest.raises(ValueError, match="非标准数值|非有限数值"):
+        PaperOrderStateStore.restore_to_new_path(backup, destination)
+    assert not destination.exists()
+    assert not list(tmp_path.glob(".must-not-exist.sqlite3.*.tmp"))
+
+
 def test_backup_rejects_symlink_source_and_destination(tmp_path):
     import pytest
 
