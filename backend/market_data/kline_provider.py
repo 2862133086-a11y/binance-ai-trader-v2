@@ -16,6 +16,7 @@ from .http_client import request_json
 
 
 BASE_URL = "https://fapi.binance.com/fapi/v1/klines"
+SPOT_BASE_URL = "https://api.binance.com/api/v3/klines"
 
 SUPPORTED_INTERVALS = {
     "1m",
@@ -39,7 +40,10 @@ SUPPORTED_INTERVALS = {
 class BinanceKlineProvider:
     """获取币安永续合约历史 K 线并写入统一缓存。"""
 
-    def __init__(self, cache=None, timeout=10, *, max_retries=2, backoff_base_seconds=0.25):
+    def __init__(
+        self, cache=None, timeout=10, *, max_retries=2,
+        backoff_base_seconds=0.25, _base_url=None,
+    ):
         if cache is not None and not isinstance(
             cache,
             MarketDataCache,
@@ -82,6 +86,9 @@ class BinanceKlineProvider:
         self.timeout = timeout
         self.max_retries = max_retries
         self.backoff_base_seconds = backoff_base_seconds
+        if _base_url not in (None, BASE_URL, SPOT_BASE_URL):
+            raise ValueError("K线provider只允许币安公开现货或USDT永续端点")
+        self._base_url = _base_url
 
     @staticmethod
     def _validate_symbol(symbol):
@@ -472,7 +479,7 @@ class BinanceKlineProvider:
         params = urlencode(request_params)
 
         request = Request(
-            f"{BASE_URL}?{params}",
+            f"{self._base_url or BASE_URL}?{params}",
             headers={
                 "User-Agent": "Binance-AI-Trader/1.0",
             },
@@ -819,3 +826,19 @@ if __name__ == "__main__":
 
     print(result["message"])
     print("获取数量：", result.get("count", 0))
+
+
+class BinanceSpotKlineProvider(BinanceKlineProvider):
+    """币安现货公开K线provider；复用相同的分页和完整性检查。"""
+
+    def __init__(
+        self, cache=None, timeout=10, *, max_retries=2,
+        backoff_base_seconds=0.25,
+    ):
+        super().__init__(
+            cache=cache,
+            timeout=timeout,
+            max_retries=max_retries,
+            backoff_base_seconds=backoff_base_seconds,
+            _base_url=SPOT_BASE_URL,
+        )
