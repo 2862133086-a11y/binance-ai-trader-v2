@@ -384,3 +384,12 @@
 - [x] 验收：最新代码 CI run #1385 成功，1840 passed；Docker构建、容器非root/只读检查、pip-audit和CycloneDX SBOM均通过：https://github.com/2862133086-a11y/binance-ai-trader-v2/actions/runs/51610882403
 - [!] 运行接入注意：该守护线程通过显式 start_position_guard() 启动，不在构造函数中自动启动；部署入口应在模拟服务启动后显式启动，并在关闭时调用 stop_position_guard()。当前仓库没有统一的长期运行PaperTradingService应用入口，因此尚未验证部署进程会自动调用这两个生命周期方法。
 - [!] 故障边界：REST轮询受网络可用性和HTTP超时约束，不构成交易所原生止损单，也不能保证完全断网期间成交；任何报价不可用都保持持仓状态并报告需要恢复核对，不伪造平仓。
+
+
+### 2026-12-24 持仓保护线程与账户租约关闭顺序
+
+- [x] 修正 PaperTradingService.close()：无论是否启用账户租约，均先停止周期性REST持仓保护线程；仅在线程确认退出后才停止租约心跳并释放owner租约。
+- [x] 若持仓保护线程在5秒内未退出，close()抛出RuntimeError并拒绝继续释放账户租约，避免仍可能执行账户写入的后台线程失去租约fencing。
+- [x] 新增关闭顺序与失败关闭测试；代码验收：1842 passed，Docker构建、容器非root/只读检查、pip-audit、CycloneDX SBOM全部通过。
+- [x] 代码提交 5ff9b8f 与测试提交 77c663f 对应CI分别通过：#1387（1840 passed）和 #1388（1842 passed）。
+- [!] 持仓保护仍须由部署入口显式调用 start_position_guard()；close()负责可靠停止。当前没有统一的普通模拟交易常驻入口，不能声称已实现自动部署启动。
