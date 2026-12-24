@@ -266,3 +266,15 @@ def test_negative_funding_settlement_requires_spot_price_for_borrow_cost():
     assert trader.balance == before
     assert trader.position["funding_events"] == 0
 
+def test_standalone_emergency_cost_cannot_overdraw_paper_balance():
+    trader = make_trader()
+    result = trader.record_standalone_execution_cost(
+        201,
+        reason="test_overdraft",
+        timestamp_ms=1_000,
+    )
+
+    assert result["status"] == "rejected"
+    assert trader.balance == 200
+    assert trader.get_state()["execution_event_count"] == 0
+
