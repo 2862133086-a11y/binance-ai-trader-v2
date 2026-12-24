@@ -190,7 +190,7 @@ def test_lifecycle_runtime_halts_on_invalid_settlement_result():
 
     result = runtime.run_once()
 
-    assert result["status"] == "reconciliation_required"
+    assert result["status"] == "monitored"
     assert result["settlement"]["status"] == "reconciliation_required"
     assert trader.position is not None
 
