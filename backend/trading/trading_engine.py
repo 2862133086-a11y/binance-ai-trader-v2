@@ -1,0 +1,419 @@
+"""策略分析与模拟交易编排模块。
+
+串联行情完整性、趋势、ATR、市场结构、流动性、成交量、
+综合决策、动态止损、做空专项审核、统一仓位和模拟交易。
+本模块只调用 PaperTrader，不提供真实下单能力。
+"""
+
+import math
+import time
+
+from backend.market_data.data_validator import validate_market_data
+from backend.market_data.kline_integrity_checker import KlineIntegrityChecker
+from backend.risk.dynamic_stop_loss import calculate_dynamic_stop
+from backend.risk.position_sizer import calculate_position_size
+from backend.risk.short_guard import check_short_permission
+from backend.strategy.atr_analyzer import analyze_atr
+from backend.strategy.decision_engine import make_decision
+from backend.strategy.liquidity_analyzer import analyze_liquidity
+from backend.strategy.market_structure import analyze_market_structure
+from backend.strategy.trend_analyzer import analyze_trend
+from backend.strategy.volume_analyzer import analyze_volume
+from backend.trading.paper_trader import PaperTrader
+
+
+def _valid_number(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+
+    try:
+        return math.isfinite(float(value))
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
+def _hold(symbol, reason, details=None):
+    result = {
+        "status": "hold",
+        "symbol": symbol,
+        "decision": "HOLD",
+        "reasons": [reason],
+    }
+
+    if details is not None:
+        result["details"] = details
+
+    return result
+
+
+class TradingEngine:
+    """将分析模块与模拟交易账户安全连接。"""
+
+    def __init__(
+        self,
+        paper_trader=None,
+        trend_short_period=20,
+        trend_long_period=50,
+        atr_period=14,
+        volume_period=20,
+        atr_multiplier=1.5,
+        max_market_data_delay=30,
+        max_entry_deviation_atr=0.5,
+    ):
+        if paper_trader is None:
+            paper_trader = PaperTrader()
+
+        if not isinstance(paper_trader, PaperTrader):
+            raise ValueError("paper_trader 必须是 PaperTrader 实例")
+
+        periods = (
+            (trend_short_period, trend_long_period),
+            (atr_period,),
+            (volume_period,),
+        )
+
+        for group in periods:
+            for period in group:
+                if (
+                    isinstance(period, bool)
+                    or not isinstance(period, int)
+                    or period <= 0
+                ):
+                    raise ValueError("分析周期必须是正整数")
+
+        if trend_long_period <= trend_short_period:
+            raise ValueError("长期趋势周期必须大于短期趋势周期")
+
+        if not _valid_number(atr_multiplier) or atr_multiplier <= 0:
+            raise ValueError("ATR缓冲系数必须是有限正数")
+
+        if (
+            not _valid_number(max_market_data_delay)
+            or max_market_data_delay < 0
+        ):
+            raise ValueError("行情最大延迟必须是有限非负数")
+
+        if (
+            not _valid_number(max_entry_deviation_atr)
+            or max_entry_deviation_atr <= 0
+        ):
+            raise ValueError("最大入场偏离ATR倍数必须是有限正数")
+
+        self.paper_trader = paper_trader
+        self.trend_short_period = trend_short_period
+        self.trend_long_period = trend_long_period
+        self.atr_period = atr_period
+        self.volume_period = volume_period
+        self.atr_multiplier = float(atr_multiplier)
+        self.max_market_data_delay = float(max_market_data_delay)
+        self.max_entry_deviation_atr = float(
+            max_entry_deviation_atr
+        )
+
+    def analyze(
+        self,
+        symbol,
+        klines,
+        interval="5m",
+        is_altcoin=False,
+        current_time=None,
+    ):
+        """分析一批已收盘K线，生成带动态止损的交易建议。
+
+        本方法不执行开仓。返回 LONG/SHORT 后仍需调用 execute，
+        并提供最新且通过时效检查的行情价格。
+        """
+
+        if not isinstance(symbol, str) or not symbol.strip():
+            return _hold("", "交易对名称无效")
+
+        symbol = symbol.strip().upper()
+
+        if not symbol.isalnum() or len(symbol) > 30:
+            return _hold(symbol, "交易对名称格式无效")
+
+        if not isinstance(is_altcoin, bool):
+            return _hold(symbol, "山寨币标记无效")
+
+        if not isinstance(klines, list):
+            return _hold(symbol, "K线数据必须是列表")
+
+        try:
+            integrity = KlineIntegrityChecker(interval).check(
+                klines,
+                current_time=current_time,
+            )
+        except (TypeError, ValueError, OverflowError) as error:
+            return _hold(
+                symbol,
+                f"K线完整性检查失败：{error}",
+            )
+
+        if not integrity["valid"]:
+            return _hold(
+                symbol,
+                "K线数据不完整或包含未收盘数据",
+                integrity.get("errors", []),
+            )
+
+        try:
+            closes = [candle["close"] for candle in klines]
+
+            trend = analyze_trend(
+                closes,
+                short_period=self.trend_short_period,
+                long_period=self.trend_long_period,
+            )
+            atr = analyze_atr(
+                klines,
+                period=self.atr_period,
+            )
+            structure = analyze_market_structure(klines)
+            liquidity = analyze_liquidity(
+                klines,
+                swing_highs=structure.get("swing_highs", []),
+                swing_lows=structure.get("swing_lows", []),
+            )
+            volume = analyze_volume(
+                klines,
+                period=self.volume_period,
+            )
+        except (ArithmeticError, KeyError, TypeError, ValueError) as error:
+            return _hold(
+                symbol,
+                f"市场分析失败，停止交易：{error}",
+            )
+
+        if atr.get("status") != "success":
+            return _hold(symbol, "ATR数据不足，停止交易")
+
+        decision = make_decision(
+            trend,
+            atr,
+            structure,
+            liquidity,
+            volume,
+        )
+
+        if decision.get("decision") == "HOLD":
+            return {
+                "status": "hold",
+                "symbol": symbol,
+                **decision,
+            }
+
+        side = decision["decision"].lower()
+        current_price = liquidity["latest_close"]
+
+        if side == "long":
+            structure_price = liquidity.get("nearest_sell_side")
+        else:
+            structure_price = liquidity.get("nearest_buy_side")
+
+        if not _valid_number(structure_price):
+            return _hold(symbol, "缺少有效市场结构止损参考价")
+
+        try:
+            stop = calculate_dynamic_stop(
+                direction=side,
+                entry_price=current_price,
+                atr=atr["atr"],
+                structure_price=structure_price,
+                atr_multiplier=self.atr_multiplier,
+            )
+        except (ArithmeticError, TypeError, ValueError) as error:
+            return _hold(
+                symbol,
+                f"动态止损计算失败，停止交易：{error}",
+            )
+
+        short_approved = False
+        short_audit = None
+
+        if side == "short":
+            nearest_support = liquidity.get("nearest_sell_side")
+            has_nearby_support = (
+                nearest_support is not None
+                and current_price - nearest_support
+                <= atr["atr"] * self.atr_multiplier
+            )
+
+            short_audit = check_short_permission(
+                trend_direction=trend.get("direction"),
+                structure_direction=structure.get("direction"),
+                volume_status=volume.get("status"),
+                atr_ratio=atr.get("atr_ratio"),
+                is_altcoin=is_altcoin,
+                has_nearby_support=has_nearby_support,
+            )
+
+            if not short_audit["approved"]:
+                return _hold(
+                    symbol,
+                    "做空专项审核未通过",
+                    short_audit["reason"],
+                )
+
+            short_approved = True
+
+        return {
+            "status": "success",
+            "symbol": symbol,
+            "decision": decision["decision"],
+            "reasons": decision["reasons"],
+            "current_price": current_price,
+            "atr": atr["atr"],
+            "atr_ratio": atr["atr_ratio"],
+            "volume_status": volume.get("status"),
+            "liquidity_target": decision.get("liquidity_target"),
+            "stop_loss": stop["stop_loss"],
+            "risk_distance": stop["risk_distance"],
+            "atr_multiplier": self.atr_multiplier,
+            "is_altcoin": is_altcoin,
+            "short_approved": short_approved,
+            "short_audit": short_audit,
+        }
+
+    def execute(
+        self,
+        analysis,
+        entry_price,
+        entry_timestamp,
+    ):
+        """将已批准的分析建议送入模拟交易账户。
+
+        必须提供最新行情价格和时间戳。真实交易接口不存在，
+        本方法只会调用 PaperTrader。
+        """
+
+        if not isinstance(analysis, dict):
+            return {
+                "status": "rejected",
+                "reason": "分析结果格式无效",
+            }
+
+        if analysis.get("status") != "success":
+            return {
+                "status": "rejected",
+                "reason": "分析结果未通过，禁止执行",
+            }
+
+        decision = analysis.get("decision")
+
+        if decision not in ("LONG", "SHORT"):
+            return {
+                "status": "rejected",
+                "reason": "当前没有有效开仓信号",
+            }
+
+        symbol = analysis.get("symbol")
+        is_altcoin = analysis.get("is_altcoin")
+        short_approved = analysis.get("short_approved")
+
+        if (
+            not isinstance(symbol, str)
+            or not symbol
+            or not isinstance(is_altcoin, bool)
+            or not isinstance(short_approved, bool)
+        ):
+            return {
+                "status": "rejected",
+                "reason": "分析结果缺少有效交易参数",
+            }
+
+        if decision == "SHORT" and short_approved is not True:
+            return {
+                "status": "rejected",
+                "reason": "做空尚未通过专项审核",
+            }
+
+        if not validate_market_data(
+            {
+                "price": entry_price,
+                "timestamp": entry_timestamp,
+            },
+            max_delay=self.max_market_data_delay,
+        ):
+            return {
+                "status": "rejected",
+                "reason": "最新行情无效、过期或时间戳位于未来",
+            }
+
+        current_price = analysis.get("current_price")
+        atr = analysis.get("atr")
+        stop_loss = analysis.get("stop_loss")
+
+        if not all(
+            _valid_number(value) and value > 0
+            for value in (current_price, atr, stop_loss)
+        ):
+            return {
+                "status": "rejected",
+                "reason": "分析结果中的价格或ATR无效",
+            }
+
+        entry_price = float(entry_price)
+        deviation = abs(entry_price - current_price) / float(atr)
+
+        if (
+            not math.isfinite(deviation)
+            or deviation > self.max_entry_deviation_atr
+        ):
+            return {
+                "status": "rejected",
+                "reason": "最新价格偏离分析价格过大，必须重新分析",
+            }
+
+        side = decision.lower()
+
+        try:
+            sized = calculate_position_size(
+                account_balance=self.paper_trader.balance,
+                entry_price=entry_price,
+                stop_loss=stop_loss,
+                is_altcoin=is_altcoin,
+                direction=side,
+                fee_rate=self.paper_trader.fee_rate,
+                slippage_rate=self.paper_trader.slippage_rate,
+            )
+
+            if sized["quantity"] <= 0:
+                return {
+                    "status": "rejected",
+                    "reason": "风险限制下无法计算出有效仓位",
+                }
+
+            position = self.paper_trader.open_position(
+                symbol=symbol,
+                side=side,
+                quantity=sized["quantity"],
+                entry_price=entry_price,
+                stop_loss=stop_loss,
+                is_altcoin=is_altcoin,
+                short_approved=short_approved,
+            )
+
+        except (ArithmeticError, TypeError, ValueError) as error:
+            return {
+                "status": "rejected",
+                "reason": str(error),
+            }
+
+        return {
+            "status": "executed",
+            "symbol": position.symbol,
+            "side": position.side,
+            "quantity": position.quantity,
+            "entry_price": position.entry_price,
+            "stop_loss": position.stop_loss,
+            "risk_amount": sized["risk_amount"],
+            "position_value": sized["position_value"],
+            "is_altcoin": position.is_altcoin,
+        }
+
+    def update_price(self, symbol, market_price):
+        """将最新价格交给模拟账户监控止损。"""
+        return self.paper_trader.update_price(
+            symbol,
+            market_price,
+        )
