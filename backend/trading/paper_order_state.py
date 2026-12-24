@@ -91,6 +91,26 @@ def _ensure_finite_json(value: Any) -> None:
             _ensure_finite_json(nested)
 
 
+def _reject_duplicate_json_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"JSON包含重复字段：{key}")
+        result[key] = value
+    return result
+
+
+def _load_strict_json(payload: str):
+    value = json.loads(
+        payload,
+        parse_constant=_reject_json_constant,
+        object_pairs_hook=_reject_duplicate_json_keys,
+    )
+    _ensure_finite_json(value)
+    return value
+
+
+
 @dataclass(frozen=True)
 class PaperOrder:
     order_id: str
@@ -431,7 +451,7 @@ class PaperOrderStateStore:
                     raise RuntimeError("模拟账户版本冲突，拒绝注册过期开仓订单")
                 if account is not None:
                     try:
-                        account_state = json.loads(account["payload_json"])
+                        account_state = _load_strict_json(account["payload_json"])
                     except (TypeError, ValueError) as error:
                         raise RuntimeError("模拟账户快照损坏，拒绝注册开仓订单") from error
                     if not isinstance(account_state, dict):
@@ -645,7 +665,7 @@ class PaperOrderStateStore:
                 version = row["version"]
                 if isinstance(version, bool) or not isinstance(version, int) or version < 0:
                     raise ValueError("账户快照版本无效")
-                payload = json.loads(
+                payload = _load_strict_json(
                     row["payload_json"], parse_constant=_reject_json_constant
                 )
                 if not isinstance(payload, dict):
@@ -655,7 +675,7 @@ class PaperOrderStateStore:
                 "SELECT payload_json, payload_hash FROM paper_order_intents"
             ).fetchall()
             for row in intents:
-                payload = json.loads(row["payload_json"])
+                payload = _load_strict_json(row["payload_json"])
                 if not isinstance(payload, dict):
                     raise ValueError("订单intent必须是JSON对象")
                 canonical = json.dumps(
@@ -791,7 +811,7 @@ class PaperOrderStateStore:
         if row is None:
             return None
         try:
-            payload = json.loads(row["payload_json"])
+            payload = _load_strict_json(row["payload_json"])
             digest = hashlib.sha256(row["payload_json"].encode("utf-8")).hexdigest()
             if digest != row["payload_hash"] or row["schema_version"] != 1:
                 raise ValueError("intent checksum或schema版本无效")
@@ -1183,7 +1203,7 @@ class PaperOrderStateStore:
         if row is None:
             return None
         try:
-            state = json.loads(
+            state = _load_strict_json(
                 row["payload_json"], parse_constant=_reject_json_constant
             )
             _ensure_finite_json(state)
@@ -1211,7 +1231,7 @@ class PaperOrderStateStore:
             db.execute("BEGIN IMMEDIATE")
             try:
                 self._assert_account_lease(db, key, lease_owner_id, now)
-                self._assert_no_active_order_for_account(db, key, json.loads(payload))
+                self._assert_no_active_order_for_account(db, key, _load_strict_json(payload))
                 row = db.execute(
                     "SELECT version FROM paper_account_snapshots WHERE account_key=?",
                     (key,),
@@ -1264,7 +1284,7 @@ class PaperOrderStateStore:
         fill_price = _number(average_fill_price, "average_fill_price")
         timestamp = time.time() if event_time is None else _number(event_time, "event_time", allow_zero=True)
         digest_payload = {
-            "account_key": key, "account_state": json.loads(payload),
+            "account_key": key, "account_state": _load_strict_json(payload),
             "order_id": order_id, "filled_quantity": fill_qty,
             "average_fill_price": fill_price,
         }
@@ -1561,7 +1581,7 @@ class PaperOrderStateStore:
                     if account is None or row is None or row["status"] != "CANCELLED":
                         raise RuntimeError("撤单幂等记录与当前账户/订单状态不一致")
                     try:
-                        account_state = json.loads(account["payload_json"])
+                        account_state = _load_strict_json(account["payload_json"])
                     except (TypeError, ValueError) as error:
                         raise RuntimeError("撤单幂等事件对应的账户快照损坏") from error
                     if not isinstance(account_state, dict):
@@ -1678,7 +1698,7 @@ class PaperOrderStateStore:
             if account is None or row is None:
                 raise RuntimeError("成交幂等事件缺少账户快照或订单")
             try:
-                account_state = json.loads(account["payload_json"])
+                account_state = _load_strict_json(account["payload_json"])
             except (TypeError, ValueError) as error:
                 raise RuntimeError("成交幂等事件对应的账户快照损坏") from error
             if not isinstance(account_state, dict):
