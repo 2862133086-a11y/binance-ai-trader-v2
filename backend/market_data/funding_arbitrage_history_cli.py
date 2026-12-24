@@ -7,6 +7,7 @@ python -m backend.market_data.funding_arbitrage_history_cli \
 """
 import argparse
 import json
+import sqlite3
 import sys
 
 from backend.market_data.funding_arbitrage_history_store import (
@@ -59,7 +60,7 @@ def main(argv=None):
     try:
         with FundingArbitrageHistoryStore(args.database) as store:
             stored = store.record_settlement_events(args.symbol, events)
-    except (OSError, ValueError, RuntimeError) as exc:
+    except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
         print(json.dumps({"status": "error", "message": str(exc)}, ensure_ascii=False))
         return 1
 
