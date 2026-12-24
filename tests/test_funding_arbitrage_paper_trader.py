@@ -663,3 +663,54 @@ def test_open_rejects_integer_price_that_overflows_float_conversion():
     assert result["status"] == "rejected"
     assert trader.position is None
     assert trader.balance == 200
+
+
+def test_negative_equity_open_position_restores_and_can_still_be_closed(tmp_path):
+    store = FundingArbitrageAccountStore(str(tmp_path / "negative-open-position.sqlite3"))
+    try:
+        trader = make_trader(
+            state_store=store,
+            account_key="negative-open-position",
+            spot_borrow_available=True,
+        )
+        short_spot_candidate = candidate(rate=-0.001)
+        short_spot_candidate["spot_borrow_rate_per_hour"] = 1.0
+        opened = trader.open_position(
+            short_spot_candidate,
+            timestamp_ms=1_000,
+            spot_reference_price=100_000,
+            perpetual_reference_price=100_000,
+        )
+        assert opened["status"] == "opened"
+
+        settled = trader.settle_funding(
+            funding_rate=0,
+            mark_price=100_000,
+            spot_price=100_000,
+            timestamp_ms=10_801_000,
+        )
+        assert settled["status"] == "settled"
+        assert trader.balance < 0
+        assert trader.bankrupt is True
+        assert trader.position is not None
+
+        recovered = make_trader(
+            state_store=store,
+            account_key="negative-open-position",
+            spot_borrow_available=True,
+        )
+        assert recovered.balance < 0
+        assert recovered.bankrupt is True
+        assert recovered.position is not None
+
+        closed = recovered.close_position(
+            timestamp_ms=14_401_000,
+            spot_reference_price=100_000,
+            perpetual_reference_price=100_000,
+        )
+        assert closed["status"] == "closed"
+        assert recovered.position is None
+        assert recovered.balance < 0
+        assert recovered.bankrupt is True
+    finally:
+        store.close()
