@@ -562,7 +562,7 @@ class PaperTradingService:
             )
             order_context["order_id"] = order_id
             order_context["submitted_at"] = created_at
-            submitted = self.order_state_store.get_order(order_id)
+            submitted = self.order_state_store.get_order_for_account(self.account_key, order_id)
             return {
                 "order_id": order_id,
                 "version": submitted.version,
@@ -597,7 +597,7 @@ class PaperTradingService:
 
         try:
             if result.get("status") == "executed":
-                persisted_order = self.order_state_store.get_order(order_id)
+                persisted_order = self.order_state_store.get_order_for_account(self.account_key, order_id)
                 if persisted_order is not None and persisted_order.status == "FILLED":
                     return {**result, "order_id": order_id}
                 self.order_state_store.apply_event(
@@ -719,6 +719,24 @@ class PaperTradingService:
             "remaining_quantity": submitted.remaining_quantity,
         }
 
+    def _account_scoped_order_missing_result(self, order_id, *, purpose, missing_reason):
+        """区分真正不存在的订单与被账户隔离隐藏的订单；诊断结果不用于写操作。"""
+        try:
+            legacy_order = self.order_state_store.get_order(order_id)
+        except Exception as error:
+            return {
+                "status": "reconciliation_required",
+                "reason": f"{purpose}订单账户归属核验失败，禁止继续操作：{type(error).__name__}",
+                "order_id": order_id,
+            }
+        if legacy_order is not None:
+            return {
+                "status": "reconciliation_required",
+                "reason": f"{purpose}订单存在，但当前账户无权读取（可能跨账户或缺少有效intent），禁止继续操作",
+                "order_id": order_id,
+            }
+        return {"status": "rejected", "reason": missing_reason, "order_id": order_id}
+
     def apply_open_fill(
         self, order_id, fill_quantity, fill_price, *,
         expected_order_version, event_id, stop_loss=None,
@@ -732,9 +750,11 @@ class PaperTradingService:
         trader = self.trading_engine.paper_trader
         if trader.state_store is not self.order_state_store:
             return {"status": "rejected", "reason": "账户与订单未共享同一SQLite存储"}
-        order = self.order_state_store.get_order(order_id)
+        order = self.order_state_store.get_order_for_account(self.account_key, order_id)
         if order is None:
-            return {"status": "rejected", "reason": "开仓订单不存在"}
+            return self._account_scoped_order_missing_result(
+                order_id, purpose="开仓", missing_reason="开仓订单不存在",
+            )
         try:
             record = self.order_state_store.get_order_intent(self.account_key, order_id)
         except ValueError as error:
@@ -791,11 +811,12 @@ class PaperTradingService:
                 event_time=event_time,
             )
         except RuntimeError as error:
+            current_order = self.order_state_store.get_order_for_account(self.account_key, order_id)
             return {
                 "status": "reconciliation_required",
                 "reason": f"账户/订单版本或SQLite提交不一致，禁止自动重放：{error}",
                 "order_id": order_id,
-                "order_status": self.order_state_store.get_order(order_id).status,
+                "order_status": current_order.status if current_order is not None else None,
             }
         except (ValueError, KeyError) as error:
             return {"status": "rejected", "reason": str(error), "order_id": order_id}
@@ -810,9 +831,11 @@ class PaperTradingService:
         lease_error = self._account_lease_guard()
         if lease_error is not None:
             return lease_error
-        order = self.order_state_store.get_order(order_id)
+        order = self.order_state_store.get_order_for_account(self.account_key, order_id)
         if order is None:
-            return {"status": "rejected", "reason": "订单不存在"}
+            return self._account_scoped_order_missing_result(
+                order_id, purpose="撤单", missing_reason="订单不存在",
+            )
         try:
             intent_record = self.order_state_store.get_order_intent(self.account_key, order_id)
         except ValueError as error:
@@ -850,9 +873,11 @@ class PaperTradingService:
         lease_error = self._account_lease_guard()
         if lease_error is not None:
             return lease_error
-        order = self.order_state_store.get_order(order_id)
+        order = self.order_state_store.get_order_for_account(self.account_key, order_id)
         if order is None:
-            return {"status": "rejected", "reason": "订单不存在"}
+            return self._account_scoped_order_missing_result(
+                order_id, purpose="撤单确认", missing_reason="订单不存在",
+            )
         if order.status != "CANCEL_PENDING":
             return {"status": "rejected", "reason": "订单未处于CANCEL_PENDING状态"}
         trader = self.trading_engine.paper_trader
@@ -947,7 +972,7 @@ class PaperTradingService:
         ):
             return {"status": "rejected", "reason": "平仓订单数量必须大于零且不能超过剩余持仓"}
         if position.close_order_id is not None:
-            prior = self.order_state_store.get_order(position.close_order_id)
+            prior = self.order_state_store.get_order_for_account(self.account_key, position.close_order_id)
             if prior is None:
                 return {
                     "status": "reconciliation_required",
@@ -1031,9 +1056,11 @@ class PaperTradingService:
         trader = self.trading_engine.paper_trader
         if trader.state_store is not self.order_state_store:
             return {"status": "rejected", "reason": "账户与订单未共享同一SQLite存储"}
-        order = self.order_state_store.get_order(order_id)
+        order = self.order_state_store.get_order_for_account(self.account_key, order_id)
         if order is None:
-            return {"status": "rejected", "reason": "平仓订单不存在"}
+            return self._account_scoped_order_missing_result(
+                order_id, purpose="平仓", missing_reason="平仓订单不存在",
+            )
         try:
             record = self.order_state_store.get_order_intent(self.account_key, order_id)
         except ValueError as error:
@@ -1122,7 +1149,7 @@ class PaperTradingService:
                 event_time=created_at,
                 expected_version=0,
             )
-            submitted = self.order_state_store.get_order(order_id)
+            submitted = self.order_state_store.get_order_for_account(self.account_key, order_id)
             if submitted is None or submitted.status != "SUBMITTED":
                 raise RuntimeError("平仓订单未能进入SUBMITTED状态")
             order_context["order_id"] = order_id
@@ -1221,7 +1248,7 @@ class PaperTradingService:
 
         result = {"status": "closed", "trade": trade}
         if order_context.get("order_id") is not None:
-            persisted = self.order_state_store.get_order(order_context["order_id"])
+            persisted = self.order_state_store.get_order_for_account(self.account_key, order_context["order_id"])
             if persisted is None or persisted.status != "FILLED":
                 return self._close_reconciliation_result(
                     order_context,
@@ -1276,7 +1303,7 @@ class PaperTradingService:
             return self._close_reconciliation_result(order_context, error)
 
         if order_context.get("order_id") is not None:
-            persisted = self.order_state_store.get_order(order_context["order_id"])
+            persisted = self.order_state_store.get_order_for_account(self.account_key, order_context["order_id"])
             if (
                 not isinstance(result, dict)
                 or result.get("status") != "closed"

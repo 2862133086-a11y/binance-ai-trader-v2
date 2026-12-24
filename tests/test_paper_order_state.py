@@ -810,3 +810,35 @@ def test_account_scoped_order_mutations_reject_foreign_account_intents(tmp_path)
             break
 
     assert store.load_account_snapshot("account-b") is None
+
+
+def test_account_scoped_order_lookup_hides_foreign_and_legacy_orphan_orders(tmp_path):
+    store = make_store(tmp_path)
+    open_intent = {
+        "intent_type": "OPEN", "symbol": "BTCUSDT", "side": "long",
+        "quantity": 1, "stop_loss": 90, "take_profit": 120,
+        "is_altcoin": False, "short_approved": False,
+    }
+    own = store.register_order_with_intent(
+        "own-order", "BTCUSDT", "BUY", 1,
+        account_key="account-a", intent=open_intent,
+    )
+    store.register_order_with_intent(
+        "foreign-order", "BTCUSDT", "BUY", 1,
+        account_key="account-b", intent=open_intent,
+    )
+    orphan = store.register_order("legacy-orphan", "BTCUSDT", "BUY", 1)
+
+    assert store.get_order_for_account("account-a", own.order_id) == own
+    assert store.get_order_for_account("account-a", "foreign-order") is None
+    assert store.get_order_for_account("account-a", orphan.order_id) is None
+    assert store.get_order("foreign-order") is not None
+    assert store.get_order("legacy-orphan") is not None
+
+
+def test_account_scoped_order_lookup_validates_account_and_order_id(tmp_path):
+    store = make_store(tmp_path)
+    with pytest.raises(ValueError, match="account_key"):
+        store.get_order_for_account(" ", "some-order")
+    with pytest.raises(ValueError, match="order_id"):
+        store.get_order_for_account("account-a", " ")
