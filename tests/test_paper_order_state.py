@@ -394,14 +394,25 @@ def test_atomic_account_partial_fill_is_idempotent_and_rejects_conflicting_reuse
         event_time=3,
     )
     first = store.commit_account_partial_fill(**kwargs)
-    replay = store.commit_account_partial_fill(**kwargs)
+    replay = store.commit_account_partial_fill(
+        **{
+            **kwargs,
+            # 模拟数据库提交成功、进程未更新内存后重启：
+            # 调用方可能基于已恢复状态构造不同的候选快照，重放必须只返回原结果。
+            "account_state": {"balance": 198.9, "recovered": True},
+            "expected_account_version": 2,
+            "expected_order_version": 2,
+            "event_time": 4,
+        }
+    )
     assert replay["idempotent_replay"] is True
     assert replay["order"] == first["order"]
     assert store.load_account_snapshot("partial-replay")["version"] == 2
+    assert store.load_account_snapshot("partial-replay")["state"] == {"balance": 199.9}
     assert len(store.list_events("partial-replay-order")) == 2
     with pytest.raises(ValueError, match="不同账户增量成交内容"):
         store.commit_account_partial_fill(
-            **{**kwargs, "account_state": {"balance": 198.9}}
+            **{**kwargs, "fill_quantity": 0.4}
         )
 
 
