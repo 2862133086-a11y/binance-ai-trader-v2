@@ -1124,6 +1124,37 @@ def test_service_partial_open_duplicate_fill_is_reported_without_double_accounti
 
 
 
+def test_atomic_close_registration_cas_conflict_leaves_no_order_or_binding(tmp_path):
+    store = PaperOrderStateStore(tmp_path / "atomic-close-registration-cas.sqlite3")
+    primary = PaperTrader(
+        initial_balance=200, fee_rate=0, slippage_rate=0,
+        state_store=store, account_key="atomic-close-cas",
+    )
+    primary.open_position("BTCUSDT", "long", 0.1, 100, 90)
+    stale = PaperTrader(
+        initial_balance=200, fee_rate=0, slippage_rate=0,
+        state_store=store, account_key="atomic-close-cas",
+    )
+    stale_service = PaperTradingService(
+        trading_engine=TradingEngine(paper_trader=stale),
+        order_state_store=store,
+        account_key="atomic-close-cas",
+    )
+    primary._persist_state(balance=primary.balance - 1)
+    before = store.load_account_snapshot("atomic-close-cas")
+
+    result = stale_service.register_partial_close_order(0.05)
+
+    assert result["status"] == "reconciliation_required"
+    order_id = result["order_id"]
+    assert store.get_order(order_id) is None
+    assert store.get_order_intent("atomic-close-cas", order_id) is None
+    after = store.load_account_snapshot("atomic-close-cas")
+    assert after == before
+    assert after["state"]["position"]["close_order_id"] is None
+    assert stale.position.close_order_id is None
+
+
 def test_service_registers_and_applies_partial_close_fills(tmp_path):
     service, trader, store = make_store_backed_service(tmp_path)
     trader.open_position("BTCUSDT", "long", 0.1, 100, 90)
