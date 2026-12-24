@@ -2018,3 +2018,33 @@ def test_close_order_binding_failure_keeps_submitted_order_for_reconciliation(tm
     assert item["position_identity_matches"] is True
     assert item["account_position_matches_order"] is False
     assert item["automatic_replay_allowed"] is False
+
+
+@pytest.mark.parametrize("action", ["manual_close", "stop_loss"])
+def test_service_fails_closed_when_close_order_is_already_active(tmp_path, action):
+    store = PaperOrderStateStore(tmp_path / f"active-close-{action}.sqlite3")
+    service = PaperTradingService(order_state_store=store, account_key=f"active-close-{action}")
+    trader = service.trading_engine.paper_trader
+    trader.open_position(
+        symbol="BTCUSDT",
+        side="long",
+        quantity=0.1,
+        entry_price=100,
+        stop_loss=95,
+    )
+    existing = service.register_partial_close_order(0.02, reason="risk_reduce")
+    assert existing["status"] == "submitted"
+
+    if action == "manual_close":
+        result = service.close_position(101, reason="manual")
+    else:
+        result = service.update_price("BTCUSDT", 94, int(time.time() * 1000))
+
+    assert result["status"] == "reconciliation_required"
+    assert existing["order_id"] in result["blocking_order_ids"]
+    active = store.list_orders(active_only=True, account_key=f"active-close-{action}")
+    assert [item.order_id for item in active] == [existing["order_id"]]
+    assert store.get_order(existing["order_id"]).status == "SUBMITTED"
+    assert trader.position is not None
+    assert trader.position.close_order_id == existing["order_id"]
+    assert math.isclose(trader.position.quantity, 0.1)

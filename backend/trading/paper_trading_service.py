@@ -1206,7 +1206,17 @@ class PaperTradingService:
             )
         except RuntimeError as error:
             if order_context.get("order_id") is None:
-                raise
+                if callback is None:
+                    raise
+                active_orders = self.order_state_store.list_orders(
+                    active_only=True, account_key=self.account_key
+                )
+                return {
+                    "status": "reconciliation_required",
+                    "reason": f"已有未终结订单或平仓订单注册未完成，禁止重复平仓：{error}",
+                    "blocking_order_ids": [item.order_id for item in active_orders],
+                    "account_position_open": trader.position is not None,
+                }
             return self._close_reconciliation_result(order_context, error)
 
         result = {"status": "closed", "trade": trade}
@@ -1252,7 +1262,17 @@ class PaperTradingService:
             )
         except RuntimeError as error:
             if order_context.get("order_id") is None:
-                raise
+                if callback is None:
+                    raise
+                active_orders = self.order_state_store.list_orders(
+                    active_only=True, account_key=self.account_key
+                )
+                return {
+                    "status": "reconciliation_required",
+                    "reason": f"已有未终结订单或平仓订单注册未完成，止损/止盈执行暂停：{error}",
+                    "blocking_order_ids": [item.order_id for item in active_orders],
+                    "account_position_open": trader.position is not None,
+                }
             return self._close_reconciliation_result(order_context, error)
 
         if order_context.get("order_id") is not None:
