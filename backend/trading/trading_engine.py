@@ -306,18 +306,6 @@ class TradingEngine:
         if not _valid_number(risk_reward_ratio):
             return _hold(symbol, "风险收益比计算无效")
 
-        minimum_ratio = (
-            self.min_altcoin_risk_reward_ratio
-            if is_altcoin
-            else self.min_risk_reward_ratio
-        )
-
-        if risk_reward_ratio < minimum_ratio:
-            return _hold(
-                symbol,
-                f"风险收益比{risk_reward_ratio:.3f}低于最低要求{minimum_ratio:.3f}",
-            )
-
         short_approved = False
         short_audit = None
 
@@ -346,6 +334,18 @@ class TradingEngine:
                 )
 
             short_approved = True
+
+        minimum_ratio = (
+            self.min_altcoin_risk_reward_ratio
+            if is_altcoin
+            else self.min_risk_reward_ratio
+        )
+
+        if risk_reward_ratio < minimum_ratio:
+            return _hold(
+                symbol,
+                f"风险收益比{risk_reward_ratio:.3f}低于最低要求{minimum_ratio:.3f}",
+            )
 
         return {
             "status": "success",
