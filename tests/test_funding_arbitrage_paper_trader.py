@@ -804,3 +804,59 @@ def test_borrow_recall_close_is_idempotent_after_restart(tmp_path):
         assert recovered.position is None
     finally:
         store.close()
+
+
+def test_execution_cost_event_ids_prevent_duplicate_debits_after_restart(tmp_path):
+    store = FundingArbitrageAccountStore(str(tmp_path / "execution-event-idempotency.sqlite3"))
+    try:
+        trader = make_trader(
+            state_store=store,
+            account_key="execution-event-idempotency",
+        )
+        opened = trader.open_position(
+            candidate(),
+            timestamp_ms=1_000,
+            spot_reference_price=100_000,
+            perpetual_reference_price=100_000,
+        )
+        assert opened["status"] == "opened"
+
+        adjustment = trader.record_execution_adjustment_cost(
+            0.25,
+            reason="residual_unwind",
+            event_id="BTCUSDT:1000:residual_adjustment",
+        )
+        assert adjustment["status"] == "recorded"
+        balance_after_adjustment = trader.balance
+
+        recovered = make_trader(
+            state_store=store,
+            account_key="execution-event-idempotency",
+        )
+        adjustment_replay = recovered.record_execution_adjustment_cost(
+            0.25,
+            reason="residual_unwind",
+            event_id="BTCUSDT:1000:residual_adjustment",
+        )
+        assert adjustment_replay["idempotent_replay"] is True
+        assert recovered.balance == balance_after_adjustment
+
+        standalone = recovered.record_standalone_execution_cost(
+            0.1,
+            reason="separate_unhedged_order",
+            timestamp_ms=2_000,
+            event_id="BTCUSDT:2000:emergency_unwind",
+        )
+        balance_after_standalone = recovered.balance
+        standalone_replay = recovered.record_standalone_execution_cost(
+            0.1,
+            reason="separate_unhedged_order",
+            timestamp_ms=2_000,
+            event_id="BTCUSDT:2000:emergency_unwind",
+        )
+        assert standalone["status"] == "recorded"
+        assert standalone_replay["idempotent_replay"] is True
+        assert recovered.balance == balance_after_standalone
+        assert recovered.balance == balance_after_adjustment - 0.1
+    finally:
+        store.close()
