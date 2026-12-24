@@ -755,6 +755,7 @@ def test_paper_trader_restores_open_position_and_balance(tmp_path):
         quantity=0.1,
         entry_price=100,
         stop_loss=95,
+        take_profit=110,
     )
 
     restored = PaperTrader(
@@ -768,6 +769,7 @@ def test_paper_trader_restores_open_position_and_balance(tmp_path):
     assert restored.position is not None
     assert restored.position.symbol == "BTCUSDT"
     assert restored.position.quantity == 0.1
+    assert restored.position.take_profit == 110
 
     restored.close_position(exit_price=110)
 
@@ -844,4 +846,79 @@ def test_paper_trader_rejects_state_with_different_fee_config(tmp_path):
             fee_rate=0.001,
             slippage_rate=0,
             state_file=state_file,
+        )
+
+
+def test_long_position_closes_when_take_profit_is_reached():
+    trader = PaperTrader(
+        initial_balance=200,
+        fee_rate=0,
+        slippage_rate=0,
+    )
+    trader.open_position(
+        symbol="BTCUSDT",
+        side="long",
+        quantity=0.1,
+        entry_price=100,
+        stop_loss=95,
+        take_profit=110,
+    )
+
+    result = trader.update_price("BTCUSDT", 110)
+
+    assert result["reason"] == "take_profit"
+    assert result["exit_reference_price"] == 110
+    assert trader.position is None
+
+
+def test_short_position_closes_when_take_profit_is_reached():
+    trader = PaperTrader(
+        initial_balance=200,
+        fee_rate=0,
+        slippage_rate=0,
+    )
+    trader.open_position(
+        symbol="BTCUSDT",
+        side="short",
+        quantity=0.1,
+        entry_price=100,
+        stop_loss=105,
+        short_approved=True,
+        take_profit=90,
+    )
+
+    result = trader.update_price("BTCUSDT", 90)
+
+    assert result["reason"] == "take_profit"
+    assert result["exit_reference_price"] == 90
+    assert trader.position is None
+
+
+@pytest.mark.parametrize(
+    "side,stop_loss,take_profit",
+    [
+        ("long", 95, 99),
+        ("short", 105, 101),
+    ],
+)
+def test_paper_trader_rejects_take_profit_on_wrong_side(
+    side,
+    stop_loss,
+    take_profit,
+):
+    trader = PaperTrader(
+        initial_balance=200,
+        fee_rate=0,
+        slippage_rate=0,
+    )
+
+    with pytest.raises(ValueError, match="止盈"):
+        trader.open_position(
+            symbol="BTCUSDT",
+            side=side,
+            quantity=0.1,
+            entry_price=100,
+            stop_loss=stop_loss,
+            take_profit=take_profit,
+            short_approved=(side == "short"),
         )
