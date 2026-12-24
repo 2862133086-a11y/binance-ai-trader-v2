@@ -680,6 +680,12 @@ def build_funding_paper_margin_provider(margin_assumptions, *, max_loss_usdt):
             "margin_equity_usdt": marked_equity,
             "maintenance_margin_usdt": maintenance_floor,
             "max_loss_usdt": float(max_loss_usdt),
+            "max_basis_deviation_rate": 0.01,
+            "max_leg_notional_mismatch_rate": 0.02,
+            "max_holding_hours": 72,
+            "max_data_age_ms": 30_000,
+            "estimated_close_fee_rate": 0.001,
+            "estimated_close_slippage_rate": 0.0005,
             "spot_borrow_available": False,
         }
         # 权益<=0时不能调用要求正权益的保证金估算器；保留负权益交给风险控制器，
