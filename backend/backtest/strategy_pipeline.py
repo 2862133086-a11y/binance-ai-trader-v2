@@ -162,12 +162,21 @@ def run_registered_strategy_experiments(
     for version in versions:
         name = f"version_{version}"
         metrics = _aggregate_metrics(result["experiments"][name])
+        comparison_summary = next(
+            (
+                item for item in result["comparison"]["summaries"]
+                if item["strategy"] == name
+            ),
+            None,
+        )
+        if comparison_summary is None:
+            raise ValueError(f"缺少策略对比汇总：{name}")
         metrics.update({
             "experiment_run_id": run_id,
             "strategy_id": strategy_id,
             "strategy_version": version,
             "dataset_metadata": dataset_metadata,
-            "comparison": result["comparison"].get(name),
+            "comparison": comparison_summary,
             "selected_strategy": None,
             "deployment_authorized": False,
         })
