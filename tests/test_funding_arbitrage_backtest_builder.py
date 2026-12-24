@@ -172,7 +172,7 @@ def test_builder_skips_multi_settlement_holding_without_per_event_forecasts():
             exit_timestamp_ms=exit_time,
         )
         assert result["status"] == "skipped"
-        assert "缺少结算时间" in result["reason"]
+        assert "没有可用的结算时间" in result["reason"]
 
         store.record_forecast_snapshot(
             symbol="BTCUSDT",
