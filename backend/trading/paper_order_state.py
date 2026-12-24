@@ -1971,7 +1971,45 @@ class PaperOrderStateStore:
         order = self.get_order(order_id)
         if order is None:
             raise KeyError(f"订单不存在：{order_id}")
-        if order.status == "NEW":
+
+        # A NEW row is not sufficient evidence for a safe submit: the immutable,
+        # checksummed account intent must exist and match the order itself.
+        intent = None
+        intent_error = None
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT account_key FROM paper_order_intents WHERE order_id=?",
+                (order_id,),
+            ).fetchone()
+        if row is None:
+            intent_error = "订单缺少账户交易intent，禁止自动提交"
+        else:
+            try:
+                intent = self.get_order_intent(row["account_key"], order_id)
+                if intent is None:
+                    raise ValueError("订单intent不存在")
+                payload = intent["payload"]
+                expected_side = (
+                    ("BUY" if payload["side"] == "long" else "SELL")
+                    if payload["intent_type"] == "OPEN"
+                    else ("SELL" if payload["side"] == "long" else "BUY")
+                )
+                if (
+                    payload["symbol"] != order.symbol
+                    or not math.isclose(
+                        float(payload["quantity"]), order.quantity,
+                        rel_tol=1e-9, abs_tol=1e-12,
+                    )
+                    or expected_side != order.side
+                ):
+                    raise ValueError("订单与持久化intent不一致")
+            except (TypeError, KeyError, ValueError) as error:
+                intent_error = str(error) or "订单intent校验失败"
+                intent = None
+
+        if intent is None:
+            action = "manual_review"
+        elif order.status == "NEW":
             action = "safe_to_submit"
         elif order.status in {"SUBMITTED", "PARTIALLY_FILLED", "CANCEL_PENDING"}:
             action = "reconcile_before_action"
@@ -1983,6 +2021,8 @@ class PaperOrderStateStore:
             "filled_quantity": order.filled_quantity,
             "remaining_quantity": order.remaining_quantity,
             "is_terminal": order.is_terminal,
+            "intent_valid": intent is not None,
+            "recovery_error": intent_error,
             "recovery_action": action,
-            "automatic_resubmit_allowed": order.status == "NEW",
+            "automatic_resubmit_allowed": intent is not None and order.status == "NEW",
         }
