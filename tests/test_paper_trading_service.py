@@ -941,6 +941,8 @@ def test_default_service_close_failure_keeps_position_and_submitted_order(tmp_pa
     assert order.status == "SUBMITTED"
     snapshot = store.load_account_snapshot("close-failure")
     assert snapshot["state"]["position"] is not None
+    assert snapshot["state"]["position"]["close_order_id"] == result["order_id"]
+    assert trader.position.close_order_id == result["order_id"]
     assert store.get_recovery_status(result["order_id"])["recovery_action"] == "reconcile_before_action"
     assert callable(original_commit)
 
@@ -1957,3 +1959,38 @@ def test_expired_service_heartbeat_cannot_revive_or_release_replacement_owner(tm
         assert store.release_account_lease(
             "lease-replacement-owner", replacement_owner,
         ) is True
+
+
+def test_close_order_binding_failure_keeps_submitted_order_for_reconciliation(tmp_path, monkeypatch):
+    store = PaperOrderStateStore(tmp_path / "close-bind-failure.sqlite3")
+    service = PaperTradingService(order_state_store=store, account_key="close-bind-failure")
+    trader = service.trading_engine.paper_trader
+    trader.open_position(
+        symbol="BTCUSDT",
+        side="long",
+        quantity=0.1,
+        entry_price=100,
+        stop_loss=95,
+    )
+    original_persist = trader._persist_state
+
+    def fail_binding(*args, **kwargs):
+        position = kwargs.get("position")
+        if position is not None and position.close_order_id is not None:
+            raise RuntimeError("simulated position/order binding failure")
+        return original_persist(*args, **kwargs)
+
+    monkeypatch.setattr(trader, "_persist_state", fail_binding)
+    result = service.update_price("BTCUSDT", 94, int(time.time() * 1000))
+
+    assert result["status"] == "reconciliation_required"
+    assert result["order_id"]
+    order = store.get_order(result["order_id"])
+    assert order.status == "SUBMITTED"
+    assert trader.position is not None
+    assert trader.position.close_order_id is None
+    assert store.load_account_snapshot("close-bind-failure")["state"]["position"]["close_order_id"] is None
+    intent = store.get_order_intent("close-bind-failure", result["order_id"])
+    assert intent["intent_type"] == "CLOSE"
+    assert intent["payload"]["position_identity"] == trader.position.position_id
+    assert store.get_recovery_status(result["order_id"])["recovery_action"] == "reconcile_before_action"
