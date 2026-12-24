@@ -275,3 +275,23 @@ def test_runtime_always_closes_service_after_startup_failure(failure):
 )
 def test_runtime_exit_code_distinguishes_clean_stop_from_service_failure(result, expected):
     assert runtime_exit_code(result) == expected
+
+
+def test_systemd_unit_uses_hardened_paper_only_service_defaults():
+    from pathlib import Path
+
+    unit_path = (
+        Path(__file__).resolve().parents[1]
+        / "deploy"
+        / "systemd"
+        / "binance-paper-runtime.service"
+    )
+    unit = unit_path.read_text(encoding="utf-8")
+
+    assert "User=binance-trader" in unit
+    assert "NoNewPrivileges=true" in unit
+    assert "ProtectSystem=strict" in unit
+    assert "ProtectHome=true" in unit
+    assert "StateDirectory=binance-ai-trader" in unit
+    assert "Restart=on-failure" in unit
+    assert "/opt/binance-ai-trader-v2/.venv/bin/python -m backend.trading.paper_runtime" in unit
