@@ -750,3 +750,22 @@ def test_equity_curve_recovers_and_reaches_new_high():
     assert metrics["total_trades"] == 3
     assert metrics["max_drawdown"] == 4.55
     assert metrics["total_return"] == 15
+def test_equity_curve_continuous_decline():
+    """资金曲线连续下跌时，应正确计算最大回撤。"""
+    result = make_result(
+        trades=[
+            make_trade(-10, 190),
+            make_trade(-10, 180),
+            make_trade(-20, 160),
+        ],
+        initial_balance=200,
+    )
+
+    result["equity_curve"] = [200, 190, 180, 160]
+
+    metrics = calculate_backtest_metrics(result)
+
+    assert metrics["total_trades"] == 3
+    assert metrics["net_profit"] == -40
+    assert metrics["max_drawdown"] == 20
+    assert metrics["total_return"] == -20
