@@ -211,6 +211,8 @@ def test_multi_settlement_forecast_schedule_rejects_wrong_time_or_future_snapsho
     future_snapshot = evaluate_funding_arbitrage(**make_args(
         next_funding_time_ms=next_time,
         holding_period_hours=17,
+        now_ms=now,
+        data_timestamp_ms=now,
         predicted_funding_events=[
             {**item, "funding_time_ms": (
                 item["funding_time_ms"] - 1
