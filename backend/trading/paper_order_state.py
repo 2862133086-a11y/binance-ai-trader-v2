@@ -285,6 +285,139 @@ class PaperOrderStateStore:
                 db.rollback()
                 raise
 
+
+    def register_close_order_with_snapshot(
+        self, order_id: str, symbol: str, side: str, quantity: float,
+        *, account_key: str, intent: dict[str, Any],
+        account_state: dict[str, Any], expected_account_version: int,
+        created_at: float | None = None, lease_owner_id: str | None = None,
+    ) -> dict[str, Any]:
+        """原子创建平仓订单/intent、SUBMITTED事件并绑定账户持仓快照。"""
+        key, kind = self._validate_order_intent(account_key, intent)
+        if kind != "CLOSE":
+            raise ValueError("原子平仓注册只接受CLOSE intent")
+        qty = _number(quantity, "quantity")
+        if not isinstance(order_id, str) or not order_id.strip():
+            raise ValueError("order_id不能为空")
+        if not isinstance(symbol, str) or not symbol or symbol != symbol.upper():
+            raise ValueError("symbol必须是大写交易对")
+        if side not in {"BUY", "SELL"}:
+            raise ValueError("side必须是BUY或SELL")
+        if intent.get("symbol") != symbol or not math.isclose(
+            float(intent["quantity"]), qty, rel_tol=1e-9, abs_tol=1e-12
+        ):
+            raise ValueError("intent与订单symbol/quantity不一致")
+        expected_side = "SELL" if intent["side"] == "long" else "BUY"
+        if side != expected_side:
+            raise ValueError("平仓intent方向与订单方向不一致")
+        position = account_state.get("position") if isinstance(account_state, dict) else None
+        if not isinstance(position, dict):
+            raise ValueError("原子平仓注册要求账户快照包含持仓")
+        if (
+            position.get("position_id") != intent.get("position_identity")
+            or position.get("symbol") != symbol
+            or position.get("side") != intent.get("side")
+            or position.get("close_order_id") != order_id
+        ):
+            raise ValueError("平仓订单intent与账户持仓绑定信息不一致")
+        position_quantity = _number(position.get("quantity"), "position quantity")
+        if qty > position_quantity + 1e-12:
+            raise ValueError("平仓订单数量超过账户剩余持仓")
+        if isinstance(expected_account_version, bool) or not isinstance(
+            expected_account_version, int
+        ) or expected_account_version < 0:
+            raise ValueError("账户版本号无效")
+        payload = self._account_payload(account_state)
+        intent_payload = json.dumps(
+            intent, ensure_ascii=False, allow_nan=False,
+            sort_keys=True, separators=(",", ":"),
+        )
+        intent_digest = hashlib.sha256(intent_payload.encode("utf-8")).hexdigest()
+        timestamp = time.time() if created_at is None else _number(
+            created_at, "created_at", allow_zero=True
+        )
+        event_id = f"{order_id}:submitted"
+        event_payload = {
+            "order_id": order_id,
+            "status": "SUBMITTED",
+            "filled_quantity": 0.0,
+            "average_fill_price": None,
+            "rejection_reason": None,
+            "expected_version": 0,
+        }
+        event_digest = hashlib.sha256(json.dumps(
+            event_payload, sort_keys=True, separators=(",", ":")
+        ).encode()).hexdigest()
+
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                self._assert_account_lease(db, key, lease_owner_id, timestamp)
+                self._assert_no_active_order_for_account(db, key)
+                account = db.execute(
+                    "SELECT version FROM paper_account_snapshots WHERE account_key=?",
+                    (key,),
+                ).fetchone()
+                actual_version = account["version"] if account else 0
+                if actual_version != expected_account_version:
+                    raise RuntimeError("模拟账户版本冲突，平仓订单与持仓绑定未提交")
+                next_version = actual_version + 1
+                if account is None:
+                    db.execute(
+                        """INSERT INTO paper_account_snapshots
+                           (account_key, version, payload_json, updated_at)
+                           VALUES (?, ?, ?, ?)""",
+                        (key, next_version, payload, timestamp),
+                    )
+                else:
+                    changed = db.execute(
+                        """UPDATE paper_account_snapshots
+                           SET version=?, payload_json=?, updated_at=?
+                           WHERE account_key=? AND version=?""",
+                        (next_version, payload, timestamp, key, actual_version),
+                    ).rowcount
+                    if changed != 1:
+                        raise RuntimeError("账户快照CAS冲突，平仓订单与持仓绑定未提交")
+                db.execute(
+                    """INSERT INTO paper_orders
+                       (order_id, symbol, side, quantity, status, filled_quantity,
+                        average_fill_price, rejection_reason, created_at, updated_at, version)
+                       VALUES (?, ?, ?, ?, 'SUBMITTED', 0, NULL, NULL, ?, ?, 1)""",
+                    (order_id.strip(), symbol, side, qty, timestamp, timestamp),
+                )
+                db.execute(
+                    """INSERT INTO paper_order_intents
+                       (order_id, account_key, intent_type, schema_version,
+                        payload_json, payload_hash, created_at, updated_at)
+                       VALUES (?, ?, 'CLOSE', 1, ?, ?, ?, ?)""",
+                    (
+                        order_id.strip(), key, intent_payload, intent_digest,
+                        timestamp, timestamp,
+                    ),
+                )
+                db.execute(
+                    """INSERT INTO paper_order_events
+                       (event_id, order_id, payload_hash, from_status, to_status, created_at)
+                       VALUES (?, ?, ?, 'NEW', 'SUBMITTED', ?)""",
+                    (event_id, order_id.strip(), event_digest, timestamp),
+                )
+                row = db.execute(
+                    "SELECT * FROM paper_orders WHERE order_id=?", (order_id.strip(),)
+                ).fetchone()
+                db.commit()
+                return {
+                    "account_version": next_version,
+                    "account_state": account_state,
+                    "order": self._from_row(row),
+                    "idempotent_replay": False,
+                }
+            except sqlite3.IntegrityError as error:
+                db.rollback()
+                raise ValueError(f"平仓订单已存在或数据无效：{order_id}") from error
+            except Exception:
+                db.rollback()
+                raise
+
     def get_order_intent(self, account_key: str, order_id: str) -> dict[str, Any] | None:
         key = self._account_key(account_key)
         with self._connect() as db:
