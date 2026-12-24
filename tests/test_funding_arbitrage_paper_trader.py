@@ -413,6 +413,45 @@ def test_paper_account_restores_open_position_settlements_and_closed_history(tmp
         store.close()
 
 
+
+def test_paper_account_restores_variable_borrow_rate_ledger(tmp_path):
+    store = FundingArbitrageAccountStore(str(tmp_path / "borrow-paper.sqlite3"))
+    try:
+        trader = make_trader(
+            spot_borrow_available=True,
+            spot_borrow_rate_per_hour=0.00001,
+            state_store=store,
+            account_key="borrow-ledger",
+        )
+        opened = trader.open_position(
+            candidate(rate=-0.001),
+            timestamp_ms=1_000,
+            spot_reference_price=100_000,
+            perpetual_reference_price=100_000,
+        )
+        assert opened["status"] == "opened"
+        settled = trader.settle_funding(
+            funding_rate=-0.001,
+            mark_price=100_000,
+            spot_price=100_000,
+            timestamp_ms=8 * 60 * 60 * 1000 + 1_000,
+            effective_spot_borrow_rate_per_hour=0.00002,
+        )
+        assert settled["status"] == "settled"
+
+        recovered = make_trader(
+            spot_borrow_available=True,
+            spot_borrow_rate_per_hour=0.00001,
+            state_store=store,
+            account_key="borrow-ledger",
+        )
+        assert recovered.position["spot_borrow_rate_per_hour"] == pytest.approx(0.00002)
+        assert len(recovered.position["borrow_rate_events"]) == 2
+        assert recovered.position["borrow_rate_events"][-1]["effective_rate_per_hour"] == pytest.approx(0.00002)
+    finally:
+        store.close()
+
+
 def test_paper_account_persists_standalone_emergency_events(tmp_path):
     store = FundingArbitrageAccountStore(str(tmp_path / "paper.sqlite3"))
     try:
