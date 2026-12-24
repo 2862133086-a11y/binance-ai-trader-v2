@@ -25,7 +25,9 @@ from pathlib import Path
 
 from backend.risk.position_sizer import (
     MAX_ALTCOIN_POSITION_PERCENT,
+    MAX_ALTCOIN_RISK_PERCENT,
     MAX_POSITION_PERCENT,
+    MAX_RISK_PERCENT,
 )
 from backend.risk.trade_guard import check_trade_permission
 from backend.risk.account_risk import AccountRiskManager
@@ -394,6 +396,107 @@ class PaperTrader:
                 )
             ):
                 raise ValueError("持久化持仓价格或数量关系无效")
+
+            # 文件即使是合法JSON，也不能默认其中的仓位和费用可信。
+            # 用当前账户配置重新核验开仓成交价、手续费、仓位上限和风险预算。
+            expected_entry_price = position.entry_reference_price * (
+                1 + self.slippage_rate
+                if position.side == "long"
+                else 1 - self.slippage_rate
+            )
+            expected_entry_fee = (
+                position.entry_price
+                * position.quantity
+                * self.fee_rate
+            )
+            expected_entry_slippage = (
+                abs(
+                    position.entry_price
+                    - position.entry_reference_price
+                )
+                * position.quantity
+            )
+            pre_entry_balance = balance + position.entry_fee
+            position_notional = (
+                position.entry_price * position.quantity
+            )
+
+            if not all(
+                _valid_number(value)
+                for value in (
+                    expected_entry_price,
+                    expected_entry_fee,
+                    expected_entry_slippage,
+                    pre_entry_balance,
+                    position_notional,
+                )
+            ):
+                raise ValueError("持久化持仓金额计算异常")
+
+            if (
+                not math.isclose(
+                    position.entry_price,
+                    expected_entry_price,
+                    rel_tol=1e-8,
+                    abs_tol=1e-8,
+                )
+                or not math.isclose(
+                    position.entry_fee,
+                    expected_entry_fee,
+                    rel_tol=1e-8,
+                    abs_tol=1e-8,
+                )
+                or not math.isclose(
+                    position.entry_slippage,
+                    expected_entry_slippage,
+                    rel_tol=1e-8,
+                    abs_tol=1e-8,
+                )
+                or pre_entry_balance <= 0
+            ):
+                raise ValueError("持久化持仓成交价格或费用不一致")
+
+            position_limit = pre_entry_balance * (
+                MAX_ALTCOIN_POSITION_PERCENT
+                if position.is_altcoin
+                else MAX_POSITION_PERCENT
+            )
+            if position_notional > position_limit + 1e-8:
+                raise ValueError("持久化持仓超过账户仓位上限")
+
+            if position.side == "long":
+                stop_execution_price = (
+                    position.stop_loss * (1 - self.slippage_rate)
+                )
+                gross_risk = (
+                    position.entry_price - stop_execution_price
+                ) * position.quantity
+            else:
+                stop_execution_price = (
+                    position.stop_loss * (1 + self.slippage_rate)
+                )
+                gross_risk = (
+                    stop_execution_price - position.entry_price
+                ) * position.quantity
+
+            total_risk = (
+                gross_risk
+                + position.entry_fee
+                + stop_execution_price
+                * position.quantity
+                * self.fee_rate
+            )
+            risk_limit = pre_entry_balance * (
+                MAX_ALTCOIN_RISK_PERCENT
+                if position.is_altcoin
+                else MAX_RISK_PERCENT
+            )
+            if (
+                not _valid_number(total_risk)
+                or total_risk <= 0
+                or total_risk > risk_limit + 1e-8
+            ):
+                raise ValueError("持久化持仓超过单笔风险上限")
 
         last_stop_loss_timestamp = payload.get(
             "last_stop_loss_timestamp"
