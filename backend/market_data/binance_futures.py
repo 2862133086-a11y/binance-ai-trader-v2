@@ -439,26 +439,49 @@ def get_futures_leverage_context(symbol="BTCUSDT", period="5m", limit=12):
         "12h": 43200,
         "1d": 86400,
     }.get(period)
+    now_ms = time.time() * 1000
     open_interest_timestamp = records[-1].get("timestamp")
+    oi_timestamps = [
+        record.get("timestamp") if isinstance(record, dict) else None
+        for record in records
+    ]
+    oi_timestamps_valid = (
+        period_seconds is not None
+        and len(oi_timestamps) >= 2
+        and all(
+            isinstance(timestamp, int)
+            and not isinstance(timestamp, bool)
+            and timestamp > 0
+            for timestamp in oi_timestamps
+        )
+        and all(
+            0 < current - previous <= period_seconds * 3 * 1000
+            for previous, current in zip(
+                oi_timestamps,
+                oi_timestamps[1:],
+            )
+        )
+    )
     if (
-        not isinstance(open_interest_timestamp, int)
+        not oi_timestamps_valid
+        or not isinstance(open_interest_timestamp, int)
         or isinstance(open_interest_timestamp, bool)
         or open_interest_timestamp <= 0
-        or period_seconds is None
-        or time.time() * 1000 - open_interest_timestamp
-        > period_seconds * 3 * 1000
-        or open_interest_timestamp - time.time() * 1000 > 60_000
+        or now_ms - open_interest_timestamp > period_seconds * 3 * 1000
+        or open_interest_timestamp - now_ms > 60_000
     ):
         return {
             "status": "error",
             "symbol": open_interest.get("symbol", str(symbol).strip().upper()),
-            "message": "未平仓量最新数据已过期或时间戳无效",
+            "message": "未平仓量最新数据已过期或时间序列存在缺口",
         }
 
     if (
         not isinstance(funding_timestamp, int)
         or isinstance(funding_timestamp, bool)
         or funding_timestamp <= 0
+        or now_ms - funding_timestamp > 24 * 60 * 60 * 1000
+        or funding_timestamp - now_ms > 60_000
         or not all(
             isinstance(value, (int, float))
             and not isinstance(value, bool)
