@@ -138,6 +138,7 @@ def test_supervisor_enforces_persistent_reentry_cooldown_after_close():
         "closed_at_ms": 1_000,
         "close_reason": "risk_guard_exit",
     })
+    trader.closed_trades = 1
     entry = FakeRuntime(trader)
     lifecycle = FakeRuntime(trader)
     supervisor = FundingArbitragePaperSupervisor(
@@ -160,6 +161,7 @@ def test_supervisor_enforces_persistent_reentry_cooldown_after_close():
 def test_supervisor_allows_entry_after_reentry_cooldown_expires():
     trader = FundingArbitragePaperTrader(initial_balance=200)
     trader.history.append({"closed_at_ms": 1_000, "close_reason": "risk_guard_exit"})
+    trader.closed_trades = 1
     entry = FakeRuntime(trader)
     lifecycle = FakeRuntime(trader)
     supervisor = FundingArbitragePaperSupervisor(
@@ -180,6 +182,7 @@ def test_supervisor_allows_entry_after_reentry_cooldown_expires():
 def test_supervisor_halts_on_invalid_close_record_instead_of_reentering():
     trader = FundingArbitragePaperTrader(initial_balance=200)
     trader.history.append({"close_reason": "risk_guard_exit"})
+    trader.closed_trades = 1
     supervisor, entry, lifecycle = make_supervisor(trader)
 
     result = supervisor.run_once()
