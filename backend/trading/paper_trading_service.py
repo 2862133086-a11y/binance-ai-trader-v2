@@ -1114,9 +1114,6 @@ class PaperTradingService:
                     "close_order_filled_quantity": 0.0,
                 }
             )
-            order_context["order_id"] = order_id
-            order_context["submitted_at"] = created_at
-            order_context["reason"] = reason
             result = trader._persist_state(
                 position=bound_position,
                 paper_order_registration={
