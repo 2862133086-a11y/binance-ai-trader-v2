@@ -479,7 +479,7 @@ class PaperTradingService:
             self.order_state_store.apply_event(
                 account_key=self.account_key,
                 lease_owner_id=self.account_lease_owner_id,
-                order_id,
+                order_id=order_id,
                 event_id=f"{order_id}:submitted",
                 status="SUBMITTED",
                 event_time=created_at,
@@ -528,7 +528,7 @@ class PaperTradingService:
                 self.order_state_store.apply_event(
                     account_key=self.account_key,
                     lease_owner_id=self.account_lease_owner_id,
-                    order_id,
+                    order_id=order_id,
                     event_id=f"{order_id}:filled",
                     status="FILLED",
                     filled_quantity=result["quantity"],
@@ -541,7 +541,7 @@ class PaperTradingService:
             self.order_state_store.apply_event(
                 account_key=self.account_key,
                 lease_owner_id=self.account_lease_owner_id,
-                order_id,
+                order_id=order_id,
                 event_id=f"{order_id}:rejected",
                 status="REJECTED",
                 rejection_reason=str(reason),
@@ -621,7 +621,9 @@ class PaperTradingService:
                 intent=intent, created_at=created_at,
             )
             submitted = self.order_state_store.apply_event(
-                order_id,
+            submitted =     account_key=self.account_key,
+            submitted =     lease_owner_id=self.account_lease_owner_id,
+                order_id=order_id,
                 event_id=f"{order_id}:submitted",
                 status="SUBMITTED",
                 event_time=created_at,
@@ -739,7 +741,9 @@ class PaperTradingService:
             return {"status": "rejected", "reason": "当前订单状态不允许请求撤单"}
         try:
             updated = self.order_state_store.apply_event(
-                order_id,
+            updated =     account_key=self.account_key,
+            updated =     lease_owner_id=self.account_lease_owner_id,
+                order_id=order_id,
                 event_id=event_id,
                 status="CANCEL_PENDING",
                 expected_version=expected_order_version,
@@ -884,7 +888,9 @@ class PaperTradingService:
                 intent=intent, created_at=created_at,
             )
             submitted = self.order_state_store.apply_event(
-                order_id,
+            submitted =     account_key=self.account_key,
+            submitted =     lease_owner_id=self.account_lease_owner_id,
+                order_id=order_id,
                 event_id=f"{order_id}:submitted",
                 status="SUBMITTED",
                 event_time=created_at,
@@ -1009,7 +1015,7 @@ class PaperTradingService:
             self.order_state_store.apply_event(
                 account_key=self.account_key,
                 lease_owner_id=self.account_lease_owner_id,
-                order_id,
+                order_id=order_id,
                 event_id=f"{order_id}:submitted",
                 status="SUBMITTED",
                 event_time=created_at,
