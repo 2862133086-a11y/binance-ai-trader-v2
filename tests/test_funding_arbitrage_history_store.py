@@ -303,3 +303,32 @@ def test_opportunity_snapshots_can_be_listed_across_symbols(tmp_path):
         end_time_ms=1_800_000_000_000,
     )
     assert {row["symbol"] for row in rows} == {"BTCUSDT", "ETHUSDT"}
+
+def test_latest_settlement_event_returns_latest_symbol_scoped_record(tmp_path):
+    store = FundingArbitrageHistoryStore(tmp_path / "latest-funding.sqlite3")
+    try:
+        store.record_settlement_events(
+            "BTCUSDT",
+            [event(1_700_000_000_000), event(1_700_028_800_000)],
+        )
+        store.record_settlement_events(
+            "ETHUSDT", [event(1_700_014_400_000)],
+        )
+
+        latest = store.latest_settlement_event("btcusdt")
+
+        assert latest["symbol"] == "BTCUSDT"
+        assert latest["timestamp_ms"] == 1_700_028_800_000
+        assert latest["funding_rate"] == 0.0001
+        assert store.latest_settlement_event("BNBUSDT") is None
+    finally:
+        store.close()
+
+
+def test_latest_settlement_event_rejects_invalid_symbol(tmp_path):
+    store = FundingArbitrageHistoryStore(tmp_path / "latest-funding-invalid.sqlite3")
+    try:
+        with pytest.raises(ValueError, match="交易对"):
+            store.latest_settlement_event("")
+    finally:
+        store.close()
