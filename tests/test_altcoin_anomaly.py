@@ -141,6 +141,8 @@ def test_invalid_kline_is_rejected():
         {"lookback": 1},
         {"volume_period": 2},
         {"pump_return_threshold": float("nan")},
+        {"early_move_threshold": float("nan")},
+        {"early_volume_surge_threshold": float("nan")},
         {"volume_surge_threshold": 1},
         {"exhaustion_wick_ratio": 0},
         {"exhaustion_close_location": 1},
@@ -192,3 +194,26 @@ def test_recent_volume_overflow_fails_closed():
 
     assert result["status"] == "error"
     assert result["short_executable"] is False
+
+
+
+def test_detects_early_move_before_full_pump_threshold():
+    closes = [101 + index for index in range(12)]
+    candles = make_klines(
+        recent_closes=closes,
+        recent_volume=250,
+        last_candle={
+            "open": 110,
+            "high": 111,
+            "low": 109,
+            "close": 110,
+            "volume": 250,
+        },
+    )
+
+    result = analyze_altcoin_anomaly(candles)
+
+    assert result["status"] == "success"
+    assert result["stage"] == "early_watch"
+    assert result["early_move_detected"] is True
+    assert result["pump_detected"] is False
