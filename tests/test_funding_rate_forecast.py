@@ -84,3 +84,15 @@ def test_ewma_forecast_rejects_invalid_rates_and_times():
 def test_ewma_forecast_rejects_invalid_numeric_parameters(value):
     result = predict(half_life_periods=value)
     assert result["status"] == "hold"
+
+def test_ewma_baseline_does_not_extrapolate_beyond_next_settlement():
+    history = make_history()
+    forecast_time = history[-1]["timestamp_ms"] + 1_000
+    result = predict(
+        history,
+        forecast_timestamp_ms=forecast_time,
+        target_funding_time_ms=forecast_time + 2 * 8 * 3_600_000,
+    )
+    assert result["status"] == "hold"
+    assert "不向后重复外推" in result["reason"]
+
