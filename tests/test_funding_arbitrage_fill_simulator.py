@@ -1,0 +1,145 @@
+import pytest
+
+from backend.trading.funding_arbitrage_fill_simulator import simulate_market_order
+
+
+def book(timestamp=10_000):
+    return {
+        "timestamp_ms": timestamp,
+        "bids": [["99.9", "1.0"], ["99.8", "2.0"], ["99.7", "3.0"]],
+        "asks": [["100.1", "1.0"], ["100.2", "2.0"], ["100.3", "3.0"]],
+    }
+
+
+def test_buy_consumes_ask_depth_and_returns_vwap():
+    result = simulate_market_order(
+        book(),
+        side="BUY",
+        notional_usdt=150,
+        now_ms=10_100,
+        max_slippage_bps=30,
+    )
+
+    assert result["status"] == "filled"
+    assert result["average_fill_price"] > 100.1
+    assert result["levels_used"] == 2
+    assert result["fill_ratio"] == pytest.approx(1.0)
+    assert result["filled_quantity"] == pytest.approx(150 / 100.0)
+
+
+def test_sell_consumes_bid_depth_and_returns_vwap():
+    result = simulate_market_order(
+        book(),
+        side="SELL",
+        notional_usdt=150,
+        now_ms=10_100,
+        max_slippage_bps=30,
+    )
+
+    assert result["status"] == "filled"
+    assert result["average_fill_price"] < 99.9
+    assert result["levels_used"] == 2
+    assert result["filled_notional_usdt"] > 0
+
+
+def test_depth_shortage_returns_partial_fill_not_fake_full_fill():
+    shallow = {
+        "timestamp_ms": 10_000,
+        "bids": [["99.9", "0.1"]],
+        "asks": [["100.1", "0.1"]],
+    }
+    result = simulate_market_order(
+        shallow,
+        side="BUY",
+        notional_usdt=100,
+        now_ms=10_001,
+    )
+
+    assert result["status"] == "partial"
+    assert 0 < result["fill_ratio"] < 1
+    assert result["unfilled_quantity"] > 0
+
+
+def test_slippage_cap_stops_consuming_deep_levels():
+    snapshot = {
+        "timestamp_ms": 10_000,
+        "bids": [["99.9", "1"], ["99.0", "5"]],
+        "asks": [["100.1", "0.01"], ["101.0", "5"]],
+    }
+    result = simulate_market_order(
+        snapshot,
+        side="BUY",
+        notional_usdt=100,
+        now_ms=10_001,
+        max_slippage_bps=20,
+    )
+
+    assert result["status"] == "partial"
+    assert result["levels_used"] == 1
+    assert result["average_fill_price"] == pytest.approx(100.1)
+
+
+@pytest.mark.parametrize(
+    "snapshot,now,expected",
+    [
+        (book(timestamp=9_000), 10_000, "订单簿数据已过期"),
+        (book(timestamp=10_001), 10_000, "订单簿时间戳位于未来"),
+        (
+            {
+                "timestamp_ms": 10_000,
+                "bids": [["100.2", "1"]],
+                "asks": [["100.1", "1"]],
+            },
+            10_001,
+            "订单簿交叉或锁定",
+        ),
+    ],
+)
+def test_stale_future_or_crossed_book_fails_closed(snapshot, now, expected):
+    result = simulate_market_order(
+        snapshot,
+        side="BUY",
+        notional_usdt=50,
+        now_ms=now,
+    )
+    assert result["status"] == "rejected"
+    assert expected in result["reason"]
+
+
+def test_invalid_depth_order_and_numeric_values_are_rejected():
+    invalid = book()
+    invalid["asks"] = [["100.1", "1"], ["100.0", "2"]]
+    result = simulate_market_order(
+        invalid,
+        side="BUY",
+        notional_usdt=50,
+        now_ms=10_001,
+    )
+    assert result["status"] == "rejected"
+    assert "严格递增" in result["reason"]
+
+    invalid = book()
+    invalid["bids"][0][1] = "nan"
+    result = simulate_market_order(
+        invalid,
+        side="SELL",
+        notional_usdt=50,
+        now_ms=10_001,
+    )
+    assert result["status"] == "rejected"
+    assert "价格或数量无效" in result["reason"]
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"side": "BUY", "notional_usdt": True, "now_ms": 10_001},
+        {"side": "buy", "notional_usdt": 50, "now_ms": 10_001},
+        {"side": "BUY", "notional_usdt": 50, "now_ms": True},
+        {"side": "BUY", "notional_usdt": 50, "now_ms": 10_001, "max_levels": 0},
+        {"side": "BUY", "notional_usdt": 50, "now_ms": 10_001, "max_slippage_bps": float("nan")},
+    ],
+)
+def test_invalid_simulation_parameters_are_rejected(kwargs):
+    result = simulate_market_order(book(), **kwargs)
+    assert result["status"] == "rejected"
