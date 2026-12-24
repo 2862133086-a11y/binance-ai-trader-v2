@@ -471,3 +471,6 @@
 
 - [x] 补充真实SQLite事务内失败回滚测试：通过仅针对目标成交event_id触发SQLite BEFORE INSERT ABORT，强制事务在账户快照和订单更新之后、成交事件写入时失败；验证整个事务回滚，账户快照版本/余额/持仓和订单状态/版本/累计成交量全部保持原样。
 - [x] 回滚测试提交 `4b7f0e9f3b25779d7aaeb882d60bb303896f144c` 的Actions run #1413成功，1854 passed；Docker构建、pip-audit及CycloneDX SBOM生成/上传通过。
+
+- [x] 新增旧PaperTradingService在账户租约已被替代实例接管后的fencing回归：旧实例即使本地曾持有租约，行情止损入口也必须先续租失败并返回reconciliation_required；账户内存持仓和SQLite快照均保持不变，新owner正常持有租约。
+- [x] 租约接管测试提交 `3b9824de48655858428ece77c38d66906fe67adc` 的Actions run #1416成功，1855 passed；Docker构建、非root/只读容器检查、pip-audit及CycloneDX SBOM生成/上传全部成功。
