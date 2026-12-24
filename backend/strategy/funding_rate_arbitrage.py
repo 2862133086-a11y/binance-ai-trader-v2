@@ -52,11 +52,14 @@ def evaluate_funding_arbitrage(
     funding_haircut=0.5,
     spot_borrow_rate_per_hour=0.0,
     spot_borrow_available=False,
+    predicted_funding_events=None,
 ):
     """评估一组等名义价值的现货/永续对冲，返回成本后模拟准入结果。
 
     predicted_funding_rate 必须是下一结算周期的预测费率（小数形式，
     例如 0.001 表示 0.1%），不能传入历史已结算费率。
+    若持有期包含多次结算，predicted_funding_events 必须为每个结算时点
+    提供入场时可获得的独立预测快照，不能把下一期预测重复外推。
     funding_interval_hours 和 next_funding_time_ms 必须来自交易所实际合约信息。
     funding_haircut 对预测资金费收入打折；basis_risk_buffer_rate 是基差风险准备金。
     所有费率均为小数，不接受百分数文本。
@@ -124,32 +127,91 @@ def evaluate_funding_arbitrage(
 
     if funding_events <= 0:
         return _reject("计划持有期内没有资金费结算，不能构成资金费套利")
-    if funding_events > 1:
-        return _reject(
-            "当前仅支持下一次结算的单期预测；持有期覆盖多次结算时，"
-            "必须先接入逐次预测快照，不能重复外推下一期费率"
-        )
 
-    if predicted_funding_rate > 0:
+    expected_funding_times = [
+        next_funding_time_ms + index * interval_ms
+        for index in range(int(funding_events))
+    ]
+    if predicted_funding_events is None:
+        if funding_events > 1:
+            return _reject(
+                "持有期覆盖多次资金费结算，必须提供每次结算对应的入场预测快照"
+            )
+        forecast_events = [{
+            "funding_time_ms": expected_funding_times[0],
+            "predicted_funding_rate": predicted_funding_rate,
+            "forecast_timestamp_ms": data_timestamp_ms,
+            "source": "single_next_funding_forecast",
+        }]
+    else:
+        if not isinstance(predicted_funding_events, list) or len(predicted_funding_events) != funding_events:
+            return _reject("逐次资金费预测数量必须与持有期内结算次数完全一致")
+        forecast_events = []
+        for index, event in enumerate(predicted_funding_events):
+            if not isinstance(event, dict):
+                return _reject(f"第{index}次资金费预测格式无效")
+            event_time = event.get("funding_time_ms")
+            event_rate = event.get("predicted_funding_rate")
+            forecast_time = event.get("forecast_timestamp_ms")
+            source = event.get("source")
+            if (
+                isinstance(event_time, bool)
+                or not isinstance(event_time, int)
+                or event_time != expected_funding_times[index]
+            ):
+                return _reject(f"第{index}次资金费预测结算时间错位")
+            if not _valid_number(event_rate) or event_rate == 0 or abs(event_rate) > MAX_FUNDING_RATE_ABS:
+                return _reject(f"第{index}次资金费预测费率无效")
+            if (
+                isinstance(forecast_time, bool)
+                or not isinstance(forecast_time, int)
+                or forecast_time <= 0
+                or forecast_time > now_ms
+                or forecast_time >= event_time
+                or now_ms - forecast_time > MAX_DATA_AGE_MS
+            ):
+                return _reject(f"第{index}次资金费预测快照过期、位于未来或晚于结算时间")
+            if not isinstance(source, str) or not source.strip():
+                return _reject(f"第{index}次资金费预测来源缺失")
+            forecast_events.append({
+                "funding_time_ms": event_time,
+                "predicted_funding_rate": float(event_rate),
+                "forecast_timestamp_ms": forecast_time,
+                "source": source.strip(),
+            })
+        if forecast_events[0]["predicted_funding_rate"] != float(predicted_funding_rate):
+            return _reject("首期预测费率与逐次预测计划不一致")
+        if forecast_events[0]["forecast_timestamp_ms"] != data_timestamp_ms:
+            return _reject("首期预测时间与主预测快照时间不一致")
+
+    rate_sign = 1 if predicted_funding_rate > 0 else -1 if predicted_funding_rate < 0 else 0
+    if rate_sign == 0:
+        return _reject("预测资金费率为零，没有资金费收入优势")
+    if any(
+        (1 if event["predicted_funding_rate"] > 0 else -1) != rate_sign
+        for event in forecast_events
+    ):
+        return _reject("持有期内预测资金费率方向发生变化，当前双腿方向无法覆盖全部结算")
+
+    if rate_sign > 0:
         direction = "spot_long_perpetual_short"
         spot_side = "long"
         perpetual_side = "short"
-        gross_funding = notional_usdt * predicted_funding_rate * funding_events
         borrow_cost = 0.0
-    elif predicted_funding_rate < 0:
+    else:
         if not spot_borrow_available:
             return _reject("负资金费率套利需要确认现货借币可用，当前未确认")
         direction = "spot_short_perpetual_long"
         spot_side = "short"
         perpetual_side = "long"
-        gross_funding = notional_usdt * abs(predicted_funding_rate) * funding_events
         borrow_cost = (
             notional_usdt
             * spot_borrow_rate_per_hour
             * holding_period_hours
         )
-    else:
-        return _reject("预测资金费率为零，没有资金费收入优势")
+    gross_funding = notional_usdt * sum(
+        abs(event["predicted_funding_rate"]) for event in forecast_events
+    )
 
     # 两条腿各有开仓和平仓，合计四次成交；按等名义金额保守估算。
     total_trading_fees = notional_usdt * fee_rate * 4
@@ -190,6 +252,7 @@ def evaluate_funding_arbitrage(
         "perpetual_notional_usdt": notional_usdt,
         "funding_events": int(funding_events),
         "predicted_funding_rate": predicted_funding_rate,
+        "predicted_funding_events": forecast_events,
         "gross_funding_income_usdt": round(gross_funding, 8),
         "haircut_funding_income_usdt": round(haircut_funding, 8),
         "trading_fees_usdt": round(total_trading_fees, 8),
