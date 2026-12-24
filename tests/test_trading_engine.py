@@ -1235,3 +1235,30 @@ def test_analysis_includes_current_lookahead_safe_market_regime(monkeypatch):
     result = TradingEngine().analyze("BTCUSDT", make_klines())
     assert result["status"] == "success"
     assert result["market_regime"] == expected
+
+
+def test_apply_strategy_parameters_cannot_change_account_risk_controls():
+    engine = TradingEngine()
+    original_balance = engine.paper_trader.balance
+    original_delay = engine.max_market_data_delay
+    applied = engine.apply_strategy_parameters({
+        "trend_short_period": 10,
+        "trend_long_period": 30,
+        "atr_period": 10,
+        "volume_period": 15,
+        "atr_multiplier": 1.8,
+        "min_risk_reward_ratio": 1.5,
+        "min_altcoin_risk_reward_ratio": 2.0,
+    })
+    assert applied["status"] == "applied"
+    assert engine.trend_short_period == 10
+    assert engine.trend_long_period == 30
+    assert engine.atr_multiplier == pytest.approx(1.8)
+    assert engine.paper_trader.balance == original_balance
+    assert engine.max_market_data_delay == original_delay
+    with pytest.raises(ValueError, match="禁止修改"):
+        engine.apply_strategy_parameters({"max_market_data_delay": 999})
+    with pytest.raises(ValueError, match="长期趋势周期"):
+        engine.apply_strategy_parameters({
+            "trend_short_period": 40, "trend_long_period": 20,
+        })
