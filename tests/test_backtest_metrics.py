@@ -986,3 +986,7 @@ def test_equity_curve_with_consecutive_zero_balances():
     assert metrics["net_profit"] == -200
     assert metrics["max_drawdown"] == 100
     assert metrics["total_return"] == -100
+def test_tuple_equity_curve_is_rejected():
+    """资金曲线不是列表时，应拒绝计算。"""
+    with pytest.raises(ValueError):
+        calculate_max_drawdown((200, 180, 160))
