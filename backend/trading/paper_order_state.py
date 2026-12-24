@@ -667,6 +667,7 @@ class PaperOrderStateStore:
             raise FileNotFoundError(f"源数据库不存在：{source}")
         if destination.exists():
             raise FileExistsError(f"目标文件已存在，拒绝覆盖：{destination}")
+        destination.parent.mkdir(parents=True, exist_ok=True)
         source_resolved = source.resolve(strict=True)
         destination_resolved = destination.parent.resolve(strict=True) / destination.name
         if source_resolved == destination_resolved:
