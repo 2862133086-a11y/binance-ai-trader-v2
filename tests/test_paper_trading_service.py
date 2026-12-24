@@ -3572,3 +3572,65 @@ def test_stale_service_after_lease_takeover_cannot_mutate_position_or_snapshot(t
 
     assert first.close() is False
     assert replacement.close() is True
+
+
+
+def test_partial_close_fill_during_cancel_pending_is_preserved_and_remaining_order_cancelled(tmp_path):
+    service, trader, store = make_store_backed_service(tmp_path)
+    trader.open_position("BTCUSDT", "long", 0.02, 100, 90)
+    registered = service.register_partial_close_order(0.02)
+    pending = service.request_order_cancel(
+        registered["order_id"], event_id="close-cancel-request-race",
+        expected_order_version=registered["version"],
+    )
+    filled = service.apply_close_fill(
+        registered["order_id"], 0.01, 110,
+        expected_order_version=pending["version"],
+        event_id="close-fill-during-cancel",
+    )
+    assert filled["status"] == "partially_closed"
+    assert filled["order"].status == "CANCEL_PENDING"
+    assert trader.position.quantity == pytest.approx(0.01)
+
+    cancelled = service.confirm_order_cancel(
+        registered["order_id"], event_id="close-cancel-confirm-race",
+        expected_order_version=filled["order"].version,
+    )
+    assert cancelled["status"] == "cancelled"
+    order = store.get_order(registered["order_id"])
+    persisted = store.load_account_snapshot("partial-service-test")
+    assert order.status == "CANCELLED"
+    assert order.filled_quantity == pytest.approx(0.01)
+    assert trader.position.quantity == pytest.approx(0.01)
+    assert trader.position.close_order_id is None
+    assert persisted["state"]["position"]["quantity"] == pytest.approx(0.01)
+    assert persisted["state"]["position"]["close_order_id"] is None
+
+
+def test_partial_close_fill_after_confirmed_cancel_is_rejected_without_realization(tmp_path):
+    service, trader, store = make_store_backed_service(tmp_path)
+    trader.open_position("BTCUSDT", "long", 0.02, 100, 90)
+    registered = service.register_partial_close_order(0.02)
+    pending = service.request_order_cancel(
+        registered["order_id"], event_id="close-cancel-request-first",
+        expected_order_version=registered["version"],
+    )
+    cancelled = service.confirm_order_cancel(
+        registered["order_id"], event_id="close-cancel-confirm-first",
+        expected_order_version=pending["version"],
+    )
+    assert cancelled["status"] == "cancelled"
+    before = store.load_account_snapshot("partial-service-test")
+
+    late_fill = service.apply_close_fill(
+        registered["order_id"], 0.01, 110,
+        expected_order_version=cancelled["version"],
+        event_id="close-late-fill-after-cancel",
+    )
+    assert late_fill["status"] == "rejected"
+    assert store.get_order(registered["order_id"]).status == "CANCELLED"
+    assert store.get_order(registered["order_id"]).filled_quantity == 0
+    assert store.load_account_snapshot("partial-service-test") == before
+    assert trader.position.quantity == pytest.approx(0.02)
+    assert trader.position.realized_quantity == 0
+    assert trader.history == []
