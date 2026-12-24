@@ -1098,7 +1098,7 @@ def test_service_registers_and_applies_partial_close_fills(tmp_path):
     service, trader, store = make_store_backed_service(tmp_path)
     trader.open_position("BTCUSDT", "long", 0.1, 100, 90)
     registered = service.register_partial_close_order(0.1)
-    assert registered["status"] == "submitted"
+    assert registered["status"] == "submitted", registered
     first = service.apply_close_fill(
         registered["order_id"], 0.04, 110,
         expected_order_version=registered["version"],
