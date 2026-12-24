@@ -28,6 +28,7 @@ class FundingPaperExecutionConfig:
     max_receive_skew_ms: int = 1500
     max_slippage_bps: float = 25.0
     max_levels: int = 100
+    max_settlement_events_per_cycle: int = 50
 
     def __post_init__(self):
         if not isinstance(self.enabled, bool):
@@ -38,14 +39,26 @@ class FundingPaperExecutionConfig:
             or not 30 <= self.poll_interval_seconds <= 86_400
         ):
             raise ValueError("poll_interval_seconds必须在30到86400之间")
-        for name in ("max_book_age_ms", "max_receive_skew_ms", "max_levels"):
+        for name in ("max_book_age_ms", "max_levels"):
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
                 raise ValueError(f"{name}必须是正整数")
-        if not 100 <= self.max_book_age_ms <= 10_000 or not 0 <= self.max_receive_skew_ms <= 10_000:
-            raise ValueError("盘口时效必须在100到10000毫秒，接收偏差必须在0到10000毫秒")
+        if not 100 <= self.max_book_age_ms <= 10_000:
+            raise ValueError("max_book_age_ms必须在100到10000毫秒之间")
+        if (
+            isinstance(self.max_receive_skew_ms, bool)
+            or not isinstance(self.max_receive_skew_ms, int)
+            or not 0 <= self.max_receive_skew_ms <= 10_000
+        ):
+            raise ValueError("max_receive_skew_ms必须在0到10000毫秒之间")
         if self.max_levels > 1000:
             raise ValueError("max_levels不能超过1000")
+        if (
+            isinstance(self.max_settlement_events_per_cycle, bool)
+            or not isinstance(self.max_settlement_events_per_cycle, int)
+            or not 1 <= self.max_settlement_events_per_cycle <= 50
+        ):
+            raise ValueError("max_settlement_events_per_cycle必须在1到50之间")
         if (
             isinstance(self.max_slippage_bps, bool)
             or not isinstance(self.max_slippage_bps, (int, float))
@@ -71,6 +84,9 @@ class FundingPaperExecutionConfig:
                 max_receive_skew_ms=int(values.get("FUNDING_PAPER_EXECUTION_MAX_RECEIVE_SKEW_MS", "1500")),
                 max_slippage_bps=float(values.get("FUNDING_PAPER_EXECUTION_MAX_SLIPPAGE_BPS", "25")),
                 max_levels=int(values.get("FUNDING_PAPER_EXECUTION_MAX_LEVELS", "100")),
+                max_settlement_events_per_cycle=int(
+                    values.get("FUNDING_PAPER_SETTLEMENT_MAX_EVENTS_PER_CYCLE", "50")
+                ),
             )
         except (TypeError, ValueError, OverflowError) as error:
             raise ValueError("资金费率纸面执行环境配置无效") from error
@@ -79,7 +95,15 @@ class FundingPaperExecutionConfig:
 class FundingArbitragePaperRuntime:
     """单仓位、每轮最多一次尝试的资金费率纸面执行编排器。"""
 
-    def __init__(self, config, *, research_runtime, coordinator, stop_event=None):
+    def __init__(
+        self,
+        config,
+        *,
+        research_runtime,
+        coordinator,
+        settlement_scheduler=None,
+        stop_event=None,
+    ):
         if not isinstance(config, FundingPaperExecutionConfig):
             raise ValueError("config必须是FundingPaperExecutionConfig")
         if not callable(getattr(research_runtime, "run_once", None)):
@@ -92,7 +116,13 @@ class FundingArbitragePaperRuntime:
         self.config = config
         self.research_runtime = research_runtime
         self.coordinator = coordinator
+        if settlement_scheduler is not None and not callable(
+            getattr(settlement_scheduler, "run_once", None)
+        ):
+            raise ValueError("settlement_scheduler必须提供run_once")
         self.paper_trader = coordinator.paper_trader
+        self.settlement_scheduler = settlement_scheduler
+        self._settlement_halted = False
         self.stop_event = stop_event or threading.Event()
 
     def run_once(self):
@@ -132,7 +162,103 @@ class FundingArbitragePaperRuntime:
                 "attempted": False,
                 "reason": "模拟账户已破产或权益耗尽，禁止开新仓",
             }
+        if self._settlement_halted:
+            return {
+                "status": "reconciliation_required",
+                "mode": "paper_only",
+                "paper_execution_enabled": True,
+                "live_trading_enabled": False,
+                "attempted": False,
+                "reason": "资金费结算已进入人工对账状态，禁止自动重试和新开仓",
+                "automatic_retry_allowed": False,
+                "account": account,
+            }
+
         if has_open_position is True:
+            settlement = None
+            if self.settlement_scheduler is not None:
+                try:
+                    settlement = self.settlement_scheduler.run_once()
+                except Exception as error:
+                    settlement = {
+                        "status": "reconciliation_required",
+                        "reason": f"资金费结算调度异常：{type(error).__name__}",
+                    }
+                if not isinstance(settlement, dict):
+                    settlement = {
+                        "status": "reconciliation_required",
+                        "reason": "资金费结算调度返回格式无效",
+                    }
+                settlement_status = settlement.get("status")
+                if settlement_status in {"error", "reconciliation_required"}:
+                    self._settlement_halted = True
+                    self.stop_event.set()
+                    return {
+                        "status": "reconciliation_required",
+                        "mode": "paper_only",
+                        "paper_execution_enabled": True,
+                        "live_trading_enabled": False,
+                        "attempted": False,
+                        "reason": settlement.get("reason", "资金费结算需要人工对账"),
+                        "settlement": settlement,
+                        "automatic_retry_allowed": False,
+                        "account": account,
+                    }
+                if settlement_status == "data_unavailable":
+                    return {
+                        "status": "data_unavailable",
+                        "mode": "paper_only",
+                        "paper_execution_enabled": True,
+                        "live_trading_enabled": False,
+                        "attempted": False,
+                        "reason": settlement.get("reason", "公开结算数据暂不可用"),
+                        "settlement": settlement,
+                        "account": account,
+                    }
+                if settlement_status == "no_position" or settlement_status not in {
+                    "settled", "no_new_events", "waiting"
+                }:
+                    self._settlement_halted = True
+                    self.stop_event.set()
+                    return {
+                        "status": "reconciliation_required",
+                        "mode": "paper_only",
+                        "paper_execution_enabled": True,
+                        "live_trading_enabled": False,
+                        "attempted": False,
+                        "reason": "资金费结算状态与模拟持仓不一致",
+                        "settlement": settlement,
+                        "automatic_retry_allowed": False,
+                        "account": account,
+                    }
+                try:
+                    account = self.paper_trader.get_state()
+                except Exception as error:
+                    self._settlement_halted = True
+                    self.stop_event.set()
+                    return {
+                        "status": "reconciliation_required",
+                        "mode": "paper_only",
+                        "paper_execution_enabled": True,
+                        "live_trading_enabled": False,
+                        "attempted": False,
+                        "reason": f"资金费结算后账户快照不可读取：{type(error).__name__}",
+                        "settlement": settlement,
+                        "automatic_retry_allowed": False,
+                    }
+                if not isinstance(account, dict):
+                    self._settlement_halted = True
+                    self.stop_event.set()
+                    return {
+                        "status": "reconciliation_required",
+                        "mode": "paper_only",
+                        "paper_execution_enabled": True,
+                        "live_trading_enabled": False,
+                        "attempted": False,
+                        "reason": "资金费结算后账户快照格式无效",
+                        "settlement": settlement,
+                        "automatic_retry_allowed": False,
+                    }
             return {
                 "status": "position_active",
                 "mode": "paper_only",
@@ -140,6 +266,8 @@ class FundingArbitragePaperRuntime:
                 "live_trading_enabled": False,
                 "attempted": False,
                 "reason": "已有未平仓套利组合，本轮不再开仓",
+                "settlement_monitoring_enabled": self.settlement_scheduler is not None,
+                "settlement": settlement,
                 "account": account,
             }
 
@@ -299,6 +427,9 @@ def main(argv=None):
         from backend.trading.funding_arbitrage_account_store import (
             FundingArbitrageAccountStore,
         )
+        from backend.trading.funding_arbitrage_paper_settlement import (
+            FundingArbitragePaperSettlementScheduler,
+        )
 
         config = FundingPaperExecutionConfig.from_env()
         research_config = FundingResearchConfig.from_env()
@@ -324,10 +455,16 @@ def main(argv=None):
             history_store=history_store,
         )
         coordinator = FundingArbitrageExecutionCoordinator(paper_trader)
+        settlement_scheduler = FundingArbitragePaperSettlementScheduler(
+            paper_trader,
+            history_store,
+            max_events_per_cycle=config.max_settlement_events_per_cycle,
+        )
         runtime = FundingArbitragePaperRuntime(
             config,
             research_runtime=research_runtime,
             coordinator=coordinator,
+            settlement_scheduler=settlement_scheduler,
         )
 
         def request_stop(_signum, _frame):
