@@ -65,8 +65,8 @@ def estimate_funding_arbitrage_margin(
         )
     ):
         return {"status": "rejected", "reason": "价格、数量、权益、抵押率和覆盖倍数必须为正数"}
-    if not 0 <= perpetual_maintenance_margin_rate <= 1:
-        return {"status": "rejected", "reason": "永续维持保证金率必须在0到1之间"}
+    if not 0 < perpetual_maintenance_margin_rate <= 1:
+        return {"status": "rejected", "reason": "永续维持保证金率必须大于0且不超过1"}
     if not 0 <= additional_buffer_rate <= 1:
         return {"status": "rejected", "reason": "额外保证金缓冲率必须在0到1之间"}
     if (
@@ -95,10 +95,7 @@ def estimate_funding_arbitrage_margin(
         spot_collateral + perpetual_initial_margin + additional_buffer
     )
     free_equity = float(account_equity_usdt) - required_equity
-    coverage = (
-        float(account_equity_usdt) / maintenance_margin
-        if maintenance_margin > 0 else math.inf
-    )
+    coverage = float(account_equity_usdt) / maintenance_margin
     if free_equity < 0:
         decision = "INSUFFICIENT_INITIAL_MARGIN"
     elif coverage < minimum_maintenance_coverage:
