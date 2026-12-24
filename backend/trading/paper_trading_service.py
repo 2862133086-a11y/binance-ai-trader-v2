@@ -203,6 +203,7 @@ class PaperTradingService:
 
         # 长时间空闲的服务也必须续租，避免租约自然过期后被第二个
         # worker 接管；写事务仍会独立执行 SQLite fencing 校验。
+        self._lease_lock = threading.RLock()
         self._lease_heartbeat_stop = threading.Event()
         self._lease_heartbeat_thread = None
         if self.require_account_lease and self._account_lease_acquired:
@@ -217,49 +218,53 @@ class PaperTradingService:
         """在服务空闲期间定期续租；失败后永久fail closed。"""
         interval = max(1.0, min(self.account_lease_ttl_seconds / 3.0, 30.0))
         while not self._lease_heartbeat_stop.wait(interval):
+            # 心跳、前台续租与close必须串行化。否则close可能在心跳仍执行
+            # renew时释放租约，或在释放后被迟到的心跳再次续租。
+            with self._lease_lock:
+                if not self._account_lease_acquired:
+                    return
+                try:
+                    renewed = self.order_state_store.renew_account_lease(
+                        self.account_key,
+                        self.account_lease_owner_id,
+                        ttl_seconds=self.account_lease_ttl_seconds,
+                    )
+                except Exception:
+                    renewed = False
+                if not renewed:
+                    self._account_lease_acquired = False
+                    return
+
+    def _account_lease_guard(self):
+        """每次账户写操作前续租；租约过期或被接管后fail closed。"""
+        if not self.require_account_lease:
+            return None
+        with self._lease_lock:
             if not self._account_lease_acquired:
-                return
+                return {
+                    "status": "reconciliation_required",
+                    "reason": "当前模拟账户租约未获取，禁止写入",
+                    "account_key": self.account_key,
+                }
             try:
                 renewed = self.order_state_store.renew_account_lease(
                     self.account_key,
                     self.account_lease_owner_id,
                     ttl_seconds=self.account_lease_ttl_seconds,
                 )
-            except Exception:
+            except (ValueError, RuntimeError) as error:
                 renewed = False
+                detail = str(error)
+            else:
+                detail = "租约已过期或已被其他服务实例接管"
             if not renewed:
                 self._account_lease_acquired = False
-                return
-
-    def _account_lease_guard(self):
-        """每次账户写操作前续租；租约过期或被接管后fail closed。"""
-        if not self.require_account_lease:
+                return {
+                    "status": "reconciliation_required",
+                    "reason": f"模拟账户租约丢失，拒绝继续写入：{detail}",
+                    "account_key": self.account_key,
+                }
             return None
-        if not self._account_lease_acquired:
-            return {
-                "status": "reconciliation_required",
-                "reason": "当前模拟账户租约未获取，禁止写入",
-                "account_key": self.account_key,
-            }
-        try:
-            renewed = self.order_state_store.renew_account_lease(
-                self.account_key,
-                self.account_lease_owner_id,
-                ttl_seconds=self.account_lease_ttl_seconds,
-            )
-        except (ValueError, RuntimeError) as error:
-            renewed = False
-            detail = str(error)
-        else:
-            detail = "租约已过期或已被其他服务实例接管"
-        if not renewed:
-            self._account_lease_acquired = False
-            return {
-                "status": "reconciliation_required",
-                "reason": f"模拟账户租约丢失，拒绝继续写入：{detail}",
-                "account_key": self.account_key,
-            }
-        return None
 
     def refresh_account_from_store(self):
         """仅在没有活动订单时显式刷新本实例账户快照，防止绕过未决订单对账。"""
@@ -292,18 +297,21 @@ class PaperTradingService:
         """停止租约心跳并释放本服务租约；不修改账户、订单或持仓。"""
         self._lease_heartbeat_stop.set()
         heartbeat = self._lease_heartbeat_thread
-        if heartbeat is not None and heartbeat.is_alive():
-            heartbeat.join(timeout=max(1.0, min(self.account_lease_ttl_seconds, 5.0)))
-        if not self.require_account_lease or not self._account_lease_acquired:
-            return False
-        released = self.order_state_store.release_account_lease(
-            self.account_key, self.account_lease_owner_id
-        )
-        self._account_lease_acquired = False
-        trader = getattr(self.trading_engine, "paper_trader", None)
-        if trader is not None and getattr(trader, "account_lease_owner_id", None) == self.account_lease_owner_id:
-            trader.account_lease_owner_id = None
-        return released
+        # 不使用有界join：若SQLite续租仍在执行，必须等它结束后才能释放。
+        # 否则一个迟到的renew可能在close返回后延长已释放的租约。
+        if heartbeat is not None and heartbeat is not threading.current_thread():
+            heartbeat.join()
+        with self._lease_lock:
+            if not self.require_account_lease or not self._account_lease_acquired:
+                return False
+            released = self.order_state_store.release_account_lease(
+                self.account_key, self.account_lease_owner_id
+            )
+            self._account_lease_acquired = False
+            trader = getattr(self.trading_engine, "paper_trader", None)
+            if trader is not None and getattr(trader, "account_lease_owner_id", None) == self.account_lease_owner_id:
+                trader.account_lease_owner_id = None
+            return released
 
     def evaluate_symbol(
         self,

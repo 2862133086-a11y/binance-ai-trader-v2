@@ -1,4 +1,5 @@
 import math
+import threading
 import pytest
 import time
 
@@ -1711,3 +1712,55 @@ def test_default_service_short_exit_atomically_fills_buy_order(tmp_path, reason,
     assert [event["to_status"] for event in store.list_events(order.order_id)] == [
         "SUBMITTED", "FILLED"
     ]
+
+
+def test_close_waits_for_inflight_heartbeat_before_releasing_lease(tmp_path, monkeypatch):
+    store = PaperOrderStateStore(tmp_path / "lease-close-race.sqlite3")
+    heartbeat_entered = threading.Event()
+    allow_heartbeat_to_finish = threading.Event()
+    release_observed = threading.Event()
+    original_renew = store.renew_account_lease
+    original_release = store.release_account_lease
+
+    def blocked_renew(account_key, owner_id, *, ttl_seconds):
+        heartbeat_entered.set()
+        assert allow_heartbeat_to_finish.wait(timeout=5)
+        return original_renew(
+            account_key, owner_id, ttl_seconds=ttl_seconds,
+        )
+
+    def observed_release(account_key, owner_id):
+        release_observed.set()
+        return original_release(account_key, owner_id)
+
+    monkeypatch.setattr(store, "renew_account_lease", blocked_renew)
+    monkeypatch.setattr(store, "release_account_lease", observed_release)
+    service = PaperTradingService(
+        order_state_store=store,
+        account_key="lease-close-race",
+        require_account_lease=True,
+        account_lease_ttl_seconds=5,
+    )
+    close_result = []
+    close_thread = None
+    try:
+        assert heartbeat_entered.wait(timeout=3)
+        # 将关闭等待上限压到旧实现的最短值；旧实现会在1秒后错误释放，
+        # 新实现必须等待续租真正结束，不能靠一个短暂的等待窗口误通过。
+        service.account_lease_ttl_seconds = 0.01
+        close_thread = threading.Thread(target=lambda: close_result.append(service.close()))
+        close_thread.start()
+        assert not release_observed.wait(timeout=1.2)
+        assert close_thread.is_alive()
+        allow_heartbeat_to_finish.set()
+        close_thread.join(timeout=3)
+        assert not close_thread.is_alive()
+        assert close_result == [True]
+        assert release_observed.is_set()
+        assert store.get_account_lease("lease-close-race") is None
+    finally:
+        allow_heartbeat_to_finish.set()
+        if close_thread is not None:
+            close_thread.join(timeout=3)
+        if service._account_lease_acquired:
+            service.close()
