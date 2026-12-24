@@ -67,8 +67,19 @@ def _reject_json_constant(token: str):
 
 
 def _ensure_finite_json(value: Any) -> None:
-    if isinstance(value, float) and not math.isfinite(value):
-        raise ValueError("JSON包含非有限数值")
+    if isinstance(value, bool) or value is None or isinstance(value, str):
+        return
+    if isinstance(value, int):
+        try:
+            if not math.isfinite(float(value)):
+                raise ValueError("JSON包含非有限数值")
+        except OverflowError as error:
+            raise ValueError("JSON整数超出可安全表示范围") from error
+        return
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError("JSON包含非有限数值")
+        return
     if isinstance(value, dict):
         for nested in value.values():
             _ensure_finite_json(nested)
