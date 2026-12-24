@@ -154,11 +154,18 @@ class PaperTradingService:
                 "reason": "is_altcoin 必须是布尔值",
             }
 
-        klines_result = self.kline_provider.fetch_and_cache(
-            symbol=symbol,
-            interval=interval,
-            limit=limit,
-        )
+        try:
+            klines_result = self.kline_provider.fetch_and_cache(
+                symbol=symbol,
+                interval=interval,
+                limit=limit,
+            )
+        except Exception as error:
+            return {
+                "status": "error",
+                "reason": f"历史K线请求或校验失败：{error}",
+                "stage": "klines",
+            }
 
         if not isinstance(klines_result, dict):
             return {
