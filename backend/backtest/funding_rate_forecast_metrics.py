@@ -216,11 +216,14 @@ def evaluate_stored_funding_forecast_accuracy(
             target_start_time_ms=start_time_ms,
             target_end_time_ms=end_time_ms,
         )
-        actuals = history_store.load_settlement_events(
-            symbol,
-            start_time_ms=start_time_ms,
-            end_time_ms=end_time_ms,
-        )
+        actuals = [
+            {**event, "symbol": symbol.strip().upper()}
+            for event in history_store.load_settlement_events(
+                symbol,
+                start_time_ms=start_time_ms,
+                end_time_ms=end_time_ms,
+            )
+        ]
     except (ValueError, RuntimeError, sqlite3.Error) as exc:
         return {"status": "error", "reason": str(exc)}
     return evaluate_funding_forecast_accuracy(forecasts, actuals)
