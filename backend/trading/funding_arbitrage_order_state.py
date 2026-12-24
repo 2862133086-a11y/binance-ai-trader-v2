@@ -169,7 +169,10 @@ class FundingArbitrageOrderStateMachine:
                 or timestamp_ms < self.created_at_ms
             ):
                 return {"status": "rejected", "reason": "订单事件时间戳无效"}
-            if timestamp_ms - self.created_at_ms > self.max_order_age_ms:
+            order_age_ms = timestamp_ms - self.created_at_ms
+            if status == "EXPIRED" and order_age_ms <= self.max_order_age_ms:
+                return {"status": "rejected", "reason": "订单尚未超过最大有效时间，不能标记超时"}
+            if order_age_ms > self.max_order_age_ms:
                 if status not in {"EXPIRED", "CANCELLED"}:
                     return {"status": "rejected", "reason": "订单事件超过最大有效时间"}
             if reason is not None and (
