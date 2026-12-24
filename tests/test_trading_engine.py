@@ -498,10 +498,13 @@ def test_full_real_analysis_to_paper_execution_pipeline():
         entry_price=analysis["current_price"],
         entry_timestamp=time.time(),
         entry_symbol="BTCUSDT",
-        order_book=make_order_book(),
+        order_book=make_order_book(
+            "BTCUSDT",
+            mid=analysis["current_price"],
+        ),
     )
 
-    assert execution["status"] == "executed"
+    assert execution["status"] == "executed", execution
     assert trader.position is not None
     assert trader.position.side == "long"
     assert execution["risk_amount"] <= 1.0
