@@ -922,3 +922,21 @@ def test_paper_trader_rejects_take_profit_on_wrong_side(
             take_profit=take_profit,
             short_approved=(side == "short"),
         )
+
+
+def test_paper_trader_rejects_take_profit_crossed_by_entry_slippage():
+    trader = PaperTrader(
+        initial_balance=200,
+        fee_rate=0,
+        slippage_rate=0.01,
+    )
+
+    with pytest.raises(ValueError, match="滑点后的多单入场价"):
+        trader.open_position(
+            symbol="BTCUSDT",
+            side="long",
+            quantity=0.1,
+            entry_price=100,
+            stop_loss=95,
+            take_profit=100.5,
+        )
