@@ -63,11 +63,12 @@ def test_service_never_uses_last_funding_rate_as_prediction(monkeypatch):
 
 
 def test_negative_funding_requires_structured_borrow_confirmation(monkeypatch):
-    monkeypatch.setattr(service, "get_funding_arbitrage_market_snapshot", lambda symbol: market_snapshot())
+    snapshot = market_snapshot()
+    monkeypatch.setattr(service, "get_funding_arbitrage_market_snapshot", lambda symbol: snapshot)
     missing = evaluate(-0.001)
     assert missing["decision"] == "HOLD"
 
-    now = market_snapshot()["timestamp_ms"]
+    now = snapshot["timestamp_ms"]
     confirmation = {
         "symbol": "BTCUSDT",
         "available": True,
