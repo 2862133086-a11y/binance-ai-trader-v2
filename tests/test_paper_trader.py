@@ -973,3 +973,116 @@ def test_concurrent_open_requests_cannot_create_multiple_positions():
     assert results.count("rejected") == 1
     assert trader.position is not None
     assert trader.balance == 200
+
+
+def test_stop_loss_starts_reentry_cooldown(monkeypatch):
+    trader = PaperTrader(
+        initial_balance=200,
+        fee_rate=0,
+        slippage_rate=0,
+        cooldown_seconds=60,
+    )
+    trader.open_position(
+        symbol="BTCUSDT",
+        side="long",
+        quantity=0.1,
+        entry_price=100,
+        stop_loss=95,
+        take_profit=110,
+    )
+
+    result = trader.update_price("BTCUSDT", 94)
+    assert result["reason"] == "stop_loss"
+
+    with pytest.raises(ValueError, match="止损后观察冷却期"):
+        trader.open_position(
+            symbol="BTCUSDT",
+            side="short",
+            quantity=0.1,
+            entry_price=94,
+            stop_loss=99,
+            short_approved=True,
+            take_profit=90,
+        )
+
+
+def test_stop_loss_cooldown_expires(monkeypatch):
+    current_time = [1000.0]
+    monkeypatch.setattr(
+        "backend.trading.paper_trader.time.time",
+        lambda: current_time[0],
+    )
+    trader = PaperTrader(
+        initial_balance=200,
+        fee_rate=0,
+        slippage_rate=0,
+        cooldown_seconds=60,
+    )
+    trader.open_position(
+        symbol="BTCUSDT",
+        side="long",
+        quantity=0.1,
+        entry_price=100,
+        stop_loss=95,
+    )
+    trader.update_price("BTCUSDT", 94)
+
+    current_time[0] = 1061.0
+    position = trader.open_position(
+        symbol="BTCUSDT",
+        side="short",
+        quantity=0.1,
+        entry_price=94,
+        stop_loss=99,
+        short_approved=True,
+        take_profit=90,
+    )
+
+    assert position.side == "short"
+
+
+def test_stop_loss_cooldown_survives_restart(tmp_path):
+    state_file = tmp_path / "paper_account.json"
+    trader = PaperTrader(
+        initial_balance=200,
+        fee_rate=0,
+        slippage_rate=0,
+        cooldown_seconds=300,
+        state_file=state_file,
+    )
+    trader.open_position(
+        symbol="BTCUSDT",
+        side="long",
+        quantity=0.1,
+        entry_price=100,
+        stop_loss=95,
+    )
+    trader.update_price("BTCUSDT", 94)
+
+    restored = PaperTrader(
+        initial_balance=200,
+        fee_rate=0,
+        slippage_rate=0,
+        cooldown_seconds=300,
+        state_file=state_file,
+    )
+
+    with pytest.raises(ValueError, match="止损后观察冷却期"):
+        restored.open_position(
+            symbol="BTCUSDT",
+            side="short",
+            quantity=0.1,
+            entry_price=94,
+            stop_loss=99,
+            short_approved=True,
+            take_profit=90,
+        )
+
+
+@pytest.mark.parametrize(
+    "cooldown_seconds",
+    [True, -1, 86401, float("nan")],
+)
+def test_paper_trader_rejects_invalid_cooldown(cooldown_seconds):
+    with pytest.raises(ValueError, match="冷却时间"):
+        PaperTrader(cooldown_seconds=cooldown_seconds)
