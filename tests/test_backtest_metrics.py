@@ -967,3 +967,22 @@ def test_equity_curve_recovers_after_zero_balance():
     assert metrics["net_profit"] == -150
     assert metrics["max_drawdown"] == 100
     assert metrics["total_return"] == -75
+def test_equity_curve_with_consecutive_zero_balances():
+    """资金连续多个周期为零，最大回撤应保持100%。"""
+    result = make_result(
+        trades=[
+            make_trade(-200, 0),
+            make_trade(0, 0),
+            make_trade(0, 0),
+        ],
+        initial_balance=200,
+    )
+
+    result["equity_curve"] = [200, 0, 0, 0]
+
+    metrics = calculate_backtest_metrics(result)
+
+    assert metrics["total_trades"] == 3
+    assert metrics["net_profit"] == -200
+    assert metrics["max_drawdown"] == 100
+    assert metrics["total_return"] == -100
