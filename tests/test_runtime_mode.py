@@ -51,3 +51,22 @@ def test_environment_example_contains_only_blank_credentials():
     for line in content.splitlines():
         if line.startswith(("BINANCE_API_KEY=", "BINANCE_API_SECRET=")):
             assert line.split("=", 1)[1] == ""
+
+
+
+def test_paper_trader_constructor_rejects_live_mode(monkeypatch):
+    from backend.trading.paper_trader import PaperTrader
+
+    monkeypatch.setenv("TRADING_MODE", "live")
+    with pytest.raises(RuntimeError, match="仅支持"):
+        PaperTrader()
+
+
+def test_funding_arbitrage_paper_trader_constructor_rejects_live_mode(monkeypatch):
+    from backend.trading.funding_arbitrage_paper_trader import (
+        FundingArbitragePaperTrader,
+    )
+
+    monkeypatch.setenv("LIVE_TRADING_ENABLED", "true")
+    with pytest.raises(RuntimeError, match="禁止"):
+        FundingArbitragePaperTrader()
