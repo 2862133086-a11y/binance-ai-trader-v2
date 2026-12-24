@@ -137,10 +137,14 @@ class PaperTradingService:
             limit=limit,
         )
 
-        if (
-            not isinstance(klines_result, dict)
-            or klines_result.get("status") != "success"
-        ):
+        if not isinstance(klines_result, dict):
+            return {
+                "status": "error",
+                "reason": "历史K线接口返回格式无效",
+                "stage": "klines",
+            }
+
+        if klines_result.get("status") != "success":
             return {
                 "status": "error",
                 "reason": klines_result.get(
@@ -157,10 +161,15 @@ class PaperTradingService:
             is_altcoin=is_altcoin,
         )
 
-        if (
-            not isinstance(analysis, dict)
-            or analysis.get("status") != "success"
-        ):
+        if not isinstance(analysis, dict):
+            return {
+                "status": "hold",
+                "symbol": symbol,
+                "decision": "HOLD",
+                "reasons": ["策略分析接口返回格式无效"],
+            }
+
+        if analysis.get("status") != "success":
             return analysis
 
         if not execute:
