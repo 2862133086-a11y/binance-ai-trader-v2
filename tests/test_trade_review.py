@@ -8,8 +8,20 @@ def make_trade(
     side="long",
     is_altcoin=False,
     exit_price=110,
-    reason="take_profit",
+    reason=None,
 ):
+    if reason is None:
+        if side == "long" and exit_price >= 110:
+            reason = "take_profit"
+        elif side == "long" and exit_price <= 95:
+            reason = "stop_loss"
+        elif side == "short" and exit_price <= 90:
+            reason = "take_profit"
+        elif side == "short" and exit_price >= 105:
+            reason = "stop_loss"
+        else:
+            reason = "manual"
+
     trader = PaperTrader(
         initial_balance=200,
         fee_rate=0.001,
