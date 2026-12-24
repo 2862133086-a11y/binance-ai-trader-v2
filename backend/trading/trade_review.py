@@ -98,6 +98,66 @@ def review_trade(trade):
     ):
         raise ValueError("交易记录的费用或净盈亏不一致")
 
+    expected_gross_pnl = (
+        (values["exit_price"] - values["entry_price"])
+        * values["quantity"]
+        if side == "long"
+        else (
+            values["entry_price"] - values["exit_price"]
+        ) * values["quantity"]
+    )
+    expected_entry_slippage = (
+        abs(
+            values["entry_price"]
+            - values["entry_reference_price"]
+        ) * values["quantity"]
+    )
+    expected_exit_slippage = (
+        abs(
+            values["exit_price"]
+            - values["exit_reference_price"]
+        ) * values["quantity"]
+    )
+
+    if (
+        not math.isclose(
+            values["gross_pnl"],
+            expected_gross_pnl,
+            rel_tol=1e-8,
+            abs_tol=1e-7,
+        )
+        or not math.isclose(
+            values["entry_slippage"],
+            expected_entry_slippage,
+            rel_tol=1e-8,
+            abs_tol=1e-7,
+        )
+        or not math.isclose(
+            values["exit_slippage"],
+            expected_exit_slippage,
+            rel_tol=1e-8,
+            abs_tol=1e-7,
+        )
+    ):
+        raise ValueError("交易记录的成交盈亏或滑点与价格不一致")
+
+    if (
+        side == "long"
+        and (
+            values["entry_price"] < values["entry_reference_price"]
+            or values["exit_price"] > values["exit_reference_price"]
+            or values["stop_loss"] >= values["entry_price"]
+        )
+    ) or (
+        side == "short"
+        and (
+            values["entry_price"] > values["entry_reference_price"]
+            or values["exit_price"] < values["exit_reference_price"]
+            or values["stop_loss"] <= values["entry_price"]
+        )
+    ):
+        raise ValueError("交易记录的方向与成交价格关系不一致")
+
     entry_notional = (
         values["entry_price"] * values["quantity"]
     )
@@ -113,6 +173,14 @@ def review_trade(trade):
     exit_fee_rate = (
         values["exit_fee"] / exit_notional
     )
+    expected_entry_fee = entry_notional * exit_fee_rate
+    if not math.isclose(
+        values["entry_fee"],
+        expected_entry_fee,
+        rel_tol=1e-8,
+        abs_tol=1e-7,
+    ):
+        raise ValueError("开平仓手续费率不一致")
 
     if not all(
         math.isfinite(value)
