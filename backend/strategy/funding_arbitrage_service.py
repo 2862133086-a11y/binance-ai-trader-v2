@@ -2,6 +2,8 @@
 
 本服务不执行开仓；预测值与借币确认必须由独立可信来源显式提供。
 """
+import math
+
 from backend.market_data.funding_arbitrage_market_data import (
     get_funding_arbitrage_market_snapshot,
 )
@@ -55,7 +57,7 @@ def evaluate_funding_arbitrage_symbol(
     if (
         isinstance(forecast_rate, bool)
         or not isinstance(forecast_rate, (int, float))
-        or not __import__("math").isfinite(float(forecast_rate))
+        or not math.isfinite(float(forecast_rate))
     ):
         return _hold("预测资金费率无效", symbol)
     if (
