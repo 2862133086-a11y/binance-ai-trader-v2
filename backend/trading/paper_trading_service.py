@@ -1107,22 +1107,6 @@ class PaperTradingService:
                 "side": position.side, "quantity": float(quantity),
                 "reason": reason.strip(), "position_identity": position.position_id,
             }
-            order = self.order_state_store.register_order_with_intent(
-                lease_owner_id=(self.account_lease_owner_id if self.require_account_lease and self._account_lease_acquired else None),
-                order_id=order_id, symbol=position.symbol,
-                side="SELL" if position.side == "long" else "BUY",
-                quantity=float(quantity), account_key=self.account_key,
-                intent=intent, created_at=created_at,
-            )
-            submitted = self.order_state_store.apply_event(
-                account_key=self.account_key,
-                lease_owner_id=(self.account_lease_owner_id if self.require_account_lease and self._account_lease_acquired else None),
-                order_id=order_id,
-                event_id=f"{order_id}:submitted",
-                status="SUBMITTED",
-                event_time=created_at,
-                expected_version=order.version,
-            )
             bound_position = type(position)(
                 **{
                     **position.__dict__,
@@ -1130,8 +1114,19 @@ class PaperTradingService:
                     "close_order_filled_quantity": 0.0,
                 }
             )
-            trader._persist_state(position=bound_position)
+            result = trader._persist_state(
+                position=bound_position,
+                paper_order_registration={
+                    "order_id": order_id,
+                    "symbol": position.symbol,
+                    "side": "SELL" if position.side == "long" else "BUY",
+                    "quantity": float(quantity),
+                    "intent": intent,
+                    "created_at": created_at,
+                },
+            )
             trader.position = bound_position
+            submitted = result["order"]
         except Exception as error:
             return {
                 "status": "reconciliation_required",
@@ -1267,12 +1262,13 @@ class PaperTradingService:
         return {**result, "order_id": order_id}
 
     def _make_close_order_callback(self, order_context):
-        """仅在账户与订单共用SQLite实例时注册原子平仓订单。"""
+        """原子注册平仓订单、intent、SUBMITTED事件与持仓快照绑定。"""
 
         def register_close_order(symbol, side, quantity, exit_price, reason):
             order_id = uuid.uuid4().hex
             created_at = time.time()
-            current_position = self.trading_engine.paper_trader.position
+            trader = self.trading_engine.paper_trader
+            current_position = trader.position
             if current_position is None:
                 raise RuntimeError("平仓订单注册时持仓已不存在")
             intent = {
@@ -1280,32 +1276,6 @@ class PaperTradingService:
                 "quantity": float(quantity), "reason": str(reason),
                 "position_identity": current_position.position_id,
             }
-            self.order_state_store.register_order_with_intent(
-                lease_owner_id=(self.account_lease_owner_id if self.require_account_lease and self._account_lease_acquired else None),
-                order_id=order_id, symbol=symbol,
-                side="SELL" if side == "long" else "BUY",
-                quantity=quantity, account_key=self.account_key,
-                intent=intent, created_at=created_at,
-            )
-            self.order_state_store.apply_event(
-                account_key=self.account_key,
-                lease_owner_id=(self.account_lease_owner_id if self.require_account_lease and self._account_lease_acquired else None),
-                order_id=order_id,
-                event_id=f"{order_id}:submitted",
-                status="SUBMITTED",
-                event_time=created_at,
-                expected_version=0,
-            )
-            submitted = self.order_state_store.get_order_for_account(self.account_key, order_id)
-            if submitted is None or submitted.status != "SUBMITTED":
-                raise RuntimeError("平仓订单未能进入SUBMITTED状态")
-            order_context["order_id"] = order_id
-            order_context["submitted_at"] = created_at
-            order_context["reason"] = reason
-
-            # 在成交事务前先将活动平仓订单绑定到持仓快照。
-            # 若进程在此后崩溃，恢复检查可以从position.close_order_id定位订单，
-            # 而不是留下一个无法从账户快照反向发现的活动订单。
             bound_position = type(current_position)(
                 **{
                     **current_position.__dict__,
@@ -1313,10 +1283,24 @@ class PaperTradingService:
                     "close_order_filled_quantity": 0.0,
                 }
             )
-            self.trading_engine.paper_trader._persist_state(
-                position=bound_position
+            result = trader._persist_state(
+                position=bound_position,
+                paper_order_registration={
+                    "order_id": order_id,
+                    "symbol": symbol,
+                    "side": "SELL" if side == "long" else "BUY",
+                    "quantity": float(quantity),
+                    "intent": intent,
+                    "created_at": created_at,
+                },
             )
-            self.trading_engine.paper_trader.position = bound_position
+            trader.position = bound_position
+            submitted = result["order"]
+            if submitted.status != "SUBMITTED":
+                raise RuntimeError("原子平仓订单未能进入SUBMITTED状态")
+            order_context["order_id"] = order_id
+            order_context["submitted_at"] = created_at
+            order_context["reason"] = reason
             return {
                 "order_id": order_id,
                 "version": submitted.version,

@@ -242,6 +242,7 @@ class PaperTrader:
         paper_order_partial_fill_price=None,
         paper_order_event_time=None,
         paper_order_cancel=False,
+        paper_order_registration=None,
     ):
         """原子保存余额、持仓、历史和账户风险状态。"""
         if self.state_file is None and self.state_store is None:
@@ -297,6 +298,23 @@ class PaperTrader:
         _validate_json_values(payload)
 
         if self.state_store is not None:
+            if paper_order_registration is not None:
+                if paper_order_id is not None or paper_order_cancel:
+                    raise ValueError("平仓订单注册不能与其他订单结算参数混用")
+                if not isinstance(paper_order_registration, dict):
+                    raise ValueError("平仓订单注册参数无效")
+                try:
+                    result = self.state_store.register_close_order_with_snapshot(
+                        **paper_order_registration,
+                        account_key=self.account_key,
+                        account_state=payload,
+                        expected_account_version=self._state_version,
+                        lease_owner_id=self.account_lease_owner_id,
+                    )
+                    self._state_version = result["account_version"]
+                    return result
+                except Exception as error:
+                    raise RuntimeError(f"平仓订单与账户持仓原子注册失败：{error}") from error
             if paper_order_id is not None:
                 scoped_lookup = getattr(self.state_store, "get_order_for_account", None)
                 if not callable(scoped_lookup):
