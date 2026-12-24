@@ -12,6 +12,7 @@ from urllib.request import Request, urlopen
 from .data_validator import validate_kline
 from .kline_integrity_checker import KlineIntegrityChecker
 from .market_data_cache import MarketDataCache
+from .http_client import request_json
 
 
 BASE_URL = "https://fapi.binance.com/fapi/v1/klines"
@@ -477,61 +478,26 @@ class BinanceKlineProvider:
             },
         )
 
-        payload = None
-        for attempt in range(self.max_retries + 1):
-            try:
-                with urlopen(
-                    request,
-                    timeout=self.timeout,
-                ) as response:
-                    payload = json.loads(
-                        response.read().decode("utf-8")
-                    )
-                break
-            except HTTPError as error:
-                # HTTP 418 表示交易所可能已封禁来源，不自动重试。
-                retryable = error.code == 429 or 500 <= error.code < 600
-                if not retryable or attempt >= self.max_retries:
-                    return {
-                        "status": "error",
-                        "message": f"获取 K 线失败：HTTP {error.code}",
-                        "data": [],
-                    }
-                retry_after = (
-                    error.headers.get("Retry-After")
-                    if error.headers is not None else None
-                )
-                if error.code == 429 and retry_after is not None:
-                    try:
-                        delay = float(retry_after)
-                    except (TypeError, ValueError, OverflowError):
-                        delay = self.backoff_base_seconds * (2 ** attempt)
-                    if not math.isfinite(delay) or delay < 0 or delay > 5:
-                        return {
-                            "status": "error",
-                            "message": "获取 K 线失败：Retry-After 超出允许等待范围，停止重试",
-                            "data": [],
-                        }
-                else:
-                    delay = self.backoff_base_seconds * (2 ** attempt)
-                if delay > 0:
-                    time.sleep(delay)
-            except (URLError, TimeoutError, OSError) as error:
-                if attempt >= self.max_retries:
-                    return {
-                        "status": "error",
-                        "message": f"获取 K 线失败：{error}",
-                        "data": [],
-                    }
-                delay = self.backoff_base_seconds * (2 ** attempt)
-                if delay > 0:
-                    time.sleep(delay)
-            except ValueError as error:
-                return {
-                    "status": "error",
-                    "message": f"获取 K 线失败：{error}",
-                    "data": [],
-                }
+        try:
+            payload = request_json(
+                request,
+                timeout=self.timeout,
+                opener=urlopen,
+                max_retries=self.max_retries,
+                backoff_base_seconds=self.backoff_base_seconds,
+            )
+        except HTTPError as error:
+            return {
+                "status": "error",
+                "message": f"获取 K 线失败：HTTP {error.code}",
+                "data": [],
+            }
+        except (URLError, TimeoutError, OSError, ValueError) as error:
+            return {
+                "status": "error",
+                "message": f"获取 K 线失败：{error}",
+                "data": [],
+            }
 
         if not isinstance(payload, list):
             return {
