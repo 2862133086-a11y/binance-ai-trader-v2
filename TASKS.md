@@ -414,3 +414,10 @@
 - [x] 新增未决订单阻断、过期worker显式刷新、SQLite快照不可读fail-closed测试。
 - [x] 验收：CI #1394 成功，1845 passed；Docker构建、容器非root/只读检查、pip-audit、CycloneDX SBOM全部通过：https://github.com/2862133086-a11y/binance-ai-trader-v2/actions/runs/51612152179
 - [!] 就绪门禁不会自动重放或修复未决订单。重启后遇到SUBMITTED/PARTIALLY_FILLED/CANCEL_PENDING订单仍需对照交易模拟账本与事件链人工核对；不得猜测成交结果。
+
+
+### 2026-12-24 执行路径强制重启就绪门禁验收
+
+- [x] 增加端到端回归测试，证明存在未终结订单时 evaluate_symbol(execute=True) 会在获取K线/行情之前返回 reconciliation_required，不会继续进入策略和模拟开仓流程。
+- [x] 最新代码提交 c25296f 的 CI #1396 成功：1846 passed；Docker构建、非root/只读容器检查、pip-audit、CycloneDX SBOM全部通过：https://github.com/2862133086-a11y/binance-ai-trader-v2/actions/runs/51612399137
+- [x] 就绪门禁文档提交 199d83e 的 CI #1395 成功：1845 passed；Docker与安全审计流水线通过：https://github.com/2862133086-a11y/binance-ai-trader-v2/actions/runs/51612374615
