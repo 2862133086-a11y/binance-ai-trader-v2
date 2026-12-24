@@ -493,6 +493,15 @@ class PaperTradingService:
         trader = self.trading_engine.paper_trader
         if trader.position is None:
             return {"status": "rejected", "reason": "当前没有持仓"}
+        if (
+            isinstance(exit_price, bool)
+            or not isinstance(exit_price, (int, float))
+            or not math.isfinite(float(exit_price))
+            or exit_price <= 0
+        ):
+            return {"status": "rejected", "reason": "平仓价格无效"}
+        if not isinstance(reason, str) or not reason.strip():
+            return {"status": "rejected", "reason": "平仓原因无效"}
 
         order_context = {}
         callback = None

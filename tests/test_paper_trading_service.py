@@ -929,3 +929,30 @@ def test_default_service_close_failure_keeps_position_and_submitted_order(tmp_pa
     assert snapshot["state"]["position"] is not None
     assert store.get_recovery_status(result["order_id"])["recovery_action"] == "reconcile_before_action"
     assert callable(original_commit)
+
+
+
+def test_default_service_invalid_manual_close_does_not_register_order(tmp_path, monkeypatch):
+    store = PaperOrderStateStore(tmp_path / "close-invalid.sqlite3")
+    service = PaperTradingService(order_state_store=store, account_key="close-invalid")
+    trader = service.trading_engine.paper_trader
+    trader.open_position(
+        symbol="BTCUSDT",
+        side="long",
+        quantity=0.1,
+        entry_price=100,
+        stop_loss=95,
+    )
+    calls = []
+    original_register = store.register_order
+
+    def record_register(**kwargs):
+        calls.append(kwargs)
+        return original_register(**kwargs)
+
+    monkeypatch.setattr(store, "register_order", record_register)
+    result = service.close_position(float("nan"), reason="manual")
+
+    assert result["status"] == "rejected"
+    assert calls == []
+    assert trader.position is not None
