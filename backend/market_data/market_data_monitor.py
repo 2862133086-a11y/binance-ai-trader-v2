@@ -5,7 +5,7 @@ import math
 import threading
 import time
 
-from .data_validator import validate_market_data, validate_price, validate_timestamp
+from .data_validator import validate_market_data, validate_price
 
 
 class MarketDataMonitor:
@@ -72,10 +72,8 @@ class MarketDataMonitor:
 
         if not validate_price(data.get("price")):
             return self._reject("invalid_price")
-        if not validate_timestamp(data.get("timestamp"), max_delay=self.max_delay):
-            return self._reject("invalid_timestamp")
         if not validate_market_data(data, max_delay=self.max_delay):
-            return self._reject("other")
+            return self._reject("invalid_timestamp")
 
         try:
             timestamp = float(data["timestamp"])
