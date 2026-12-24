@@ -10,7 +10,6 @@ import time
 
 from backend.market_data.data_validator import validate_market_data
 from backend.market_data.kline_integrity_checker import (
-    ALIGNMENT_OFFSET_MS,
     INTERVAL_MS,
     KlineIntegrityChecker,
 )
@@ -351,11 +350,17 @@ class TradingEngine:
                 "reason": "分析结果缺少有效交易参数",
             }
 
-        if decision == "SHORT" and short_approved is not True:
-            return {
-                "status": "rejected",
-                "reason": "做空尚未通过专项审核",
-            }
+        if decision == "SHORT":
+            short_audit = analysis.get("short_audit")
+            if (
+                short_approved is not True
+                or not isinstance(short_audit, dict)
+                or short_audit.get("approved") is not True
+            ):
+                return {
+                    "status": "rejected",
+                    "reason": "做空尚未通过专项审核",
+                }
 
         if not validate_market_data(
             {
