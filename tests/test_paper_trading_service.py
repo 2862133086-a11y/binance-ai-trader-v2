@@ -2463,3 +2463,87 @@ def test_close_fill_requires_reconciliation_when_replay_ledger_is_inconsistent(t
     assert trader.balance == original_balance
     assert store.get_order(registered["order_id"]).filled_quantity == 0
 
+def test_cancel_request_fails_closed_when_order_read_is_unavailable(tmp_path, monkeypatch):
+    service, trader, store = make_store_backed_service(tmp_path)
+    registered = service.register_partial_open_order(
+        "BTCUSDT", "long", 0.02, stop_loss=95,
+    )
+
+    def unavailable_order(*_args, **_kwargs):
+        raise OSError("simulated cancel order read failure")
+
+    monkeypatch.setattr(store, "get_order_for_account", unavailable_order)
+    result = service.request_order_cancel(
+        registered["order_id"], event_id="cancel-order-read-unavailable",
+        expected_order_version=registered["version"],
+    )
+
+    assert result["status"] == "reconciliation_required"
+    assert "OSError" in result["reason"]
+    assert store.get_order(registered["order_id"]).status == "SUBMITTED"
+
+
+def test_cancel_request_fails_closed_when_intent_read_is_unavailable(tmp_path, monkeypatch):
+    service, trader, store = make_store_backed_service(tmp_path)
+    registered = service.register_partial_open_order(
+        "BTCUSDT", "long", 0.02, stop_loss=95,
+    )
+
+    def unavailable_intent(*_args, **_kwargs):
+        raise OSError("simulated cancel intent read failure")
+
+    monkeypatch.setattr(store, "get_order_intent", unavailable_intent)
+    result = service.request_order_cancel(
+        registered["order_id"], event_id="cancel-intent-read-unavailable",
+        expected_order_version=registered["version"],
+    )
+
+    assert result["status"] == "reconciliation_required"
+    assert "OSError" in result["reason"]
+    assert store.get_order(registered["order_id"]).status == "SUBMITTED"
+
+
+def test_cancel_request_fails_closed_when_event_commit_raises_unexpected_error(tmp_path, monkeypatch):
+    service, trader, store = make_store_backed_service(tmp_path)
+    registered = service.register_partial_open_order(
+        "BTCUSDT", "long", 0.02, stop_loss=95,
+    )
+
+    def fail_event(*_args, **_kwargs):
+        raise OSError("simulated cancel event commit failure")
+
+    monkeypatch.setattr(store, "apply_event", fail_event)
+    result = service.request_order_cancel(
+        registered["order_id"], event_id="cancel-event-commit-failure",
+        expected_order_version=registered["version"],
+    )
+
+    assert result["status"] == "reconciliation_required"
+    assert "OSError" in result["reason"]
+    assert store.get_order(registered["order_id"]).status == "SUBMITTED"
+
+
+def test_cancel_confirmation_fails_closed_on_unexpected_snapshot_commit_error(tmp_path, monkeypatch):
+    service, trader, store = make_store_backed_service(tmp_path)
+    trader.open_position("BTCUSDT", "long", 0.1, 100, 90)
+    registered = service.register_partial_close_order(0.1)
+    pending = service.request_order_cancel(
+        registered["order_id"], event_id="cancel-confirm-setup",
+        expected_order_version=registered["version"],
+    )
+    assert pending["status"] == "cancel_pending"
+
+    def fail_snapshot(*_args, **_kwargs):
+        raise OSError("simulated cancel snapshot commit failure")
+
+    monkeypatch.setattr(trader, "_persist_state", fail_snapshot)
+    result = service.confirm_order_cancel(
+        registered["order_id"], event_id="cancel-confirm-commit-failure",
+        expected_order_version=pending["version"],
+    )
+
+    assert result["status"] == "reconciliation_required"
+    assert "OSError" in result["reason"]
+    assert trader.position.close_order_id == registered["order_id"]
+    assert store.get_order(registered["order_id"]).status == "CANCEL_PENDING"
+
