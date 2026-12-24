@@ -43,6 +43,26 @@ def _timestamp_ms(value):
     return timestamp if math.isfinite(timestamp) else None
 
 
+def _valid_positive_finite_number(value):
+    """成交输入只接受有限、严格为正的数值，拒绝bool和字符串隐式转换。"""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(float(value)) and value > 0
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
+def _valid_nonnegative_timestamp(value):
+    """成交事件时间只接受有限、非负的数值。"""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(float(value)) and value >= 0
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
 class PaperTradingService:
     """执行一次行情扫描、策略分析和可选模拟开仓。"""
 
@@ -756,6 +776,16 @@ class PaperTradingService:
         event_time=None,
     ):
         """将一笔模拟撮合增量成交原子记入订单和普通模拟账户。"""
+        if not _valid_positive_finite_number(fill_quantity):
+            return {"status": "rejected", "reason": "fill_quantity必须是有限正数", "order_id": order_id}
+        if not _valid_positive_finite_number(fill_price):
+            return {"status": "rejected", "reason": "fill_price必须是有限正数", "order_id": order_id}
+        if isinstance(expected_order_version, bool) or not isinstance(expected_order_version, int) or expected_order_version < 0:
+            return {"status": "rejected", "reason": "expected_order_version必须是非负整数", "order_id": order_id}
+        if not isinstance(event_id, str) or not event_id.strip():
+            return {"status": "rejected", "reason": "event_id不能为空", "order_id": order_id}
+        if event_time is not None and not _valid_nonnegative_timestamp(event_time):
+            return {"status": "rejected", "reason": "event_time必须是有限非负数", "order_id": order_id}
         lease_error = self._account_lease_guard()
         if lease_error is not None:
             return lease_error
@@ -1098,6 +1128,16 @@ class PaperTradingService:
         expected_order_version, event_id, reason="manual", event_time=None,
     ):
         """将部分或全部平仓增量成交原子写入普通模拟账户。"""
+        if not _valid_positive_finite_number(fill_quantity):
+            return {"status": "rejected", "reason": "fill_quantity必须是有限正数", "order_id": order_id}
+        if not _valid_positive_finite_number(fill_price):
+            return {"status": "rejected", "reason": "fill_price必须是有限正数", "order_id": order_id}
+        if isinstance(expected_order_version, bool) or not isinstance(expected_order_version, int) or expected_order_version < 0:
+            return {"status": "rejected", "reason": "expected_order_version必须是非负整数", "order_id": order_id}
+        if not isinstance(event_id, str) or not event_id.strip():
+            return {"status": "rejected", "reason": "event_id不能为空", "order_id": order_id}
+        if event_time is not None and not _valid_nonnegative_timestamp(event_time):
+            return {"status": "rejected", "reason": "event_time必须是有限非负数", "order_id": order_id}
         lease_error = self._account_lease_guard()
         if lease_error is not None:
             return lease_error
