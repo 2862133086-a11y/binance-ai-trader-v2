@@ -1521,3 +1521,41 @@ def test_direct_paper_trader_snapshot_write_cannot_bypass_active_order_guard(tmp
     assert trader.position is None
     snapshot = store.load_account_snapshot("direct-active-guard")
     assert snapshot["state"]["position"] is None
+
+
+def test_reconciliation_report_detects_close_fill_quantity_drift(tmp_path):
+    service, trader, store = make_store_backed_service(tmp_path)
+    opened = service.register_partial_open_order(
+        "BTCUSDT", "long", 0.02, stop_loss=95,
+    )
+    open_fill = service.apply_open_fill(
+        opened["order_id"], 0.02, 100,
+        expected_order_version=opened["version"],
+        event_id="recovery-close-audit-open",
+    )
+    assert open_fill["status"] == "filled"
+
+    closing = service.register_partial_close_order(quantity=0.02, reason="manual")
+    close_fill = service.apply_close_fill(
+        closing["order_id"], 0.01, 101,
+        expected_order_version=closing["version"],
+        event_id="recovery-close-audit-fill",
+    )
+    assert close_fill["status"] == "partially_closed"
+    assert trader.position.close_order_filled_quantity == 0.01
+
+    # 模拟快照字段损坏：订单账本仍记录0.01，但账户快照错误地记录0。
+    corrupted = type(trader.position)(**{
+        **trader.position.__dict__,
+        "close_order_filled_quantity": 0.0,
+    })
+    trader._persist_state(position=corrupted)
+    trader.position = corrupted
+
+    report = service.get_order_reconciliation_report()
+    item = report["items"][0]
+    assert item["intent_status"] == "valid"
+    assert item["position_identity_matches"] is True
+    assert item["position_fill_quantity_matches"] is False
+    assert item["account_position_matches_order"] is False
+    assert item["automatic_replay_allowed"] is False
