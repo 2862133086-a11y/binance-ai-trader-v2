@@ -334,7 +334,7 @@ export default function App() {
                   <tbody>
                     {fundingOpportunities.map((item, index) => {
                       const forecast = item.payload?.forecast?.forecast?.predicted_funding_rate;
-                      const basis = item.payload?.market_snapshot?.basis_rate;
+                      const basis = item.payload?.market_snapshot?.spot_perpetual_basis_rate;
                       const decision = item.payload?.evaluation?.decision || "HOLD";
                       return (
                         <tr key={`${item.symbol}-${item.evaluated_at_ms}-${index}`}>
