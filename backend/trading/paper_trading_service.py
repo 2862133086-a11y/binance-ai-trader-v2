@@ -116,6 +116,11 @@ class PaperTradingService:
                 paper_trader=PaperTrader(
                     state_store=self.order_state_store,
                     account_key=self.account_key,
+                    account_lease_owner_id=(
+                        self.account_lease_owner_id
+                        if self.require_account_lease and self._account_lease_acquired
+                        else None
+                    ),
                 )
             )
         else:
@@ -126,6 +131,10 @@ class PaperTradingService:
                 raise ValueError(
                     "注入的 PaperTrader 与 PaperTradingService 必须共享同一个 state_store 实例"
                 )
+            if self.require_account_lease and injected_store is not self.order_state_store:
+                raise ValueError("启用账户租约时，注入的PaperTrader必须共享同一SQLite存储")
+            if self.require_account_lease and self._account_lease_acquired:
+                injected_trader.account_lease_owner_id = self.account_lease_owner_id
 
         self.price_source = (
             price_source
@@ -256,6 +265,9 @@ class PaperTradingService:
             self.account_key, self.account_lease_owner_id
         )
         self._account_lease_acquired = False
+        trader = getattr(self.trading_engine, "paper_trader", None)
+        if trader is not None and getattr(trader, "account_lease_owner_id", None) == self.account_lease_owner_id:
+            trader.account_lease_owner_id = None
         return released
 
     def evaluate_symbol(
@@ -456,6 +468,8 @@ class PaperTradingService:
             order_id = uuid.uuid4().hex
             created_at = time.time()
             self.order_state_store.register_order(
+                account_key=self.account_key,
+                lease_owner_id=self.account_lease_owner_id,
                 order_id=order_id,
                 symbol=symbol,
                 side="BUY" if side == "long" else "SELL",
@@ -463,6 +477,8 @@ class PaperTradingService:
                 created_at=created_at,
             )
             self.order_state_store.apply_event(
+                account_key=self.account_key,
+                lease_owner_id=self.account_lease_owner_id,
                 order_id,
                 event_id=f"{order_id}:submitted",
                 status="SUBMITTED",
@@ -510,6 +526,8 @@ class PaperTradingService:
                 if persisted_order is not None and persisted_order.status == "FILLED":
                     return {**result, "order_id": order_id}
                 self.order_state_store.apply_event(
+                    account_key=self.account_key,
+                    lease_owner_id=self.account_lease_owner_id,
                     order_id,
                     event_id=f"{order_id}:filled",
                     status="FILLED",
@@ -521,6 +539,8 @@ class PaperTradingService:
 
             reason = result.get("reason", "模拟执行未完成")
             self.order_state_store.apply_event(
+                account_key=self.account_key,
+                lease_owner_id=self.account_lease_owner_id,
                 order_id,
                 event_id=f"{order_id}:rejected",
                 status="REJECTED",
@@ -980,12 +1000,15 @@ class PaperTradingService:
                 "position_identity": current_position.position_id,
             }
             self.order_state_store.register_order_with_intent(
+                lease_owner_id=self.account_lease_owner_id,
                 order_id=order_id, symbol=symbol,
                 side="SELL" if side == "long" else "BUY",
                 quantity=quantity, account_key=self.account_key,
                 intent=intent, created_at=created_at,
             )
             self.order_state_store.apply_event(
+                account_key=self.account_key,
+                lease_owner_id=self.account_lease_owner_id,
                 order_id,
                 event_id=f"{order_id}:submitted",
                 status="SUBMITTED",

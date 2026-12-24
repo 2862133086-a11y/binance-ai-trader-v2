@@ -1445,3 +1445,21 @@ def test_stale_service_can_refresh_only_after_all_orders_are_terminal(tmp_path):
     assert trader_b.position.quantity == 0.01
     assert trader_b.balance == trader_a.balance
     assert trader_b._state_version == trader_a._state_version
+
+
+def test_service_lease_owner_is_enforced_by_sqlite_atomic_account_commit(tmp_path):
+    store = PaperOrderStateStore(tmp_path / "service-lease-fence.sqlite3")
+    service = PaperTradingService(
+        order_state_store=store, account_key="service-lease-fence",
+        require_account_lease=True, account_lease_ttl_seconds=60,
+    )
+    trader = service.trading_engine.paper_trader
+    assert trader.account_lease_owner_id == service.account_lease_owner_id
+    assert store.acquire_account_lease(
+        "service-lease-fence", "replacement-worker",
+        ttl_seconds=60, now=time.time() + 120,
+    )
+    with pytest.raises(RuntimeError, match="owner不匹配"):
+        trader._persist_state(balance=trader.balance - 1)
+    assert trader.position is None
+    assert store.load_account_snapshot("service-lease-fence")["state"]["balance"] == 200

@@ -581,3 +581,39 @@ def test_account_lease_release_is_owner_scoped(tmp_path):
     assert store.acquire_account_lease("paper-main", "owner-a", now=100)
     assert store.release_account_lease("paper-main", "owner-b") is False
     assert store.get_account_lease("paper-main")["owner_id"] == "owner-a"
+
+
+def test_account_lease_fences_order_and_account_writes_inside_transactions(tmp_path):
+    store = make_store(tmp_path)
+    assert store.acquire_account_lease("lease-fence", "owner-a", ttl_seconds=60)
+    order = store.register_order_with_intent(
+        "lease-fenced-order", "BTCUSDT", "BUY", 1,
+        account_key="lease-fence",
+        intent={
+            "intent_type": "OPEN", "symbol": "BTCUSDT", "side": "long",
+            "quantity": 1, "stop_loss": 90, "take_profit": None,
+            "is_altcoin": False, "short_approved": False,
+        },
+        lease_owner_id="owner-a",
+    )
+    with pytest.raises(RuntimeError, match="owner不匹配"):
+        store.apply_event(
+            order.order_id, event_id="lease-fence-submit",
+            status="SUBMITTED", expected_version=0,
+            account_key="lease-fence", lease_owner_id="owner-b",
+        )
+    assert store.get_order(order.order_id).status == "NEW"
+    with pytest.raises(RuntimeError, match="owner不匹配"):
+        store.save_account_snapshot(
+            "lease-fence", {"balance": 199}, expected_version=0,
+            lease_owner_id="owner-b",
+        )
+    assert store.load_account_snapshot("lease-fence") is None
+
+
+def test_unscoped_legacy_order_writes_are_blocked_while_any_account_lease_is_active(tmp_path):
+    store = make_store(tmp_path)
+    assert store.acquire_account_lease("lease-fence", "owner-a")
+    with pytest.raises(RuntimeError, match="必须提供account_key"):
+        store.register_order("unscoped-legacy", "BTCUSDT", "BUY", 1)
+    assert store.get_order("unscoped-legacy") is None
