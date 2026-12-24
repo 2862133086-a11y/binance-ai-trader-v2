@@ -4,6 +4,7 @@
 同一结算事件选取入场/结算前最新的预测快照，避免重复快照重复计权。
 """
 import math
+import sqlite3
 from collections import defaultdict
 
 
@@ -220,7 +221,7 @@ def evaluate_stored_funding_forecast_accuracy(
             start_time_ms=start_time_ms,
             end_time_ms=end_time_ms,
         )
-    except (ValueError, RuntimeError) as exc:
+    except (ValueError, RuntimeError, sqlite3.Error) as exc:
         return {"status": "error", "reason": str(exc)}
     return evaluate_funding_forecast_accuracy(forecasts, actuals)
 
