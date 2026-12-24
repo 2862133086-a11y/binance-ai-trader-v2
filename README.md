@@ -366,6 +366,11 @@ python -m backend.trading.paper_account_backup pause \
 python -m backend.trading.paper_account_backup resume \
   --database data/paper_trading.sqlite3 \
   --account-key default
+
+# 只读查看账户快照、暂停状态、活动订单和暂停/恢复审计记录
+python -m backend.trading.paper_account_backup status \
+  --database data/paper_trading.sqlite3 \
+  --account-key default
 ```
 
 恢复完成后，先检查订单恢复核对报告和账户净值，再由运维人员显式切换服务配置。恢复命令不会自动切换数据库、重放活动订单或启动交易。建议将备份复制到独立磁盘/主机，并定期执行校验；单机备份不能替代异地灾备。

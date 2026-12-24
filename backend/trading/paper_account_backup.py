@@ -43,6 +43,10 @@ def _parser() -> argparse.ArgumentParser:
     resume.add_argument("--database", required=True, help="模拟账户SQLite数据库路径")
     resume.add_argument("--account-key", required=True, help="模拟账户标识")
 
+    status = commands.add_parser("status", help="只读查看模拟账户、活动订单和暂停审计")
+    status.add_argument("--database", required=True, help="模拟账户SQLite数据库路径")
+    status.add_argument("--account-key", required=True, help="模拟账户标识")
+
     return parser
 
 
@@ -85,6 +89,29 @@ def main(argv: Sequence[str] | None = None) -> int:
                 actor="cli",
             )
             result = {"status": "active", "control": control}
+        elif args.command == "status":
+            if not Path(args.database).is_file():
+                raise FileNotFoundError(f"模拟账户数据库不存在：{args.database}")
+            store = PaperOrderStateStore(args.database)
+            snapshot = store.load_account_snapshot(args.account_key)
+            active_orders = []
+            for order in store.list_orders(active_only=True, account_key=args.account_key):
+                intent = store.get_order_intent(args.account_key, order.order_id)
+                active_orders.append({
+                    "order_id": order.order_id, "symbol": order.symbol,
+                    "side": order.side, "quantity": order.quantity,
+                    "status": order.status, "filled_quantity": order.filled_quantity,
+                    "remaining_quantity": max(0.0, order.quantity - order.filled_quantity),
+                    "version": order.version, "intent_type": intent.get("intent_type") if intent else None,
+                    "updated_at": order.updated_at,
+                })
+            result = {
+                "account_key": args.account_key,
+                "account_snapshot": snapshot,
+                "control": store.get_account_control(args.account_key),
+                "active_orders": active_orders,
+                "control_audit": store.list_account_control_events(args.account_key, limit=50),
+            }
         else:
             restored = PaperOrderStateStore.restore_to_new_path(
                 args.backup, args.destination
