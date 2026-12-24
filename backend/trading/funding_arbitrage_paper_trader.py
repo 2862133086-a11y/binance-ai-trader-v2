@@ -167,22 +167,25 @@ class FundingArbitragePaperTrader:
         self.execution_events = copy.deepcopy(snapshot["execution_events"])
 
     def _begin_order_execution_transaction(self):
-        """暂缓本次订单终态操作中的单独账户快照提交。"""
-        with self._lock:
-            if self._defer_persistence:
-                raise RuntimeError("模拟账户已处于订单原子结算中")
-            before = self._capture_mutable_state()
-            self._defer_persistence = True
-            return before
+        """暂缓本次订单终态操作中的单独账户快照提交，并锁定账户。"""
+        self._lock.acquire()
+        if self._defer_persistence:
+            self._lock.release()
+            raise RuntimeError("模拟账户已处于订单原子结算中")
+        before = self._capture_mutable_state()
+        self._defer_persistence = True
+        return before
 
     def _abort_order_execution_transaction(self, before):
-        with self._lock:
+        try:
             self._defer_persistence = False
             self._restore_mutable_state(before)
+        finally:
+            self._lock.release()
 
     def _finish_order_execution_transaction(self, order_state_machine, result, before):
         """原子提交账户变更与订单执行结果；失败时恢复内存账户。"""
-        with self._lock:
+        try:
             self._defer_persistence = False
             if self._state_store is None:
                 completed = order_state_machine.complete_execution(result)
@@ -211,6 +214,8 @@ class FundingArbitragePaperTrader:
             except Exception as exc:
                 self._restore_mutable_state(before)
                 return {"status": "rejected", "reason": f"原子结算失败：{exc}"}
+        finally:
+            self._lock.release()
 
     def _persist_mutation(self, before):
         if self._defer_persistence:
