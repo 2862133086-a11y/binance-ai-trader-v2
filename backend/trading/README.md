@@ -194,3 +194,8 @@ trader = FundingArbitragePaperTrader(
 ### 普通 PaperTrader 极端跳空与破产记账
 
 若研究模式显式启用做空后遇到极端向上跳空，导致平仓后的理论余额为负，PaperTrader 现在仍会完成模拟平仓、写入负余额和 `bankrupt=true`，不会因“余额不能为负”而把仓位挂在账户里。破产标记随状态文件持久化，重启后可恢复；破产或余额耗尽的账户禁止新开仓。普通账户仍默认禁止做空；此处理只是避免模拟账本丢失极端损失，不构成保证金/强平模型。
+
+
+### 实时永续订单簿接入模拟执行
+
+`PaperTradingService` 可通过 `depth_websocket` 注入 `BinanceFuturesDepthWebSocket` 实例。服务只在执行模拟开仓时调用 `get_book(symbol, max_age_ms=5000)`，并再次要求返回 `status=success`、`synchronized=true`、有效 `age_ms` 且不超过新鲜度阈值。序列断档、尚未同步、过期或格式异常时一律拒绝开仓，不回退到 REST 快照，以免绕过实时订单簿隔离。WebSocket 的启动、停止和线程生命周期由应用层管理；不注入时保留原有 REST 深度路径。该集成只影响模拟交易，不创建真实订单。
