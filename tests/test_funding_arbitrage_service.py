@@ -55,6 +55,8 @@ def test_service_connects_market_snapshot_and_independent_forecast(monkeypatch):
     assert result["decision"] == "SIMULATED_CANDIDATE"
     assert result["mode"] == "research_only"
     assert result["forecast_source"] == "test_forecast_model"
+    assert result["forecast_timestamp_ms"] == snapshot["timestamp_ms"]
+    assert result["forecast_target_funding_time_ms"] == snapshot["next_funding_time_ms"]
     assert result["observed_last_funding_rate"] == 0.0002
 
 
