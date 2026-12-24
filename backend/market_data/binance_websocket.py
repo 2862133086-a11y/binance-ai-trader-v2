@@ -411,17 +411,22 @@ class BinanceFuturesWebSocket:
         with self._lock:
             self.connected = False
             for symbol in self.symbols:
+                was_quarantined = symbol in self.gap_pending
+                had_cached_price = (
+                    self.market_data_cache.get_latest_price(symbol) is not None
+                )
                 self.gap_pending.add(symbol)
                 self.last_prices.pop(symbol, None)
                 self.anomaly_candidates.pop(symbol, None)
                 self.anomaly_candidate_times.pop(symbol, None)
                 self.market_data_cache.invalidate_price(symbol)
-                notifications.append({
-                    "symbol": symbol,
-                    "status": status,
-                    "reason": reason,
-                    "requires_rest_reconciliation": True,
-                })
+                if not was_quarantined or had_cached_price:
+                    notifications.append({
+                        "symbol": symbol,
+                        "status": status,
+                        "reason": reason,
+                        "requires_rest_reconciliation": True,
+                    })
         if self.on_gap:
             for payload in notifications:
                 try:
@@ -487,6 +492,12 @@ class BinanceFuturesWebSocket:
                 print("连接异常：", error)
 
             finally:
+                # Some socket failures return/raise without invoking on_close.
+                # Quarantine even on that path; repeated callbacks are deduplicated.
+                self._quarantine_all_symbols(
+                    "WebSocket连接循环结束，等待公开REST行情重新校准",
+                    "websocket_loop_ended",
+                )
                 self.connected = False
                 self.ws = None
 
