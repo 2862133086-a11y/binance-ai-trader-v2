@@ -402,6 +402,7 @@ class FundingArbitragePaperTrader:
     def settle_funding(
         self, *, funding_rate, mark_price, timestamp_ms, spot_price=None,
         effective_spot_borrow_rate_per_hour=None, funding_event_id=None,
+        spot_borrow_rate_intervals=None,
     ):
         """按实际结算费率记账；正负费率均按永续腿方向计算现金流。"""
         with self._lock:
@@ -448,26 +449,70 @@ class FundingArbitragePaperTrader:
             notional = position["perpetual_quantity"] * mark_price
             side_sign = 1 if position["perpetual_side"] == "long" else -1
             cashflow = -float(funding_rate) * side_sign * notional
-            elapsed_hours = (
-                timestamp_ms - position["last_accounting_timestamp_ms"]
-            ) / 3_600_000
+            accounting_start_ms = position["last_accounting_timestamp_ms"]
+            elapsed_hours = (timestamp_ms - accounting_start_ms) / 3_600_000
             borrow_cost = 0.0
             effective_borrow_rate = position["spot_borrow_rate_per_hour"]
+            borrow_rate_segments = []
             if position["spot_side"] == "short":
-                if effective_spot_borrow_rate_per_hour is not None:
-                    if (
-                        not _number(effective_spot_borrow_rate_per_hour)
-                        or not 0 <= effective_spot_borrow_rate_per_hour <= 1
-                    ):
-                        return self._reject("本结算区间现货借币有效小时利率无效")
-                    effective_borrow_rate = float(effective_spot_borrow_rate_per_hour)
-                borrow_cost = (
-                    position["spot_quantity"]
-                    * spot_price
-                    * effective_borrow_rate
-                    * elapsed_hours
-                )
-            elif effective_spot_borrow_rate_per_hour is not None:
+                if (
+                    effective_spot_borrow_rate_per_hour is not None
+                    and spot_borrow_rate_intervals is not None
+                ):
+                    return self._reject("不能同时提交单一有效利率和分段借币利率")
+                if spot_borrow_rate_intervals is not None:
+                    if not isinstance(spot_borrow_rate_intervals, list) or not spot_borrow_rate_intervals:
+                        return self._reject("分段借币利率必须是非空列表")
+                    cursor_ms = accounting_start_ms
+                    for index, interval in enumerate(spot_borrow_rate_intervals):
+                        if not isinstance(interval, dict):
+                            return self._reject(f"第{index}段借币利率区间格式无效")
+                        start_ms = interval.get("start_time_ms")
+                        end_ms = interval.get("end_time_ms")
+                        rate = interval.get("rate_per_hour")
+                        if (
+                            isinstance(start_ms, bool) or not isinstance(start_ms, int)
+                            or isinstance(end_ms, bool) or not isinstance(end_ms, int)
+                            or start_ms != cursor_ms or end_ms <= start_ms
+                            or end_ms > timestamp_ms
+                        ):
+                            return self._reject("分段借币利率区间必须连续、无重叠并覆盖会计区间")
+                        if not _number(rate) or not 0 <= rate <= 1:
+                            return self._reject(f"第{index}段借币小时利率无效")
+                        segment_cost = (
+                            position["spot_quantity"] * spot_price * float(rate)
+                            * (end_ms - start_ms) / 3_600_000
+                        )
+                        if not math.isfinite(segment_cost):
+                            return self._reject("分段借币成本计算溢出")
+                        borrow_rate_segments.append({
+                            "start_time_ms": start_ms,
+                            "end_time_ms": end_ms,
+                            "effective_rate_per_hour": float(rate),
+                            "borrow_cost_usdt": segment_cost,
+                            "source": "explicit_rate_interval_schedule",
+                        })
+                        borrow_cost += segment_cost
+                        cursor_ms = end_ms
+                    if cursor_ms != timestamp_ms:
+                        return self._reject("分段借币利率区间未完整覆盖本次会计区间")
+                    effective_borrow_rate = borrow_rate_segments[-1]["effective_rate_per_hour"]
+                else:
+                    if effective_spot_borrow_rate_per_hour is not None:
+                        if (
+                            not _number(effective_spot_borrow_rate_per_hour)
+                            or not 0 <= effective_spot_borrow_rate_per_hour <= 1
+                        ):
+                            return self._reject("本结算区间现货借币有效小时利率无效")
+                        effective_borrow_rate = float(effective_spot_borrow_rate_per_hour)
+                    borrow_cost = (
+                        position["spot_quantity"] * spot_price
+                        * effective_borrow_rate * elapsed_hours
+                    )
+            elif (
+                effective_spot_borrow_rate_per_hour is not None
+                or spot_borrow_rate_intervals is not None
+            ):
                 return self._reject("现货多头策略不能提交现货借币利率")
             if not math.isfinite(cashflow) or not math.isfinite(borrow_cost):
                 return self._reject("资金费或借币成本计算溢出")
@@ -479,19 +524,23 @@ class FundingArbitragePaperTrader:
             if normalized_event_id is not None:
                 position["settled_funding_event_ids"].append(normalized_event_id)
             if position["spot_side"] == "short":
-                previous_accounting_time = position["last_accounting_timestamp_ms"]
                 position["spot_borrow_rate_per_hour"] = effective_borrow_rate
-                position.setdefault("borrow_rate_events", []).append({
-                    "start_time_ms": previous_accounting_time,
-                    "end_time_ms": timestamp_ms,
-                    "effective_rate_per_hour": effective_borrow_rate,
-                    "borrow_cost_usdt": borrow_cost,
-                    "source": (
-                        "settlement_interval_input"
-                        if effective_spot_borrow_rate_per_hour is not None
-                        else "last_known_rate"
-                    ),
-                })
+                if borrow_rate_segments:
+                    position.setdefault("borrow_rate_events", []).extend(
+                        borrow_rate_segments
+                    )
+                else:
+                    position.setdefault("borrow_rate_events", []).append({
+                        "start_time_ms": accounting_start_ms,
+                        "end_time_ms": timestamp_ms,
+                        "effective_rate_per_hour": effective_borrow_rate,
+                        "borrow_cost_usdt": borrow_cost,
+                        "source": (
+                            "settlement_interval_input"
+                            if effective_spot_borrow_rate_per_hour is not None
+                            else "last_known_rate"
+                        ),
+                    })
             position["last_accounting_timestamp_ms"] = timestamp_ms
             self.balance += cashflow - borrow_cost
             if not math.isfinite(self.balance):
