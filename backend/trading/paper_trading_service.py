@@ -1444,7 +1444,29 @@ class PaperTradingService:
 
     def get_order_reconciliation_report(self):
         """只读核对活动订单、持久化intent与账户快照；不自动重放或修复。"""
-        active_orders = self.order_state_store.list_orders(active_only=True, account_key=self.account_key)
+        try:
+            active_orders = self.order_state_store.list_orders(
+                active_only=True, account_key=self.account_key
+            )
+        except Exception as error:
+            return {
+                "mode": "paper_only",
+                "read_only": True,
+                "account_key": self.account_key,
+                "account_snapshot_version": None,
+                "account_snapshot_status": "not_checked",
+                "account_snapshot_error": None,
+                "position_status": "unknown",
+                "order_store_status": "unavailable",
+                "order_store_error": type(error).__name__,
+                "unresolved_count": None,
+                "account_has_open_position": None,
+                "items": [],
+                "warning": (
+                    "订单账本当前不可读取；账户持仓与未终结订单关系未知，"
+                    "禁止新开仓、自动重放或自动修复，需恢复存储后人工核对。"
+                ),
+            }
         trader = self.trading_engine.paper_trader
         snapshot_status = "missing"
         snapshot_error = None
@@ -1689,6 +1711,8 @@ class PaperTradingService:
             "account_snapshot_status": snapshot_status,
             "account_snapshot_error": snapshot_error,
             "position_status": position_status,
+            "order_store_status": "valid",
+            "order_store_error": None,
             "unresolved_count": len(items),
             "account_has_open_position": (
                 None if snapshot_status in {"corrupt", "unavailable"} or position_status == "corrupt" else position is not None
