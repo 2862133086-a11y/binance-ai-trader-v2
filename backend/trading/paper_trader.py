@@ -381,7 +381,13 @@ class PaperTrader:
                         event_time=paper_order_event_time,
                         lease_owner_id=self.account_lease_owner_id,
                     )
-                    if not result.get("idempotent_replay", False):
+                    if result.get("idempotent_replay", False):
+                        replay_state = result.get("account_state")
+                        if not isinstance(replay_state, dict):
+                            raise RuntimeError("增量成交幂等回放缺少账户快照")
+                        self._load_state(payload=replay_state)
+                        self._state_version = result["account_version"]
+                    else:
                         self._state_version = result["account_version"]
                     return result
                 if paper_order_id is not None:
@@ -397,7 +403,13 @@ class PaperTrader:
                         event_time=time.time(),
                         lease_owner_id=self.account_lease_owner_id,
                     )
-                    if not result.get("idempotent_replay", False):
+                    if result.get("idempotent_replay", False):
+                        replay_state = result.get("account_state")
+                        if not isinstance(replay_state, dict):
+                            raise RuntimeError("原子成交幂等回放缺少账户快照")
+                        self._load_state(payload=replay_state)
+                        self._state_version = result["account_version"]
+                    else:
                         self._state_version = result["account_version"]
                     return result
                 else:
