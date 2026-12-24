@@ -247,7 +247,7 @@ def test_backup_verification_rejects_semantically_invalid_intent_with_valid_hash
             (encoded, digest, "backup-intent"),
         )
 
-    with pytest.raises(ValueError, match="intent|数值"):
+    with pytest.raises(ValueError, match="stop_loss|数值"):
         PaperOrderStateStore.verify_backup(backup)
 
 
