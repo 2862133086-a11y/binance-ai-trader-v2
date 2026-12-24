@@ -594,3 +594,16 @@ def test_paper_account_rejects_restart_with_different_risk_configuration(tmp_pat
     finally:
         store.close()
 
+
+
+def test_open_rejects_integer_price_that_overflows_float_conversion():
+    trader = make_trader()
+    result = trader.open_position(
+        candidate(),
+        timestamp_ms=1_000,
+        spot_reference_price=10 ** 10000,
+        perpetual_reference_price=100_000,
+    )
+    assert result["status"] == "rejected"
+    assert trader.position is None
+    assert trader.balance == 200
