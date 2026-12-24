@@ -807,7 +807,7 @@ class PaperOrderStateStore:
                         raise ValueError("备份持仓开仓订单引用无效")
                     entry = connection.execute(
                         """SELECT o.symbol, o.side, o.filled_quantity,
-                                  i.intent_type, i.payload_json
+                                  o.average_fill_price, i.intent_type, i.payload_json
                            FROM paper_orders o
                            JOIN paper_order_intents i ON i.order_id=o.order_id
                            WHERE o.order_id=? AND i.account_key=?""",
@@ -831,13 +831,28 @@ class PaperOrderStateStore:
                         or entry["side"] != expected_side
                         or intent.get("symbol") != position.get("symbol")
                         or intent.get("side") != position.get("side")
+                        or intent.get("is_altcoin") != position.get("is_altcoin")
+                        or not math.isclose(
+                            float(intent.get("stop_loss")),
+                            float(position.get("stop_loss")),
+                            rel_tol=1e-9, abs_tol=1e-12,
+                        )
+                        or intent.get("take_profit") != position.get("take_profit")
                         or not math.isclose(
                             float(entry["filled_quantity"]),
                             position_quantity + realized_quantity,
                             rel_tol=1e-9, abs_tol=1e-12,
                         )
+                        or (
+                            float(entry["filled_quantity"]) > 0
+                            and not math.isclose(
+                                float(entry["average_fill_price"]),
+                                float(position.get("entry_price")),
+                                rel_tol=1e-8, abs_tol=1e-8,
+                            )
+                        )
                     ):
-                        raise ValueError("备份持仓与开仓订单/intent累计成交量不一致")
+                        raise ValueError("备份持仓与开仓订单/intent成交参数不一致")
                 close_order_id = position.get("close_order_id")
                 close_filled = position.get("close_order_filled_quantity", 0)
                 close_filled = _number(
@@ -850,7 +865,7 @@ class PaperOrderStateStore:
                     if not isinstance(close_order_id, str) or not close_order_id.strip():
                         raise ValueError("备份持仓平仓订单引用无效")
                     close = connection.execute(
-                        """SELECT o.symbol, o.side, o.filled_quantity,
+                        """SELECT o.symbol, o.side, o.status, o.filled_quantity,
                                   i.intent_type, i.payload_json
                            FROM paper_orders o
                            JOIN paper_order_intents i ON i.order_id=o.order_id
@@ -858,17 +873,21 @@ class PaperOrderStateStore:
                         (close_order_id, account["account_key"]),
                     ).fetchone()
                     expected_close_side = "SELL" if position.get("side") == "long" else "BUY"
+                    if close is None:
+                        raise ValueError("备份持仓引用的平仓订单不存在或账户归属不匹配")
+                    close_intent = _load_strict_json(close["payload_json"])
                     if (
-                        close is None
-                        or close["intent_type"] != "CLOSE"
+                        close["intent_type"] != "CLOSE"
                         or close["symbol"] != position.get("symbol")
                         or close["side"] != expected_close_side
+                        or close["status"] not in {"SUBMITTED", "PARTIALLY_FILLED", "CANCEL_PENDING"}
+                        or close_intent.get("position_identity") != position.get("position_id")
                         or not math.isclose(
                             float(close["filled_quantity"]), close_filled,
                             rel_tol=1e-9, abs_tol=1e-12,
                         )
                     ):
-                        raise ValueError("备份持仓与平仓订单/intent累计成交量不一致")
+                        raise ValueError("备份持仓与平仓订单/intent身份或累计成交量不一致")
 
             control_event_count = (
                 connection.execute("SELECT COUNT(*) FROM paper_account_control_events").fetchone()[0]
