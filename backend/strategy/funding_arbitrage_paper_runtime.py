@@ -707,56 +707,6 @@ class FundingArbitragePaperRuntime:
     def stop(self):
         self.stop_event.set()
 
-def _paper_margin_provider(position, account, snapshot):
-    """以独立纸面假设估算套利组合权益和维持保证金，不声称是交易所保证金回报。"""
-    balance = account.get("balance") if isinstance(account, dict) else None
-    spot_quantity = position.get("spot_quantity") if isinstance(position, dict) else None
-    perpetual_quantity = position.get("perpetual_quantity") if isinstance(position, dict) else None
-    spot_entry = position.get("spot_entry_price") if isinstance(position, dict) else None
-    perpetual_entry = position.get("perpetual_entry_price") if isinstance(position, dict) else None
-    spot_price = snapshot.get("spot_price") if isinstance(snapshot, dict) else None
-    perpetual_price = snapshot.get("perpetual_mark_price") if isinstance(snapshot, dict) else None
-    spot_side = position.get("spot_side") if isinstance(position, dict) else None
-    perpetual_side = position.get("perpetual_side") if isinstance(position, dict) else None
-    if (
-        not all(_valid_finite_number(value) for value in (
-            balance, spot_quantity, perpetual_quantity, spot_entry,
-            perpetual_entry, spot_price, perpetual_price,
-        ))
-        or min(spot_quantity, perpetual_quantity, spot_entry, perpetual_entry,
-               spot_price, perpetual_price) <= 0
-        or spot_side not in {"long", "short"}
-        or perpetual_side not in {"long", "short"}
-    ):
-        return {}
-
-    spot_sign = 1 if spot_side == "long" else -1
-    perpetual_sign = 1 if perpetual_side == "long" else -1
-    spot_unrealized = (spot_price - spot_entry) * spot_quantity * spot_sign
-    perpetual_unrealized = (
-        (perpetual_price - perpetual_entry)
-        * perpetual_quantity
-        * perpetual_sign
-    )
-    margin_equity = max(0.0, balance + spot_unrealized + perpetual_unrealized)
-    maintenance_margin = max(
-        abs(perpetual_quantity * perpetual_price) * 0.01,
-        0.01,
-    )
-    return {
-        "margin_equity_usdt": margin_equity,
-        "maintenance_margin_usdt": maintenance_margin,
-        "max_basis_deviation_rate": 0.01,
-        "max_leg_notional_mismatch_rate": 0.02,
-        "max_holding_hours": 72,
-        "max_data_age_ms": 30_000,
-        "max_loss_usdt": 1.0,
-        "estimated_close_fee_rate": 0.001,
-        "estimated_close_slippage_rate": 0.0005,
-        "spot_borrow_available": False,
-    }
-
-
 def main(argv=None):
     """启动统一纸面总控：空仓研究入场，有仓位先结算再监控风险。"""
     del argv
@@ -770,7 +720,7 @@ def main(argv=None):
             FundingArbitrageHistoryStore,
         )
         from backend.market_data.funding_arbitrage_market_data import (
-            get_funding_arbitrage_market_snapshot,
+            get_funding_arbitrage_risk_market_snapshot,
         )
         from backend.strategy.funding_research_runtime import (
             FundingResearchConfig,
@@ -793,6 +743,11 @@ def main(argv=None):
         )
 
         config = FundingPaperExecutionConfig.from_env()
+        margin_assumptions = load_funding_paper_margin_assumptions()
+        margin_provider = build_funding_paper_margin_provider(
+            margin_assumptions,
+            max_loss_usdt=config.max_loss_usdt,
+        )
         research_config = FundingResearchConfig.from_env()
         _validate_research_notional(
             research_config.notional_usdt,
@@ -841,8 +796,8 @@ def main(argv=None):
             paper_trader,
             settlement_scheduler,
             FundingArbitrageRiskController(paper_trader),
-            market_snapshot_fetcher=get_funding_arbitrage_market_snapshot,
-            margin_provider=_paper_margin_provider,
+            market_snapshot_fetcher=get_funding_arbitrage_risk_market_snapshot,
+            margin_provider=margin_provider,
             poll_interval_seconds=config.position_poll_interval_seconds,
         )
         supervisor = FundingArbitragePaperSupervisor(
