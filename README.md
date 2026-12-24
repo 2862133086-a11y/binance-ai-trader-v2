@@ -296,3 +296,27 @@ AI 自我学习系统、完整妖币异动识别中心（链上资金流、资�
 它可以不断学习，但不能通过修改规则来掩盖亏损。
 
 长期目标：建立一个以数据为基础、以风险控制为核心、以 AI 为辅助决策能力的智能投资系统。
+
+
+## 运行山寨币公开行情监控器（Docker）
+
+当前可独立部署的是**只读公开行情研究监控器**，不是自动交易服务。
+
+Linux服务器首次运行：
+
+```bash
+mkdir -p data
+sudo chown -R 10001:10001 data
+docker compose up -d --build
+docker compose logs -f altcoin-monitor
+```
+
+停止服务：
+
+```bash
+docker compose down
+```
+
+监控器默认每5分钟筛选并扫描最多20个高流动性USDT山寨币，结果写入 `data/altcoin_scan_history.jsonl`，日志按50MB上限轮转并保留3份备份。可在 `docker-compose.yml` 中调整周期、扫描数量和成交额门槛。
+
+该容器不需要币安API密钥，不读取账户，不会下单。真实行情连通性仍需通过公开API smoke test 或手动扫描工作流验证。
