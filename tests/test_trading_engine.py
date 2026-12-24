@@ -226,7 +226,7 @@ def test_execute_enforces_altcoin_position_and_risk_limits():
         "current_price": 100,
         "atr": 1,
         "stop_loss": 90,
-        "take_profit": 120,
+        "take_profit": 122,
     }
 
     result = engine.execute(
