@@ -796,8 +796,14 @@ class PaperTradingService:
             replay = self.order_state_store.get_fill_event_replay(
                 self.account_key, order_id, fill_quantity, replay_price, event_id,
             )
-        except (ValueError, RuntimeError) as error:
+        except ValueError as error:
             return {"status": "rejected", "reason": str(error), "order_id": order_id}
+        except RuntimeError as error:
+            return {
+                "status": "reconciliation_required",
+                "reason": f"开仓成交幂等记录与订单/账户账本不一致：{error}",
+                "order_id": order_id,
+            }
         except Exception as error:
             return {
                 "status": "reconciliation_required",
@@ -1114,8 +1120,14 @@ class PaperTradingService:
             replay = self.order_state_store.get_fill_event_replay(
                 self.account_key, order_id, fill_quantity, replay_price, event_id,
             )
-        except (ValueError, RuntimeError) as error:
+        except ValueError as error:
             return {"status": "rejected", "reason": str(error), "order_id": order_id}
+        except RuntimeError as error:
+            return {
+                "status": "reconciliation_required",
+                "reason": f"平仓成交幂等记录与订单/账户账本不一致：{error}",
+                "order_id": order_id,
+            }
         except Exception as error:
             return {
                 "status": "reconciliation_required",

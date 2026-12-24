@@ -2417,3 +2417,49 @@ def test_close_fill_fails_closed_when_idempotency_record_read_is_unavailable(tmp
     assert current.filled_quantity == 0
     assert current.status == "SUBMITTED"
 
+def test_open_fill_requires_reconciliation_when_replay_ledger_is_inconsistent(tmp_path, monkeypatch):
+    service, trader, store = make_store_backed_service(tmp_path)
+    registered = service.register_partial_open_order(
+        "BTCUSDT", "long", 0.02, stop_loss=95,
+    )
+
+    def inconsistent_replay(*_args, **_kwargs):
+        raise RuntimeError("idempotency event has no matching account snapshot")
+
+    monkeypatch.setattr(store, "get_fill_event_replay", inconsistent_replay)
+    result = service.apply_open_fill(
+        registered["order_id"], 0.01, 100,
+        expected_order_version=registered["version"],
+        event_id="open-fill-replay-ledger-inconsistent",
+    )
+
+    assert result["status"] == "reconciliation_required"
+    assert "账本不一致" in result["reason"]
+    assert trader.position is None
+    assert trader.balance == 200
+    assert store.get_order(registered["order_id"]).filled_quantity == 0
+
+
+def test_close_fill_requires_reconciliation_when_replay_ledger_is_inconsistent(tmp_path, monkeypatch):
+    service, trader, store = make_store_backed_service(tmp_path)
+    trader.open_position("BTCUSDT", "long", 0.1, 100, 90)
+    registered = service.register_partial_close_order(0.1)
+    original_quantity = trader.position.quantity
+    original_balance = trader.balance
+
+    def inconsistent_replay(*_args, **_kwargs):
+        raise RuntimeError("idempotency event has no matching account snapshot")
+
+    monkeypatch.setattr(store, "get_fill_event_replay", inconsistent_replay)
+    result = service.apply_close_fill(
+        registered["order_id"], 0.04, 110,
+        expected_order_version=registered["version"],
+        event_id="close-fill-replay-ledger-inconsistent",
+    )
+
+    assert result["status"] == "reconciliation_required"
+    assert "账本不一致" in result["reason"]
+    assert trader.position.quantity == original_quantity
+    assert trader.balance == original_balance
+    assert store.get_order(registered["order_id"]).filled_quantity == 0
+
