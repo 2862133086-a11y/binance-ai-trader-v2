@@ -69,16 +69,27 @@ class MarketDataMonitor:
         except (TypeError, ValueError, OverflowError):
             return False
 
+        # 统一使用毫秒时间戳存储，避免秒/毫秒混用导致
+        # 同一行情源在单位切换时出现错误的时间倒退判断。
+        timestamp_ms = (
+            timestamp * 1000
+            if timestamp <= 100000000000
+            else timestamp
+        )
+
+        if not math.isfinite(timestamp_ms):
+            return False
+
         with self._lock:
             previous_timestamp = self.last_timestamps.get(symbol)
 
             if (
                 previous_timestamp is not None
-                and timestamp <= previous_timestamp
+                and timestamp_ms <= previous_timestamp
             ):
                 return False
 
-            self.last_timestamps[symbol] = timestamp
+            self.last_timestamps[symbol] = timestamp_ms
 
             if update_price:
                 self.last_prices[symbol] = price
