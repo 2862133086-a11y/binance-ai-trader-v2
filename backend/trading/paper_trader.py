@@ -237,6 +237,16 @@ class PaperTrader:
             else:
                 self._persist_state()
 
+    def _validate_state_file_path(self):
+        """每次读取/写入前重新拒绝状态文件和父目录符号链接。"""
+        if self.state_file is None:
+            return
+        if self.state_file.is_symlink():
+            raise ValueError("模拟账户状态文件不能是符号链接")
+        for parent in self.state_file.parents:
+            if parent.is_symlink():
+                raise ValueError("模拟账户状态文件路径不能经过符号链接目录")
+
     def _persist_state(
         self,
         balance=None,
@@ -258,6 +268,7 @@ class PaperTrader:
         """原子保存余额、持仓、历史和账户风险状态。"""
         if self.state_file is None and self.state_store is None:
             return
+        self._validate_state_file_path()
 
         selected_position = (
             self.position
@@ -439,6 +450,7 @@ class PaperTrader:
     def _load_state(self, payload=None):
         """加载并严格校验持久化账户状态，异常时拒绝启动。"""
         if payload is None:
+            self._validate_state_file_path()
             try:
                 with self.state_file.open("r", encoding="utf-8") as file:
                     payload = json.load(
