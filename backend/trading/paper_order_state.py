@@ -61,6 +61,22 @@ def _number(value: Any, field: str, *, allow_zero: bool = False) -> float:
     return result
 
 
+
+def _reject_json_constant(token: str):
+    raise ValueError(f"JSON包含非标准数值：{token}")
+
+
+def _ensure_finite_json(value: Any) -> None:
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ValueError("JSON包含非有限数值")
+    if isinstance(value, dict):
+        for nested in value.values():
+            _ensure_finite_json(nested)
+    elif isinstance(value, list):
+        for nested in value:
+            _ensure_finite_json(nested)
+
+
 @dataclass(frozen=True)
 class PaperOrder:
     order_id: str
@@ -606,19 +622,6 @@ class PaperOrderStateStore:
             }
             if not required.issubset(tables):
                 raise ValueError("备份缺少必要的纸面交易数据表")
-            def reject_json_constant(token: str):
-                raise ValueError(f"JSON包含非标准数值：{token}")
-
-            def ensure_finite_json(value: Any):
-                if isinstance(value, float) and not math.isfinite(value):
-                    raise ValueError("JSON包含非有限数值")
-                if isinstance(value, dict):
-                    for nested in value.values():
-                        ensure_finite_json(nested)
-                elif isinstance(value, list):
-                    for nested in value:
-                        ensure_finite_json(nested)
-
             accounts = connection.execute(
                 "SELECT account_key, version, payload_json FROM paper_account_snapshots"
             ).fetchall()
@@ -629,11 +632,11 @@ class PaperOrderStateStore:
                 if isinstance(version, bool) or not isinstance(version, int) or version < 0:
                     raise ValueError("账户快照版本无效")
                 payload = json.loads(
-                    row["payload_json"], parse_constant=reject_json_constant
+                    row["payload_json"], parse_constant=_reject_json_constant
                 )
                 if not isinstance(payload, dict):
                     raise ValueError("账户快照必须是JSON对象")
-                ensure_finite_json(payload)
+                _ensure_finite_json(payload)
             intents = connection.execute(
                 "SELECT payload_json, payload_hash FROM paper_order_intents"
             ).fetchall()
@@ -1157,7 +1160,10 @@ class PaperOrderStateStore:
         if row is None:
             return None
         try:
-            state = json.loads(row["payload_json"])
+            state = json.loads(
+                row["payload_json"], parse_constant=_reject_json_constant
+            )
+            _ensure_finite_json(state)
         except (TypeError, ValueError) as error:
             raise ValueError("模拟账户快照损坏") from error
         if not isinstance(state, dict):
