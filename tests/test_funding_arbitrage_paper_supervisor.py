@@ -291,3 +291,43 @@ def test_supervisor_halts_on_unresolved_partial_fill_unwind():
     assert supervisor.stop_event.is_set()
     assert entry.calls == 1
     assert lifecycle.calls == 0
+
+def test_supervisor_enforces_cooldown_after_persisted_emergency_unwind():
+    trader = FundingArbitragePaperTrader(initial_balance=200)
+    trader.execution_events.append({
+        "type": "unhedged_emergency_unwind",
+        "timestamp_ms": 1_000,
+        "reason": "counterleg fill mismatch",
+    })
+    entry = FakeRuntime(trader)
+    lifecycle = FakeRuntime(trader)
+    supervisor = FundingArbitragePaperSupervisor(
+        trader,
+        entry,
+        lifecycle,
+        reentry_cooldown_seconds=3600,
+        clock=lambda: 2_000,
+    )
+
+    result = supervisor.run_once()
+
+    assert result["status"] == "cooldown"
+    assert result["cooldown_remaining_ms"] == 3_599_000
+    assert entry.calls == 0
+    assert lifecycle.calls == 0
+
+
+def test_supervisor_halts_on_malformed_emergency_unwind_timestamp():
+    trader = FundingArbitragePaperTrader(initial_balance=200)
+    trader.execution_events.append({
+        "type": "unhedged_emergency_unwind",
+        "reason": "counterleg fill mismatch",
+    })
+    supervisor, entry, lifecycle = make_supervisor(trader)
+
+    result = supervisor.run_once()
+
+    assert result["status"] == "reconciliation_required"
+    assert supervisor.stop_event.is_set()
+    assert entry.calls == 0
+    assert lifecycle.calls == 0
