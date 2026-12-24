@@ -206,6 +206,10 @@ class PaperTradingService:
             else MarketDataMonitor()
         )
         self.max_price_jump_pct = max_price_jump_pct
+        self._position_guard_stop = threading.Event()
+        self._position_guard_lock = threading.Lock()
+        self._position_guard_thread = None
+        self._position_guard_last_result = None
         self.max_altcoin_price_jump_pct = (
             max_altcoin_price_jump_pct
         )
@@ -1665,6 +1669,122 @@ class PaperTradingService:
             data.get("price"),
             data.get("timestamp"),
         )
+
+    def monitor_open_position_once(self):
+        """执行一次独立REST持仓保护检查；无持仓时不请求行情。"""
+        trader = self.trading_engine.paper_trader
+        position = trader.position
+        if position is None:
+            result = {"status": "ignored", "reason": "当前没有模拟持仓"}
+            self._position_guard_last_result = result
+            return result
+        symbol = position.symbol
+        try:
+            quote = self.price_source(symbol)
+        except Exception as error:
+            result = {
+                "status": "reconciliation_required",
+                "reason": f"独立持仓监控REST请求失败：{type(error).__name__}",
+                "symbol": symbol,
+            }
+            self._position_guard_last_result = result
+            return result
+        if (
+            not isinstance(quote, dict)
+            or quote.get("status") != "success"
+            or quote.get("symbol") != symbol
+            or not validate_market_data(
+                {"price": quote.get("price"), "timestamp": quote.get("timestamp")},
+                max_delay=self.trading_engine.max_market_data_delay,
+            )
+        ):
+            result = {
+                "status": "reconciliation_required",
+                "reason": "独立持仓监控REST报价无效、过期或交易对不匹配",
+                "symbol": symbol,
+            }
+            self._position_guard_last_result = result
+            return result
+        result = self.update_price(
+            quote["symbol"], quote["price"], quote["timestamp"],
+        )
+        result = {**result, "source": "periodic_rest_position_guard", "symbol": symbol}
+        self._position_guard_last_result = result
+        return result
+
+    def _position_guard_loop(self, interval_seconds):
+        while not self._position_guard_stop.is_set():
+            try:
+                self.monitor_open_position_once()
+            except Exception as error:
+                self._position_guard_last_result = {
+                    "status": "reconciliation_required",
+                    "reason": f"独立持仓监控异常：{type(error).__name__}",
+                }
+            if self._position_guard_stop.wait(interval_seconds):
+                break
+
+    def start_position_guard(self, interval_seconds=5.0):
+        """启动独立REST持仓保护线程；重复启动不会创建重复监控器。"""
+        if (
+            isinstance(interval_seconds, bool)
+            or not isinstance(interval_seconds, (int, float))
+            or not math.isfinite(float(interval_seconds))
+            or not 1.0 <= float(interval_seconds) <= 300.0
+        ):
+            raise ValueError("interval_seconds必须在1到300秒之间")
+        with self._position_guard_lock:
+            if (
+                self._position_guard_thread is not None
+                and self._position_guard_thread.is_alive()
+            ):
+                return False
+            self._position_guard_stop.clear()
+            thread = threading.Thread(
+                target=self._position_guard_loop,
+                args=(float(interval_seconds),),
+                name=f"paper-position-guard-{self.account_key}",
+                daemon=True,
+            )
+            self._position_guard_thread = thread
+            thread.start()
+            return True
+
+    def stop_position_guard(self, timeout=5.0):
+        """停止独立持仓监控；返回线程是否已安全退出。"""
+        if (
+            isinstance(timeout, bool)
+            or not isinstance(timeout, (int, float))
+            or not math.isfinite(float(timeout))
+            or not 0 <= float(timeout) <= 60
+        ):
+            raise ValueError("timeout必须在0到60秒之间")
+        self._position_guard_stop.set()
+        with self._position_guard_lock:
+            thread = self._position_guard_thread
+        if thread is None:
+            return True
+        if thread is threading.current_thread():
+            return False
+        thread.join(float(timeout))
+        stopped = not thread.is_alive()
+        if stopped:
+            with self._position_guard_lock:
+                if self._position_guard_thread is thread:
+                    self._position_guard_thread = None
+        return stopped
+
+    def get_position_guard_status(self):
+        """返回独立持仓保护线程的只读状态。"""
+        with self._position_guard_lock:
+            thread = self._position_guard_thread
+            running = thread is not None and thread.is_alive()
+        return {
+            "mode": "paper_only",
+            "running": running,
+            "interval_seconds": None if not running else getattr(thread, "_paper_interval", None),
+            "last_result": self._position_guard_last_result,
+        }
 
     def handle_market_data_gap(self, data):
         """行情流断线/缺口时，用公开REST报价保护已有模拟持仓。
