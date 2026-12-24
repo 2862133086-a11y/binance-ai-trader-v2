@@ -60,3 +60,14 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now binance-funding-research.service
 sudo systemctl status binance-funding-research.service
 ```
+
+
+## 周期性K线归档服务
+
+`binance-kline-archive.service`只访问币安公开行情并归档现货/永续K线，不连接账户。启用前必须在环境文件中明确设置`KLINE_ARCHIVE_ENABLED=true`、`KLINE_ARCHIVE_SYMBOLS`、`KLINE_ARCHIVE_MARKETS`、`KLINE_ARCHIVE_INTERVALS`和`KLINE_ARCHIVE_START_TIME_MS`；默认数据库路径由unit固定到`/var/lib/binance-ai-trader/market_history.sqlite3`。
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now binance-kline-archive.service
+sudo systemctl status binance-kline-archive.service
+```
