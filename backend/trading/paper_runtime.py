@@ -24,6 +24,15 @@ from backend.trading.paper_trading_service import PaperTradingService
 LOGGER = logging.getLogger("backend.trading.paper_runtime")
 _MAJOR_SYMBOLS = frozenset({"BTCUSDT", "ETHUSDT"})
 _ALLOWED_INTERVALS = frozenset({"5m", "15m", "1h"})
+_INTERVAL_MS = {
+    "5m": 300_000, "15m": 900_000, "1h": 3_600_000,
+    "4h": 14_400_000, "1d": 86_400_000,
+}
+_DEFAULT_CONFIRMATIONS = {
+    "5m": ("15m", "1h"),
+    "15m": ("1h", "4h"),
+    "1h": ("4h", "1d"),
+}
 
 
 def _env_bool(environ: Mapping[str, str], name: str, default: bool) -> bool:
@@ -58,6 +67,7 @@ class PaperRuntimeConfig:
     database_path: str = "data/paper_orders.sqlite3"
     account_key: str = "paper-main"
     execute: bool = False
+    confirmation_intervals: tuple[str, ...] = ()
 
     def __post_init__(self):
         if (
@@ -99,6 +109,16 @@ class PaperRuntimeConfig:
             raise ValueError("account_key无效")
         if not isinstance(self.execute, bool):
             raise ValueError("execute必须是布尔值")
+        if (
+            not isinstance(self.confirmation_intervals, tuple)
+            or len(set(self.confirmation_intervals)) != len(self.confirmation_intervals)
+            or any(
+                interval not in _INTERVAL_MS
+                or _INTERVAL_MS[interval] <= _INTERVAL_MS[self.interval]
+                for interval in self.confirmation_intervals
+            )
+        ):
+            raise ValueError("confirmation_intervals必须是唯一且高于基础周期的受支持周期")
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> "PaperRuntimeConfig":
@@ -153,6 +173,14 @@ class PaperRuntimeConfig:
             database_path=str(Path(database_path).expanduser()),
             account_key=account_key,
             execute=_env_bool(values, "PAPER_RUNTIME_EXECUTE", False),
+            confirmation_intervals=tuple(
+                item.strip()
+                for item in values.get(
+                    "PAPER_RUNTIME_CONFIRMATION_INTERVALS",
+                    ",".join(_DEFAULT_CONFIRMATIONS[interval]),
+                ).split(",")
+                if item.strip()
+            ),
         )
 
 
@@ -185,6 +213,7 @@ class PaperTradingRuntime:
                 account_key=config.account_key,
                 require_account_lease=True,
                 depth_websocket=self.depth_websocket,
+                confirmation_intervals=config.confirmation_intervals,
             )
         self.service = service
         if getattr(self.service, "depth_websocket", self.depth_websocket) is not self.depth_websocket:
