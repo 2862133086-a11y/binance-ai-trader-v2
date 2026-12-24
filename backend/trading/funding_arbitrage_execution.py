@@ -40,7 +40,8 @@ class FundingArbitrageExecutionCoordinator:
     def execute_open(
         self, candidate, *, timestamp_ms, spot_reference_price,
         perpetual_reference_price, spot_fill_fraction,
-        perpetual_fill_fraction,
+        perpetual_fill_fraction, spot_execution_price=None,
+        perpetual_execution_price=None,
     ):
         """按两腿模拟成交比例开仓；不平衡成交会模拟紧急撤退。"""
         with self._lock:
@@ -58,6 +59,14 @@ class FundingArbitrageExecutionCoordinator:
                     or price <= 0
                 ):
                     return self._reject("两腿参考价格必须为有限正数")
+            for execution_price in (spot_execution_price, perpetual_execution_price):
+                if execution_price is not None and (
+                    isinstance(execution_price, bool)
+                    or not isinstance(execution_price, (int, float))
+                    or not math.isfinite(float(execution_price))
+                    or execution_price <= 0
+                ):
+                    return self._reject("两腿实际模拟成交价必须为有限正数")
             fractions = (spot_fill_fraction, perpetual_fill_fraction)
             if any(
                 isinstance(value, bool)
