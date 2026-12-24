@@ -362,3 +362,14 @@
 - [x] 回归测试覆盖多币种断线、重连期间 tick 阻断、单币种 REST 恢复、REST 快照失败、历史 K 线保留，以及 run_forever 未触发 close 回调的异常退出。
 - [~] 代码提交：缓存 3f352c26304c3507119298ac6ac5580b279ecfbc；断线隔离 42dabc09801cfab551c747ea914652ff5570f3e0；回归测试 3499507b8a4424311db488afded147117a8078c1；异常退出兜底 5e3e60d2b8cc8f0e9b50f77101223391e111d3fc；测试隔离修正 e410e8af5f32e4e95ae2ca79bb6ea5b2404617d0。最新代码 CI run #51609782780 已全部通过：1826 passed，Docker build、非 root/只读容器检查、pip-audit 和 CycloneDX SBOM 生成/上传均成功。
 - [~] 此改动只处理 ticker 缓存可信度；不替代 PaperTradingService 每次开仓时的 REST 报价校验、深度订单簿同步/新鲜度校验，也不代表已完成数周连续运行和真实主机网络故障演练。
+
+
+### 2026-12-24 Ticker回调代际隔离与断线持仓REST保护
+
+- [x] Ticker WebSocket增加逐币种generation fencing。行情回调排队期间若发生事件缺口、断线、主动停止或REST重新校准，旧代际回调将被丢弃，避免断线前排队的旧tick在隔离后才进入模拟账户。
+- [x] 保留gap/gap_pending状态通知；仅对代际已变化的过期回调进行隔离，避免正常缺口告警被误吞。
+- [x] PaperTradingService新增handle_market_data_gap：行情断线/缺口时，仅当当前模拟持仓与缺口交易对一致，才尝试使用新鲜、匹配的公开REST报价推进已有持仓止损/止盈；不创建新仓。REST无效、过期或不可用时返回reconciliation_required，不修改持仓。
+- [x] create_websocket将on_gap接入上述REST持仓保护逻辑。
+- [x] 新增测试覆盖：断线前排队回调被fence、gap通知仍正常、REST报价触发已有模拟持仓止损、REST失败不改变持仓、无关交易对不触发请求。
+- [x] 验收：代际隔离代码 CI run #1379（1827 passed）；REST持仓保护 CI run #1381（1830 passed）；Docker构建、非root/只读容器检查、pip-audit、CycloneDX SBOM均通过。代码验收链接：https://github.com/2862133086-a11y/binance-ai-trader-v2/actions/runs/51610401857
+- [!] 边界：这是断线/缺口事件触发的一次REST尽力保护，不是持续轮询的独立止损守护进程；若REST同时不可用，系统只能拒绝错误报价并要求恢复/人工核对，不能保证在行情与网络完全中断时成交。
