@@ -4,7 +4,10 @@ from unittest.mock import patch
 
 from urllib.error import URLError, HTTPError
 
-from backend.market_data.binance_futures import get_futures_price
+from backend.market_data.binance_futures import (
+    get_futures_price,
+    get_futures_order_book,
+)
 
 
 class FakeResponse:
@@ -170,3 +173,64 @@ def test_missing_price():
         result = get_futures_price("BTCUSDT")
 
     assert result["status"] == "error"
+
+
+def test_get_futures_order_book_success():
+    response_data = {
+        "lastUpdateId": 12345,
+        "bids": [["99.99", "10"]],
+        "asks": [["100.01", "12"]],
+    }
+
+    with patch(
+        "backend.market_data.binance_futures.urlopen",
+        return_value=FakeResponse(response_data),
+    ):
+        result = get_futures_order_book("BTCUSDT", limit=20)
+
+    assert result["status"] == "success"
+    assert result["symbol"] == "BTCUSDT"
+    assert result["last_update_id"] == 12345
+    assert result["bids"] == response_data["bids"]
+    assert result["asks"] == response_data["asks"]
+    assert result["timestamp"] > 0
+
+
+def test_get_futures_order_book_rejects_invalid_limit():
+    for limit in [0, 1, 15, 1001, True]:
+        result = get_futures_order_book("BTCUSDT", limit=limit)
+        assert result["status"] == "error"
+
+
+def test_get_futures_order_book_rejects_invalid_payload():
+    with patch(
+        "backend.market_data.binance_futures.urlopen",
+        return_value=FakeResponse([]),
+    ):
+        result = get_futures_order_book("BTCUSDT")
+
+    assert result["status"] == "error"
+
+
+def test_get_futures_order_book_rejects_missing_update_id():
+    with patch(
+        "backend.market_data.binance_futures.urlopen",
+        return_value=FakeResponse({
+            "bids": [["99.99", "10"]],
+            "asks": [["100.01", "12"]],
+        }),
+    ):
+        result = get_futures_order_book("BTCUSDT")
+
+    assert result["status"] == "error"
+
+
+def test_get_futures_order_book_handles_network_error():
+    with patch(
+        "backend.market_data.binance_futures.urlopen",
+        side_effect=URLError("connection failed"),
+    ):
+        result = get_futures_order_book("BTCUSDT")
+
+    assert result["status"] == "error"
+    assert "网络连接失败" in result["message"]
