@@ -139,3 +139,18 @@ def test_history_store_rejects_invalid_timestamp_types_and_closed_access(tmp_pat
         store.load_settlement_events(
             "BTCUSDT", start_time_ms=1, end_time_ms=2
         )
+
+def test_history_store_rejects_stale_spot_mark(tmp_path):
+    store = FundingArbitrageHistoryStore(str(tmp_path / "history.sqlite3"))
+    try:
+        with pytest.raises(ValueError, match="不超过60秒"):
+            store.record_settlement_events(
+                "BTCUSDT",
+                [event(
+                    1_700_000_000_000,
+                    spot_price_timestamp_ms=1_699_999_900_000,
+                )],
+            )
+    finally:
+        store.close()
+
