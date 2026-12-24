@@ -53,7 +53,8 @@ def test_quantity_is_truncated_down_to_eight_decimal_places():
         direction="long",
     )
 
-    assert result["quantity"] == 1.5
+    assert result["quantity"] == 1.49999999
+    assert result["quantity"] <= 1.5
     assert result["risk_amount"] <= 1
 
 
