@@ -1546,27 +1546,45 @@ class PaperTradingService:
                         )
             except (TypeError, ValueError, KeyError):
                 intent_status = "corrupt"
+            except Exception:
+                intent_status = "unavailable"
 
-            events = self.order_state_store.list_events_for_account(self.account_key, order.order_id)
+            events = []
             event_chain_status = "valid"
+            event_history_error = None
+            try:
+                events = self.order_state_store.list_events_for_account(
+                    self.account_key, order.order_id
+                )
+            except ValueError as error:
+                event_chain_status = "corrupt"
+                event_history_error = type(error).__name__
+            except Exception as error:
+                event_chain_status = "unavailable"
+                event_history_error = type(error).__name__
+
             expected_event_status = "NEW"
-            if not events:
-                if order.version != 0 or order.status != "NEW":
-                    event_chain_status = "missing"
-            else:
-                for event in events:
-                    if event["from_status"] != expected_event_status:
-                        event_chain_status = "corrupt"
-                        break
-                    expected_event_status = event["to_status"]
-                if event_chain_status == "valid" and (
-                    expected_event_status != order.status
-                    or len(events) != order.version
-                ):
-                    event_chain_status = "incomplete"
+            if event_chain_status == "valid":
+                if not events:
+                    if order.version != 0 or order.status != "NEW":
+                        event_chain_status = "missing"
+                else:
+                    for event in events:
+                        if event["from_status"] != expected_event_status:
+                            event_chain_status = "corrupt"
+                            break
+                        expected_event_status = event["to_status"]
+                    if event_chain_status == "valid" and (
+                        expected_event_status != order.status
+                        or len(events) != order.version
+                    ):
+                        event_chain_status = "incomplete"
 
             position_matches = (
-                None if position_status in {"unknown", "corrupt"} else False
+                None
+                if position_status in {"unknown", "corrupt"}
+                or intent_status in {"corrupt", "unavailable"}
+                else False
             )
             position_identity_matches = None
             position_fill_quantity_matches = None
@@ -1652,6 +1670,7 @@ class PaperTradingService:
                 "intent_type": intent_type,
                 "event_history_count": len(events),
                 "event_history_status": event_chain_status,
+                "event_history_error": event_history_error,
                 "latest_event": events[-1] if events else None,
                 "account_position_matches_order": position_matches,
                 "position_identity_matches": position_identity_matches,

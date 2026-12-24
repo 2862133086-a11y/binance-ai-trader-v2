@@ -2199,3 +2199,54 @@ def test_reconciliation_report_surfaces_legacy_orphan_without_foreign_events(tmp
         "created_at": 11.0,
     }]
 
+def test_reconciliation_report_survives_order_event_history_storage_failure(tmp_path, monkeypatch):
+    store = PaperOrderStateStore(tmp_path / "event-history-unavailable.sqlite3")
+    service = PaperTradingService(
+        order_state_store=store,
+        account_key="event-history-unavailable",
+    )
+    registered = service.register_partial_open_order(
+        "BTCUSDT", "long", 0.02, stop_loss=95,
+    )
+
+    def unavailable_events(_account_key, _order_id):
+        raise OSError("simulated event history read failure")
+
+    monkeypatch.setattr(store, "list_events_for_account", unavailable_events)
+    report = service.get_order_reconciliation_report()
+
+    assert report["read_only"] is True
+    assert report["unresolved_count"] == 1
+    item = report["items"][0]
+    assert item["order_id"] == registered["order_id"]
+    assert item["event_history_status"] == "unavailable"
+    assert item["event_history_error"] == "OSError"
+    assert item["event_history_count"] == 0
+    assert item["latest_event"] is None
+    assert item["automatic_replay_allowed"] is False
+
+
+def test_reconciliation_report_marks_intent_storage_failure_unavailable(tmp_path, monkeypatch):
+    store = PaperOrderStateStore(tmp_path / "intent-unavailable.sqlite3")
+    service = PaperTradingService(
+        order_state_store=store,
+        account_key="intent-unavailable",
+    )
+    registered = service.register_partial_open_order(
+        "BTCUSDT", "long", 0.02, stop_loss=95,
+    )
+
+    def unavailable_intent(_account_key, _order_id):
+        raise OSError("simulated intent read failure")
+
+    monkeypatch.setattr(store, "get_order_intent", unavailable_intent)
+    report = service.get_order_reconciliation_report()
+
+    assert report["read_only"] is True
+    item = report["items"][0]
+    assert item["order_id"] == registered["order_id"]
+    assert item["intent_status"] == "unavailable"
+    assert item["account_position_matches_order"] is None
+    assert item["event_history_status"] == "valid"
+    assert item["automatic_replay_allowed"] is False
+
