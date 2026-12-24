@@ -71,6 +71,7 @@ def test_os_process_exit_after_durable_fill_commit_recovers_and_replays_once(tmp
     child = r"""
 import os
 import sys
+import time
 from backend.trading.paper_order_state import PaperOrderStateStore
 from backend.trading.paper_trader import PaperTrader
 
@@ -92,7 +93,7 @@ trader.apply_partial_open_fill(
     expected_order_version=1,
     event_id="os-kill-after-commit",
     stop_loss=95,
-    event_time=3,
+    event_time=time.time(),
 )
 """
     result = run_crash_child(database, child)
@@ -117,7 +118,7 @@ trader.apply_partial_open_fill(
         expected_order_version=1,
         event_id="os-kill-after-commit",
         stop_loss=95,
-        event_time=4,
+        event_time=__import__("time").time() + 1,
     )
     assert replay["status"] == "duplicate"
     assert recovered.position.quantity == pytest.approx(0.05)
@@ -133,6 +134,7 @@ def test_os_process_exit_inside_sqlite_transaction_rolls_back_all_fill_writes(tm
     child = r"""
 import os
 import sys
+import time
 from backend.trading.paper_order_state import PaperOrderStateStore
 from backend.trading.paper_trader import PaperTrader
 
@@ -162,7 +164,7 @@ trader.apply_partial_open_fill(
     expected_order_version=1,
     event_id="os-kill-mid-transaction",
     stop_loss=95,
-    event_time=3,
+    event_time=time.time(),
 )
 """
     result = run_crash_child(database, child)
