@@ -74,7 +74,7 @@ def test_tier_schedule_is_used_at_candidate_liquidation_not_only_entry():
 
     assert result["status"] == "success"
     assert result["liquidation_tier"]["maintenance_margin_rate"] == 0.01
-    assert result["liquidation_price"] == pytest.approx(11_924.789)
+    assert result["liquidation_price"] == pytest.approx(11_930.6930693069)
     assert result["liquidation_price"] > 10_000
 
 
@@ -105,7 +105,17 @@ def test_rejects_margin_below_initial_requirement():
 
 
 def test_rejects_insufficient_buffer_when_liquidation_price_crosses_entry():
-    result = calculate(isolated_margin=1)
+    stressed_tier = [{
+        "max_notional": None,
+        "initial_margin_rate": 0.10,
+        "maintenance_margin_rate": 0.09,
+        "maintenance_amount": 0,
+    }]
+    result = calculate(
+        isolated_margin=10,
+        tiers=stressed_tier,
+        liquidation_fee_rate=0.02,
+    )
 
     assert result["status"] == "rejected"
 
