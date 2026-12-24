@@ -152,3 +152,53 @@ def test_partial_open_fill_rejects_overfill_and_unrelated_existing_position(tmp_
     trader.position = other.position
     with pytest.raises(ValueError, match="不属于该开仓订单"):
         fill(trader, qty=0.01)
+
+
+def test_concurrent_duplicate_partial_fill_reconciles_both_worker_snapshots(tmp_path, monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    store, first_trader = make_trader(tmp_path)
+    submit_order(store)
+    second_store = PaperOrderStateStore(tmp_path / "paper.sqlite3")
+    second_trader = PaperTrader(
+        initial_balance=200,
+        state_store=second_store,
+        account_key="partial-open",
+        fee_rate=0.001,
+        slippage_rate=0.001,
+    )
+    barrier = threading.Barrier(2)
+    original = store.get_fill_event_replay
+
+    def synchronized_replay(*args, **kwargs):
+        result = original(*args, **kwargs)
+        barrier.wait(timeout=5)
+        return result
+
+    monkeypatch.setattr(store, "get_fill_event_replay", synchronized_replay)
+    monkeypatch.setattr(second_store, "get_fill_event_replay", synchronized_replay)
+
+    def apply(trader):
+        return fill(
+            trader,
+            qty=0.05,
+            price=100,
+            version=1,
+            event_id="same-concurrent-fill",
+            event_time=3,
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(apply, (first_trader, second_trader)))
+
+    assert sorted(result["status"] for result in results) == [
+        "duplicate", "partially_filled"
+    ]
+    persisted = store.load_account_snapshot("partial-open")
+    assert persisted["state"]["position"]["quantity"] == pytest.approx(0.05)
+    assert store.get_order("open-partial").filled_quantity == pytest.approx(0.05)
+    assert first_trader.position.quantity == pytest.approx(0.05)
+    assert second_trader.position.quantity == pytest.approx(0.05)
+    assert first_trader.balance == pytest.approx(second_trader.balance)
+    assert first_trader.balance == pytest.approx(persisted["state"]["balance"])
