@@ -418,3 +418,15 @@ def test_paper_runtime_integrates_idempotent_actual_funding_settlement(tmp_path)
 
     history_store.close()
     account_store.close()
+
+def test_paper_runtime_stops_on_bankrupt_account_without_position(tmp_path):
+    runtime, trader, research, store = make_runtime(tmp_path, [])
+    trader.balance = 0
+    trader.bankrupt = True
+
+    result = runtime.run_once()
+
+    assert result["status"] == "blocked"
+    assert runtime.stop_event.is_set()
+    assert research.calls == 0
+    store.close()
