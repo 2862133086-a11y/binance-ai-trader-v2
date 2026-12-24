@@ -20,9 +20,9 @@ def make_args(**overrides):
         "now_ms": now,
         "holding_period_hours": 8,
         "notional_usdt": 100,
-        "fee_rate": 0.0002,
-        "slippage_rate": 0.0001,
-        "basis_risk_buffer_rate": 0.0002,
+        "fee_rate": 0.00002,
+        "slippage_rate": 0.00001,
+        "basis_risk_buffer_rate": 0.0001,
         "funding_haircut": 0.5,
         "spot_borrow_rate_per_hour": 0.00001,
     }
