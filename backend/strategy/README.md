@@ -92,3 +92,12 @@ python -m backend.strategy.altcoin_scanner --interval 5m --limit 100 --max-symbo
 ```
 
 命令输出JSON研究报告，不会开仓或调用模拟交易执行接口。首次使用时应先以较小的 `--max-symbols` 验证公开行情连接和请求频率。
+
+
+持续监控（默认每5分钟扫描一轮，按Ctrl+C安全停止）：
+
+```bash
+python -m backend.strategy.altcoin_monitor --interval-seconds 300 --max-symbols 20 --min-quote-volume 5000000
+```
+
+每轮结果会追加写入被Git忽略的 `data/altcoin_scan_history.jsonl`。可加 `--once` 只运行一轮，或用 `--output` 指定日志文件。监控器只读取公开行情并生成研究预警，不会开仓。
