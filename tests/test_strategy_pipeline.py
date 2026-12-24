@@ -41,9 +41,7 @@ def test_registered_strategy_pipeline_uses_same_data_and_records_hashes(tmp_path
         dataset_metadata={
             "market": "spot", "symbol": "BTCUSDT", "interval": "5m",
         },
-        strategy_builder=lambda config: (
-            lambda: (lambda history: "hold")
-        ),
+        strategy_builder=lambda config: (lambda history: "hold"),
         created_by="backtest-worker",
         warmup_candles=10,
         test_candles=10,
