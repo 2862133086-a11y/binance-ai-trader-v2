@@ -398,3 +398,35 @@ def test_service_creates_websocket_with_price_callback(monkeypatch):
     assert client.symbols == ["btcusdt"]
     assert client.on_price == service.handle_websocket_price
     assert client.anomaly_threshold_pct == 0.03
+
+
+def test_websocket_anomaly_confirmed_by_rest_can_trigger_stop(monkeypatch):
+    service, trader = make_service(
+        monkeypatch,
+        price_source=lambda symbol: {
+            "status": "success",
+            "symbol": symbol,
+            "price": 90.5,
+            "timestamp": int(time.time() * 1000),
+        },
+    )
+    trader.open_position(
+        symbol="BTCUSDT",
+        side="long",
+        quantity=0.1,
+        entry_price=100,
+        stop_loss=95,
+        take_profit=110,
+    )
+
+    result = service.handle_websocket_price({
+        "symbol": "btcusdt",
+        "price": 90,
+        "timestamp": int(time.time() * 1000),
+        "status": "anomaly",
+        "price_anomaly": True,
+    })
+
+    assert result["status"] == "closed"
+    assert result["trade"]["reason"] == "stop_loss"
+    assert trader.position is None
