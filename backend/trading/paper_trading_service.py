@@ -445,6 +445,104 @@ class PaperTradingService:
                 ),
             }
 
+    def _make_close_order_callback(self, order_context):
+        """仅在账户与订单共用SQLite实例时注册原子平仓订单。"""
+
+        def register_close_order(symbol, side, quantity, exit_price, reason):
+            order_id = uuid.uuid4().hex
+            created_at = time.time()
+            self.order_state_store.register_order(
+                order_id=order_id,
+                symbol=symbol,
+                side="SELL" if side == "long" else "BUY",
+                quantity=quantity,
+                created_at=created_at,
+            )
+            self.order_state_store.apply_event(
+                order_id,
+                event_id=f"{order_id}:submitted",
+                status="SUBMITTED",
+                event_time=created_at,
+                expected_version=0,
+            )
+            submitted = self.order_state_store.get_order(order_id)
+            order_context["order_id"] = order_id
+            order_context["submitted_at"] = created_at
+            order_context["reason"] = reason
+            return {
+                "order_id": order_id,
+                "version": submitted.version,
+                "fill_event_id": f"{order_id}:atomic-close-fill",
+            }
+
+        return register_close_order
+
+    def _close_reconciliation_result(self, order_context, error):
+        order_id = order_context.get("order_id")
+        return {
+            "status": "reconciliation_required",
+            "reason": f"平仓账户与订单原子提交失败，禁止重放：{error}",
+            "order_id": order_id,
+            "account_position_open": (
+                self.trading_engine.paper_trader.position is not None
+            ),
+        }
+
+    def close_position(self, exit_price, reason="manual"):
+        """通过服务层手动平仓；共享SQLite时账户与平仓订单原子提交。"""
+        trader = self.trading_engine.paper_trader
+        if trader.position is None:
+            return {"status": "rejected", "reason": "当前没有持仓"}
+        if (
+            isinstance(exit_price, bool)
+            or not isinstance(exit_price, (int, float))
+            or not math.isfinite(float(exit_price))
+            or exit_price <= 0
+        ):
+            return {"status": "rejected", "reason": "平仓价格无效"}
+        if not isinstance(reason, str) or not reason.strip():
+            return {"status": "rejected", "reason": "平仓原因无效"}
+
+        order_context = {}
+        callback = None
+        if trader.state_store is self.order_state_store:
+            callback = self._make_close_order_callback(order_context)
+
+        try:
+            metadata = (
+                callback(
+                    symbol=trader.position.symbol,
+                    side=trader.position.side,
+                    quantity=trader.position.quantity,
+                    exit_price=exit_price,
+                    reason=reason,
+                )
+                if callback is not None
+                else {}
+            )
+            trade = trader.close_position(
+                exit_price,
+                reason=reason,
+                paper_order_id=metadata.get("order_id"),
+                paper_order_version=metadata.get("version"),
+                paper_order_event_id=metadata.get("fill_event_id"),
+            )
+        except RuntimeError as error:
+            if order_context.get("order_id") is None:
+                raise
+            return self._close_reconciliation_result(order_context, error)
+
+        result = {"status": "closed", "trade": trade}
+        if order_context.get("order_id") is not None:
+            persisted = self.order_state_store.get_order(order_context["order_id"])
+            if persisted is None or persisted.status != "FILLED":
+                return self._close_reconciliation_result(
+                    order_context,
+                    "平仓完成但订单未达到FILLED终态",
+                )
+            result["order_id"] = order_context["order_id"]
+        return result
+
     def update_price(self, symbol, price, timestamp):
         """校验新鲜行情后推送给模拟账户，监控止损和止盈。"""
 
@@ -458,11 +556,40 @@ class PaperTradingService:
                 "reason": "行情重复、过期、无效或时间戳倒退",
             }
 
-        return self.trading_engine.update_price(
-            symbol,
-            price,
-            timestamp,
+        trader = self.trading_engine.paper_trader
+        order_context = {}
+        callback = (
+            self._make_close_order_callback(order_context)
+            if trader.state_store is self.order_state_store
+            else None
         )
+        try:
+            result = self.trading_engine.update_price(
+                symbol,
+                price,
+                timestamp,
+                order_registered_callback=callback,
+            )
+        except RuntimeError as error:
+            if order_context.get("order_id") is None:
+                raise
+            return self._close_reconciliation_result(order_context, error)
+
+        if order_context.get("order_id") is not None:
+            persisted = self.order_state_store.get_order(order_context["order_id"])
+            if (
+                not isinstance(result, dict)
+                or result.get("status") != "closed"
+                or persisted is None
+                or persisted.status != "FILLED"
+            ):
+                return self._close_reconciliation_result(
+                    order_context,
+                    "平仓结果与订单终态不一致",
+                )
+            return {**result, "order_id": order_context["order_id"]}
+
+        return result
 
     def handle_websocket_price(self, data):
         """处理WebSocket行情；异常跳变需通过REST独立报价确认。"""

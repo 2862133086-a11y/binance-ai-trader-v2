@@ -942,8 +942,14 @@ class TradingEngine:
             "order_book_audit": order_book_audit,
         }
 
-    def update_price(self, symbol, market_price, timestamp):
-        """只接受新鲜行情，并将价格交给模拟账户监控止损。"""
+    def update_price(
+        self,
+        symbol,
+        market_price,
+        timestamp,
+        order_registered_callback=None,
+    ):
+        """只接受新鲜行情，并将价格交给模拟账户监控止损/止盈。"""
 
         if not isinstance(symbol, str) or not symbol.strip():
             return {
@@ -966,6 +972,7 @@ class TradingEngine:
         trade = self.paper_trader.update_price(
             symbol,
             market_price,
+            order_registered_callback=order_registered_callback,
         )
 
         if trade is not None:
