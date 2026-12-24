@@ -23,6 +23,24 @@ def make_klines(close_time=None):
     }]
 
 
+
+
+def make_order_book(symbol="BTCUSDT", mid=100):
+    return {
+        "symbol": symbol,
+        "status": "success",
+        "timestamp": int(time.time() * 1000),
+        "last_update_id": 1,
+        "bids": [
+            [str(mid - 0.01), "1000"],
+            [str(mid - 0.10), "1000"],
+        ],
+        "asks": [
+            [str(mid + 0.01), "1000"],
+            [str(mid + 0.10), "1000"],
+        ],
+    }
+
 def patch_analysis(monkeypatch, decision="LONG", atr_ratio=0.01):
     class ValidChecker:
         def __init__(self, interval):
@@ -180,6 +198,7 @@ def test_execute_opens_only_simulated_position():
         entry_price=100.05,
         entry_timestamp=time.time(),
         entry_symbol="BTCUSDT",
+        order_book=make_order_book(),
     )
 
     assert result["status"] == "executed"
@@ -207,6 +226,7 @@ def test_execute_enforces_altcoin_position_and_risk_limits():
         entry_price=100,
         entry_timestamp=time.time(),
         entry_symbol="DOGEUSDT",
+        order_book=make_order_book("DOGEUSDT"),
     )
 
     assert result["status"] == "executed"
@@ -232,6 +252,7 @@ def test_execute_rejects_stale_quote():
         entry_price=100,
         entry_timestamp=time.time() - 60,
         entry_symbol="BTCUSDT",
+        order_book=make_order_book(),
     )
 
     assert result["status"] == "rejected"
@@ -256,6 +277,7 @@ def test_execute_rejects_entry_price_far_from_analysis():
         entry_price=101,
         entry_timestamp=time.time(),
         entry_symbol="BTCUSDT",
+        order_book=make_order_book(),
     )
 
     assert result["status"] == "rejected"
@@ -281,6 +303,7 @@ def test_execute_rejects_short_without_short_approval():
         entry_price=100,
         entry_timestamp=time.time(),
         entry_symbol="BTCUSDT",
+        order_book=make_order_book(),
     )
 
     assert result["status"] == "rejected"
@@ -305,6 +328,7 @@ def test_execute_rejects_invalid_market_timestamp():
         entry_price=100,
         entry_timestamp=True,
         entry_symbol="BTCUSDT",
+        order_book=make_order_book(),
     )
 
     assert result["status"] == "rejected"
@@ -341,6 +365,7 @@ def test_execute_short_requires_and_accepts_short_audit_evidence():
         entry_price=100,
         entry_timestamp=time.time(),
         entry_symbol="BTCUSDT",
+        order_book=make_order_book(),
     )
 
     assert result["status"] == "executed"
@@ -365,6 +390,7 @@ def test_execute_rejects_quote_for_different_symbol():
         entry_price=100,
         entry_timestamp=time.time(),
         entry_symbol="ETHUSDT",
+        order_book=make_order_book(),
     )
 
     assert result["status"] == "rejected"
@@ -472,6 +498,7 @@ def test_full_real_analysis_to_paper_execution_pipeline():
         entry_price=analysis["current_price"],
         entry_timestamp=time.time(),
         entry_symbol="BTCUSDT",
+        order_book=make_order_book(),
     )
 
     assert execution["status"] == "executed"
@@ -479,3 +506,83 @@ def test_full_real_analysis_to_paper_execution_pipeline():
     assert trader.position.side == "long"
     assert execution["risk_amount"] <= 1.0
     assert execution["position_value"] <= 40.0
+
+
+def test_execute_rejects_missing_order_book():
+    engine = TradingEngine()
+    analysis = {
+        "status": "success",
+        "symbol": "BTCUSDT",
+        "decision": "LONG",
+        "is_altcoin": False,
+        "short_approved": False,
+        "current_price": 100,
+        "atr": 1,
+        "stop_loss": 95,
+    }
+
+    result = engine.execute(
+        analysis,
+        entry_price=100,
+        entry_timestamp=time.time(),
+        entry_symbol="BTCUSDT",
+        order_book=None,
+    )
+
+    assert result["status"] == "rejected"
+    assert "订单簿" in result["reason"]
+
+
+def test_execute_rejects_stale_order_book():
+    engine = TradingEngine()
+    analysis = {
+        "status": "success",
+        "symbol": "BTCUSDT",
+        "decision": "LONG",
+        "is_altcoin": False,
+        "short_approved": False,
+        "current_price": 100,
+        "atr": 1,
+        "stop_loss": 95,
+    }
+    book = make_order_book()
+    book["timestamp"] = int((time.time() - 60) * 1000)
+
+    result = engine.execute(
+        analysis,
+        entry_price=100,
+        entry_timestamp=time.time(),
+        entry_symbol="BTCUSDT",
+        order_book=book,
+    )
+
+    assert result["status"] == "rejected"
+    assert "订单簿" in result["reason"]
+
+
+def test_execute_rejects_order_book_with_excessive_spread():
+    engine = TradingEngine()
+    analysis = {
+        "status": "success",
+        "symbol": "BTCUSDT",
+        "decision": "LONG",
+        "is_altcoin": False,
+        "short_approved": False,
+        "current_price": 100,
+        "atr": 1,
+        "stop_loss": 95,
+    }
+    book = make_order_book()
+    book["bids"] = [["99", "1000"]]
+    book["asks"] = [["101", "1000"]]
+
+    result = engine.execute(
+        analysis,
+        entry_price=100,
+        entry_timestamp=time.time(),
+        entry_symbol="BTCUSDT",
+        order_book=book,
+    )
+
+    assert result["status"] == "rejected"
+    assert "订单簿风险审核" in result["reason"]
