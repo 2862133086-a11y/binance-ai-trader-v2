@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hmac
+from dataclasses import asdict, is_dataclass
 import os
 from typing import Callable
 
@@ -136,9 +137,34 @@ def create_app(
             "paper_trader", None,
         )
         getter = getattr(trader, "get_state", None)
-        if not callable(getter):
+        if callable(getter):
+            state = getter()
+            if not isinstance(state, dict):
+                raise HTTPException(status_code=503, detail="模拟账户状态格式无效")
+            return state
+        if trader is None or not hasattr(trader, "balance"):
             raise HTTPException(status_code=503, detail="模拟账户状态不可用")
-        return getter()
+        position = getattr(trader, "position", None)
+        if is_dataclass(position):
+            position = asdict(position)
+        control_getter = getattr(
+            getattr(current_service, "order_state_store", None),
+            "get_account_control", None,
+        )
+        control = (
+            control_getter(current_service.account_key)
+            if callable(control_getter) else {}
+        )
+        return {
+            "account_key": current_service.account_key,
+            "balance": trader.balance,
+            "initial_balance": trader.initial_balance,
+            "position": position,
+            "bankrupt": trader.bankrupt,
+            "history_count": len(trader.history),
+            "trading_paused": bool(control.get("paused", False)),
+            "control_version": control.get("version"),
+        }
 
     @app.get("/api/v1/paper/orders")
     def paper_orders(
