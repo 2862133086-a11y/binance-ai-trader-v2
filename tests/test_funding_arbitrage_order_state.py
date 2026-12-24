@@ -3,9 +3,12 @@ import pytest
 from backend.trading.funding_arbitrage_order_state import (
     FundingArbitrageOrderStateMachine,
 )
+from backend.trading.funding_arbitrage_account_store import (
+    FundingArbitrageAccountStore,
+)
 
 
-def make_machine(max_age=100):
+def make_machine(max_age=100, state_store=None, order_key=None):
     return FundingArbitrageOrderStateMachine(
         symbol="BTCUSDT",
         spot_order_id="paper-spot-1",
@@ -16,6 +19,8 @@ def make_machine(max_age=100):
         perpetual_quantity=0.001,
         created_at_ms=1_000,
         max_order_age_ms=max_age,
+        state_store=state_store,
+        order_key=order_key,
     )
 
 
@@ -153,4 +158,95 @@ def test_order_cannot_be_marked_expired_before_timeout():
     result = update(machine, "spot", "EXPIRED", 0, None, 1_050)
     assert result["status"] == "rejected"
     assert "尚未超过" in result["reason"]
+
+def test_order_state_machine_restores_partial_fills_and_event_history():
+    store = FundingArbitrageAccountStore(":memory:")
+    try:
+        machine = make_machine(state_store=store, order_key="BTCUSDT-order-1")
+        update(machine, "spot", "SUBMITTED", 0, None, 1_001)
+        update(machine, "perpetual", "SUBMITTED", 0, None, 1_002)
+        partial = update(machine, "spot", "PARTIALLY_FILLED", 0.0004, 100_000, 1_003)
+        assert partial["status"] == "accepted"
+
+        recovered = FundingArbitrageOrderStateMachine.restore_from_store(
+            store, "BTCUSDT-order-1"
+        )
+        state = recovered.get_state()
+        assert state["aggregate_status"] == "PARTIALLY_FILLED"
+        assert state["legs"]["spot"]["filled_quantity"] == 0.0004
+        assert state["event_count"] == 3
+        assert state["persistence_enabled"] is True
+
+        cancelled = update(recovered, "perpetual", "CANCEL_PENDING", 0, None, 1_004)
+        assert cancelled["status"] == "accepted"
+    finally:
+        store.close()
+
+
+def test_order_state_persistence_failure_rolls_back_update():
+    class FailingStore:
+        def __init__(self):
+            self.calls = 0
+
+        def load_order_state(self, order_key):
+            return None
+
+        def save_order_state(self, order_key, state, *, expected_version):
+            self.calls += 1
+            if self.calls == 1:
+                return 1
+            raise RuntimeError("storage unavailable")
+
+    machine = make_machine(
+        state_store=FailingStore(),
+        order_key="BTCUSDT-order-fail",
+    )
+    result = update(machine, "spot", "SUBMITTED", 0, None, 1_001)
+
+    assert result["status"] == "rejected"
+    assert "持久化失败" in result["reason"]
+    assert machine.get_state()["legs"]["spot"]["status"] == "NEW"
+    assert machine.get_state()["event_count"] == 0
+
+
+def test_order_state_optimistic_version_rejects_stale_machine_updates():
+    store = FundingArbitrageAccountStore(":memory:")
+    try:
+        first = make_machine(state_store=store, order_key="BTCUSDT-order-cas")
+        stale = make_machine(state_store=store, order_key="BTCUSDT-order-cas")
+
+        assert update(first, "spot", "SUBMITTED", 0, None, 1_001)["status"] == "accepted"
+        result = update(stale, "perpetual", "SUBMITTED", 0, None, 1_002)
+
+        assert result["status"] == "rejected"
+        assert "版本冲突" in result["reason"]
+        assert stale.get_state()["legs"]["perpetual"]["status"] == "NEW"
+        recovered = FundingArbitrageOrderStateMachine.restore_from_store(
+            store, "BTCUSDT-order-cas"
+        )
+        assert recovered.get_state()["legs"]["spot"]["status"] == "SUBMITTED"
+    finally:
+        store.close()
+
+
+def test_order_state_restore_rejects_different_order_configuration():
+    store = FundingArbitrageAccountStore(":memory:")
+    try:
+        make_machine(state_store=store, order_key="BTCUSDT-order-config")
+        with pytest.raises(ValueError, match="配置不匹配"):
+            FundingArbitrageOrderStateMachine(
+                symbol="BTCUSDT",
+                spot_order_id="different-spot",
+                perpetual_order_id="paper-perp-1",
+                spot_side="BUY",
+                perpetual_side="SELL",
+                spot_quantity=0.001,
+                perpetual_quantity=0.001,
+                created_at_ms=1_000,
+                max_order_age_ms=100,
+                state_store=store,
+                order_key="BTCUSDT-order-config",
+            )
+    finally:
+        store.close()
 
