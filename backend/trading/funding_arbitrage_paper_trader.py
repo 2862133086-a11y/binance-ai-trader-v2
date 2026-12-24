@@ -408,6 +408,9 @@ class FundingArbitragePaperTrader:
                 })
             position["last_accounting_timestamp_ms"] = timestamp_ms
             self.balance += cashflow - borrow_cost
+            if not math.isfinite(self.balance):
+                self._restore_mutable_state(before)
+                return self._reject("资金费结算后账户权益溢出")
             self.bankrupt = self.balance < 0
             persistence_error = self._persist_mutation(before)
             if persistence_error is not None:
@@ -420,6 +423,7 @@ class FundingArbitragePaperTrader:
                     position["funding_income_usdt"], 8
                 ),
                 "balance": round(self.balance, 8),
+                "bankrupt": self.bankrupt,
             }
 
     def record_execution_adjustment_cost(self, amount_usdt, *, reason):
@@ -434,6 +438,9 @@ class FundingArbitragePaperTrader:
             amount = float(amount_usdt)
             before = self._capture_mutable_state()
             self.balance -= amount
+            if not math.isfinite(self.balance):
+                self._restore_mutable_state(before)
+                return self._reject("执行调整成本导致账户权益溢出")
             self.bankrupt = self.balance < 0
             self.position["execution_adjustment_cost_usdt"] = (
                 self.position.get("execution_adjustment_cost_usdt", 0.0) + amount
@@ -446,6 +453,7 @@ class FundingArbitragePaperTrader:
                 "amount_usdt": round(amount, 8),
                 "reason": reason.strip(),
                 "balance": round(self.balance, 8),
+                "bankrupt": self.bankrupt,
                 "mode": "paper_only",
             }
 
@@ -467,6 +475,9 @@ class FundingArbitragePaperTrader:
             amount = float(amount_usdt)
             before = self._capture_mutable_state()
             self.balance -= amount
+            if not math.isfinite(self.balance):
+                self._restore_mutable_state(before)
+                return self._reject("独立紧急退出成本导致账户权益溢出")
             self.bankrupt = self.balance < 0
             event = {
                 "type": "unhedged_emergency_unwind",
@@ -474,6 +485,7 @@ class FundingArbitragePaperTrader:
                 "amount_usdt": round(amount, 8),
                 "reason": reason.strip(),
                 "balance_after": round(self.balance, 8),
+                "bankrupt": self.bankrupt,
                 "mode": "paper_only",
             }
             self.execution_events.append(event)
@@ -590,6 +602,9 @@ class FundingArbitragePaperTrader:
             # 结算时资金费及既往借币成本已经入账，余额只再扣除平仓
             # 价格损益、开仓手续费（此前已扣）、平仓手续费和最后一段借币成本。
             self.balance += gross_pnl - closing_fees - final_borrow_cost
+            if not math.isfinite(self.balance):
+                self._restore_mutable_state(before)
+                return self._reject("平仓后账户权益溢出")
             self.bankrupt = self.balance < 0
             record = {
                 **position,
@@ -604,6 +619,7 @@ class FundingArbitragePaperTrader:
                 "final_borrow_cost_usdt": round(final_borrow_cost, 8),
                 "net_pnl_usdt": round(net_pnl, 8),
                 "final_balance": round(self.balance, 8),
+                "bankrupt": self.bankrupt,
                 "funding_events": position["funding_events"],
                 "mode": "paper_only",
             }
