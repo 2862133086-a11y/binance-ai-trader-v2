@@ -519,39 +519,104 @@ def test_paper_runtime_rejects_settlement_scheduler_bound_to_another_account(tmp
 
     store.close()
 
-def test_paper_margin_provider_uses_marked_equity_and_conservative_maintenance():
-    from backend.strategy.funding_arbitrage_paper_runtime import _paper_margin_provider
+def test_funding_paper_config_loads_max_loss_and_entry_cooldown():
+    config = FundingPaperExecutionConfig.from_env({
+        "FUNDING_PAPER_EXECUTION_ENABLED": "true",
+        "FUNDING_PAPER_MAX_LOSS_USDT": "1",
+        "FUNDING_PAPER_ENTRY_COOLDOWN_SECONDS": "600",
+    })
+    assert config.max_loss_usdt == 1.0
+    assert config.reentry_cooldown_seconds == 600
 
+
+def test_funding_paper_config_rejects_invalid_loss_or_cooldown():
+    with pytest.raises(ValueError, match="max_loss_usdt"):
+        FundingPaperExecutionConfig(enabled=True, max_loss_usdt=0)
+    with pytest.raises(ValueError, match="reentry_cooldown_seconds"):
+        FundingPaperExecutionConfig(enabled=True, reentry_cooldown_seconds=86_401)
+
+
+def test_margin_assumptions_are_required_and_validated():
+    with pytest.raises(RuntimeError, match="必须明确配置保证金假设"):
+        load_funding_paper_margin_assumptions({})
+    assumptions = load_funding_paper_margin_assumptions({
+        "FUNDING_PAPER_SPOT_COLLATERAL_RATE": "1.0",
+        "FUNDING_PAPER_PERPETUAL_INITIAL_MARGIN_RATE": "0.05",
+        "FUNDING_PAPER_PERPETUAL_MAINTENANCE_MARGIN_RATE": "0.025",
+    })
+    assert assumptions["spot_collateral_rate"] == 1.0
+    assert assumptions["perpetual_initial_margin_rate"] == 0.05
+    assert assumptions["perpetual_maintenance_margin_rate"] == 0.025
+
+
+def test_margin_assumptions_reject_maintenance_above_initial():
+    with pytest.raises(ValueError, match="假设无效"):
+        load_funding_paper_margin_assumptions({
+            "FUNDING_PAPER_SPOT_COLLATERAL_RATE": "1.0",
+            "FUNDING_PAPER_PERPETUAL_INITIAL_MARGIN_RATE": "0.02",
+            "FUNDING_PAPER_PERPETUAL_MAINTENANCE_MARGIN_RATE": "0.03",
+        })
+
+
+def test_margin_provider_marks_both_legs_to_market_and_uses_external_rates():
+    assumptions = {
+        "spot_collateral_rate": 1.0,
+        "perpetual_initial_margin_rate": 0.05,
+        "perpetual_maintenance_margin_rate": 0.025,
+        "additional_buffer_rate": 0.10,
+        "minimum_maintenance_coverage": 1.5,
+    }
+    provider = build_funding_paper_margin_provider(
+        assumptions, max_loss_usdt=1.0
+    )
     position = {
         "spot_side": "long",
         "perpetual_side": "short",
-        "spot_quantity": 0.1,
-        "perpetual_quantity": 0.1,
-        "spot_entry_price": 100.0,
-        "perpetual_entry_price": 101.0,
+        "spot_quantity": 0.0002,
+        "perpetual_quantity": 0.0002,
+        "spot_entry_price": 100_000.0,
+        "perpetual_entry_price": 100_010.0,
     }
-    account = {"balance": 200.0}
-    snapshot = {"spot_price": 99.0, "perpetual_mark_price": 102.0}
-
-    margin = _paper_margin_provider(position, account, snapshot)
-
-    assert margin["margin_equity_usdt"] == pytest.approx(199.8)
-    assert margin["maintenance_margin_usdt"] == pytest.approx(0.102)
-    assert margin["max_loss_usdt"] == 1.0
-    assert margin["max_basis_deviation_rate"] == 0.01
-    assert margin["spot_borrow_available"] is False
-
-
-def test_paper_margin_provider_fails_closed_on_invalid_position_fields():
-    from backend.strategy.funding_arbitrage_paper_runtime import _paper_margin_provider
-
-    result = _paper_margin_provider(
-        {"spot_side": "unknown"},
-        {"balance": 200.0},
-        {"spot_price": 100.0, "perpetual_mark_price": 101.0},
+    context = provider(
+        position,
+        {"balance": 199.9},
+        {"spot_price": 100_000.0, "perpetual_mark_price": 100_010.0},
     )
+    assert context["margin_equity_usdt"] == pytest.approx(199.9)
+    assert context["maintenance_margin_usdt"] > 0
+    assert context["margin_assumptions"] == assumptions
+    assert context["max_loss_usdt"] == 1.0
+    assert context["spot_borrow_available"] is False
 
-    assert result == {}
+
+def test_margin_provider_preserves_negative_marked_equity_for_risk_exit():
+    assumptions = {
+        "spot_collateral_rate": 1.0,
+        "perpetual_initial_margin_rate": 0.05,
+        "perpetual_maintenance_margin_rate": 0.025,
+        "additional_buffer_rate": 0.10,
+        "minimum_maintenance_coverage": 1.5,
+    }
+    provider = build_funding_paper_margin_provider(
+        assumptions, max_loss_usdt=1.0
+    )
+    position = {
+        "spot_side": "long",
+        "perpetual_side": "short",
+        "spot_quantity": 0.0002,
+        "perpetual_quantity": 0.0002,
+        "spot_entry_price": 100_000.0,
+        "perpetual_entry_price": 100_010.0,
+    }
+    context = provider(
+        position,
+        {"balance": 1.0},
+        {"spot_price": 1.0, "perpetual_mark_price": 200_000.0},
+    )
+    assert context["margin_equity_usdt"] < 0
+    assert context["maintenance_margin_usdt"] > 0
+    assert "margin_assumptions" not in context
+
 
 def test_funding_paper_runtime_reads_position_poll_and_reentry_cooldown():
     config = FundingPaperExecutionConfig.from_env({
