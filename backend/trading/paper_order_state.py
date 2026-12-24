@@ -716,6 +716,7 @@ class PaperOrderStateStore:
                     raise ValueError("备份订单与持久化intent不一致")
             orders = connection.execute(
                 """SELECT order_id, status, quantity, filled_quantity,
+                          average_fill_price, rejection_reason,
                           created_at, updated_at, version
                    FROM paper_orders"""
             ).fetchall()
@@ -767,6 +768,28 @@ class PaperOrderStateStore:
                 )
                 if filled > quantity:
                     raise ValueError("备份订单累计成交量超过订单数量")
+                status = order["status"]
+                average_price = order["average_fill_price"]
+                if status == "FILLED" and not math.isclose(
+                    filled, quantity, rel_tol=1e-9, abs_tol=1e-12
+                ):
+                    raise ValueError("FILLED订单累计成交量必须等于订单数量")
+                if status == "PARTIALLY_FILLED" and not (
+                    0 < filled < quantity
+                ):
+                    raise ValueError("PARTIALLY_FILLED订单成交量必须介于零与订单量之间")
+                if status in {"NEW", "SUBMITTED"} and filled != 0:
+                    raise ValueError("未成交订单不能包含累计成交量")
+                if filled > 0:
+                    _number(average_price, "backup average_fill_price")
+                elif average_price is not None:
+                    raise ValueError("零成交量订单不能包含成交均价")
+                if status == "REJECTED" and (
+                    filled > 0
+                    or not isinstance(order["rejection_reason"], str)
+                    or not order["rejection_reason"].strip()
+                ):
+                    raise ValueError("REJECTED订单不能有成交且必须记录拒绝原因")
 
             control_event_count = (
                 connection.execute("SELECT COUNT(*) FROM paper_account_control_events").fetchone()[0]
