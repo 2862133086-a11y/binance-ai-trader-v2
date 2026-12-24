@@ -15,20 +15,24 @@ from backend.trading.funding_arbitrage_fill_simulator import (
 )
 
 
+def _finite_number(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return _finite_number(value)
+    except (OverflowError, TypeError, ValueError):
+        return False
+
+
 def _positive(value):
-    return (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and math.isfinite(float(value))
-        and value > 0
-    )
+    return _finite_number(value) and value > 0
 
 
 class FundingArbitrageExecutionCoordinator:
     def __init__(self, paper_trader, *, max_leg_mismatch_percent=0.01):
         if not isinstance(max_leg_mismatch_percent, (int, float)) or isinstance(max_leg_mismatch_percent, bool):
             raise ValueError("双腿偏差阈值必须为有限数字")
-        if not math.isfinite(float(max_leg_mismatch_percent)) or not 0 <= max_leg_mismatch_percent <= 0.05:
+        if not _finite_number(max_leg_mismatch_percent) or not 0 <= max_leg_mismatch_percent <= 0.05:
             raise ValueError("双腿偏差阈值必须在0到5%之间")
         if not callable(getattr(paper_trader, "open_position", None)):
             raise ValueError("必须提供套利模拟交易器")
@@ -61,7 +65,7 @@ class FundingArbitrageExecutionCoordinator:
                 if (
                     isinstance(price, bool)
                     or not isinstance(price, (int, float))
-                    or not math.isfinite(float(price))
+                    or not _finite_number(price)
                     or price <= 0
                 ):
                     return self._reject("两腿参考价格必须为有限正数")
@@ -69,7 +73,7 @@ class FundingArbitrageExecutionCoordinator:
                 if execution_price is not None and (
                     isinstance(execution_price, bool)
                     or not isinstance(execution_price, (int, float))
-                    or not math.isfinite(float(execution_price))
+                    or not _finite_number(execution_price)
                     or execution_price <= 0
                 ):
                     return self._reject("两腿实际模拟成交价必须为有限正数")
@@ -77,7 +81,7 @@ class FundingArbitrageExecutionCoordinator:
             if any(
                 isinstance(value, bool)
                 or not isinstance(value, (int, float))
-                or not math.isfinite(float(value))
+                or not _finite_number(value)
                 or not 0 <= value <= 1
                 for value in fractions
             ):
@@ -90,7 +94,7 @@ class FundingArbitrageExecutionCoordinator:
             perp_notional = candidate.get("perpetual_notional_usdt")
             if any(
                 isinstance(value, bool) or not isinstance(value, (int, float))
-                or not math.isfinite(float(value)) or value <= 0
+                or not _finite_number(value) or value <= 0
                 for value in (spot_notional, perp_notional)
             ):
                 return self._reject("候选双腿名义金额无效")
@@ -121,7 +125,7 @@ class FundingArbitrageExecutionCoordinator:
                 if any(
                     isinstance(value, bool)
                     or not isinstance(value, (int, float))
-                    or not math.isfinite(float(value))
+                    or not _finite_number(value)
                     or value < 0
                     for value in actual_quantities
                 ):
@@ -158,7 +162,7 @@ class FundingArbitrageExecutionCoordinator:
                 if any(
                     isinstance(value, bool)
                     or not isinstance(value, (int, float))
-                    or not math.isfinite(float(value))
+                    or not _finite_number(value)
                     or value < 0
                     for value in actual_notionals
                 ):
