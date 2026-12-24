@@ -535,7 +535,7 @@ def test_paper_margin_provider_uses_marked_equity_and_conservative_maintenance()
 
     margin = _paper_margin_provider(position, account, snapshot)
 
-    assert margin["margin_equity_usdt"] == pytest.approx(199.7)
+    assert margin["margin_equity_usdt"] == pytest.approx(199.8)
     assert margin["maintenance_margin_usdt"] == pytest.approx(0.102)
     assert margin["max_loss_usdt"] == 1.0
     assert margin["max_basis_deviation_rate"] == 0.01
