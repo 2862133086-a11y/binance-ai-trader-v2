@@ -1565,7 +1565,9 @@ class PaperTradingService:
                 ):
                     event_chain_status = "incomplete"
 
-            position_matches = False
+            position_matches = (
+                None if position_status in {"unknown", "corrupt"} else False
+            )
             position_identity_matches = None
             position_fill_quantity_matches = None
             if isinstance(position, dict):
