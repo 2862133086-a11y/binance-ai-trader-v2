@@ -363,8 +363,8 @@ class BacktestEngine:
             if not _valid_number(calculated_ratio):
                 return None
 
-            if risk_reward_ratio is None:
-                risk_reward_ratio = calculated_ratio
+            # 以真实回测入场执行价重算，不沿用信号生成时的旧比值。
+            risk_reward_ratio = calculated_ratio
 
         if risk_reward_ratio is not None:
             if (
