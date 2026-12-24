@@ -5,7 +5,6 @@ Binance premiumIndex 的 lastFundingRate 是最近一次已结算费率，
 不是下一期预测值；本模块绝不将它伪装成预测费率。
 """
 
-import json
 from concurrent.futures import ThreadPoolExecutor
 import math
 import time
