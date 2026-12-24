@@ -49,6 +49,7 @@ def test_history_store_round_trips_settlement_events_and_forecasts(tmp_path):
             end_time_ms=1_700_000_000_000,
         )
         assert forecasts == [{
+            "symbol": "BTCUSDT",
             "forecast_timestamp_ms": 1_700_000_000_000,
             "target_funding_time_ms": 1_700_028_800_000,
             "predicted_funding_rate": 0.0002,
