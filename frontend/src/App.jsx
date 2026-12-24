@@ -1,0 +1,315 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+
+const API_BASE = import.meta.env.VITE_API_BASE_URL || "";
+
+async function request(path, token, options = {}) {
+  const response = await fetch(`${API_BASE}${path}`, {
+    ...options,
+    headers: {
+      ...(options.body ? { "Content-Type": "application/json" } : {}),
+      Authorization: `Bearer ${token}`,
+      ...(options.headers || {}),
+    },
+    cache: "no-store",
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(payload.detail || `HTTP ${response.status}`);
+  }
+  return payload;
+}
+
+function formatNumber(value, digits = 2) {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "—";
+  return value.toLocaleString("en-US", {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  });
+}
+
+function StatusPill({ value }) {
+  const normalized = String(value || "unknown").toLowerCase();
+  const kind = ["healthy", "running", "success", "active"].includes(normalized)
+    ? "good"
+    : ["degraded", "stale", "error", "paused", "background_error"].includes(normalized)
+      ? "warn"
+      : "neutral";
+  return <span className={`pill ${kind}`}>{value || "unknown"}</span>;
+}
+
+function Panel({ title, action, children, className = "" }) {
+  return (
+    <section className={`panel ${className}`}>
+      <div className="panel-heading">
+        <h2>{title}</h2>
+        {action}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+export default function App() {
+  const [readKey, setReadKey] = useState("");
+  const [adminKey, setAdminKey] = useState("");
+  const [operatorId, setOperatorId] = useState("");
+  const [connected, setConnected] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [runtime, setRuntime] = useState(null);
+  const [account, setAccount] = useState(null);
+  const [health, setHealth] = useState(null);
+  const [orders, setOrders] = useState([]);
+
+  const loadDashboard = useCallback(async (token, signal) => {
+    const headers = signal ? { signal } : {};
+    const [runtimeData, accountData, healthData, orderData] = await Promise.all([
+      request("/api/v1/runtime/status", token, headers),
+      request("/api/v1/paper/account", token, headers),
+      request("/api/v1/market-data/health", token, headers),
+      request("/api/v1/paper/orders", token, headers),
+    ]);
+    setRuntime(runtimeData);
+    setAccount(accountData);
+    setHealth(healthData);
+    setOrders(Array.isArray(orderData.orders) ? orderData.orders.slice(-50).reverse() : []);
+    setConnected(true);
+    setError("");
+  }, []);
+
+  const connect = async (event) => {
+    event.preventDefault();
+    if (!readKey.trim()) return;
+    setBusy(true);
+    setError("");
+    try {
+      await loadDashboard(readKey.trim());
+    } catch (cause) {
+      setConnected(false);
+      setError(cause.message || "连接失败");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!connected || !readKey) return undefined;
+    const controller = new AbortController();
+    const timer = window.setInterval(() => {
+      loadDashboard(readKey, controller.signal).catch((cause) => {
+        if (cause.name !== "AbortError") setError(cause.message || "刷新失败");
+      });
+    }, 15_000);
+    return () => {
+      window.clearInterval(timer);
+      controller.abort();
+    };
+  }, [connected, readKey, loadDashboard]);
+
+  const accountPosition = account?.position;
+  const marketSymbols = useMemo(
+    () => Object.entries(health?.symbols || {}),
+    [health],
+  );
+
+  const adminAction = async (action) => {
+    if (!adminKey.trim() || !operatorId.trim()) {
+      setError("需要管理员密钥和操作员标识");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const result = await request(
+        `/api/v1/paper/${action}`,
+        adminKey.trim(),
+        {
+          method: "POST",
+          headers: { "X-Operator-ID": operatorId.trim() },
+          ...(action === "pause" ? {
+            body: JSON.stringify({ reason: "dashboard manual pause" }),
+          } : {}),
+        },
+      );
+      setNotice(action === "pause" ? "已暂停新开仓" : "已恢复新开仓");
+      await loadDashboard(readKey);
+      return result;
+    } catch (cause) {
+      setError(cause.message || "管理员操作失败");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const disconnect = () => {
+    setConnected(false);
+    setRuntime(null);
+    setAccount(null);
+    setHealth(null);
+    setOrders([]);
+    setReadKey("");
+    setAdminKey("");
+    setNotice("");
+    setError("");
+  };
+
+  return (
+    <main className="shell">
+      <header className="topbar">
+        <div>
+          <p className="eyebrow">BINANCE AI TRADER · PAPER ONLY</p>
+          <h1>模拟交易控制台</h1>
+          <p className="subhead">只读监控与人工暂停控制，不提供真实交易入口。</p>
+        </div>
+        <div className="mode-tag"><span /> PAPER MODE</div>
+      </header>
+
+      {!connected ? (
+        <Panel title="连接模拟交易服务" className="connect-panel">
+          <form onSubmit={connect} className="connect-form">
+            <label>
+              只读 API 密钥
+              <input
+                type="password"
+                value={readKey}
+                onChange={(event) => setReadKey(event.target.value)}
+                autoComplete="off"
+                placeholder="PAPER_API_KEY"
+              />
+            </label>
+            <button disabled={busy || !readKey.trim()}>{busy ? "连接中…" : "连接"}</button>
+          </form>
+          <p className="hint">密钥仅保存在当前页面内存中，刷新或断开后清除，不写入 localStorage。</p>
+        </Panel>
+      ) : (
+        <>
+          <div className="toolbar">
+            <div className="connection"><span className="live-dot" /> 已连接 · 每15秒刷新</div>
+            <button className="button-secondary" onClick={disconnect}>断开并清除密钥</button>
+          </div>
+
+          <div className="metric-grid">
+            <div className="metric-card">
+              <span>模拟账户余额</span>
+              <strong>{formatNumber(account?.balance)} <small>USDT</small></strong>
+              <em>初始资金 200 USDT</em>
+            </div>
+            <div className="metric-card">
+              <span>当前持仓</span>
+              <strong>{accountPosition ? accountPosition.symbol : "空仓"}</strong>
+              <em>{accountPosition ? `${accountPosition.side} · ${formatNumber(accountPosition.quantity, 6)}` : "单仓位模式"}</em>
+            </div>
+            <div className="metric-card">
+              <span>运行状态</span>
+              <strong className="status-value"><StatusPill value={runtime?.status} /></strong>
+              <em>策略版本 {runtime?.active_strategy?.version ?? "默认参数"}</em>
+            </div>
+            <div className="metric-card">
+              <span>行情质量</span>
+              <strong className="status-value"><StatusPill value={health?.status} /></strong>
+              <em>{health?.accepted_count ?? 0} 条有效更新 · {health?.rejected_count ?? 0} 条拒绝</em>
+            </div>
+          </div>
+
+          <div className="content-grid">
+            <Panel title="账户与持仓">
+              {accountPosition ? (
+                <dl className="details">
+                  <div><dt>交易对</dt><dd>{accountPosition.symbol}</dd></div>
+                  <div><dt>方向</dt><dd>{accountPosition.side}</dd></div>
+                  <div><dt>入场价</dt><dd>{formatNumber(accountPosition.entry_price, 6)}</dd></div>
+                  <div><dt>数量</dt><dd>{formatNumber(accountPosition.quantity, 6)}</dd></div>
+                  <div><dt>止损</dt><dd>{formatNumber(accountPosition.stop_loss, 6)}</dd></div>
+                  <div><dt>止盈</dt><dd>{formatNumber(accountPosition.take_profit, 6)}</dd></div>
+                </dl>
+              ) : <p className="empty">当前没有模拟持仓。</p>}
+              <div className="account-flags">
+                <span>破产状态：<StatusPill value={account?.bankrupt ? "error" : "healthy"} /></span>
+                <span>新开仓控制：<StatusPill value={account?.trading_paused ? "paused" : "active"} /></span>
+              </div>
+            </Panel>
+
+            <Panel title="行情健康">
+              {marketSymbols.length ? (
+                <div className="symbol-list">
+                  {marketSymbols.map(([symbol, data]) => (
+                    <div className="symbol-row" key={symbol}>
+                      <strong>{symbol}</strong>
+                      <span>{data.last_price == null ? "—" : formatNumber(data.last_price, 6)}</span>
+                      <span>{formatNumber(data.age_ms, 0)} ms</span>
+                      <StatusPill value={data.status} />
+                    </div>
+                  ))}
+                </div>
+              ) : <p className="empty">等待行情数据。</p>}
+              {(health?.alerts || []).length > 0 && (
+                <div className="alert-list">
+                  {health.alerts.map((alert, index) => (
+                    <p key={index}>{alert.symbol} 行情陈旧：{formatNumber(alert.age_ms, 0)} ms</p>
+                  ))}
+                </div>
+              )}
+            </Panel>
+          </div>
+
+          <Panel title="人工风险控制" className="admin-panel">
+            <div className="admin-controls">
+              <label>
+                管理员密钥
+                <input
+                  type="password"
+                  value={adminKey}
+                  onChange={(event) => setAdminKey(event.target.value)}
+                  autoComplete="off"
+                  placeholder="PAPER_ADMIN_KEY"
+                />
+              </label>
+              <label>
+                操作员标识
+                <input
+                  value={operatorId}
+                  onChange={(event) => setOperatorId(event.target.value)}
+                  autoComplete="off"
+                  maxLength={128}
+                  placeholder="例如 risk-operator"
+                />
+              </label>
+              <div className="admin-buttons">
+                <button className="button-danger" disabled={busy} onClick={() => adminAction("pause")}>暂停新开仓</button>
+                <button className="button-secondary" disabled={busy} onClick={() => adminAction("resume")}>恢复新开仓</button>
+              </div>
+            </div>
+            <p className="hint">暂停不会自动撤销已有订单或平仓。恢复操作必须使用独立管理员密钥。</p>
+          </Panel>
+
+          <Panel title="最近模拟订单">
+            {orders.length ? (
+              <div className="table-wrap">
+                <table>
+                  <thead><tr><th>订单ID</th><th>交易对</th><th>方向</th><th>状态</th><th>成交数量</th></tr></thead>
+                  <tbody>
+                    {orders.map((order, index) => (
+                      <tr key={order.order_id || index}>
+                        <td className="mono">{order.order_id || "—"}</td>
+                        <td>{order.symbol || "—"}</td>
+                        <td>{order.side || "—"}</td>
+                        <td><StatusPill value={order.status} /></td>
+                        <td>{formatNumber(order.filled_quantity, 6)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : <p className="empty">暂无订单记录。</p>}
+          </Panel>
+        </>
+      )}
+
+      {error && <div className="toast error" role="alert">{error}</div>}
+      {notice && <div className="toast success" role="status">{notice}</div>}
+      <footer>仅模拟交易 · 默认不执行真实资金操作 · API凭证不持久化</footer>
+    </main>
+  );
+}
