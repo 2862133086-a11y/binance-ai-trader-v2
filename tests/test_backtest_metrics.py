@@ -712,3 +712,13 @@ def test_negative_infinite_equity_curve_is_rejected():
 
     with pytest.raises(ValueError):
         calculate_backtest_metrics(result)
+def test_single_point_equity_curve():
+    """资金曲线只有初始余额时，最大回撤应为0。"""
+    result = make_result()
+    result["equity_curve"] = [200]
+
+    metrics = calculate_backtest_metrics(result)
+
+    assert metrics["total_trades"] == 0
+    assert metrics["max_drawdown"] == 0
+    assert metrics["total_return"] == 0
