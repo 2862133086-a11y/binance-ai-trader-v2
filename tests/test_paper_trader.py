@@ -677,3 +677,64 @@ def test_failed_close_keeps_account_position_and_history_unchanged():
     assert trader.position is position
     assert trader.balance == balance_before
     assert trader.history == history_before
+
+
+def test_paper_trader_blocks_new_positions_after_consecutive_losses():
+    trader = PaperTrader(
+        initial_balance=200,
+        fee_rate=0,
+        slippage_rate=0,
+        max_consecutive_losses=3,
+    )
+
+    for _ in range(3):
+        trader.open_position(
+            symbol="BTCUSDT",
+            side="long",
+            quantity=0.1,
+            entry_price=100,
+            stop_loss=95,
+        )
+        trader.close_position(exit_price=90)
+
+    assert trader.account_risk_manager.consecutive_losses == 3
+
+    with pytest.raises(ValueError, match="连续亏损"):
+        trader.open_position(
+            symbol="BTCUSDT",
+            side="long",
+            quantity=0.1,
+            entry_price=100,
+            stop_loss=95,
+        )
+
+
+def test_paper_trader_blocks_new_positions_at_daily_loss_limit():
+    trader = PaperTrader(
+        initial_balance=200,
+        fee_rate=0,
+        slippage_rate=0,
+        max_daily_loss_percent=0.02,
+        max_consecutive_losses=10,
+    )
+
+    for _ in range(4):
+        trader.open_position(
+            symbol="BTCUSDT",
+            side="long",
+            quantity=0.1,
+            entry_price=100,
+            stop_loss=95,
+        )
+        trader.close_position(exit_price=90)
+
+    assert trader.account_risk_manager.daily_net_pnl == pytest.approx(-4)
+
+    with pytest.raises(ValueError, match="每日风险上限"):
+        trader.open_position(
+            symbol="BTCUSDT",
+            side="long",
+            quantity=0.1,
+            entry_price=100,
+            stop_loss=95,
+        )
