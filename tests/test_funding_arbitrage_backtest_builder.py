@@ -1,0 +1,149 @@
+from backend.backtest.funding_arbitrage_backtest import (
+    build_funding_arbitrage_backtest_signal_from_store,
+)
+from backend.market_data.funding_arbitrage_history_store import (
+    FundingArbitrageHistoryStore,
+)
+
+
+ENTRY = 1_700_000_000_000
+NEXT = ENTRY + 3_600_000
+EXIT = ENTRY + 7_200_000
+
+
+def make_store(*, predicted_rate=0.001, with_settlement=True):
+    store = FundingArbitrageHistoryStore(":memory:")
+    store.record_forecast_snapshot(
+        symbol="BTCUSDT",
+        forecast_timestamp_ms=ENTRY - 1_000,
+        target_funding_time_ms=NEXT,
+        predicted_funding_rate=predicted_rate,
+        source="forecast-v1",
+    )
+    if with_settlement:
+        store.record_settlement_events(
+            "BTCUSDT",
+            [{
+                "timestamp_ms": NEXT,
+                "funding_rate": predicted_rate,
+                "mark_price": 100_010.0,
+                "spot_price": 100_005.0,
+                "spot_price_timestamp_ms": NEXT - 1,
+                "spot_price_source": "previous_closed_1m",
+            }],
+        )
+    return store
+
+
+def build(store, **overrides):
+    args = {
+        "symbol": "BTCUSDT",
+        "entry_timestamp_ms": ENTRY,
+        "exit_timestamp_ms": EXIT,
+        "next_funding_time_ms": NEXT,
+        "funding_interval_hours": 8,
+        "spot_entry_price": 100_000.0,
+        "perpetual_entry_price": 100_010.0,
+        "spot_exit_price": 100_020.0,
+        "perpetual_exit_price": 100_030.0,
+        "notional_usdt": 80.0,
+        "basis_risk_buffer_rate": 0.00001,
+        "fee_rate": 0.00002,
+        "slippage_rate": 0.00001,
+    }
+    args.update(overrides)
+    return build_funding_arbitrage_backtest_signal_from_store(store, **args)
+
+
+def test_builder_uses_asof_forecast_and_stored_actual_settlement():
+    store = make_store()
+    try:
+        # 入场之后生成的预测不得覆盖入场时可用的旧预测。
+        store.record_forecast_snapshot(
+            symbol="BTCUSDT",
+            forecast_timestamp_ms=ENTRY + 1,
+            target_funding_time_ms=NEXT,
+            predicted_funding_rate=0.02,
+            source="future-leak-model",
+        )
+        result = build(store)
+
+        assert result["status"] == "ready"
+        signal = result["signal"]
+        assert signal["forecast_timestamp_ms"] == ENTRY - 1_000
+        assert signal["forecast_source"] == "forecast-v1"
+        assert signal["predicted_funding_rate"] == 0.001
+        assert len(signal["actual_funding_events"]) == 1
+        assert signal["actual_funding_events"][0]["timestamp_ms"] == NEXT
+    finally:
+        store.close()
+
+
+def test_builder_skips_when_no_asof_forecast_or_forecast_is_stale():
+    empty = FundingArbitrageHistoryStore(":memory:")
+    try:
+        assert build(empty)["status"] == "skipped"
+    finally:
+        empty.close()
+
+    store = make_store()
+    try:
+        result = build(store, max_forecast_age_ms=500)
+        assert result["status"] == "skipped"
+        assert "没有可用" in result["reason"]
+    finally:
+        store.close()
+
+
+def test_builder_rejects_missing_actual_settlement_history():
+    store = make_store(with_settlement=False)
+    try:
+        result = build(store)
+        assert result["status"] == "error"
+        assert "事件缺失" in result["reason"]
+    finally:
+        store.close()
+
+
+def test_negative_forecast_requires_fresh_structured_borrow_confirmation():
+    store = make_store(predicted_rate=-0.001)
+    try:
+        missing = build(store)
+        assert missing["status"] == "skipped"
+
+        confirmation = {
+            "symbol": "BTCUSDT",
+            "available": True,
+            "rate_per_hour": 0.00001,
+            "timestamp_ms": ENTRY - 500,
+            "source": "borrow-provider-v1",
+        }
+        result = build(store, spot_borrow_confirmation=confirmation)
+        assert result["status"] == "ready"
+        assert result["signal"]["spot_borrow_available"] is True
+        assert result["signal"]["spot_borrow_rate_per_hour"] == 0.00001
+
+        stale = build(store, spot_borrow_confirmation={
+            **confirmation,
+            "timestamp_ms": ENTRY - 31_000,
+        })
+        assert stale["status"] == "skipped"
+    finally:
+        store.close()
+
+
+def test_builder_rejects_invalid_borrow_confirmation_age():
+    store = make_store(predicted_rate=-0.001)
+    try:
+        confirmation = {
+            "symbol": "BTCUSDT",
+            "available": True,
+            "rate_per_hour": 0.00001,
+            "timestamp_ms": ENTRY,
+            "source": "borrow-provider-v1",
+        }
+        result = build(store, spot_borrow_confirmation=confirmation,
+                       max_borrow_confirmation_age_ms=True)
+        assert result["status"] == "error"
+    finally:
+        store.close()
