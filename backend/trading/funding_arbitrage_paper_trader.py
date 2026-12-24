@@ -415,7 +415,7 @@ class FundingArbitragePaperTrader:
             ):
                 return self._reject("资金费结算事件ID无效")
             position = self.position
-            settled_ids = position.setdefault("settled_funding_event_ids", [])
+            settled_ids = position.get("settled_funding_event_ids", [])
             if (
                 not isinstance(settled_ids, list)
                 or any(not isinstance(item, str) or not item for item in settled_ids)
@@ -523,7 +523,9 @@ class FundingArbitragePaperTrader:
             position["borrow_cost_usdt"] += borrow_cost
             position["funding_events"] += 1
             if normalized_event_id is not None:
-                position["settled_funding_event_ids"].append(normalized_event_id)
+                position.setdefault("settled_funding_event_ids", []).append(
+                    normalized_event_id
+                )
             if position["spot_side"] == "short":
                 position["spot_borrow_rate_per_hour"] = effective_borrow_rate
                 if borrow_rate_segments:
