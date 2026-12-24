@@ -51,6 +51,11 @@ def predict_next_funding_rate_ewma(
         return {"status": "hold", "reason": "目标结算时间必须晚于预测时间"}
     if not _finite(funding_interval_hours) or not 0 < funding_interval_hours <= 24:
         return {"status": "hold", "reason": "实际资金费结算间隔无效"}
+    interval_ms = int(funding_interval_hours * 3_600_000)
+    if interval_ms <= 0:
+        return {"status": "hold", "reason": "资金费结算间隔换算无效"}
+    if target_funding_time_ms - forecast_timestamp_ms > interval_ms + 60_000:
+        return {"status": "hold", "reason": "EWMA基线只预测下一次结算，不向后重复外推多个周期"}
     if not _finite(half_life_periods) or not 0.25 <= half_life_periods <= 100:
         return {"status": "hold", "reason": "EWMA半衰期参数无效"}
     if (
@@ -89,9 +94,6 @@ def predict_next_funding_rate_ewma(
     if len(normalized) < min_samples:
         return {"status": "hold", "reason": "历史样本不足，不能生成资金费率预测"}
     normalized = normalized[-max_samples:]
-    interval_ms = int(funding_interval_hours * 3_600_000)
-    if interval_ms <= 0:
-        return {"status": "hold", "reason": "资金费结算间隔换算无效"}
     latest_timestamp = normalized[-1][0]
     if forecast_timestamp_ms - latest_timestamp > interval_ms * max_history_age_intervals:
         return {"status": "hold", "reason": "最新历史资金费率数据过期"}
