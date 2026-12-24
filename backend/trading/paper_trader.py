@@ -461,6 +461,13 @@ class PaperTrader:
         ):
             raise ValueError("滑点后的价格无效")
 
+        if take_profit is not None:
+            if side == "long" and take_profit <= execution_price:
+                raise ValueError("滑点后的多单入场价已接近或超过止盈目标")
+
+            if side == "short" and take_profit >= execution_price:
+                raise ValueError("滑点后的空单入场价已接近或低于止盈目标")
+
         # 仓位名义价值。
         notional = quantity * execution_price
 
