@@ -34,6 +34,9 @@ def test_history_store_round_trips_settlement_events_and_forecasts(tmp_path):
             1_700_000_000_000,
             1_700_028_800_000,
         ]
+        assert loaded[0]["funding_event_id"] == (
+            "binance:futures:funding:BTCUSDT:1700000000000"
+        )
 
         forecast_result = store.record_forecast_snapshot(
             symbol="BTCUSDT",
