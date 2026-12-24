@@ -76,15 +76,22 @@ def test_walk_forward_uses_independent_chronological_test_windows():
 
 
 def test_walk_forward_does_not_trade_during_warmup():
-    result = run_walk_forward(
-        make_prices(12),
-        lambda: (
-            lambda history: {
+    observed_history_lengths = []
+
+    def factory():
+        def strategy(history):
+            observed_history_lengths.append(len(history))
+            return {
                 "signal": "long",
                 "stop_loss": 95,
                 "take_profit": 105,
             }
-        ),
+
+        return strategy
+
+    result = run_walk_forward(
+        make_prices(12),
+        factory,
         warmup_candles=5,
         test_candles=6,
         engine_config={
@@ -95,8 +102,9 @@ def test_walk_forward_does_not_trade_during_warmup():
     )
 
     assert result["total_folds"] == 1
-    trade = result["folds"][0]["result"]["trades"][0]
-    assert trade["entry_index"] == 6
+    assert result["folds"][0]["result"]["total_trades"] == 1
+    assert observed_history_lengths
+    assert min(observed_history_lengths) > 5
 
 
 @pytest.mark.parametrize(
