@@ -504,3 +504,117 @@ def test_backtest_shared_guard_receives_execution_prices(monkeypatch):
     assert calls[0]["stop_loss"] == pytest.approx(95 * (1 - 0.0005))
     assert calls[0]["risk_amount"] > 0
     assert calls[0]["account_balance"] == 200
+
+
+def test_backtest_long_take_profit_exit():
+    engine = BacktestEngine(
+        initial_balance=200,
+        fee_rate=0,
+        slippage_rate=0,
+    )
+    prices = [
+        make_candle(100, 101, 99, 100),
+        make_candle(100, 111, 99, 110),
+        make_candle(110, 112, 109, 111),
+    ]
+
+    def strategy(history):
+        if len(history) == 1:
+            return {
+                "signal": "long",
+                "stop_loss": 95,
+                "take_profit": 110,
+            }
+        return "hold"
+
+    result = engine.run(prices, strategy)
+
+    assert result["total_trades"] == 1
+    assert result["trades"][0]["reason"] == "take_profit"
+    assert result["trades"][0]["take_profit"] == 110
+    assert result["trades"][0]["reference_exit_price"] == 110
+
+
+def test_backtest_short_take_profit_exit():
+    engine = BacktestEngine(
+        initial_balance=200,
+        fee_rate=0,
+        slippage_rate=0,
+        allow_short=True,
+    )
+    prices = [
+        make_candle(100, 101, 99, 100),
+        make_candle(100, 101, 89, 90),
+        make_candle(90, 91, 88, 89),
+    ]
+
+    def strategy(history):
+        if len(history) == 1:
+            return {
+                "signal": "short",
+                "stop_loss": 105,
+                "take_profit": 90,
+                "short_approved": True,
+            }
+        return "hold"
+
+    result = engine.run(prices, strategy)
+
+    assert result["total_trades"] == 1
+    assert result["trades"][0]["reason"] == "take_profit"
+    assert result["trades"][0]["take_profit"] == 90
+    assert result["trades"][0]["reference_exit_price"] == 90
+
+
+def test_backtest_stop_loss_has_priority_when_stop_and_target_hit_same_candle():
+    engine = BacktestEngine(
+        initial_balance=200,
+        fee_rate=0,
+        slippage_rate=0,
+    )
+    prices = [
+        make_candle(100, 101, 99, 100),
+        make_candle(100, 111, 94, 100),
+        make_candle(100, 101, 99, 100),
+    ]
+
+    def strategy(history):
+        if len(history) == 1:
+            return {
+                "signal": "long",
+                "stop_loss": 95,
+                "take_profit": 110,
+            }
+        return "hold"
+
+    result = engine.run(prices, strategy)
+
+    assert result["total_trades"] == 1
+    assert result["trades"][0]["reason"] == "stop_loss"
+    assert result["trades"][0]["reference_exit_price"] == 95
+
+
+def test_backtest_rejects_take_profit_on_wrong_side():
+    engine = BacktestEngine(
+        initial_balance=200,
+        fee_rate=0,
+        slippage_rate=0,
+    )
+    prices = [
+        make_candle(100, 101, 99, 100),
+        make_candle(100, 103, 99, 102),
+        make_candle(102, 105, 101, 104),
+    ]
+
+    def strategy(history):
+        if len(history) == 1:
+            return {
+                "signal": "long",
+                "stop_loss": 95,
+                "take_profit": 99,
+            }
+        return "hold"
+
+    result = engine.run(prices, strategy)
+
+    assert result["total_trades"] == 0
