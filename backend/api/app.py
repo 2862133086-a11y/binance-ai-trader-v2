@@ -19,6 +19,14 @@ class PauseRequest(BaseModel):
     reason: str = Field(default="operator pause", min_length=1, max_length=256)
 
 
+class EmergencyCloseRequest(BaseModel):
+    reason: str = Field(
+        default="operator emergency close",
+        min_length=1,
+        max_length=256,
+    )
+
+
 def _bearer_matches(authorization, expected):
     if not isinstance(authorization, str) or not authorization.startswith("Bearer "):
         return False
@@ -251,6 +259,23 @@ def create_app(
             return action(actor=operator_id)
         except Exception as error:
             raise HTTPException(status_code=409, detail=str(error)) from None
+
+    @app.post("/api/v1/paper/emergency-close")
+    def emergency_close(
+        request: EmergencyCloseRequest,
+        operator_id=Depends(require_admin_access),
+        current_service=Depends(require_service),
+    ):
+        action = getattr(current_service, "emergency_close_position", None)
+        if not callable(action):
+            raise HTTPException(status_code=503, detail="紧急模拟平仓控制不可用")
+        try:
+            result = action(reason=request.reason, actor=operator_id)
+        except Exception as error:
+            raise HTTPException(status_code=409, detail="紧急模拟平仓操作失败") from None
+        if not isinstance(result, dict):
+            raise HTTPException(status_code=503, detail="紧急模拟平仓返回格式无效")
+        return result
 
     return app
 
