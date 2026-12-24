@@ -502,7 +502,9 @@ class PaperOrderStateStore:
             "SELECT account_key FROM paper_order_intents WHERE order_id=?",
             (order_id,),
         ).fetchone()
-        if row is not None and row["account_key"] != key:
+        if row is None:
+            raise RuntimeError("订单缺少有效账户intent，拒绝账户级操作")
+        if row["account_key"] != key:
             raise RuntimeError("订单不属于当前账户，拒绝修改")
 
     @staticmethod
