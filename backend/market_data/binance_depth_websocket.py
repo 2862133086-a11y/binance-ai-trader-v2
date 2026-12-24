@@ -203,16 +203,29 @@ class BinanceFuturesDepthWebSocket:
         for symbol in self.symbols:
             self._schedule_snapshot(symbol, "websocket_open")
 
+    def _invalidate_all_books(self, reason, status):
+        for symbol, synchronizer in self.synchronizers.items():
+            synchronizer.invalidate(reason)
+            self._notify_gap({
+                "symbol": symbol,
+                "status": status,
+                "message": reason,
+                "requires_new_snapshot": True,
+            })
+
     def on_close(self, ws, status_code, message):
         self.connected = False
+        self._invalidate_all_books(
+            f"WebSocket 已断开（{status_code}: {message}），本地订单簿失效",
+            "websocket_closed",
+        )
 
     def on_error(self, ws, error):
         self.connected = False
-        self._notify_gap({
-            "status": "websocket_error",
-            "message": str(error),
-            "requires_new_snapshot": True,
-        })
+        self._invalidate_all_books(
+            f"WebSocket 发生错误：{error}",
+            "websocket_error",
+        )
 
     def run_forever(self):
         streams = "/".join(
