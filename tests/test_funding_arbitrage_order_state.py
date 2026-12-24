@@ -138,3 +138,12 @@ def test_order_state_machine_rejects_same_direction_or_invalid_inputs():
             perpetual_quantity=1,
             created_at_ms=1,
         )
+
+def test_one_leg_rejected_without_fills_requires_cancelling_counter_leg():
+    machine = make_machine()
+    update(machine, "spot", "SUBMITTED", 0, None, 1_001)
+    update(machine, "perpetual", "SUBMITTED", 0, None, 1_002)
+    result = update(machine, "spot", "REJECTED", 0, None, 1_003, "rejected")
+
+    assert result["aggregate_status"] == "CANCEL_OTHER_LEG_REQUIRED"
+
