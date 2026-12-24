@@ -114,6 +114,27 @@ class FundingArbitrageExecutionCoordinator:
                 2 * self.paper_trader.fee_rate
                 + 2 * self.paper_trader.slippage_rate
             )
+            if residual_cost > 0:
+                adjustment = self.paper_trader.record_execution_adjustment_cost(
+                    residual_cost,
+                    reason="partial_fill_residual_emergency_unwind",
+                )
+                if adjustment.get("status") != "recorded":
+                    unwind = self.paper_trader.close_position(
+                        timestamp_ms=timestamp_ms + 1,
+                        spot_reference_price=spot_reference_price,
+                        perpetual_reference_price=perpetual_reference_price,
+                        reason="residual_cost_booking_failed",
+                    )
+                    event = {
+                        "status": "emergency_unwind",
+                        "reason": adjustment.get("reason", "尾差成本记账失败"),
+                        "position_opened": False,
+                        "unwind_status": unwind.get("status"),
+                        "mode": "paper_only",
+                    }
+                    self.events.append(event)
+                    return event
             event = {
                 "status": "opened",
                 "fill_fraction": round(scale, 8),
@@ -122,6 +143,7 @@ class FundingArbitrageExecutionCoordinator:
                 "perpetual_filled_usdt": round(perp_filled, 8),
                 "residual_unhedged_notional_usdt": round(residual_notional, 8),
                 "estimated_residual_unwind_cost_usdt": round(residual_cost, 8),
+                "residual_unwind_cost_booked": round(residual_cost, 8),
                 "paper_trade": result,
                 "mode": "paper_only",
             }
