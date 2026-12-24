@@ -158,6 +158,39 @@ def review_trade(trade):
     ):
         raise ValueError("交易记录的方向与成交价格关系不一致")
 
+    take_profit = trade.get("take_profit")
+    if take_profit is not None:
+        if not _valid_number(take_profit) or take_profit <= 0:
+            raise ValueError("止盈目标无效")
+        if (
+            side == "long" and take_profit <= values["entry_price"]
+        ) or (
+            side == "short" and take_profit >= values["entry_price"]
+        ):
+            raise ValueError("止盈目标方向与交易方向不一致")
+
+    if reason.strip() == "take_profit":
+        if take_profit is None:
+            raise ValueError("止盈平仓记录缺少止盈目标")
+        if (
+            side == "long"
+            and values["exit_reference_price"] < take_profit
+        ) or (
+            side == "short"
+            and values["exit_reference_price"] > take_profit
+        ):
+            raise ValueError("止盈平仓价格未触及止盈目标")
+
+    if reason.strip() == "stop_loss":
+        if (
+            side == "long"
+            and values["exit_reference_price"] > values["stop_loss"]
+        ) or (
+            side == "short"
+            and values["exit_reference_price"] < values["stop_loss"]
+        ):
+            raise ValueError("止损平仓价格未触及止损目标")
+
     entry_notional = (
         values["entry_price"] * values["quantity"]
     )
