@@ -1,0 +1,130 @@
+import threading
+
+import pytest
+
+from backend.trading.paper_order_state import PaperOrderStateStore
+
+
+def make_store(tmp_path):
+    return PaperOrderStateStore(tmp_path / "paper-orders.sqlite3")
+
+
+def test_order_lifecycle_partial_fill_cancel_and_late_fill(tmp_path):
+    store = make_store(tmp_path)
+    order = store.register_order("o-1", "BTCUSDT", "BUY", 2, created_at=10)
+    assert order.status == "NEW"
+    order = store.apply_event("o-1", event_id="e-1", status="SUBMITTED", expected_version=0, event_time=11)
+    order = store.apply_event("o-1", event_id="e-2", status="PARTIALLY_FILLED", filled_quantity=0.5, average_fill_price=100, expected_version=1, event_time=12)
+    assert order.remaining_quantity == pytest.approx(1.5)
+    order = store.apply_event("o-1", event_id="e-3", status="CANCEL_PENDING", expected_version=2, event_time=13)
+    order = store.apply_event("o-1", event_id="e-4", status="PARTIALLY_FILLED", filled_quantity=1, average_fill_price=101, expected_version=3, event_time=14)
+    order = store.apply_event("o-1", event_id="e-5", status="CANCELLED", expected_version=4, event_time=15)
+    assert order.status == "CANCELLED"
+    assert order.filled_quantity == pytest.approx(1)
+    assert order.remaining_quantity == pytest.approx(1)
+    assert order.is_terminal
+    assert len(store.list_events("o-1")) == 5
+
+
+def test_filled_requires_full_quantity_and_terminal_is_immutable(tmp_path):
+    store = make_store(tmp_path)
+    store.register_order("o-2", "ETHUSDT", "SELL", 3, created_at=1)
+    store.apply_event("o-2", event_id="s", status="SUBMITTED", event_time=2)
+    with pytest.raises(ValueError, match="等于订单数量"):
+        store.apply_event("o-2", event_id="bad-fill", status="FILLED", filled_quantity=2, average_fill_price=10, event_time=3)
+    filled = store.apply_event("o-2", event_id="fill", status="FILLED", filled_quantity=3, average_fill_price=10, event_time=3)
+    assert filled.status == "FILLED"
+    with pytest.raises(ValueError, match="终态"):
+        store.apply_event("o-2", event_id="late", status="CANCELLED", event_time=4)
+
+
+def test_event_idempotency_and_conflicting_reuse(tmp_path):
+    store = make_store(tmp_path)
+    store.register_order("o-3", "BTCUSDT", "BUY", 1, created_at=1)
+    first = store.apply_event("o-3", event_id="submit", status="SUBMITTED", event_time=2)
+    replay = store.apply_event("o-3", event_id="submit", status="SUBMITTED", event_time=2)
+    assert replay == first
+    with pytest.raises(ValueError, match="不同内容"):
+        store.apply_event("o-3", event_id="submit", status="CANCELLED", event_time=3)
+    assert len(store.list_events("o-3")) == 1
+
+
+def test_rejects_fill_regression_bad_average_and_invalid_transitions(tmp_path):
+    store = make_store(tmp_path)
+    store.register_order("o-4", "BTCUSDT", "BUY", 2, created_at=1)
+    store.apply_event("o-4", event_id="s", status="SUBMITTED", event_time=2)
+    store.apply_event("o-4", event_id="p", status="PARTIALLY_FILLED", filled_quantity=1, average_fill_price=10, event_time=3)
+    with pytest.raises(ValueError, match="不能倒退"):
+        store.apply_event("o-4", event_id="regress", status="PARTIALLY_FILLED", filled_quantity=0.5, average_fill_price=10, event_time=4)
+    with pytest.raises(ValueError, match="数值无效"):
+        store.apply_event("o-4", event_id="bad-price", status="FILLED", filled_quantity=2, average_fill_price=0, event_time=4)
+    with pytest.raises(ValueError, match="非法订单状态转换"):
+        store.apply_event("o-4", event_id="bad-transition", status="NEW", event_time=4)
+
+
+def test_timeout_expires_and_preserves_partial_fill(tmp_path):
+    store = make_store(tmp_path)
+    store.register_order("o-5", "BTCUSDT", "BUY", 2, created_at=100)
+    store.apply_event("o-5", event_id="s", status="SUBMITTED", event_time=101)
+    store.apply_event("o-5", event_id="p", status="PARTIALLY_FILLED", filled_quantity=0.25, average_fill_price=100, event_time=102)
+    with pytest.raises(ValueError, match="尚未达到"):
+        store.expire_order("o-5", event_id="early", now=110, timeout_seconds=30)
+    expired = store.expire_order("o-5", event_id="timeout", now=140, timeout_seconds=30)
+    assert expired.status == "EXPIRED"
+    assert expired.filled_quantity == pytest.approx(0.25)
+    assert expired.remaining_quantity == pytest.approx(1.75)
+
+
+def test_restart_recovers_state_and_recovery_is_fail_closed(tmp_path):
+    path = tmp_path / "persist.sqlite3"
+    store = PaperOrderStateStore(path)
+    store.register_order("o-6", "BTCUSDT", "BUY", 1, created_at=1)
+    store.apply_event("o-6", event_id="s", status="SUBMITTED", event_time=2)
+    recovered = PaperOrderStateStore(path)
+    state = recovered.get_recovery_status("o-6")
+    assert state["mode"] == "paper_only"
+    assert state["recovery_action"] == "reconcile_before_action"
+    assert state["automatic_resubmit_allowed"] is False
+
+
+def test_stale_version_is_rejected(tmp_path):
+    store = make_store(tmp_path)
+    store.register_order("o-7", "BTCUSDT", "BUY", 1, created_at=1)
+    store.apply_event("o-7", event_id="s", status="SUBMITTED", event_time=2)
+    with pytest.raises(RuntimeError, match="版本冲突"):
+        store.apply_event("o-7", event_id="c", status="CANCEL_PENDING", expected_version=0, event_time=3)
+
+
+def test_only_one_competing_worker_can_advance_same_order(tmp_path):
+    path = tmp_path / "race.sqlite3"
+    PaperOrderStateStore(path).register_order("o-8", "BTCUSDT", "BUY", 1, created_at=1)
+    workers = [PaperOrderStateStore(path), PaperOrderStateStore(path)]
+    outcomes = []
+    barrier = threading.Barrier(2)
+
+    def submit(index):
+        barrier.wait()
+        try:
+            result = workers[index].apply_event("o-8", event_id=f"submit-{index}", status="SUBMITTED", expected_version=0, event_time=2)
+            outcomes.append(result.status)
+        except RuntimeError:
+            outcomes.append("conflict")
+
+    threads = [threading.Thread(target=submit, args=(i,)) for i in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert sorted(outcomes) == ["SUBMITTED", "conflict"]
+    assert workers[0].get_order("o-8").version == 1
+
+
+def test_rejection_requires_reason_and_zero_fill(tmp_path):
+    store = make_store(tmp_path)
+    store.register_order("o-9", "BTCUSDT", "BUY", 1, created_at=1)
+    store.apply_event("o-9", event_id="s", status="SUBMITTED", event_time=2)
+    with pytest.raises(ValueError, match="必须记录原因"):
+        store.apply_event("o-9", event_id="r1", status="REJECTED", event_time=3)
+    rejected = store.apply_event("o-9", event_id="r2", status="REJECTED", rejection_reason="paper risk check failed", event_time=3)
+    assert rejected.status == "REJECTED"
+    assert rejected.rejection_reason == "paper risk check failed"
