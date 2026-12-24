@@ -23,6 +23,7 @@ from backend.market_data.kline_integrity_checker import (
     KlineIntegrityChecker,
 )
 from backend.risk.dynamic_stop_loss import calculate_dynamic_stop
+from backend.backtest.market_regime import classify_market_regimes
 from backend.risk.position_sizer import calculate_position_size
 from backend.risk.short_guard import check_short_permission
 from backend.strategy.order_book_analyzer import analyze_order_book
@@ -340,6 +341,16 @@ class TradingEngine:
         if atr.get("status") != "success":
             return _hold(symbol, "ATR数据不足，停止交易")
 
+        try:
+            regime_result = classify_market_regimes(klines)
+            market_regime = regime_result["regimes"][-1]
+        except (ArithmeticError, KeyError, TypeError, ValueError):
+            market_regime = {
+                "regime": "unavailable",
+                "trend": "unknown",
+                "volatility": "unknown",
+            }
+
         multi_timeframe = None
         if timeframe_klines is not None:
             multi_timeframe = analyze_multi_timeframe(
@@ -372,6 +383,7 @@ class TradingEngine:
                 "status": "hold",
                 "symbol": symbol,
                 **decision,
+                "market_regime": market_regime,
             }
 
         side = decision["decision"].lower()
@@ -493,6 +505,7 @@ class TradingEngine:
             "is_altcoin": is_altcoin,
             "short_approved": short_approved,
             "short_audit": short_audit,
+            "market_regime": market_regime,
         }
         if multi_timeframe is not None:
             result["multi_timeframe"] = multi_timeframe
