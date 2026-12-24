@@ -552,3 +552,23 @@ def test_paper_margin_provider_fails_closed_on_invalid_position_fields():
     )
 
     assert result == {}
+
+def test_funding_paper_runtime_reads_position_poll_and_reentry_cooldown():
+    config = FundingPaperExecutionConfig.from_env({
+        "FUNDING_PAPER_EXECUTION_ENABLED": "true",
+        "FUNDING_PAPER_POSITION_POLL_SECONDS": "7",
+        "FUNDING_PAPER_REENTRY_COOLDOWN_SECONDS": "900",
+    })
+    assert config.position_poll_interval_seconds == 7
+    assert config.reentry_cooldown_seconds == 900
+
+
+def test_funding_paper_runtime_rejects_invalid_position_poll_and_cooldown():
+    with pytest.raises(ValueError):
+        FundingPaperExecutionConfig(
+            enabled=True, position_poll_interval_seconds=0
+        )
+    with pytest.raises(ValueError):
+        FundingPaperExecutionConfig(
+            enabled=True, reentry_cooldown_seconds=86_401
+        )
