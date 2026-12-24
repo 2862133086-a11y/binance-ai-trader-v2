@@ -35,6 +35,8 @@ def assess_funding_arbitrage_risk(
     max_holding_hours=72,
     max_data_age_ms=30_000,
     max_loss_usdt=None,
+    estimated_close_fee_rate=0.001,
+    estimated_close_slippage_rate=0.0005,
 ):
     """评估套利仓位基差、腿间偏离、保证金、持有时长和未实现损益。
 
@@ -54,6 +56,8 @@ def assess_funding_arbitrage_risk(
         "max_basis_deviation_rate": max_basis_deviation_rate,
         "max_leg_notional_mismatch_rate": max_leg_notional_mismatch_rate,
         "max_holding_hours": max_holding_hours,
+        "estimated_close_fee_rate": estimated_close_fee_rate,
+        "estimated_close_slippage_rate": estimated_close_slippage_rate,
     }
     if max_loss_usdt is not None:
         numeric["max_loss_usdt"] = max_loss_usdt
@@ -72,6 +76,12 @@ def assess_funding_arbitrage_risk(
     if not 0 < max_leg_notional_mismatch_rate <= 0.5:
         return {"status": "invalid", "decision": "PAUSE_AND_REFRESH",
                 "reasons": ["双腿名义金额偏差阈值无效"]}
+    if not 0 <= estimated_close_fee_rate <= 0.01:
+        return {"status": "invalid", "decision": "PAUSE_AND_REFRESH",
+                "reasons": ["预计平仓手续费率无效"]}
+    if not 0 <= estimated_close_slippage_rate <= 0.02:
+        return {"status": "invalid", "decision": "PAUSE_AND_REFRESH",
+                "reasons": ["预计平仓滑点率无效"]}
     if max_holding_hours <= 0 or max_holding_hours > 24 * 365:
         return {"status": "invalid", "decision": "PAUSE_AND_REFRESH",
                 "reasons": ["最大持有时间无效"]}
@@ -131,10 +141,20 @@ def assess_funding_arbitrage_risk(
     funding = position.get("funding_income_usdt", 0.0)
     opening_fees = position.get("opening_fees_usdt", 0.0)
     borrow_cost = position.get("borrow_cost_usdt", 0.0)
-    if not all(_finite(v) for v in (funding, opening_fees, borrow_cost)):
+    if (
+        not all(_finite(v) for v in (funding, opening_fees, borrow_cost))
+        or opening_fees < 0
+        or borrow_cost < 0
+    ):
         return {"status": "invalid", "decision": "PAUSE_AND_REFRESH",
                 "reasons": ["持仓累计资金费或成本字段无效"]}
-    unrealized_net = spot_pnl + perp_pnl + funding - opening_fees - borrow_cost
+    estimated_close_cost = (spot_notional + perp_notional) * (
+        estimated_close_fee_rate + estimated_close_slippage_rate
+    )
+    unrealized_net = (
+        spot_pnl + perp_pnl + funding - opening_fees - borrow_cost
+        - estimated_close_cost
+    )
     holding_hours = (timestamp_ms - opened_at) / 3_600_000
     margin_coverage = margin_equity_usdt / maintenance_margin_usdt
 
@@ -157,6 +177,7 @@ def assess_funding_arbitrage_risk(
         "entry_basis_rate": round(entry_basis, 8),
         "current_basis_rate": round(current_basis, 8),
         "basis_deviation_rate": round(basis_deviation, 8),
+        "estimated_close_cost_usdt": round(estimated_close_cost, 8),
         "unrealized_net_pnl_usdt": round(unrealized_net, 8),
         "margin_coverage_ratio": round(margin_coverage, 8),
         "holding_hours": round(holding_hours, 8),
