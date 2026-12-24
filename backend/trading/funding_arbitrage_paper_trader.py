@@ -369,10 +369,14 @@ class FundingArbitragePaperTrader:
             amount = float(amount_usdt)
             if amount > self.balance:
                 return self._reject("执行调整成本超过模拟账户余额")
+            before = self._capture_mutable_state()
             self.balance -= amount
             self.position["execution_adjustment_cost_usdt"] = (
                 self.position.get("execution_adjustment_cost_usdt", 0.0) + amount
             )
+            persistence_error = self._persist_mutation(before)
+            if persistence_error is not None:
+                return self._reject(f"执行调整成本持久化失败并已回滚：{persistence_error}")
             return {
                 "status": "recorded",
                 "amount_usdt": round(amount, 8),
