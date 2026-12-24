@@ -388,17 +388,73 @@ def test_negative_funding_settlement_requires_spot_price_for_borrow_cost():
     assert trader.balance == before
     assert trader.position["funding_events"] == 0
 
-def test_standalone_emergency_cost_cannot_overdraw_paper_balance():
+def test_standalone_emergency_cost_records_insolvency_and_blocks_new_entries():
     trader = make_trader()
     result = trader.record_standalone_execution_cost(
         201,
-        reason="test_overdraft",
+        reason="test_emergency_overrun",
         timestamp_ms=1_000,
     )
 
-    assert result["status"] == "rejected"
-    assert trader.balance == 200
-    assert trader.get_state()["execution_event_count"] == 0
+    assert result["status"] == "recorded"
+    assert trader.balance == -1
+    assert trader.bankrupt is True
+    assert trader.get_state()["bankrupt"] is True
+    assert trader.get_state()["execution_event_count"] == 1
+
+    rejected = trader.open_position(
+        candidate(),
+        timestamp_ms=1_001,
+        spot_reference_price=100_000,
+        perpetual_reference_price=100_000,
+    )
+    assert rejected["status"] == "rejected"
+    assert "破产" in rejected["reason"]
+
+
+def test_bankrupt_arbitrage_account_persists_and_restores(tmp_path):
+    store = FundingArbitrageAccountStore(str(tmp_path / "bankrupt.sqlite3"))
+    try:
+        trader = make_trader(state_store=store, account_key="bankrupt-account")
+        result = trader.record_standalone_execution_cost(
+            201,
+            reason="persisted_emergency_overrun",
+            timestamp_ms=1_000,
+        )
+        assert result["status"] == "recorded"
+        assert trader.balance == -1
+        assert trader.bankrupt is True
+
+        recovered = make_trader(
+            state_store=store,
+            account_key="bankrupt-account",
+        )
+        assert recovered.balance == -1
+        assert recovered.bankrupt is True
+        assert recovered.get_state()["bankrupt"] is True
+    finally:
+        store.close()
+
+
+def test_position_adjustment_cost_can_record_overrun_without_losing_open_position():
+    trader = make_trader()
+    opened = trader.open_position(
+        candidate(),
+        timestamp_ms=1_000,
+        spot_reference_price=100_000,
+        perpetual_reference_price=100_000,
+    )
+    assert opened["status"] == "opened"
+
+    result = trader.record_execution_adjustment_cost(
+        500,
+        reason="extreme_residual_unwind_cost",
+    )
+
+    assert result["status"] == "recorded"
+    assert trader.balance < 0
+    assert trader.bankrupt is True
+    assert trader.position is not None
 
 def test_standalone_emergency_cost_can_be_booked_while_another_position_is_open():
     trader = make_trader()
