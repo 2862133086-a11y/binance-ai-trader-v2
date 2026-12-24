@@ -139,7 +139,7 @@ def test_paper_runtime_requires_candidate_to_match_report_symbol(tmp_path):
     bad["symbol"] = "ETHUSDT"
     runtime, trader, research, store = make_runtime(
         tmp_path,
-        [{"symbol": "BTCUSDT", "decision": "SIMULATED_CANDIDATE", "candidate": bad}],
+        [{"status": "success", "execution_enabled": False, "symbol": "BTCUSDT", "decision": "SIMULATED_CANDIDATE", "candidate": bad}],
     )
     result = runtime.run_once()
     assert result["status"] == "error"
