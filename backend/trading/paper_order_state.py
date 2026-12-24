@@ -9,7 +9,9 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 import sqlite3
+import tempfile
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -523,6 +525,138 @@ class PaperOrderStateStore:
             except Exception:
                 db.rollback()
                 raise
+
+
+    @staticmethod
+    def verify_backup(backup_path: str | Path) -> dict[str, Any]:
+        """只读验证纸面账户SQLite备份的完整性、外键、快照JSON和intent哈希。"""
+        path = Path(backup_path)
+        if not path.is_file():
+            raise FileNotFoundError(f"备份文件不存在：{path}")
+        try:
+            connection = sqlite3.connect(
+                f"file:{path.resolve()}?mode=ro", uri=True, timeout=10
+            )
+            connection.row_factory = sqlite3.Row
+            connection.execute("PRAGMA query_only = ON")
+            integrity = connection.execute("PRAGMA integrity_check").fetchone()[0]
+            if integrity != "ok":
+                raise ValueError(f"SQLite integrity_check失败：{integrity}")
+            foreign_key_errors = connection.execute("PRAGMA foreign_key_check").fetchall()
+            if foreign_key_errors:
+                raise ValueError("备份存在外键完整性错误")
+            tables = {
+                row["name"] for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                ).fetchall()
+            }
+            required = {
+                "paper_orders", "paper_order_events", "paper_order_intents",
+                "paper_account_snapshots", "paper_account_leases",
+            }
+            if not required.issubset(tables):
+                raise ValueError("备份缺少必要的纸面交易数据表")
+            accounts = connection.execute(
+                "SELECT payload_json FROM paper_account_snapshots"
+            ).fetchall()
+            for row in accounts:
+                payload = json.loads(row["payload_json"])
+                if not isinstance(payload, dict):
+                    raise ValueError("账户快照必须是JSON对象")
+            intents = connection.execute(
+                "SELECT payload_json, payload_hash FROM paper_order_intents"
+            ).fetchall()
+            for row in intents:
+                payload = json.loads(row["payload_json"])
+                if not isinstance(payload, dict):
+                    raise ValueError("订单intent必须是JSON对象")
+                canonical = json.dumps(
+                    payload, ensure_ascii=False, allow_nan=False,
+                    sort_keys=True, separators=(",", ":"),
+                )
+                digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+                if digest != row["payload_hash"]:
+                    raise ValueError("订单intent哈希校验失败")
+            counts = {
+                "account_count": len(accounts),
+                "order_count": connection.execute("SELECT COUNT(*) FROM paper_orders").fetchone()[0],
+                "intent_count": len(intents),
+                "event_count": connection.execute("SELECT COUNT(*) FROM paper_order_events").fetchone()[0],
+            }
+            connection.close()
+        except (sqlite3.DatabaseError, json.JSONDecodeError) as error:
+            raise ValueError(f"备份文件无法读取或结构损坏：{error}") from error
+        digest = hashlib.sha256()
+        with path.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(chunk)
+        return {
+            "valid": True, "integrity_check": "ok", "foreign_key_errors": 0,
+            "sha256": digest.hexdigest(), **counts,
+        }
+
+    @staticmethod
+    def _copy_database_atomically(source_path: str | Path, destination_path: str | Path):
+        source = Path(source_path)
+        destination = Path(destination_path)
+        if str(source_path) == ":memory:":
+            raise ValueError("内存数据库不能执行持久化备份")
+        if not source.is_file():
+            raise FileNotFoundError(f"源数据库不存在：{source}")
+        if source.resolve() == destination.resolve():
+            raise ValueError("源数据库与目标文件不能相同")
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        if destination.exists():
+            raise FileExistsError(f"目标文件已存在，拒绝覆盖：{destination}")
+        fd, temporary_name = tempfile.mkstemp(
+            prefix=f".{destination.name}.", suffix=".tmp", dir=str(destination.parent)
+        )
+        os.close(fd)
+        try:
+            source_db = sqlite3.connect(str(source), timeout=30)
+            destination_db = sqlite3.connect(temporary_name, timeout=30)
+            try:
+                source_db.backup(destination_db)
+                destination_db.commit()
+                integrity = destination_db.execute("PRAGMA integrity_check").fetchone()[0]
+                if integrity != "ok":
+                    raise ValueError(f"备份完整性校验失败：{integrity}")
+            finally:
+                destination_db.close()
+                source_db.close()
+            os.chmod(temporary_name, 0o600)
+            with open(temporary_name, "rb") as stream:
+                os.fsync(stream.fileno())
+            PaperOrderStateStore.verify_backup(temporary_name)
+            os.replace(temporary_name, destination)
+            try:
+                directory_fd = os.open(destination.parent, os.O_RDONLY)
+                try:
+                    os.fsync(directory_fd)
+                finally:
+                    os.close(directory_fd)
+            except OSError:
+                pass
+        except Exception:
+            try:
+                os.unlink(temporary_name)
+            except FileNotFoundError:
+                pass
+            raise
+        return destination
+
+    def backup_to(self, destination_path: str | Path) -> dict[str, Any]:
+        """生成不可覆盖的原子SQLite备份，并在发布前完成完整性核验。"""
+        destination = self._copy_database_atomically(self.database_path, destination_path)
+        return {"path": str(destination), **self.verify_backup(destination)}
+
+    @classmethod
+    def restore_to_new_path(cls, backup_path: str | Path, destination_path: str | Path):
+        """只恢复到全新路径，绝不覆盖现有/正在运行的账户数据库。"""
+        cls.verify_backup(backup_path)
+        destination = cls._copy_database_atomically(backup_path, destination_path)
+        cls.verify_backup(destination)
+        return cls(destination)
 
     def get_order_intent(self, account_key: str, order_id: str) -> dict[str, Any] | None:
         key = self._account_key(account_key)
