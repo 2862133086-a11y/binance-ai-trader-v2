@@ -173,13 +173,14 @@ class FundingArbitragePaperRuntime:
                     "automatic_retry_allowed": False,
                     "account": account,
                 }
+            self.stop_event.set()
             return {
                 "status": "blocked",
                 "mode": "paper_only",
                 "paper_execution_enabled": True,
                 "live_trading_enabled": False,
                 "attempted": False,
-                "reason": "模拟账户已破产或权益耗尽，禁止开新仓",
+                "reason": "模拟账户已破产或权益耗尽，停止运行并禁止开新仓",
             }
         if self._settlement_halted:
             return {
@@ -530,7 +531,7 @@ def main(argv=None):
         last_result = result.get("last_result") if isinstance(result, dict) else None
         if (
             isinstance(last_result, dict)
-            and last_result.get("status") in {"error", "reconciliation_required", "data_unavailable"}
+            and last_result.get("status") in {"error", "reconciliation_required", "data_unavailable", "blocked"}
         ):
             return 1
         return 0 if result.get("status") == "stopped" else 1
