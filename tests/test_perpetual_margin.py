@@ -147,7 +147,12 @@ def test_rejects_discontinuous_maintenance_tier_schedule():
             "maintenance_amount": 20,
         },
     ]
-    result = calculate(side="short", entry_price=10_000, tiers=discontinuous)
+    result = calculate(
+        side="short",
+        entry_price=10_000,
+        mark_price=10_000,
+        tiers=discontinuous,
+    )
 
     assert result["status"] == "rejected"
     assert "不连续" in result["reason"]
