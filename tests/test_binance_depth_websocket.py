@@ -175,9 +175,11 @@ def test_inflight_snapshot_cannot_restore_book_after_disconnect():
         assert release_fetch.wait(timeout=2)
         return rest_snapshot(200)
 
+    published = []
     client = BinanceFuturesDepthWebSocket(
         ["BTCUSDT"],
         snapshot_fetcher=delayed_snapshot,
+        on_book=published.append,
         snapshot_retries=0,
     )
     client.on_open(None)
@@ -186,6 +188,7 @@ def test_inflight_snapshot_cannot_restore_book_after_disconnect():
     release_fetch.set()
     join_workers(client)
     assert client.synchronizers["BTCUSDT"].snapshot()["status"] == "error"
+    assert published == []
 
 
 def test_reconnect_starts_new_snapshot_and_old_worker_cannot_overwrite_it():
