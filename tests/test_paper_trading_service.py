@@ -1473,3 +1473,26 @@ def test_service_lease_owner_is_enforced_by_sqlite_atomic_account_commit(tmp_pat
         trader._persist_state(balance=trader.balance - 1)
     assert trader.position is None
     assert store.load_account_snapshot("service-lease-fence")["state"]["balance"] == 200
+
+
+def test_full_execution_is_blocked_when_recovery_finds_active_order(monkeypatch):
+    calls = []
+    service, trader = make_service(
+        monkeypatch,
+        price_source=lambda symbol: calls.append("ticker"),
+        order_book_source=lambda symbol: calls.append("order_book"),
+    )
+    service.order_state_store.register_order_with_intent(
+        "startup-active-order", "BTCUSDT", "BUY", 0.01,
+        account_key=service.account_key,
+        intent={
+            "intent_type": "OPEN", "symbol": "BTCUSDT", "side": "long",
+            "quantity": 0.01, "stop_loss": 95, "take_profit": None,
+            "is_altcoin": False, "short_approved": False,
+        },
+    )
+    result = service.evaluate_symbol("BTCUSDT", execute=True)
+    assert result["status"] == "reconciliation_required"
+    assert result["active_order_ids"] == ["startup-active-order"]
+    assert calls == []
+    assert trader.position is None
