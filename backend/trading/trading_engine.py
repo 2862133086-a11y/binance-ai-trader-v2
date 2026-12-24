@@ -5,7 +5,11 @@
 本模块只调用 PaperTrader，不提供真实下单能力。
 """
 
+import hashlib
+import hmac
+import json
 import math
+import secrets
 import time
 
 from backend.market_data.data_validator import (
