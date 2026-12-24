@@ -1,0 +1,126 @@
+"""双腿套利模拟成交协调器。
+
+显式模拟部分成交、单腿失败和紧急撤单/平仓成本。
+不连接交易所下单接口；成交比例由测试或模拟撮合器提供。
+"""
+import math
+import threading
+
+
+class FundingArbitrageExecutionCoordinator:
+    def __init__(self, paper_trader, *, max_leg_mismatch_percent=0.01):
+        if not isinstance(max_leg_mismatch_percent, (int, float)) or isinstance(max_leg_mismatch_percent, bool):
+            raise ValueError("双腿偏差阈值必须为有限数字")
+        if not math.isfinite(float(max_leg_mismatch_percent)) or not 0 <= max_leg_mismatch_percent <= 0.05:
+            raise ValueError("双腿偏差阈值必须在0到5%之间")
+        if not callable(getattr(paper_trader, "open_position", None)):
+            raise ValueError("必须提供套利模拟交易器")
+        self.paper_trader = paper_trader
+        self.max_leg_mismatch_percent = float(max_leg_mismatch_percent)
+        self.events = []
+        self._lock = threading.RLock()
+
+    @staticmethod
+    def _reject(reason):
+        return {"status": "rejected", "reason": reason, "mode": "paper_only"}
+
+    def execute_open(
+        self, candidate, *, timestamp_ms, spot_reference_price,
+        perpetual_reference_price, spot_fill_fraction,
+        perpetual_fill_fraction,
+    ):
+        """按两腿模拟成交比例开仓；不平衡成交会模拟紧急撤退。"""
+        with self._lock:
+            fractions = (spot_fill_fraction, perpetual_fill_fraction)
+            if any(
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or not math.isfinite(float(value))
+                or not 0 <= value <= 1
+                for value in fractions
+            ):
+                return self._reject("两腿成交比例必须是0到1之间的有限数字")
+            if not isinstance(candidate, dict) or candidate.get("decision") != "SIMULATED_CANDIDATE" or candidate.get("status") != "eligible":
+                return self._reject("候选机会未通过模拟准入")
+            if self.paper_trader.get_state().get("has_open_position"):
+                return self._reject("模拟账户已有未平仓套利仓位")
+            spot_notional = candidate.get("spot_notional_usdt")
+            perp_notional = candidate.get("perpetual_notional_usdt")
+            if any(
+                isinstance(value, bool) or not isinstance(value, (int, float))
+                or not math.isfinite(float(value)) or value <= 0
+                for value in (spot_notional, perp_notional)
+            ):
+                return self._reject("候选双腿名义金额无效")
+
+            spot_filled = float(spot_notional) * float(spot_fill_fraction)
+            perp_filled = float(perp_notional) * float(perpetual_fill_fraction)
+            if spot_filled == 0 and perp_filled == 0:
+                event = {
+                    "status": "no_fill", "spot_filled_usdt": 0.0,
+                    "perpetual_filled_usdt": 0.0, "mode": "paper_only",
+                }
+                self.events.append(event)
+                return event
+
+            denominator = max(spot_filled, perp_filled)
+            mismatch = abs(spot_filled - perp_filled) / denominator
+            if spot_filled <= 0 or perp_filled <= 0 or mismatch > self.max_leg_mismatch_percent:
+                # 保守模拟已成交腿立即按不利滑点退出；估算往返费用及退出滑点。
+                fee_rate = self.paper_trader.fee_rate
+                slippage_rate = self.paper_trader.slippage_rate
+                emergency_cost = (
+                    (spot_filled + perp_filled) * fee_rate
+                    + (spot_filled + perp_filled) * slippage_rate
+                )
+                event = {
+                    "status": "emergency_unwind",
+                    "reason": "双腿未成交或成交偏差超过阈值，模拟撤退已成交敞口",
+                    "spot_filled_usdt": round(spot_filled, 8),
+                    "perpetual_filled_usdt": round(perp_filled, 8),
+                    "leg_mismatch_percent": round(mismatch * 100, 8),
+                    "estimated_emergency_cost_usdt": round(emergency_cost, 8),
+                    "position_opened": False,
+                    "mode": "paper_only",
+                }
+                self.events.append(event)
+                return event
+
+            scale = min(float(spot_fill_fraction), float(perpetual_fill_fraction))
+            scaled_candidate = dict(candidate)
+            scaled_candidate["spot_notional_usdt"] = float(spot_notional) * scale
+            scaled_candidate["perpetual_notional_usdt"] = float(perp_notional) * scale
+            result = self.paper_trader.open_position(
+                scaled_candidate,
+                timestamp_ms=timestamp_ms,
+                spot_reference_price=spot_reference_price,
+                perpetual_reference_price=perpetual_reference_price,
+            )
+            if result.get("status") != "opened":
+                event = {
+                    "status": "rejected",
+                    "reason": result.get("reason", "模拟账户拒绝开仓"),
+                    "position_opened": False,
+                    "mode": "paper_only",
+                }
+                self.events.append(event)
+                return event
+            event = {
+                "status": "opened",
+                "fill_fraction": round(scale, 8),
+                "spot_filled_usdt": round(spot_filled, 8),
+                "perpetual_filled_usdt": round(perp_filled, 8),
+                "paper_trade": result,
+                "mode": "paper_only",
+            }
+            self.events.append(event)
+            return event
+
+    def get_state(self):
+        with self._lock:
+            return {
+                "mode": "paper_only",
+                "event_count": len(self.events),
+                "events": [dict(event) for event in self.events],
+                "has_open_position": self.paper_trader.get_state().get("has_open_position", False),
+            }
