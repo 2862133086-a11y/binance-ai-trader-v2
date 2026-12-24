@@ -28,6 +28,16 @@ class FakeResearchRuntime:
         }
 
 
+class FakeSettlementScheduler:
+    def __init__(self, result):
+        self.result = result
+        self.calls = 0
+
+    def run_once(self):
+        self.calls += 1
+        return self.result
+
+
 def candidate():
     now = int(time.time() * 1000)
     # 使用与生产准入相同的输出契约构造一个已通过准入的纸面候选。
@@ -207,3 +217,90 @@ def test_paper_runtime_config_requires_supported_book_age_and_allows_zero_skew()
         max_receive_skew_ms=0,
     )
     assert config.max_receive_skew_ms == 0
+
+def test_paper_runtime_settles_existing_position_before_reporting_active(tmp_path):
+    runtime, trader, research, store = make_runtime(tmp_path, [])
+    trader.position = {"symbol": "BTCUSDT"}
+    scheduler = FakeSettlementScheduler({
+        "status": "settled",
+        "count": 1,
+        "live_trading_enabled": False,
+    })
+    runtime.settlement_scheduler = scheduler
+
+    result = runtime.run_once()
+
+    assert result["status"] == "position_active"
+    assert result["settlement"]["status"] == "settled"
+    assert result["settlement_monitoring_enabled"] is True
+    assert scheduler.calls == 1
+    assert research.calls == 0
+    store.close()
+
+
+def test_paper_runtime_halts_after_unknown_settlement_and_never_retries(tmp_path):
+    runtime, trader, research, store = make_runtime(tmp_path, [])
+    trader.position = {"symbol": "BTCUSDT"}
+    scheduler = FakeSettlementScheduler({
+        "status": "reconciliation_required",
+        "reason": "unknown ledger outcome",
+    })
+    runtime.settlement_scheduler = scheduler
+
+    first = runtime.run_once()
+    second = runtime.run_once()
+
+    assert first["status"] == "reconciliation_required"
+    assert first["automatic_retry_allowed"] is False
+    assert second["status"] == "reconciliation_required"
+    assert scheduler.calls == 1
+    assert runtime.stop_event.is_set()
+    assert research.calls == 0
+    store.close()
+
+
+def test_paper_runtime_retries_data_unavailable_without_opening(tmp_path):
+    runtime, trader, research, store = make_runtime(tmp_path, [])
+    trader.position = {"symbol": "BTCUSDT"}
+    scheduler = FakeSettlementScheduler({
+        "status": "data_unavailable",
+        "reason": "public settlement endpoint unavailable",
+    })
+    runtime.settlement_scheduler = scheduler
+
+    first = runtime.run_once()
+    second = runtime.run_once()
+
+    assert first["status"] == "data_unavailable"
+    assert second["status"] == "data_unavailable"
+    assert scheduler.calls == 2
+    assert research.calls == 0
+    assert not runtime.stop_event.is_set()
+    store.close()
+
+
+def test_paper_runtime_rejects_settlement_position_mismatch(tmp_path):
+    runtime, trader, research, store = make_runtime(tmp_path, [])
+    trader.position = {"symbol": "BTCUSDT"}
+    scheduler = FakeSettlementScheduler({"status": "no_position"})
+    runtime.settlement_scheduler = scheduler
+
+    result = runtime.run_once()
+
+    assert result["status"] == "reconciliation_required"
+    assert scheduler.calls == 1
+    assert runtime.stop_event.is_set()
+    assert research.calls == 0
+    store.close()
+
+
+def test_paper_runtime_config_validates_settlement_batch_limit():
+    with pytest.raises(ValueError, match="max_settlement_events_per_cycle"):
+        FundingPaperExecutionConfig(
+            enabled=True, max_settlement_events_per_cycle=51
+        )
+    config = FundingPaperExecutionConfig(
+        enabled=True, max_receive_skew_ms=0,
+        max_settlement_events_per_cycle=25,
+    )
+    assert config.max_settlement_events_per_cycle == 25
