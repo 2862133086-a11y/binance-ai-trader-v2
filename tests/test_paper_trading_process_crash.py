@@ -136,15 +136,17 @@ def test_os_process_exit_inside_sqlite_transaction_rolls_back_all_fill_writes(tm
 import os
 import sys
 import time
+from contextlib import contextmanager
 from backend.trading.paper_order_state import PaperOrderStateStore
 from backend.trading.paper_trader import PaperTrader
 
 store = PaperOrderStateStore(sys.argv[1])
 connect = store._connect
+@contextmanager
 def connect_with_kill_function():
-    db = connect()
-    db.create_function("kill_process_now", 0, lambda: os._exit(74))
-    return db
+    with connect() as db:
+        db.create_function("kill_process_now", 0, lambda: os._exit(74))
+        yield db
 store._connect = connect_with_kill_function
 with store._connect() as db:
     db.execute(
