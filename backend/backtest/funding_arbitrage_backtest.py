@@ -97,7 +97,7 @@ def build_funding_arbitrage_backtest_signal_from_store(
         if forecast_snapshot is None:
             return {
                 "status": "skipped",
-                "reason": f"入场时点缺少结算时间{target_time}对应的新鲜预测快照",
+                "reason": f"入场时点没有可用的结算时间{target_time}对应的新鲜预测快照",
             }
         forecast_events.append({
             "funding_time_ms": target_time,
