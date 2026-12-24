@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hmac
+import time
 from dataclasses import asdict, is_dataclass
 import os
 from typing import Callable
@@ -31,6 +32,7 @@ def create_app(
     runtime_status_provider: Callable[[], dict] | None = None,
     api_key=None,
     admin_key=None,
+    funding_history_store=None,
     allowed_hosts=None,
     cors_origins=None,
 ):
@@ -166,6 +168,27 @@ def create_app(
             "trading_paused": bool(control.get("paused", False)),
             "control_version": control.get("version"),
         }
+
+    @app.get("/api/v1/funding-arbitrage/opportunities")
+    def funding_opportunities(
+        lookback_days: int = 7,
+        limit: int = 100,
+        _authenticated=Depends(require_read_access),
+    ):
+        if funding_history_store is None:
+            raise HTTPException(status_code=503, detail="资金费研究历史库未连接")
+        if not 1 <= lookback_days <= 3650 or not 1 <= limit <= 500:
+            raise HTTPException(status_code=422, detail="查询范围或limit超出允许值")
+        now_ms = int(time.time() * 1000)
+        try:
+            rows = funding_history_store.load_all_opportunity_snapshots(
+                start_time_ms=now_ms - lookback_days * 86_400_000,
+                end_time_ms=now_ms,
+                limit=limit,
+            )
+        except (ValueError, RuntimeError):
+            raise HTTPException(status_code=503, detail="资金费机会查询暂不可用") from None
+        return {"count": len(rows), "opportunities": rows}
 
     @app.get("/api/v1/paper/review")
     def paper_review(
