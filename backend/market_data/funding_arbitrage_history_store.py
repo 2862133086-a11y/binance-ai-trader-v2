@@ -98,6 +98,15 @@ class FundingArbitrageHistoryStore:
                 "ON funding_forecasts(symbol, forecast_timestamp_ms)"
             )
 
+    def __enter__(self):
+        with self._lock:
+            self._require_open()
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        self.close()
+        return False
+
     def close(self):
         with self._lock:
             if self._connection is not None:
