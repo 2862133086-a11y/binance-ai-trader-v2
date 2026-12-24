@@ -18,7 +18,7 @@ def make_trade(
     trader.open_position(
         symbol="DOGEUSDT" if is_altcoin else "BTCUSDT",
         side=side,
-        quantity=0.1,
+        quantity=0.05 if is_altcoin else 0.1,
         entry_price=100,
         stop_loss=95 if side == "long" else 105,
         take_profit=110 if side == "long" else 90,
