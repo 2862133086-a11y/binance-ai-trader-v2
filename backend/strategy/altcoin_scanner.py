@@ -18,6 +18,7 @@ class AltcoinAnomalyScanner:
     EXCLUDED_BASE_ASSETS = {
         "BTC",
         "ETH",
+        "USDT",
         "USDC",
         "FDUSD",
         "TUSD",
