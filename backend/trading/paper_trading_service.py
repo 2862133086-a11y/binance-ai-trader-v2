@@ -68,6 +68,12 @@ class PaperTradingService:
             ):
                 raise ValueError("价格异动阈值必须在0和1之间")
 
+        if (
+            self.max_altcoin_price_jump_pct
+            > self.max_price_jump_pct
+        ):
+            raise ValueError("山寨币价格异动阈值不能宽于普通币")
+
         if not isinstance(
             self.market_data_monitor,
             MarketDataMonitor,
@@ -105,6 +111,14 @@ class PaperTradingService:
     ):
         """获取已收盘K线并分析；execute=True时只执行模拟交易。"""
 
+        if not isinstance(symbol, str) or not symbol.strip():
+            return {
+                "status": "rejected",
+                "reason": "交易对名称无效",
+            }
+
+        symbol = symbol.strip().upper()
+
         if not isinstance(execute, bool):
             return {
                 "status": "rejected",
@@ -123,7 +137,10 @@ class PaperTradingService:
             limit=limit,
         )
 
-        if klines_result.get("status") != "success":
+        if (
+            not isinstance(klines_result, dict)
+            or klines_result.get("status") != "success"
+        ):
             return {
                 "status": "error",
                 "reason": klines_result.get(
@@ -140,7 +157,10 @@ class PaperTradingService:
             is_altcoin=is_altcoin,
         )
 
-        if analysis.get("status") != "success":
+        if (
+            not isinstance(analysis, dict)
+            or analysis.get("status") != "success"
+        ):
             return analysis
 
         if not execute:
@@ -160,7 +180,7 @@ class PaperTradingService:
                 "analysis": analysis,
             }
 
-        if quote.get("symbol") != symbol.strip().upper():
+        if quote.get("symbol") != symbol:
             return {
                 "status": "rejected",
                 "reason": "最新价格交易对与请求交易对不一致",
