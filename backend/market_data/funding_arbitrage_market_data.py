@@ -13,6 +13,8 @@ from urllib.parse import urlencode
 from urllib.request import urlopen
 from urllib.error import HTTPError, URLError
 
+from .http_client import request_json
+
 
 SPOT_BASE_URL = "https://api.binance.com"
 FUTURES_BASE_URL = "https://fapi.binance.com"
@@ -21,8 +23,7 @@ DEFAULT_FUNDING_INTERVAL_HOURS = 8
 
 
 def _get_json(url):
-    with urlopen(url, timeout=REQUEST_TIMEOUT) as response:
-        return json.loads(response.read().decode("utf-8"))
+    return request_json(url, timeout=REQUEST_TIMEOUT, opener=urlopen)
 
 
 def _finite_positive(value):
