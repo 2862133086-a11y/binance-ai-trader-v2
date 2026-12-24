@@ -1,0 +1,140 @@
+"""FastAPI控制面认证、权限和模拟账户路由测试。"""
+
+from types import SimpleNamespace
+
+from fastapi.testclient import TestClient
+
+from backend.api.app import create_app
+
+
+READ_KEY = "r" * 32
+ADMIN_KEY = "a" * 32
+
+
+class FakeService:
+    def __init__(self):
+        self.account_key = "paper-test"
+        self.trading_engine = SimpleNamespace(
+            paper_trader=SimpleNamespace(
+                get_state=lambda: {
+                    "balance": 200.0,
+                    "has_open_position": False,
+                    "bankrupt": False,
+                }
+            )
+        )
+        self.order_state_store = SimpleNamespace(
+            list_orders=lambda **kwargs: [{"order_id": "paper-order-1"}]
+        )
+        self.actions = []
+
+    def get_market_data_health(self):
+        return {"status": "healthy", "accepted_count": 10}
+
+    def pause_new_entries(self, *, reason, actor):
+        self.actions.append(("pause", reason, actor))
+        return {"status": "paused", "actor": actor}
+
+    def resume_new_entries(self, *, actor):
+        self.actions.append(("resume", actor))
+        return {"status": "active", "actor": actor}
+
+
+def auth(key):
+    return {"Authorization": f"Bearer {key}"}
+
+
+def test_health_is_public_but_protected_routes_require_authentication():
+    service = FakeService()
+    client = TestClient(create_app(
+        service=service, api_key=READ_KEY, admin_key=ADMIN_KEY,
+    ))
+    assert client.get("/healthz").json() == {
+        "status": "ok", "mode": "paper_only",
+    }
+    assert client.get("/api/v1/paper/account").status_code == 401
+    assert client.get(
+        "/api/v1/paper/account", headers=auth(READ_KEY),
+    ).json()["balance"] == 200.0
+
+
+def test_read_api_exposes_status_health_account_and_orders():
+    service = FakeService()
+    client = TestClient(create_app(
+        service=service,
+        runtime_status_provider=lambda: {"status": "running", "mode": "paper_only"},
+        api_key=READ_KEY,
+        admin_key=ADMIN_KEY,
+    ))
+    headers = auth(READ_KEY)
+    assert client.get("/api/v1/runtime/status", headers=headers).json()["status"] == "running"
+    assert client.get("/api/v1/market-data/health", headers=headers).json()["status"] == "healthy"
+    orders = client.get("/api/v1/paper/orders", headers=headers).json()
+    assert orders["account_key"] == "paper-test"
+    assert orders["orders"][0]["order_id"] == "paper-order-1"
+
+
+def test_only_admin_token_can_pause_or_resume_and_actor_is_audited():
+    service = FakeService()
+    client = TestClient(create_app(
+        service=service, api_key=READ_KEY, admin_key=ADMIN_KEY,
+    ))
+    body = {"reason": "manual risk review"}
+    assert client.post(
+        "/api/v1/paper/pause", headers=auth(READ_KEY), json=body,
+    ).status_code == 401
+    pause_headers = {
+        **auth(ADMIN_KEY),
+        "X-Operator-ID": "risk-operator",
+    }
+    paused = client.post(
+        "/api/v1/paper/pause", headers=pause_headers, json=body,
+    )
+    assert paused.status_code == 200
+    assert paused.json()["actor"] == "risk-operator"
+    resumed = client.post(
+        "/api/v1/paper/resume", headers=pause_headers,
+    )
+    assert resumed.status_code == 200
+    assert service.actions == [
+        ("pause", "manual risk review", "risk-operator"),
+        ("resume", "risk-operator"),
+    ]
+
+
+def test_api_fails_closed_when_keys_or_service_are_missing():
+    missing_key = TestClient(create_app(service=FakeService()))
+    assert missing_key.get("/api/v1/paper/account").status_code == 503
+
+    missing_service = TestClient(create_app(
+        api_key=READ_KEY, admin_key=ADMIN_KEY,
+    ))
+    assert missing_service.get(
+        "/api/v1/paper/account", headers=auth(READ_KEY),
+    ).status_code == 503
+
+
+def test_api_rejects_short_secrets_and_missing_operator_identity():
+    import pytest
+
+    with pytest.raises(ValueError, match="至少24个字符"):
+        create_app(api_key="short")
+
+    client = TestClient(create_app(
+        service=FakeService(), api_key=READ_KEY, admin_key=ADMIN_KEY,
+    ))
+    assert client.post(
+        "/api/v1/paper/pause", headers=auth(ADMIN_KEY),
+        json={"reason": "pause"},
+    ).status_code == 400
+
+
+def test_docs_are_disabled_and_untrusted_hosts_are_rejected():
+    client = TestClient(create_app(
+        service=FakeService(),
+        api_key=READ_KEY,
+        admin_key=ADMIN_KEY,
+        allowed_hosts=["localhost"],
+    ))
+    assert client.get("/docs").status_code == 404
+    assert client.get("/healthz", headers={"host": "evil.example"}).status_code == 400
