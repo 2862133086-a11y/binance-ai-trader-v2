@@ -1,4 +1,3 @@
-
 """AI 模拟交易核心模块。
 
 支持：
@@ -17,11 +16,15 @@
 import math
 from dataclasses import dataclass, field
 
+from backend.risk.position_sizer import (
+    MAX_ALTCOIN_POSITION_PERCENT,
+    MAX_POSITION_PERCENT,
+)
 from backend.risk.trade_guard import check_trade_permission
 
 
-MAX_POSITION_RATIO = 0.20
-MAX_ALTCOIN_POSITION_RATIO = 0.05
+MAX_POSITION_RATIO = MAX_POSITION_PERCENT
+MAX_ALTCOIN_POSITION_RATIO = MAX_ALTCOIN_POSITION_PERCENT
 
 
 def _valid_number(value):
@@ -161,10 +164,9 @@ class PaperTrader:
         if not _valid_number(notional) or notional <= 0:
             raise ValueError("仓位名义价值无效")
 
-        # 普通币种最多占账户资金20%。
+        # 普通币种最多占账户资金20%；山寨币最多占5%。
         position_limit = self.balance * MAX_POSITION_RATIO
 
-        # 山寨币最多占账户资金5%。
         if is_altcoin:
             position_limit = min(
                 position_limit,
