@@ -680,3 +680,11 @@ def test_boolean_equity_curve_is_rejected():
 
     with pytest.raises(ValueError):
         calculate_backtest_metrics(result)
+def test_infinite_equity_curve_is_rejected():
+    """资金曲线中出现正无穷时应拒绝。"""
+    result = make_result()
+
+    result["equity_curve"] = [200, float("inf")]
+
+    with pytest.raises(ValueError):
+        calculate_backtest_metrics(result)
