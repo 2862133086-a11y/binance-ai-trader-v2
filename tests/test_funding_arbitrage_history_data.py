@@ -58,6 +58,7 @@ def test_historical_settlement_loader_pairs_funding_with_preceding_spot_candle(m
     assert result["count"] == 1
     event = result["data"][0]
     assert event["timestamp_ms"] == funding_time
+    assert event["funding_event_id"] == f"binance:futures:funding:BTCUSDT:{funding_time}"
     assert event["funding_rate"] == 0.0001
     assert event["mark_price"] == 100010.0
     assert event["spot_price"] == 100005.0
