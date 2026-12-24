@@ -206,3 +206,18 @@ def test_supervisor_cools_down_after_persisted_emergency_unwind():
     assert result["remaining_ms"] == 299_000
     assert entry.calls == 0
     assert lifecycle.calls == 0
+
+
+def test_supervisor_stops_when_open_position_requires_funding_reconciliation():
+    trader = FundingArbitragePaperTrader(initial_balance=200)
+    trader.position = {"symbol": "BTCUSDT"}
+    supervisor, entry, lifecycle = make_supervisor(
+        trader, lifecycle_result={"status": "reconciliation_required"}
+    )
+
+    result = supervisor.run_once()
+
+    assert result["route"] == "position_lifecycle"
+    assert supervisor.stop_event.is_set()
+    assert entry.calls == 0
+    assert lifecycle.calls == 1
