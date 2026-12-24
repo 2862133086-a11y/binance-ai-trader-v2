@@ -66,9 +66,11 @@ def test_runtime_config_rejects_invalid_intervals_and_scan_periods():
 
 
 class FakeService:
-    def __init__(self, depth, readiness=None):
+    def __init__(self, depth, readiness=None, fail_guard_start=False, fail_readiness=False):
         self.depth_websocket = depth
         self.readiness = readiness or {"status": "ready"}
+        self.fail_guard_start = fail_guard_start
+        self.fail_readiness = fail_readiness
         self.results = []
         self.closed = False
         self.guard_intervals = []
@@ -81,10 +83,14 @@ class FakeService:
         raise AssertionError("test supplies ticker websocket")
 
     def get_execution_readiness(self):
+        if self.fail_readiness:
+            raise RuntimeError("simulated readiness failure")
         return self.readiness
 
     def start_position_guard(self, interval_seconds):
         self.guard_intervals.append(interval_seconds)
+        if self.fail_guard_start:
+            raise RuntimeError("simulated guard startup failure")
         return True
 
     def evaluate_symbol(self, **kwargs):
@@ -224,3 +230,30 @@ def test_unexpected_background_worker_exit_stops_scheduler():
 
     assert stop_event.is_set()
     assert runtime._background_error == "ticker:unexpected_exit"
+
+
+@pytest.mark.parametrize("failure", ["readiness", "guard"])
+def test_runtime_always_closes_service_after_startup_failure(failure):
+    config = PaperRuntimeConfig(symbols=("BTCUSDT",))
+    depth = FakeWebSocket()
+    ticker = FakeWebSocket()
+    service = FakeService(
+        depth,
+        fail_readiness=failure == "readiness",
+        fail_guard_start=failure == "guard",
+    )
+    runtime = PaperTradingRuntime(
+        config,
+        service=service,
+        depth_websocket=depth,
+        ticker_websocket=ticker,
+    )
+
+    result = runtime.run(max_cycles=1)
+
+    assert result["status"] == "runtime_error"
+    assert result["shutdown_clean"] is True
+    assert result["runtime_error"] == "RuntimeError"
+    assert service.closed is True
+    assert depth.stopped.is_set()
+    assert ticker.stopped.is_set()
