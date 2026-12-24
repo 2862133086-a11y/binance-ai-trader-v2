@@ -188,3 +188,21 @@ def test_supervisor_stops_after_reconciliation_required_child_result():
     assert supervisor.stop_event.is_set()
     assert entry.stopped is True
     assert lifecycle.stopped is True
+
+
+def test_supervisor_cools_down_after_persisted_emergency_unwind():
+    trader = FundingArbitragePaperTrader(initial_balance=200)
+    trader.execution_events.append({
+        "type": "unhedged_emergency_unwind",
+        "timestamp_ms": 1_000,
+        "reason": "filled_legs_rejected_by_paper_account",
+    })
+    supervisor, entry, lifecycle = make_supervisor(trader)
+    supervisor.clock = lambda: 2_000
+
+    result = supervisor.run_once()
+
+    assert result["status"] == "cooldown"
+    assert result["remaining_ms"] == 299_000
+    assert entry.calls == 0
+    assert lifecycle.calls == 0
