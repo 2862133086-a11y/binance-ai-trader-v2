@@ -59,6 +59,47 @@ class PaperRuntimeConfig:
     account_key: str = "paper-main"
     execute: bool = False
 
+    def __post_init__(self):
+        if (
+            not isinstance(self.symbols, tuple)
+            or not self.symbols
+            or len(self.symbols) > 20
+            or any(
+                not isinstance(symbol, str)
+                or not symbol
+                or symbol != symbol.strip().upper()
+                or not symbol.isalnum()
+                or len(symbol) > 30
+                for symbol in self.symbols
+            )
+            or len(set(self.symbols)) != len(self.symbols)
+        ):
+            raise ValueError("symbols必须是1到20个唯一、规范化的交易对元组")
+        if self.interval not in _ALLOWED_INTERVALS:
+            raise ValueError("interval仅支持5m、15m或1h")
+        if (
+            isinstance(self.scan_interval_seconds, bool)
+            or not isinstance(self.scan_interval_seconds, int)
+            or not 60 <= self.scan_interval_seconds <= 3600
+        ):
+            raise ValueError("scan_interval_seconds必须在60到3600之间")
+        if (
+            isinstance(self.position_guard_seconds, bool)
+            or not isinstance(self.position_guard_seconds, int)
+            or not 1 <= self.position_guard_seconds <= 300
+        ):
+            raise ValueError("position_guard_seconds必须在1到300之间")
+        if not isinstance(self.database_path, str) or not self.database_path.strip():
+            raise ValueError("database_path不能为空")
+        if (
+            not isinstance(self.account_key, str)
+            or not self.account_key.strip()
+            or len(self.account_key) > 128
+        ):
+            raise ValueError("account_key无效")
+        if not isinstance(self.execute, bool):
+            raise ValueError("execute必须是布尔值")
+
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> "PaperRuntimeConfig":
         values = os.environ if environ is None else environ
@@ -158,6 +199,10 @@ class PaperTradingRuntime:
     def _run_background(self, name: str, target) -> None:
         try:
             target()
+            if not self.stop_event.is_set():
+                self._background_error = f"{name}:unexpected_exit"
+                self.logger.error("后台行情线程意外退出，停止策略调度：%s", name)
+                self.stop_event.set()
         except Exception as error:  # pragma: no cover - guarded by lifecycle tests
             self._background_error = f"{name}:{type(error).__name__}"
             self.logger.exception("模拟运行后台行情线程异常，停止策略调度")
@@ -232,6 +277,7 @@ class PaperTradingRuntime:
         return True
 
     def run(self, *, max_cycles: int | None = None) -> dict:
+        enforce_paper_only_mode()
         if max_cycles is not None and (
             isinstance(max_cycles, bool) or not isinstance(max_cycles, int) or max_cycles <= 0
         ):
