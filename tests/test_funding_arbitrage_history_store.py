@@ -287,3 +287,19 @@ def test_load_forecasts_can_filter_by_target_settlement_window(tmp_path):
     finally:
         store.close()
 
+
+
+def test_opportunity_snapshots_can_be_listed_across_symbols(tmp_path):
+    store = FundingArbitrageHistoryStore(tmp_path / "funding.sqlite3")
+    for symbol in ("BTCUSDT", "ETHUSDT"):
+        store.record_opportunity_snapshot(
+            symbol=symbol,
+            evaluated_at_ms=1_800_000_000_000,
+            target_funding_time_ms=1_800_028_800_000,
+            payload={"decision": "HOLD", "execution_enabled": False},
+        )
+    rows = store.load_all_opportunity_snapshots(
+        start_time_ms=1_800_000_000_000,
+        end_time_ms=1_800_000_000_000,
+    )
+    assert {row["symbol"] for row in rows} == {"BTCUSDT", "ETHUSDT"}
