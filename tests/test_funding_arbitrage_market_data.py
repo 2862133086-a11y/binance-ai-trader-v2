@@ -1,0 +1,117 @@
+import time
+from urllib.error import URLError
+
+import pytest
+
+from backend.market_data import funding_arbitrage_market_data as market
+
+
+def responses(*, interval_info=None, next_offset_ms=60_000, premium_time_offset_ms=0):
+    now = int(time.time() * 1000)
+    return [
+        {"symbol": "BTCUSDT", "price": "100000.0"},
+        {
+            "symbol": "BTCUSDT",
+            "markPrice": "100010.0",
+            "indexPrice": "100005.0",
+            "lastFundingRate": "0.0001",
+            "nextFundingTime": now + next_offset_ms,
+            "time": now + premium_time_offset_ms,
+        },
+        [] if interval_info is None else interval_info,
+    ]
+
+
+def patch_responses(monkeypatch, payloads):
+    iterator = iter(payloads)
+    monkeypatch.setattr(market, "_get_json", lambda url: next(iterator))
+
+
+def test_snapshot_keeps_historical_funding_separate_from_prediction(monkeypatch):
+    patch_responses(monkeypatch, responses())
+    result = market.get_funding_arbitrage_market_snapshot("btcusdt")
+
+    assert result["status"] == "success"
+    assert result["symbol"] == "BTCUSDT"
+    assert result["observed_last_funding_rate"] == 0.0001
+    assert result["predicted_funding_rate"] is None
+    assert result["forecast_required"] is True
+    assert result["funding_interval_hours"] == 8
+    assert result["funding_interval_source"] == "binance_default_8h"
+
+
+def test_snapshot_uses_exchange_adjusted_funding_interval(monkeypatch):
+    patch_responses(monkeypatch, responses(
+        interval_info=[{"symbol": "BTCUSDT", "fundingIntervalHours": 4}]
+    ))
+    result = market.get_funding_arbitrage_market_snapshot("BTCUSDT")
+
+    assert result["status"] == "success"
+    assert result["funding_interval_hours"] == 4
+    assert result["funding_interval_source"] == "binance_funding_info"
+
+
+def test_snapshot_rejects_stale_perpetual_market_timestamp(monkeypatch):
+    patch_responses(monkeypatch, responses(premium_time_offset_ms=-31_000))
+    result = market.get_funding_arbitrage_market_snapshot("BTCUSDT")
+
+    assert result["status"] == "error"
+    assert "过期" in result["message"]
+
+
+def test_snapshot_rejects_future_perpetual_market_timestamp(monkeypatch):
+    patch_responses(monkeypatch, responses(premium_time_offset_ms=61_000))
+    result = market.get_funding_arbitrage_market_snapshot("BTCUSDT")
+
+    assert result["status"] == "error"
+    assert "未来" in result["message"]
+
+
+def test_snapshot_rejects_invalid_adjusted_interval(monkeypatch):
+    patch_responses(monkeypatch, responses(
+        interval_info=[{"symbol": "BTCUSDT", "fundingIntervalHours": 0}]
+    ))
+    result = market.get_funding_arbitrage_market_snapshot("BTCUSDT")
+
+    assert result["status"] == "error"
+    assert "间隔无效" in result["message"]
+
+
+def test_snapshot_rejects_expired_next_funding_time(monkeypatch):
+    patch_responses(monkeypatch, responses(next_offset_ms=-1))
+    result = market.get_funding_arbitrage_market_snapshot("BTCUSDT")
+
+    assert result["status"] == "error"
+    assert "已过" in result["message"]
+
+
+def test_snapshot_rejects_mismatched_symbol(monkeypatch):
+    payloads = responses()
+    payloads[0]["symbol"] = "ETHUSDT"
+    patch_responses(monkeypatch, payloads)
+    result = market.get_funding_arbitrage_market_snapshot("BTCUSDT")
+
+    assert result["status"] == "error"
+    assert "不匹配" in result["message"]
+
+
+def test_snapshot_reports_public_api_network_failure(monkeypatch):
+    def fail(_url):
+        raise URLError("offline")
+
+    monkeypatch.setattr(market, "_get_json", fail)
+    result = market.get_funding_arbitrage_market_snapshot("BTCUSDT")
+
+    assert result["status"] == "error"
+    assert "网络错误" in result["message"]
+
+
+@pytest.mark.parametrize("symbol", ["", "BTC/USDT", "A" * 31, None])
+def test_snapshot_rejects_invalid_symbol_without_network(monkeypatch, symbol):
+    def unexpected(_url):
+        raise AssertionError("network must not be called")
+
+    monkeypatch.setattr(market, "_get_json", unexpected)
+    result = market.get_funding_arbitrage_market_snapshot(symbol)
+
+    assert result["status"] == "error"
