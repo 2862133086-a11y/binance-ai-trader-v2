@@ -101,3 +101,6 @@ python -m backend.strategy.altcoin_monitor --interval-seconds 300 --max-symbols 
 ```
 
 每轮结果会追加写入被Git忽略的 `data/altcoin_scan_history.jsonl`。可加 `--once` 只运行一轮，或用 `--output` 指定日志文件。监控器只读取公开行情并生成研究预警，不会开仓。
+
+
+也可在GitHub仓库 **Actions** 页面手动运行 `Altcoin Public Market Scan`，设置周期、K线数量、扫描币种数和24小时成交额门槛。扫描结果会作为JSON报告保存为Actions Artifact（保留14天）。该工作流只访问公开行情，不需要交易密钥，也不会执行模拟或真实订单。
