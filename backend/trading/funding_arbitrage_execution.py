@@ -9,6 +9,9 @@ import threading
 from backend.trading.funding_arbitrage_order_state import (
     FundingArbitrageOrderStateMachine,
 )
+from backend.trading.funding_arbitrage_fill_simulator import (
+    simulate_market_order,
+)
 
 
 def _positive(value):
@@ -41,7 +44,8 @@ class FundingArbitrageExecutionCoordinator:
         self, candidate, *, timestamp_ms, spot_reference_price,
         perpetual_reference_price, spot_fill_fraction,
         perpetual_fill_fraction, spot_execution_price=None,
-        perpetual_execution_price=None,
+        perpetual_execution_price=None, spot_filled_notional_usdt=None,
+        perpetual_filled_notional_usdt=None,
     ):
         """按两腿模拟成交比例开仓；不平衡成交会模拟紧急撤退。"""
         with self._lock:
@@ -95,8 +99,31 @@ class FundingArbitrageExecutionCoordinator:
             )
             if max(float(spot_notional), float(perp_notional)) > account_limit:
                 return self._reject("候选套利名义金额超过模拟账户上限")
-            spot_filled = float(spot_notional) * float(spot_fill_fraction)
-            perp_filled = float(perp_notional) * float(perpetual_fill_fraction)
+            if (spot_filled_notional_usdt is None) != (perpetual_filled_notional_usdt is None):
+                return self._reject("必须同时提供两腿实际成交名义金额")
+            if spot_filled_notional_usdt is None:
+                spot_filled = float(spot_notional) * float(spot_fill_fraction)
+                perp_filled = float(perp_notional) * float(perpetual_fill_fraction)
+            else:
+                actual_notionals = (
+                    spot_filled_notional_usdt,
+                    perpetual_filled_notional_usdt,
+                )
+                if any(
+                    isinstance(value, bool)
+                    or not isinstance(value, (int, float))
+                    or not math.isfinite(float(value))
+                    or value < 0
+                    for value in actual_notionals
+                ):
+                    return self._reject("两腿实际成交名义金额必须为有限非负数")
+                if (
+                    spot_filled_notional_usdt > float(spot_notional) * 1.05
+                    or perpetual_filled_notional_usdt > float(perp_notional) * 1.05
+                ):
+                    return self._reject("两腿实际成交金额超过候选规模上限")
+                spot_filled = float(spot_filled_notional_usdt)
+                perp_filled = float(perpetual_filled_notional_usdt)
             if not math.isfinite(spot_filled + perp_filled):
                 return self._reject("模拟成交名义金额计算溢出")
             if spot_filled == 0 and perp_filled == 0:
@@ -244,6 +271,83 @@ class FundingArbitrageExecutionCoordinator:
         with self._lock:
             self.events.append(event)
         return event
+
+
+    def execute_from_order_books(
+        self,
+        candidate,
+        *,
+        timestamp_ms,
+        spot_order_book,
+        perpetual_order_book,
+        max_book_age_ms=1500,
+        max_slippage_bps=25.0,
+        max_levels=100,
+    ):
+        """分别撮合现货和永续静态盘口，再将实际VWAP/成交额交给模拟账户。"""
+        if not isinstance(candidate, dict):
+            return self._reject("套利候选数据格式无效")
+        direction = candidate.get("direction")
+        if direction == "spot_long_perpetual_short":
+            spot_side, perpetual_side = "BUY", "SELL"
+        elif direction == "spot_short_perpetual_long":
+            spot_side, perpetual_side = "SELL", "BUY"
+        else:
+            return self._reject("不支持的套利方向")
+        spot_target = candidate.get("spot_notional_usdt")
+        perpetual_target = candidate.get("perpetual_notional_usdt")
+        if not _positive(spot_target) or not _positive(perpetual_target):
+            return self._reject("候选双腿名义金额无效")
+        spot_fill = simulate_market_order(
+            spot_order_book,
+            side=spot_side,
+            notional_usdt=spot_target,
+            now_ms=timestamp_ms,
+            max_age_ms=max_book_age_ms,
+            max_slippage_bps=max_slippage_bps,
+            max_levels=max_levels,
+        )
+        perpetual_fill = simulate_market_order(
+            perpetual_order_book,
+            side=perpetual_side,
+            notional_usdt=perpetual_target,
+            now_ms=timestamp_ms,
+            max_age_ms=max_book_age_ms,
+            max_slippage_bps=max_slippage_bps,
+            max_levels=max_levels,
+        )
+        if spot_fill.get("status") == "rejected" or perpetual_fill.get("status") == "rejected":
+            return {
+                **self._reject("任一腿订单簿快照无效，双腿均不执行模拟撮合"),
+                "spot_fill": spot_fill,
+                "perpetual_fill": perpetual_fill,
+            }
+        spot_ratio = (
+            spot_fill["filled_quantity"] / spot_fill["target_quantity"]
+            if spot_fill["target_quantity"] > 0 else 0.0
+        )
+        perpetual_ratio = (
+            perpetual_fill["filled_quantity"] / perpetual_fill["target_quantity"]
+            if perpetual_fill["target_quantity"] > 0 else 0.0
+        )
+        result = self.execute_open(
+            candidate,
+            timestamp_ms=timestamp_ms,
+            spot_reference_price=spot_fill["mid_price"],
+            perpetual_reference_price=perpetual_fill["mid_price"],
+            spot_fill_fraction=min(1.0, spot_ratio),
+            perpetual_fill_fraction=min(1.0, perpetual_ratio),
+            spot_execution_price=spot_fill["average_fill_price"],
+            perpetual_execution_price=perpetual_fill["average_fill_price"],
+            spot_filled_notional_usdt=spot_fill["filled_notional_usdt"],
+            perpetual_filled_notional_usdt=perpetual_fill["filled_notional_usdt"],
+        )
+        return {
+            **result,
+            "spot_fill": spot_fill,
+            "perpetual_fill": perpetual_fill,
+            "execution_source": "static_order_book_depth_simulation",
+        }
 
     def execute_from_order_state(
         self,
