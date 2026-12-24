@@ -17,6 +17,7 @@ def calculate(**overrides):
         "side": "long",
         "quantity": 1,
         "entry_price": 100,
+        "mark_price": 100,
         "isolated_margin": 20,
         "tiers": one_tier(),
         "liquidation_fee_rate": 0.0005,
@@ -67,6 +68,7 @@ def test_tier_schedule_is_used_at_candidate_liquidation_not_only_entry():
         side="short",
         quantity=1,
         entry_price=10_000,
+        mark_price=10_000,
         isolated_margin=2_000,
         tiers=tiers,
         liquidation_fee_rate=0,
@@ -149,3 +151,25 @@ def test_rejects_discontinuous_maintenance_tier_schedule():
 
     assert result["status"] == "rejected"
     assert "不连续" in result["reason"]
+
+
+def test_mark_price_updates_unrealized_equity_and_liquidation_status():
+    safe = calculate(mark_price=90)
+    breached = calculate(mark_price=80)
+
+    assert safe["status"] == "success"
+    assert safe["current_unrealized_pnl_usdt"] == pytest.approx(-10)
+    assert safe["current_equity_usdt"] == pytest.approx(10)
+    assert safe["liquidation_threshold_breached"] is False
+
+    assert breached["status"] == "success"
+    assert breached["current_equity_usdt"] == pytest.approx(0)
+    assert breached["liquidation_threshold_breached"] is True
+
+
+def test_short_mark_price_uses_short_unrealized_pnl_sign():
+    result = calculate(side="short", mark_price=120)
+
+    assert result["current_unrealized_pnl_usdt"] == pytest.approx(-20)
+    assert result["current_equity_usdt"] == pytest.approx(0)
+    assert result["liquidation_threshold_breached"] is True
