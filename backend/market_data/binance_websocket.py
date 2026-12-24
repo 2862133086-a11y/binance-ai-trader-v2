@@ -339,7 +339,6 @@ class BinanceFuturesWebSocket:
                 with self._lock:
                     callback_is_current = (
                         self._symbol_generation.get(symbol) == callback_generation
-                        and symbol not in self.gap_pending
                     )
                 if callback_is_current:
                     try:
