@@ -29,12 +29,17 @@ def _valid_finite_number(value):
         return False
 
 
-def _validate_research_notional(notional, *, initial_balance, max_notional_percent):
+def _validate_research_notional(
+    notional, *, initial_balance, max_notional_percent, max_slippage_bps
+):
     if (
         not _valid_finite_number(notional)
         or not _valid_finite_number(initial_balance)
         or not _valid_finite_number(max_notional_percent)
-        or not 0 < notional <= initial_balance * max_notional_percent
+        or not 0 < notional <= (
+            initial_balance * max_notional_percent
+            / (1 + max_slippage_bps / 10_000)
+        )
     ):
         raise ValueError(
             "研究名义金额必须大于零且不超过模拟账户单腿仓位上限"
@@ -522,6 +527,7 @@ def main(argv=None):
             research_config.notional_usdt,
             initial_balance=200.0,
             max_notional_percent=config.max_notional_percent,
+            max_slippage_bps=config.max_slippage_bps,
         )
         history_store = FundingArbitrageHistoryStore(
             research_config.database_path
