@@ -499,3 +499,20 @@ def test_paper_runtime_rejects_settlement_scheduler_bound_to_another_account(tmp
         )
 
     store.close()
+
+
+def test_paper_runtime_rejects_settlement_scheduler_bound_to_another_account(tmp_path):
+    runtime, trader, research, store = make_runtime(tmp_path, [])
+    other = FundingArbitragePaperTrader(initial_balance=200)
+    scheduler = FakeSettlementScheduler({"status": "no_new_events"})
+    scheduler.paper_trader = other
+
+    with pytest.raises(ValueError, match="同一个资金费率模拟账户"):
+        FundingArbitragePaperRuntime(
+            runtime.config,
+            research_runtime=research,
+            coordinator=FundingArbitrageExecutionCoordinator(trader),
+            settlement_scheduler=scheduler,
+        )
+
+    store.close()
