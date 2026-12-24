@@ -314,3 +314,110 @@ def test_backtest_position_quantity_uses_shared_cost_aware_sizer():
     assert result["total_trades"] == 1
     assert result["trades"][0]["quantity"] == expected["quantity"]
     assert result["trades"][0]["risk_amount"] == expected["risk_amount"]
+
+
+
+def test_backtest_equity_curve_marks_open_position_to_market_after_costs():
+    """持仓期间净值应计入未实现盈亏、开仓费和预计平仓费。"""
+    engine = BacktestEngine(
+        initial_balance=200,
+        fee_rate=0.001,
+        slippage_rate=0.0005,
+    )
+    prices = [
+        make_candle(100, 101, 99, 100),
+        make_candle(100, 103, 99, 102),
+        make_candle(102, 105, 101, 104),
+    ]
+
+    def strategy(history):
+        if len(history) == 1:
+            return {"signal": "long", "stop_loss": 95}
+        return "hold"
+
+    result = engine.run(prices, strategy)
+    trade = result["trades"][0]
+
+    estimated_exit = 102 * (1 - engine.slippage_rate)
+    unrealized_gross_pnl = (
+        estimated_exit - trade["entry_price"]
+    ) * trade["quantity"]
+    estimated_exit_fee = (
+        estimated_exit * trade["quantity"] * engine.fee_rate
+    )
+    expected_equity = (
+        engine.initial_balance
+        + unrealized_gross_pnl
+        - trade["entry_fee"]
+        - estimated_exit_fee
+    )
+
+    assert result["equity_curve"][2] == pytest.approx(
+        expected_equity,
+        abs=1e-8,
+    )
+
+
+def test_closed_trade_balance_matches_equity_curve_at_close_candle():
+    """每笔平仓后的账户余额应对应平仓K线收盘后的资金曲线点。"""
+    engine = BacktestEngine(
+        initial_balance=200,
+        fee_rate=0,
+        slippage_rate=0,
+    )
+    prices = [
+        make_candle(100, 101, 99, 100),
+        make_candle(100, 103, 99, 102),
+        make_candle(102, 103, 94, 96),
+        make_candle(96, 98, 95, 97),
+        make_candle(97, 100, 96, 99),
+    ]
+
+    def strategy(history):
+        if len(history) in (1, 4):
+            return {"signal": "long", "stop_loss": 95}
+        return "hold"
+
+    result = engine.run(prices, strategy)
+
+    assert result["total_trades"] == 2
+    for trade in result["trades"]:
+        assert result["equity_curve"][trade["index"] + 1] == pytest.approx(
+            trade["balance"],
+            abs=1e-8,
+        )
+
+
+def test_backtest_result_is_accepted_by_performance_metrics():
+    """回测引擎的完整输出应能通过绩效统计的一致性校验。"""
+    from backend.backtest.backtest_metrics import (
+        calculate_backtest_metrics,
+    )
+
+    engine = BacktestEngine(
+        initial_balance=200,
+        fee_rate=0.001,
+        slippage_rate=0.0005,
+    )
+    prices = [
+        make_candle(100, 101, 99, 100),
+        make_candle(100, 103, 99, 102),
+        make_candle(102, 105, 101, 104),
+    ]
+
+    def strategy(history):
+        if len(history) == 1:
+            return {"signal": "long", "stop_loss": 95}
+        return "hold"
+
+    result = engine.run(prices, strategy)
+    metrics = calculate_backtest_metrics(result)
+
+    assert metrics["total_trades"] == result["total_trades"]
+    assert metrics["net_profit"] == pytest.approx(
+        result["final_balance"] - result["initial_balance"],
+        abs=1e-7,
+    )
+    assert result["equity_curve"][0] == result["initial_balance"]
+    assert result["equity_curve"][-1] == result["final_balance"]
+    assert metrics["max_drawdown"] >= 0
