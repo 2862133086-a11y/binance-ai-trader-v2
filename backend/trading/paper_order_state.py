@@ -164,6 +164,8 @@ class PaperOrderStateStore:
                      *, created_at: float | None = None,
                      account_key: str | None = None,
                      lease_owner_id: str | None = None) -> PaperOrder:
+        if account_key is not None:
+            raise ValueError("账户级订单必须使用register_order_with_intent")
         if not isinstance(order_id, str) or not order_id.strip():
             raise ValueError("order_id 不能为空")
         if not isinstance(symbol, str) or not symbol or symbol != symbol.upper():
@@ -502,7 +504,9 @@ class PaperOrderStateStore:
             "SELECT account_key FROM paper_order_intents WHERE order_id=?",
             (order_id,),
         ).fetchone()
-        if row is not None and row["account_key"] != key:
+        if row is None:
+            raise RuntimeError("订单缺少有效账户intent，拒绝账户级操作")
+        if row["account_key"] != key:
             raise RuntimeError("订单不属于当前账户，拒绝修改")
 
     @staticmethod

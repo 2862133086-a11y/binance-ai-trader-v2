@@ -10,6 +10,30 @@ def make_store(tmp_path):
     return PaperOrderStateStore(tmp_path / "paper-orders.sqlite3")
 
 
+
+def register_account_open_order(
+    store, order_id, symbol, quantity, account_key, *,
+    side="long", created_at=None, lease_owner_id=None,
+):
+    """为账户级账本测试注册带完整归属intent的开仓订单。"""
+    order_side = "BUY" if side == "long" else "SELL"
+    return store.register_order_with_intent(
+        order_id, symbol, order_side, quantity,
+        account_key=account_key,
+        intent={
+            "intent_type": "OPEN",
+            "symbol": symbol,
+            "side": side,
+            "quantity": quantity,
+            "stop_loss": 90,
+            "take_profit": None,
+            "is_altcoin": False,
+            "short_approved": False,
+        },
+        created_at=created_at,
+        lease_owner_id=lease_owner_id,
+    )
+
 def test_order_lifecycle_partial_fill_cancel_and_late_fill(tmp_path):
     store = make_store(tmp_path)
     order = store.register_order("o-1", "BTCUSDT", "BUY", 2, created_at=10)
@@ -170,7 +194,7 @@ def test_account_and_order_fill_commit_atomically_and_is_idempotent(tmp_path):
     store.save_account_snapshot(
         "paper-main", {"balance": 200.0, "position": None}, expected_version=0
     )
-    store.register_order("atomic-1", "BTCUSDT", "BUY", 0.5, created_at=10)
+    register_account_open_order(store, "atomic-1", "BTCUSDT", 0.5, "paper-main", created_at=10)
     store.apply_event(
         "atomic-1", event_id="atomic-1:submitted", status="SUBMITTED",
         expected_version=0, event_time=11,
@@ -213,7 +237,7 @@ def test_atomic_account_order_commit_rolls_back_both_on_version_conflict(tmp_pat
     store.save_account_snapshot(
         "paper-main", {"balance": 200.0}, expected_version=0
     )
-    store.register_order("atomic-2", "ETHUSDT", "BUY", 1, created_at=10)
+    register_account_open_order(store, "atomic-2", "ETHUSDT", 1, "paper-main", created_at=10)
     store.apply_event(
         "atomic-2", event_id="atomic-2:submitted", status="SUBMITTED",
         expected_version=0, event_time=11,
@@ -234,7 +258,7 @@ def test_atomic_account_order_commit_rolls_back_both_on_version_conflict(tmp_pat
 def test_atomic_commit_rejects_partial_quantity_and_conflicting_event_reuse(tmp_path):
     store = make_store(tmp_path)
     store.save_account_snapshot("paper-main", {"balance": 200.0}, expected_version=0)
-    store.register_order("atomic-3", "BTCUSDT", "BUY", 2, created_at=10)
+    register_account_open_order(store, "atomic-3", "BTCUSDT", 2, "paper-main", created_at=10)
     store.apply_event("atomic-3", event_id="atomic-3:s", status="SUBMITTED", event_time=11)
     with pytest.raises(ValueError, match="完整订单数量"):
         store.commit_account_fill(
@@ -352,7 +376,7 @@ def test_incremental_fill_rejects_overfill_stale_version_and_terminal_order(tmp_
 def test_atomic_account_partial_fill_commits_snapshot_and_order_together(tmp_path):
     store = make_store(tmp_path)
     store.save_account_snapshot("partial-account", {"balance": 200, "position_qty": 0}, expected_version=0)
-    store.register_order("partial-atomic", "BTCUSDT", "BUY", 1, created_at=1)
+    register_account_open_order(store, "partial-atomic", "BTCUSDT", 1, "partial-account", created_at=1)
     store.apply_event("partial-atomic", event_id="partial-submit", status="SUBMITTED", event_time=2)
 
     result = store.commit_account_partial_fill(
@@ -381,7 +405,7 @@ def test_atomic_account_partial_fill_commits_snapshot_and_order_together(tmp_pat
 def test_atomic_account_partial_fill_is_idempotent_and_rejects_conflicting_reuse(tmp_path):
     store = make_store(tmp_path)
     store.save_account_snapshot("partial-replay", {"balance": 200}, expected_version=0)
-    store.register_order("partial-replay-order", "ETHUSDT", "BUY", 1, created_at=1)
+    register_account_open_order(store, "partial-replay-order", "ETHUSDT", 1, "partial-replay", created_at=1)
     store.apply_event("partial-replay-order", event_id="partial-replay-submit", status="SUBMITTED", event_time=2)
     kwargs = dict(
         account_key="partial-replay",
@@ -420,7 +444,7 @@ def test_atomic_account_partial_fill_is_idempotent_and_rejects_conflicting_reuse
 def test_atomic_account_partial_fill_rolls_back_snapshot_on_order_cas_conflict(tmp_path):
     store = make_store(tmp_path)
     store.save_account_snapshot("partial-rollback", {"balance": 200}, expected_version=0)
-    store.register_order("partial-rollback-order", "SOLUSDT", "BUY", 1, created_at=1)
+    register_account_open_order(store, "partial-rollback-order", "SOLUSDT", 1, "partial-rollback", created_at=1)
     store.apply_event("partial-rollback-order", event_id="partial-rollback-submit", status="SUBMITTED", event_time=2)
     with pytest.raises(RuntimeError, match="订单版本冲突"):
         store.commit_account_partial_fill(
@@ -512,7 +536,7 @@ def test_commit_account_cancel_atomically_updates_snapshot_order_and_event(tmp_p
     store.save_account_snapshot(
         "paper-main", {"balance": 200, "position": None}, expected_version=0,
     )
-    order = store.register_order("atomic-cancel", "BTCUSDT", "BUY", 2, created_at=1)
+    order = register_account_open_order(store, "atomic-cancel", "BTCUSDT", 2, "paper-main", created_at=1)
     submitted = store.apply_event(
         order.order_id, event_id="atomic-cancel-submit",
         status="SUBMITTED", expected_version=0, event_time=2,
@@ -544,7 +568,7 @@ def test_commit_account_cancel_atomically_updates_snapshot_order_and_event(tmp_p
 def test_commit_account_cancel_rolls_back_on_stale_account_version(tmp_path):
     store = make_store(tmp_path)
     store.save_account_snapshot("paper-main", {"balance": 200}, expected_version=0)
-    order = store.register_order("atomic-cancel-cas", "BTCUSDT", "BUY", 1, created_at=1)
+    order = register_account_open_order(store, "atomic-cancel-cas", "BTCUSDT", 1, "paper-main", created_at=1)
     submitted = store.apply_event(
         order.order_id, event_id="atomic-cancel-cas-submit",
         status="SUBMITTED", expected_version=0, event_time=2,
@@ -655,8 +679,9 @@ def test_account_lease_fences_atomic_partial_fill_commit(tmp_path):
 
 def test_expired_lease_cannot_be_bypassed_with_old_event_timestamp(tmp_path):
     store = make_store(tmp_path)
-    order = store.register_order(
-        "expired-lease-order", "BTCUSDT", "BUY", 1, created_at=1,
+    order = register_account_open_order(
+        store, "expired-lease-order", "BTCUSDT", 1, "expired-fence",
+        created_at=1,
     )
     now = time.time()
     assert store.acquire_account_lease(
@@ -743,6 +768,47 @@ def test_legacy_orphan_order_blocks_new_account_scoped_order_registration(tmp_pa
             "new-account-order", "ETHUSDT", "BUY", 1,
             account_key="new-account", intent=intent,
         )
+
+
+def test_legacy_order_registration_cannot_claim_account_without_intent(tmp_path):
+    store = make_store(tmp_path)
+    with pytest.raises(ValueError, match="register_order_with_intent"):
+        store.register_order(
+            "unowned-account-order", "BTCUSDT", "BUY", 1,
+            account_key="paper-main",
+        )
+    assert store.get_order("unowned-account-order") is None
+
+
+def test_account_scoped_fill_rejects_legacy_order_without_intent(tmp_path):
+    store = make_store(tmp_path)
+    store.save_account_snapshot(
+        "legacy-write-account", {"balance": 200}, expected_version=0,
+    )
+    order = store.register_order(
+        "legacy-write-order", "BTCUSDT", "BUY", 1, created_at=1,
+    )
+    submitted = store.apply_event(
+        order.order_id, event_id="legacy-write-submit",
+        status="SUBMITTED", expected_version=0, event_time=2,
+    )
+
+    with pytest.raises(RuntimeError, match="缺少有效账户intent"):
+        store.commit_account_partial_fill(
+            "legacy-write-account", {"balance": 199},
+            expected_account_version=1,
+            order_id=order.order_id,
+            expected_order_version=submitted.version,
+            fill_quantity=0.5,
+            fill_price=100,
+            event_id="legacy-write-fill",
+            event_time=3,
+        )
+
+    assert store.get_order(order.order_id).status == "SUBMITTED"
+    assert store.get_order(order.order_id).filled_quantity == 0
+    assert store.load_account_snapshot("legacy-write-account")["state"] == {"balance": 200}
+    assert len(store.list_events(order.order_id)) == 1
 
 
 def test_account_scoped_order_mutations_reject_foreign_account_intents(tmp_path):
