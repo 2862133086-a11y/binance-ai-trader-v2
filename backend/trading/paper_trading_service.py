@@ -614,42 +614,64 @@ class PaperTradingService:
         }
 
     def confirm_order_cancel(self, order_id, *, event_id, expected_order_version):
-        """确认撤销剩余未成交量；已成交部分保持在账户和订单账本中。"""
+        """原子确认撤销剩余量，并同步持久化平仓订单解绑。"""
         order = self.order_state_store.get_order(order_id)
         if order is None:
             return {"status": "rejected", "reason": "订单不存在"}
         if order.status != "CANCEL_PENDING":
             return {"status": "rejected", "reason": "订单未处于CANCEL_PENDING状态"}
+        trader = self.trading_engine.paper_trader
+        if trader.state_store is not self.order_state_store:
+            return {
+                "status": "reconciliation_required",
+                "reason": "原子撤单要求账户快照与订单共享同一SQLite存储",
+                "order_id": order_id,
+            }
+
+        next_position = trader.position
         try:
-            updated = self.order_state_store.apply_event(
-                order_id,
-                event_id=event_id,
-                status="CANCELLED",
-                expected_version=expected_order_version,
-                event_time=max(time.time(), order.updated_at),
+            intent_record = self.order_state_store.get_order_intent(self.account_key, order_id)
+            if intent_record is not None and intent_record["intent_type"] == "CLOSE":
+                intent = intent_record["payload"]
+                if (
+                    next_position is None
+                    or next_position.position_id != intent.get("position_identity")
+                ):
+                    return {
+                        "status": "reconciliation_required",
+                        "reason": "平仓撤单intent与当前持仓身份不一致",
+                        "order_id": order_id,
+                    }
+                if next_position.close_order_id == order_id:
+                    next_position = type(next_position)(**{
+                        **next_position.__dict__,
+                        "close_order_id": None,
+                        "close_order_filled_quantity": 0.0,
+                    })
+            result = trader._persist_state(
+                position=next_position,
+                paper_order_id=order_id,
+                paper_order_version=expected_order_version,
+                paper_order_event_id=event_id,
+                paper_order_event_time=max(time.time(), order.updated_at),
+                paper_order_cancel=True,
             )
+            trader.position = next_position
         except (ValueError, RuntimeError) as error:
-            return {"status": "reconciliation_required", "reason": str(error), "order_id": order_id}
-        intent_record = self.order_state_store.get_order_intent(self.account_key, order_id)
-        if intent_record is not None and intent_record["intent_type"] == "CLOSE":
-            trader = self.trading_engine.paper_trader
-            position = trader.position
-            if position is not None and position.close_order_id == order_id:
-                unbound = type(position)(**{
-                    **position.__dict__, "close_order_id": None,
-                    "close_order_filled_quantity": 0.0,
-                })
-                try:
-                    trader._persist_state(position=unbound)
-                except (ValueError, RuntimeError) as error:
-                    return {"status": "reconciliation_required", "reason": f"撤单已确认但持仓解绑未完成：{error}", "order_id": order_id}
-                trader.position = unbound
+            return {
+                "status": "reconciliation_required",
+                "reason": f"原子撤单/持仓解绑失败：{error}",
+                "order_id": order_id,
+            }
+
+        updated = result["order"]
         return {
             "status": "cancelled",
             "order_id": order_id,
             "version": updated.version,
             "filled_quantity": updated.filled_quantity,
             "remaining_quantity": updated.remaining_quantity,
+            "idempotent_replay": result["idempotent_replay"],
         }
 
     def register_partial_close_order(self, quantity=None, *, reason="manual"):

@@ -504,3 +504,60 @@ def test_close_intent_requires_position_identity_and_reason(tmp_path):
             "intent-close-2", "ETHUSDT", "SELL", 0.5,
             account_key="paper-main", intent={**intent, "position_identity": ""},
         )
+
+
+def test_commit_account_cancel_atomically_updates_snapshot_order_and_event(tmp_path):
+    store = make_store(tmp_path)
+    order = store.register_order("atomic-cancel", "BTCUSDT", "BUY", 2, created_at=1)
+    submitted = store.apply_event(
+        order.order_id, event_id="atomic-cancel-submit",
+        status="SUBMITTED", expected_version=0, event_time=2,
+    )
+    pending = store.apply_event(
+        order.order_id, event_id="atomic-cancel-pending",
+        status="CANCEL_PENDING", expected_version=submitted.version, event_time=3,
+    )
+    store.save_account_snapshot(
+        "paper-main", {"balance": 200, "position": None}, expected_version=0,
+    )
+    result = store.commit_account_cancel(
+        "paper-main", {"balance": 200, "position": None},
+        expected_account_version=1, order_id=order.order_id,
+        expected_order_version=pending.version,
+        event_id="atomic-cancel-confirm", event_time=4,
+    )
+    assert result["order"].status == "CANCELLED"
+    assert result["order"].filled_quantity == 0
+    assert store.load_account_snapshot("paper-main")["version"] == 2
+    replay = store.commit_account_cancel(
+        "paper-main", {"balance": 200, "position": None},
+        expected_account_version=1, order_id=order.order_id,
+        expected_order_version=pending.version,
+        event_id="atomic-cancel-confirm", event_time=4,
+    )
+    assert replay["idempotent_replay"] is True
+    assert replay["account_version"] == 2
+    assert len(store.list_events(order.order_id)) == 3
+
+
+def test_commit_account_cancel_rolls_back_on_stale_account_version(tmp_path):
+    store = make_store(tmp_path)
+    order = store.register_order("atomic-cancel-cas", "BTCUSDT", "BUY", 1, created_at=1)
+    submitted = store.apply_event(
+        order.order_id, event_id="atomic-cancel-cas-submit",
+        status="SUBMITTED", expected_version=0, event_time=2,
+    )
+    pending = store.apply_event(
+        order.order_id, event_id="atomic-cancel-cas-pending",
+        status="CANCEL_PENDING", expected_version=submitted.version, event_time=3,
+    )
+    store.save_account_snapshot("paper-main", {"balance": 200}, expected_version=0)
+    with pytest.raises(RuntimeError, match="账户版本冲突"):
+        store.commit_account_cancel(
+            "paper-main", {"balance": 199},
+            expected_account_version=0, order_id=order.order_id,
+            expected_order_version=pending.version,
+            event_id="atomic-cancel-cas-confirm", event_time=4,
+        )
+    assert store.get_order(order.order_id).status == "CANCEL_PENDING"
+    assert store.load_account_snapshot("paper-main")["state"]["balance"] == 200
