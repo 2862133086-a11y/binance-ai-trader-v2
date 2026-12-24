@@ -69,9 +69,10 @@ class FundingArbitrageExecutionCoordinator:
                 # 保守模拟已成交腿立即按不利滑点退出；估算往返费用及退出滑点。
                 fee_rate = self.paper_trader.fee_rate
                 slippage_rate = self.paper_trader.slippage_rate
+                # 已成交入场和紧急退出均计入费用/滑点，避免低估单腿失败成本。
                 emergency_cost = (
-                    (spot_filled + perp_filled) * fee_rate
-                    + (spot_filled + perp_filled) * slippage_rate
+                    (spot_filled + perp_filled)
+                    * (2 * fee_rate + 2 * slippage_rate)
                 )
                 event = {
                     "status": "emergency_unwind",
@@ -86,10 +87,14 @@ class FundingArbitrageExecutionCoordinator:
                 self.events.append(event)
                 return event
 
-            scale = min(float(spot_fill_fraction), float(perpetual_fill_fraction))
+            # 只保留两腿可匹配的共同名义金额；单腿尾差单独计提
+            # 入场+退出费用和滑点，不把它悄悄留成裸露方向敞口。
+            matched_notional = min(spot_filled, perp_filled)
+            residual_notional = abs(spot_filled - perp_filled)
+            scale = matched_notional / max(float(spot_notional), float(perp_notional))
             scaled_candidate = dict(candidate)
-            scaled_candidate["spot_notional_usdt"] = float(spot_notional) * scale
-            scaled_candidate["perpetual_notional_usdt"] = float(perp_notional) * scale
+            scaled_candidate["spot_notional_usdt"] = matched_notional
+            scaled_candidate["perpetual_notional_usdt"] = matched_notional
             result = self.paper_trader.open_position(
                 scaled_candidate,
                 timestamp_ms=timestamp_ms,
@@ -105,11 +110,18 @@ class FundingArbitrageExecutionCoordinator:
                 }
                 self.events.append(event)
                 return event
+            residual_cost = residual_notional * (
+                2 * self.paper_trader.fee_rate
+                + 2 * self.paper_trader.slippage_rate
+            )
             event = {
                 "status": "opened",
                 "fill_fraction": round(scale, 8),
+                "matched_notional_usdt": round(matched_notional, 8),
                 "spot_filled_usdt": round(spot_filled, 8),
                 "perpetual_filled_usdt": round(perp_filled, 8),
+                "residual_unhedged_notional_usdt": round(residual_notional, 8),
+                "estimated_residual_unwind_cost_usdt": round(residual_cost, 8),
                 "paper_trade": result,
                 "mode": "paper_only",
             }
