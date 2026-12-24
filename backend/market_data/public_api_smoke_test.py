@@ -7,6 +7,7 @@
 import argparse
 import json
 import math
+import sys
 import time
 
 from backend.market_data.binance_futures import (
@@ -251,13 +252,16 @@ def main():
         help="USDT永续交易对，例如BTCUSDT",
     )
     args = parser.parse_args()
+    result = run_public_api_smoke_test(args.symbol)
     print(
         json.dumps(
-            run_public_api_smoke_test(args.symbol),
+            result,
             ensure_ascii=False,
             indent=2,
         )
     )
+    if result.get("status") != "success":
+        sys.exit(1)
 
 
 if __name__ == "__main__":
