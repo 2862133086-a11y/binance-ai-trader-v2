@@ -1,0 +1,102 @@
+import time
+
+from backend.strategy.funding_rate_arbitrage import evaluate_funding_arbitrage
+from backend.trading.funding_arbitrage_execution import FundingArbitrageExecutionCoordinator
+from backend.trading.funding_arbitrage_paper_trader import FundingArbitragePaperTrader
+
+
+def make_candidate(notional=80):
+    now = int(time.time() * 1000)
+    return evaluate_funding_arbitrage(
+        symbol="BTCUSDT",
+        spot_price=100_000,
+        perpetual_mark_price=100_000,
+        predicted_funding_rate=0.001,
+        funding_interval_hours=8,
+        next_funding_time_ms=now + 60 * 60 * 1000,
+        data_timestamp_ms=now,
+        now_ms=now,
+        holding_period_hours=8,
+        notional_usdt=notional,
+        fee_rate=0.00002,
+        slippage_rate=0.00001,
+        basis_risk_buffer_rate=0.00001,
+        funding_haircut=0.5,
+    )
+
+
+def make_coordinator():
+    trader = FundingArbitragePaperTrader(
+        initial_balance=200,
+        fee_rate=0.0002,
+        slippage_rate=0.0001,
+        max_notional_percent=0.5,
+    )
+    return FundingArbitrageExecutionCoordinator(trader), trader
+
+
+def execute(coordinator, spot_fraction, perp_fraction):
+    return coordinator.execute_open(
+        make_candidate(),
+        timestamp_ms=1_000,
+        spot_reference_price=100_000,
+        perpetual_reference_price=100_000,
+        spot_fill_fraction=spot_fraction,
+        perpetual_fill_fraction=perp_fraction,
+    )
+
+
+def test_balanced_partial_fills_open_scaled_paper_position():
+    coordinator, trader = make_coordinator()
+    result = execute(coordinator, 0.5, 0.5)
+
+    assert result["status"] == "opened"
+    assert result["fill_fraction"] == 0.5
+    assert trader.position["spot_notional_usdt"] < 80
+    assert trader.position["perpetual_notional_usdt"] < 80
+    assert trader.get_state()["has_open_position"] is True
+
+
+def test_single_leg_fill_triggers_emergency_unwind_without_position():
+    coordinator, trader = make_coordinator()
+    result = execute(coordinator, 1.0, 0.0)
+
+    assert result["status"] == "emergency_unwind"
+    assert result["position_opened"] is False
+    assert result["estimated_emergency_cost_usdt"] > 0
+    assert trader.position is None
+
+
+def test_leg_fill_mismatch_above_threshold_triggers_emergency_unwind():
+    coordinator, trader = make_coordinator()
+    result = execute(coordinator, 1.0, 0.8)
+
+    assert result["status"] == "emergency_unwind"
+    assert result["leg_mismatch_percent"] > 1
+    assert trader.position is None
+
+
+def test_no_fills_are_recorded_without_opening_position():
+    coordinator, trader = make_coordinator()
+    result = execute(coordinator, 0.0, 0.0)
+
+    assert result["status"] == "no_fill"
+    assert trader.position is None
+    assert coordinator.get_state()["event_count"] == 1
+
+
+def test_invalid_fill_fraction_fails_closed():
+    coordinator, trader = make_coordinator()
+    result = execute(coordinator, True, 1.0)
+
+    assert result["status"] == "rejected"
+    assert trader.position is None
+
+
+def test_coordinator_rejects_second_open_while_position_is_active():
+    coordinator, trader = make_coordinator()
+    assert execute(coordinator, 1.0, 1.0)["status"] == "opened"
+    second = execute(coordinator, 1.0, 1.0)
+
+    assert second["status"] == "rejected"
+    assert trader.get_state()["has_open_position"] is True
