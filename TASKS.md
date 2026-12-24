@@ -500,3 +500,12 @@
 - [x] 新增systemd模板安全属性回归、运行器退出码分类测试；最新代码CI #1440成功，1874 passed，Docker构建、pip-audit、CycloneDX SBOM生成/上传全部成功：https://github.com/2862133086-a11y/binance-ai-trader-v2/actions/runs/51618468446
 - [x] systemd部署说明及环境默认配置CI #1439成功：https://github.com/2862133086-a11y/binance-ai-trader-v2/actions/runs/51618449924
 - [!] systemd单元仍只是仓库模板，尚未在真实Linux服务器上安装和运行验收；不能把CI中的静态配置测试当作生产部署验证。
+
+
+### 2026-12-24 操作系统级进程强杀与SQLite崩溃恢复
+
+- [x] 新增独立子进程测试，在增量成交SQLite事务已提交、但PaperTrader尚未收到提交结果/更新内存版本时直接调用 `os._exit` 终止进程；父进程重新打开数据库后确认账户持仓、余额、订单累计成交量一致，并重放同一event_id只返回duplicate、不重复入账。
+- [x] 新增事务中途强杀测试：通过SQLite触发器在账户快照和订单UPDATE已经执行、成交事件INSERT即将发生时调用子进程退出；重启打开WAL数据库后验证未提交事务整体回滚，账户快照、订单状态/版本/成交量不变，也不存在该成交事件。
+- [x] 以上为真实独立OS进程退出，不是同进程mock异常；使用临时SQLite数据库，不接触真实账户或真实交易。
+- [x] CI #1446成功，1876 passed；Docker构建、pip-audit和CycloneDX SBOM生成/上传全部成功：https://github.com/2862133086-a11y/binance-ai-trader-v2/actions/runs/51619083677
+- [!] 仍未覆盖断电/硬件缓存丢失、磁盘损坏、文件系统只读/空间耗尽、主机故障和异地备份恢复；这些需要独立Linux测试环境与灾备演练。
