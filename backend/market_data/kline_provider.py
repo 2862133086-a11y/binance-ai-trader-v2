@@ -5,7 +5,7 @@ import json
 import math
 import time
 from datetime import datetime, timezone
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
@@ -38,7 +38,7 @@ SUPPORTED_INTERVALS = {
 class BinanceKlineProvider:
     """获取币安永续合约历史 K 线并写入统一缓存。"""
 
-    def __init__(self, cache=None, timeout=10):
+    def __init__(self, cache=None, timeout=10, *, max_retries=2, backoff_base_seconds=0.25):
         if cache is not None and not isinstance(
             cache,
             MarketDataCache,
@@ -60,6 +60,22 @@ class BinanceKlineProvider:
         )
 
         self.timeout = timeout
+        self.max_retries = max_retries
+        self.backoff_base_seconds = float(backoff_base_seconds)
+
+        if (
+            isinstance(max_retries, bool)
+            or not isinstance(max_retries, int)
+            or not 0 <= max_retries <= 5
+        ):
+            raise ValueError("max_retries 必须是 0 到 5 之间的整数")
+        if (
+            isinstance(backoff_base_seconds, bool)
+            or not isinstance(backoff_base_seconds, (int, float))
+            or not math.isfinite(backoff_base_seconds)
+            or not 0 <= backoff_base_seconds <= 5
+        ):
+            raise ValueError("backoff_base_seconds 必须是 0 到 5 秒之间的有限数字")
 
     @staticmethod
     def _validate_symbol(symbol):
@@ -456,26 +472,61 @@ class BinanceKlineProvider:
             },
         )
 
-        try:
-            with urlopen(
-                request,
-                timeout=self.timeout,
-            ) as response:
-                payload = json.loads(
-                    response.read().decode("utf-8")
+        payload = None
+        for attempt in range(self.max_retries + 1):
+            try:
+                with urlopen(
+                    request,
+                    timeout=self.timeout,
+                ) as response:
+                    payload = json.loads(
+                        response.read().decode("utf-8")
+                    )
+                break
+            except HTTPError as error:
+                # HTTP 418 表示交易所可能已封禁来源，不自动重试。
+                retryable = error.code == 429 or 500 <= error.code < 600
+                if not retryable or attempt >= self.max_retries:
+                    return {
+                        "status": "error",
+                        "message": f"获取 K 线失败：HTTP {error.code}",
+                        "data": [],
+                    }
+                retry_after = (
+                    error.headers.get("Retry-After")
+                    if error.headers is not None else None
                 )
-
-        except (
-            URLError,
-            TimeoutError,
-            OSError,
-            ValueError,
-        ) as error:
-            return {
-                "status": "error",
-                "message": f"获取 K 线失败：{error}",
-                "data": [],
-            }
+                if error.code == 429 and retry_after is not None:
+                    try:
+                        delay = float(retry_after)
+                    except (TypeError, ValueError, OverflowError):
+                        delay = self.backoff_base_seconds * (2 ** attempt)
+                    if not math.isfinite(delay) or delay < 0 or delay > 5:
+                        return {
+                            "status": "error",
+                            "message": "获取 K 线失败：Retry-After 超出允许等待范围，停止重试",
+                            "data": [],
+                        }
+                else:
+                    delay = self.backoff_base_seconds * (2 ** attempt)
+                if delay > 0:
+                    time.sleep(delay)
+            except (URLError, TimeoutError, OSError) as error:
+                if attempt >= self.max_retries:
+                    return {
+                        "status": "error",
+                        "message": f"获取 K 线失败：{error}",
+                        "data": [],
+                    }
+                delay = self.backoff_base_seconds * (2 ** attempt)
+                if delay > 0:
+                    time.sleep(delay)
+            except ValueError as error:
+                return {
+                    "status": "error",
+                    "message": f"获取 K 线失败：{error}",
+                    "data": [],
+                }
 
         if not isinstance(payload, list):
             return {
