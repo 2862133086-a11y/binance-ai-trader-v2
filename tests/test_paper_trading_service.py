@@ -1,4 +1,5 @@
 import math
+import pytest
 import time
 
 from backend.market_data.kline_provider import BinanceKlineProvider

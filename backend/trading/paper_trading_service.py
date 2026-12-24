@@ -469,7 +469,7 @@ class PaperTradingService:
             created_at = time.time()
             self.order_state_store.register_order(
                 account_key=self.account_key,
-                lease_owner_id=self.account_lease_owner_id,
+                lease_owner_id=(self.account_lease_owner_id if self.require_account_lease and self._account_lease_acquired else None),
                 order_id=order_id,
                 symbol=symbol,
                 side="BUY" if side == "long" else "SELL",
@@ -478,7 +478,7 @@ class PaperTradingService:
             )
             self.order_state_store.apply_event(
                 account_key=self.account_key,
-                lease_owner_id=self.account_lease_owner_id,
+                lease_owner_id=(self.account_lease_owner_id if self.require_account_lease and self._account_lease_acquired else None),
                 order_id=order_id,
                 event_id=f"{order_id}:submitted",
                 status="SUBMITTED",
@@ -527,7 +527,7 @@ class PaperTradingService:
                     return {**result, "order_id": order_id}
                 self.order_state_store.apply_event(
                     account_key=self.account_key,
-                    lease_owner_id=self.account_lease_owner_id,
+                    lease_owner_id=(self.account_lease_owner_id if self.require_account_lease and self._account_lease_acquired else None),
                     order_id=order_id,
                     event_id=f"{order_id}:filled",
                     status="FILLED",
@@ -540,7 +540,7 @@ class PaperTradingService:
             reason = result.get("reason", "模拟执行未完成")
             self.order_state_store.apply_event(
                 account_key=self.account_key,
-                lease_owner_id=self.account_lease_owner_id,
+                lease_owner_id=(self.account_lease_owner_id if self.require_account_lease and self._account_lease_acquired else None),
                 order_id=order_id,
                 event_id=f"{order_id}:rejected",
                 status="REJECTED",
@@ -615,7 +615,7 @@ class PaperTradingService:
                 "is_altcoin": is_altcoin, "short_approved": short_approved,
             }
             order = self.order_state_store.register_order_with_intent(
-                lease_owner_id=self.account_lease_owner_id,
+                lease_owner_id=(self.account_lease_owner_id if self.require_account_lease and self._account_lease_acquired else None),
                 order_id=order_id, symbol=symbol,
                 side="BUY" if side == "long" else "SELL",
                 quantity=float(quantity), account_key=self.account_key,
@@ -623,7 +623,7 @@ class PaperTradingService:
             )
             submitted = self.order_state_store.apply_event(
                 account_key=self.account_key,
-                lease_owner_id=self.account_lease_owner_id,
+                lease_owner_id=(self.account_lease_owner_id if self.require_account_lease and self._account_lease_acquired else None),
                 order_id=order_id,
                 event_id=f"{order_id}:submitted",
                 status="SUBMITTED",
@@ -743,7 +743,7 @@ class PaperTradingService:
         try:
             updated = self.order_state_store.apply_event(
                 account_key=self.account_key,
-                lease_owner_id=self.account_lease_owner_id,
+                lease_owner_id=(self.account_lease_owner_id if self.require_account_lease and self._account_lease_acquired else None),
                 order_id=order_id,
                 event_id=event_id,
                 status="CANCEL_PENDING",
@@ -883,7 +883,7 @@ class PaperTradingService:
                 "reason": reason.strip(), "position_identity": position.position_id,
             }
             order = self.order_state_store.register_order_with_intent(
-                lease_owner_id=self.account_lease_owner_id,
+                lease_owner_id=(self.account_lease_owner_id if self.require_account_lease and self._account_lease_acquired else None),
                 order_id=order_id, symbol=position.symbol,
                 side="SELL" if position.side == "long" else "BUY",
                 quantity=float(quantity), account_key=self.account_key,
@@ -891,7 +891,7 @@ class PaperTradingService:
             )
             submitted = self.order_state_store.apply_event(
                 account_key=self.account_key,
-                lease_owner_id=self.account_lease_owner_id,
+                lease_owner_id=(self.account_lease_owner_id if self.require_account_lease and self._account_lease_acquired else None),
                 order_id=order_id,
                 event_id=f"{order_id}:submitted",
                 status="SUBMITTED",
@@ -1008,7 +1008,7 @@ class PaperTradingService:
                 "position_identity": current_position.position_id,
             }
             self.order_state_store.register_order_with_intent(
-                lease_owner_id=self.account_lease_owner_id,
+                lease_owner_id=(self.account_lease_owner_id if self.require_account_lease and self._account_lease_acquired else None),
                 order_id=order_id, symbol=symbol,
                 side="SELL" if side == "long" else "BUY",
                 quantity=quantity, account_key=self.account_key,
@@ -1016,7 +1016,7 @@ class PaperTradingService:
             )
             self.order_state_store.apply_event(
                 account_key=self.account_key,
-                lease_owner_id=self.account_lease_owner_id,
+                lease_owner_id=(self.account_lease_owner_id if self.require_account_lease and self._account_lease_acquired else None),
                 order_id=order_id,
                 event_id=f"{order_id}:submitted",
                 status="SUBMITTED",

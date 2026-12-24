@@ -437,10 +437,11 @@ class PaperOrderStateStore:
         owner_id: str | None, timestamp: float,
     ) -> None:
         """在同一写事务内校验租约owner，避免预检查后租约被抢占的TOCTOU窗口。"""
+        current_time = time.time()
         if account_key is None:
             active = db.execute(
                 "SELECT 1 FROM paper_account_leases WHERE lease_until>? LIMIT 1",
-                (timestamp,),
+                (current_time,),
             ).fetchone()
             if active is not None:
                 raise RuntimeError("账户租约启用时，订单写入必须提供account_key和owner_id")
@@ -456,7 +457,7 @@ class PaperOrderStateStore:
             if owner_id is not None:
                 raise RuntimeError("账户租约不存在，拒绝写入")
             return
-        if row["lease_until"] <= timestamp or owner_id != row["owner_id"]:
+        if row["lease_until"] <= current_time or owner_id != row["owner_id"]:
             raise RuntimeError("账户租约已过期或owner不匹配，拒绝写入")
 
     @staticmethod
