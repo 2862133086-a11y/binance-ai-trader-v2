@@ -13,7 +13,7 @@
 - `binance_websocket.py`：WebSocket 实时行情接收、断线重连和异常行情处理。
 - `data_validator.py`：行情数据、价格和时间戳验证。
 - `kline_integrity_checker.py`：K线完整性、周期、时间戳和 OHLCV 数据检查。
-- `kline_provider.py`：K线数据获取、校验和缓存。
+- `kline_provider.py`：K线数据获取、校验、缓存和有界历史区间分页。
 - `market_data_cache.py`：行情价格和K线缓存。
 - `market_data_monitor.py`：行情数据监控。
 - `price_anomaly.py`：异常价格跳变识别。
@@ -56,7 +56,7 @@ REST 查询失败或返回交易对/时间戳无效时，该币种会继续保�
 - 检查时间戳是否合法。
 - 检查K线 OHLCV 数据。
 - 检查K线周期是否正确。
-- 识别重复、缺失、倒退和未收盘的K线。
+- 识别重复、缺失、倒退和未收盘的K线；历史区间支持分页拉取并执行跨页连续性校验。
 - 对异常价格跳变进行识别。
 
 ### 3. 数据缓存与监控
