@@ -48,8 +48,8 @@ def candidate():
         "decision": "SIMULATED_CANDIDATE",
         "symbol": "BTCUSDT",
         "direction": "spot_long_perpetual_short",
-        "spot_notional_usdt": 20.0,
-        "perpetual_notional_usdt": 20.0,
+        "spot_notional_usdt": 19.9,
+        "perpetual_notional_usdt": 19.9,
         "timestamp_ms": now,
     }
 
@@ -361,7 +361,7 @@ def test_paper_runtime_integrates_idempotent_actual_funding_settlement(tmp_path)
         initial_balance=200,
         fee_rate=0.0002,
         slippage_rate=0.0001,
-        max_notional_percent=0.5,
+        max_notional_percent=0.1,
         state_store=account_store,
         account_key="integrated-funding-paper",
     )
@@ -450,11 +450,13 @@ def test_funding_paper_runtime_validates_research_notional_against_account_cap()
     )
 
     assert _validate_research_notional(
-        20, initial_balance=200, max_notional_percent=0.10
-    ) == 20
+        19.9, initial_balance=200, max_notional_percent=0.10,
+        max_slippage_bps=25,
+    ) == 19.9
     with pytest.raises(ValueError, match="单腿仓位上限"):
         _validate_research_notional(
-            100, initial_balance=200, max_notional_percent=0.10
+            20, initial_balance=200, max_notional_percent=0.10,
+            max_slippage_bps=25,
         )
 
 
