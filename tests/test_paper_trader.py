@@ -488,3 +488,116 @@ def test_paper_trader_cost_risk_matches_position_sizer(
     assert expected_total_risk <= trader.initial_balance * (
         0.005 if side == "long" else 0.005
     ) + 1e-8
+
+@pytest.mark.parametrize(
+    "side,stop_loss,gap_price,approved,expected_exit",
+    [
+        ("long", 95, 80, False, 80 * (1 - 0.0005)),
+        ("short", 105, 130, True, 130 * (1 + 0.0005)),
+    ],
+)
+def test_gap_through_stop_closes_at_available_market_price(
+    side,
+    stop_loss,
+    gap_price,
+    approved,
+    expected_exit,
+):
+    trader = PaperTrader(
+        initial_balance=200,
+        fee_rate=0.001,
+        slippage_rate=0.0005,
+    )
+    trader.open_position(
+        symbol="BTCUSDT",
+        side=side,
+        quantity=0.001,
+        entry_price=100,
+        stop_loss=stop_loss,
+        short_approved=approved,
+    )
+
+    result = trader.update_price("BTCUSDT", gap_price)
+
+    assert result is not None
+    assert result["reason"] == "stop_loss"
+    assert result["exit_reference_price"] == gap_price
+    assert result["exit_price"] == pytest.approx(expected_exit)
+    assert result["net_pnl"] < 0
+    assert trader.position is None
+    assert len(trader.history) == 1
+
+
+@pytest.mark.parametrize(
+    "side,stop_loss,gap_price,approved",
+    [
+        ("long", 95, 80, False),
+        ("short", 105, 130, True),
+    ],
+)
+def test_maximum_configured_slippage_is_applied_to_gap_exit(
+    side,
+    stop_loss,
+    gap_price,
+    approved,
+):
+    trader = PaperTrader(
+        initial_balance=200,
+        fee_rate=0.01,
+        slippage_rate=0.02,
+    )
+    trader.open_position(
+        symbol="BTCUSDT",
+        side=side,
+        quantity=0.001,
+        entry_price=100,
+        stop_loss=stop_loss,
+        short_approved=approved,
+    )
+
+    result = trader.update_price("BTCUSDT", gap_price)
+
+    expected_exit = (
+        gap_price * 0.98 if side == "long"
+        else gap_price * 1.02
+    )
+    assert result["exit_price"] == pytest.approx(expected_exit)
+    assert result["exit_slippage"] > 0
+    assert result["fees"] == pytest.approx(
+        result["entry_fee"] + result["exit_fee"]
+    )
+    assert result["net_pnl"] == pytest.approx(
+        result["gross_pnl"] - result["fees"]
+    )
+
+
+@pytest.mark.parametrize(
+    "market_price",
+    [
+        True,
+        False,
+        0,
+        -1,
+        float("nan"),
+        float("inf"),
+        float("-inf"),
+        pytest.param(10**10000, id="extremely_large_integer"),
+    ],
+)
+def test_invalid_market_price_preserves_open_position(market_price):
+    trader = PaperTrader(initial_balance=200)
+    position = trader.open_position(
+        symbol="BTCUSDT",
+        side="long",
+        quantity=0.001,
+        entry_price=100,
+        stop_loss=95,
+    )
+    balance_before = trader.balance
+
+    with pytest.raises(ValueError):
+        trader.update_price("BTCUSDT", market_price)
+
+    assert trader.position is position
+    assert trader.balance == balance_before
+    assert trader.history == []
