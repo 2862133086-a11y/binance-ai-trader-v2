@@ -791,6 +791,85 @@ class PaperOrderStateStore:
                 ):
                     raise ValueError("REJECTED订单不能有成交且必须记录拒绝原因")
 
+            # Link any persisted position back to its account-scoped opening
+            # intent and cumulative order fills. A structurally valid SQLite
+            # backup can otherwise contain a position detached from its ledger.
+            for account in accounts:
+                account_state = _load_strict_json(account["payload_json"])
+                position = account_state.get("position")
+                if position is None:
+                    continue
+                if not isinstance(position, dict):
+                    raise ValueError("备份账户持仓必须是JSON对象")
+                entry_order_id = position.get("entry_order_id")
+                if entry_order_id is not None:
+                    if not isinstance(entry_order_id, str) or not entry_order_id.strip():
+                        raise ValueError("备份持仓开仓订单引用无效")
+                    entry = connection.execute(
+                        """SELECT o.symbol, o.side, o.filled_quantity,
+                                  i.intent_type, i.payload_json
+                           FROM paper_orders o
+                           JOIN paper_order_intents i ON i.order_id=o.order_id
+                           WHERE o.order_id=? AND i.account_key=?""",
+                        (entry_order_id, account["account_key"]),
+                    ).fetchone()
+                    if entry is None:
+                        raise ValueError("备份持仓引用的开仓订单不存在或账户归属不匹配")
+                    intent = _load_strict_json(entry["payload_json"])
+                    expected_side = "BUY" if position.get("side") == "long" else "SELL"
+                    try:
+                        position_quantity = _number(position.get("quantity"), "backup position quantity")
+                        realized_quantity = _number(
+                            position.get("realized_quantity", 0),
+                            "backup realized quantity", allow_zero=True,
+                        )
+                    except (TypeError, ValueError) as error:
+                        raise ValueError("备份持仓数量字段无效") from error
+                    if (
+                        entry["intent_type"] != "OPEN"
+                        or entry["symbol"] != position.get("symbol")
+                        or entry["side"] != expected_side
+                        or intent.get("symbol") != position.get("symbol")
+                        or intent.get("side") != position.get("side")
+                        or not math.isclose(
+                            float(entry["filled_quantity"]),
+                            position_quantity + realized_quantity,
+                            rel_tol=1e-9, abs_tol=1e-12,
+                        )
+                    ):
+                        raise ValueError("备份持仓与开仓订单/intent累计成交量不一致")
+                close_order_id = position.get("close_order_id")
+                close_filled = position.get("close_order_filled_quantity", 0)
+                close_filled = _number(
+                    close_filled, "backup close order filled quantity", allow_zero=True,
+                )
+                if close_order_id is None:
+                    if close_filled != 0:
+                        raise ValueError("备份持仓缺少平仓订单却记录了平仓成交量")
+                else:
+                    if not isinstance(close_order_id, str) or not close_order_id.strip():
+                        raise ValueError("备份持仓平仓订单引用无效")
+                    close = connection.execute(
+                        """SELECT o.symbol, o.side, o.filled_quantity,
+                                  i.intent_type, i.payload_json
+                           FROM paper_orders o
+                           JOIN paper_order_intents i ON i.order_id=o.order_id
+                           WHERE o.order_id=? AND i.account_key=?""",
+                        (close_order_id, account["account_key"]),
+                    ).fetchone()
+                    expected_close_side = "SELL" if position.get("side") == "long" else "BUY"
+                    if (
+                        close is None
+                        or close["intent_type"] != "CLOSE"
+                        or close["symbol"] != position.get("symbol")
+                        or close["side"] != expected_close_side
+                        or not math.isclose(
+                            float(close["filled_quantity"]), close_filled,
+                            rel_tol=1e-9, abs_tol=1e-12,
+                        )
+                    ):
+                        raise ValueError("备份持仓与平仓订单/intent累计成交量不一致")
+
             control_event_count = (
                 connection.execute("SELECT COUNT(*) FROM paper_account_control_events").fetchone()[0]
                 if "paper_account_control_events" in tables else 0
