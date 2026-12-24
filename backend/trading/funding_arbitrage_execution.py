@@ -353,6 +353,8 @@ class FundingArbitrageExecutionCoordinator:
                 perpetual_reference_price=perp_fill_price / perp_factor,
                 spot_fill_fraction=spot_fraction,
                 perpetual_fill_fraction=perp_fraction,
+                spot_execution_price=spot_fill_price,
+                perpetual_execution_price=perp_fill_price,
             )
             if opened.get("status") != "rejected":
                 return opened
