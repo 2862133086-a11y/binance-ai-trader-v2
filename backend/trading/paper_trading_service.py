@@ -184,12 +184,21 @@ class PaperTradingService:
                 "stage": "klines",
             }
 
-        analysis = self.trading_engine.analyze(
-            symbol=symbol,
-            klines=klines_result.get("data"),
-            interval=interval,
-            is_altcoin=is_altcoin,
-        )
+        try:
+            analysis = self.trading_engine.analyze(
+                symbol=symbol,
+                klines=klines_result.get("data"),
+                interval=interval,
+                is_altcoin=is_altcoin,
+            )
+        except Exception as error:
+            return {
+                "status": "hold",
+                "symbol": symbol,
+                "decision": "HOLD",
+                "reasons": [f"策略分析异常，已停止交易：{error}"],
+                "stage": "analysis",
+            }
 
         if not isinstance(analysis, dict):
             return {
