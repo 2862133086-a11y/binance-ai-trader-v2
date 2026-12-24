@@ -146,6 +146,24 @@ python -m backend.market_data.funding_arbitrage_history_cli \
 
 该命令只访问币安公开行情，不需要 API 密钥或账户权限；支持50至200个事件的有界分页。达到上限时会返回 `next_start_time_ms`，可从该游标继续下载；任何中途网络/数据错误都会丢弃本次未完成批次，不报告为完整成功。数据库文件应放在持久化数据卷中。
 
+### 定时增量资金费历史归档
+
+`backend.market_data.funding_arbitrage_history_runtime`提供默认关闭的持续归档运行器。首次启动时按配置回看窗口补齐历史事件；后续每轮从SQLite中该交易对最后一条已存结算事件之后继续下载，分页游标只在整批数据成功写入后推进。单轮每个交易对最多处理配置数量的分页；达到上限时报告 `partial` 和下一游标，下轮继续。一个交易对的网络/数据故障不会阻止其他交易对归档，写入失败时保留原游标并在下一轮重试。SQLite唯一键保证重复下载幂等，内容冲突拒绝覆盖。
+
+运行器只读取币安公开历史资金费与结算前现货K线，不读取账户、不需要API密钥、不生成交易指令。默认关闭，必须显式配置 `FUNDING_HISTORY_ARCHIVE_ENABLED=true`：
+
+```bash
+export FUNDING_HISTORY_ARCHIVE_ENABLED=true
+export FUNDING_HISTORY_ARCHIVE_SYMBOLS=BTCUSDT,ETHUSDT
+export FUNDING_HISTORY_ARCHIVE_DB_PATH=data/funding_arbitrage_history.sqlite3
+export FUNDING_HISTORY_ARCHIVE_POLL_SECONDS=3600
+export FUNDING_HISTORY_ARCHIVE_LOOKBACK_DAYS=365
+export FUNDING_HISTORY_ARCHIVE_MAX_PAGES=5
+python -m backend.market_data.funding_arbitrage_history_runtime
+```
+
+每个交易对最多20个，初次回看30至3650天，轮询间隔60至86400秒，单轮分页1至20页。SQLite路径应位于持久化数据卷；该运行器不替代异地备份、数据集版本管理或独立历史数据质量审计。
+
 
 
 
