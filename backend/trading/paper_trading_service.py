@@ -1452,10 +1452,15 @@ class PaperTradingService:
             persisted = self.order_state_store.load_account_snapshot(self.account_key)
             if persisted is not None:
                 snapshot_status = "valid"
-        except Exception as error:
-            # 快照读取/解码失败时不能退回可能过期的进程内状态参与对账。
+        except ValueError as error:
+            # 快照解码/结构校验失败时不能退回可能过期的进程内状态。
             persisted = None
             snapshot_status = "corrupt"
+            snapshot_error = type(error).__name__
+        except Exception as error:
+            # 存储暂时不可读与内容损坏分开标记，但两者都不能回退到内存状态。
+            persisted = None
+            snapshot_status = "unavailable"
             snapshot_error = type(error).__name__
 
         account_state = persisted["state"] if persisted is not None else None
@@ -1471,7 +1476,7 @@ class PaperTradingService:
         else:
             position = None
 
-        position_status = "unknown" if snapshot_status == "corrupt" else ("flat" if position is None else "valid")
+        position_status = "unknown" if snapshot_status in {"corrupt", "unavailable"} else ("flat" if position is None else "valid")
         if isinstance(position, dict):
             raw_quantity = position.get("quantity")
             raw_close_filled = position.get("close_order_filled_quantity", 0)
@@ -1665,7 +1670,7 @@ class PaperTradingService:
             "position_status": position_status,
             "unresolved_count": len(items),
             "account_has_open_position": (
-                None if snapshot_status == "corrupt" or position_status == "corrupt" else position is not None
+                None if snapshot_status in {"corrupt", "unavailable"} or position_status == "corrupt" else position is not None
             ),
             "items": items,
             "warning": (
