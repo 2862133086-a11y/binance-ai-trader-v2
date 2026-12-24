@@ -3304,6 +3304,8 @@ def test_service_close_stops_position_guard_before_returning(monkeypatch):
 
     assert service.get_position_guard_status()["running"] is False
     assert service._position_guard_thread is None
+    with pytest.raises(RuntimeError, match="服务已关闭"):
+        service.start_position_guard(interval_seconds=1)
 
 
 def test_service_close_refuses_to_release_lease_if_guard_wont_stop(monkeypatch):
