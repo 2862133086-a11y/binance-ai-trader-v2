@@ -380,6 +380,31 @@ class BinanceFuturesWebSocket:
             "status": "reconciled",
         }
 
+
+    def reconcile_from_public_rest(self, symbol, price_fetcher=None):
+        """读取币安公开永续最新价快照并恢复指定币种的行情缺口。"""
+        if not isinstance(symbol, str):
+            raise ValueError("symbol必须是字符串")
+        normalized_symbol = symbol.strip().upper()
+        if normalized_symbol.lower() not in self.symbols:
+            raise ValueError("symbol未订阅")
+        if price_fetcher is None:
+            from .binance_futures import get_futures_price
+            price_fetcher = get_futures_price
+        if not callable(price_fetcher):
+            raise ValueError("price_fetcher必须是可调用对象")
+
+        snapshot = price_fetcher(normalized_symbol)
+        if not isinstance(snapshot, dict) or snapshot.get("status") != "success":
+            raise RuntimeError("公开REST行情快照获取失败，继续隔离该币种")
+        if snapshot.get("symbol") != normalized_symbol:
+            raise RuntimeError("公开REST快照交易对不匹配，继续隔离该币种")
+        return self.reconcile_symbol(
+            normalized_symbol,
+            snapshot.get("price"),
+            snapshot.get("timestamp"),
+        )
+
     def on_error(self, ws, error):
         print("WebSocket 错误：", error)
 
