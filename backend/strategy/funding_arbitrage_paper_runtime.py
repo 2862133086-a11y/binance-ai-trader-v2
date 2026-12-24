@@ -823,8 +823,27 @@ def main(argv=None):
             previous_handlers[signum] = signal.signal(signum, request_stop)
         result = supervisor.run_forever()
         print(json.dumps(result, ensure_ascii=False, indent=2))
-        last_result = result.get("last_result") if isinstance(result, dict) else None
-        if isinstance(last_result, dict) and last_result.get("status") == "reconciliation_required":
+        last_cycle = result.get("last_result") if isinstance(result, dict) else None
+        child_result = (
+            last_cycle.get("result")
+            if isinstance(last_cycle, dict)
+            and isinstance(last_cycle.get("result"), dict)
+            else None
+        )
+        fatal_statuses = {
+            "error",
+            "blocked",
+            "reconciliation_required",
+            "emergency_unwind_failed",
+            "emergency_unwind_accounting_failed",
+        }
+        if (
+            isinstance(last_cycle, dict)
+            and last_cycle.get("status") in fatal_statuses
+        ) or (
+            isinstance(child_result, dict)
+            and child_result.get("status") in fatal_statuses
+        ):
             return 1
         return 0 if result.get("status") == "stopped" else 1
     except Exception as error:
