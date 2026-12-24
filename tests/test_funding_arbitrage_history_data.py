@@ -92,6 +92,7 @@ def test_historical_settlement_loader_rejects_out_of_order_funding_events(monkey
     start, funding_time, end = fixture_times()
     patch_payloads(monkeypatch, [
         [funding_record(funding_time), funding_record(funding_time - 60_000)],
+        [spot_candle(funding_time)],
     ])
 
     result = market.get_historical_funding_settlement_events(
