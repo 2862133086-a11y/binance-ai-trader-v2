@@ -190,7 +190,7 @@ class FundingArbitragePaperTrader:
                 "mode": "paper_only",
             }
 
-    def settle_funding(self, *, funding_rate, mark_price, timestamp_ms):
+    def settle_funding(self, *, funding_rate, mark_price, timestamp_ms, spot_price=None):
         """按实际结算费率记账；正负费率均按永续腿方向计算现金流。"""
         with self._lock:
             if self.position is None:
@@ -207,6 +207,8 @@ class FundingArbitragePaperTrader:
                 return self._reject("资金费结算时间戳重复、倒退或无效")
 
             position = self.position
+            if position["spot_side"] == "short" and not _positive(spot_price):
+                return self._reject("现货空头资金费结算必须提供有效现货价格以计算借币成本")
             notional = position["perpetual_quantity"] * mark_price
             side_sign = 1 if position["perpetual_side"] == "long" else -1
             cashflow = -float(funding_rate) * side_sign * notional
@@ -217,7 +219,7 @@ class FundingArbitragePaperTrader:
             if position["spot_side"] == "short":
                 borrow_cost = (
                     position["spot_quantity"]
-                    * mark_price
+                    * spot_price
                     * self.spot_borrow_rate_per_hour
                     * elapsed_hours
                 )
