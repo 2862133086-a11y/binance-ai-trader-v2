@@ -326,15 +326,14 @@ class TradingEngine:
 
         short_approved = False
         short_audit = None
+        nearest_support = liquidity.get("nearest_sell_side")
+        has_nearby_support = (
+            nearest_support is not None
+            and current_price - nearest_support
+            <= atr["atr"] * self.atr_multiplier
+        )
 
         if side == "short":
-            nearest_support = liquidity.get("nearest_sell_side")
-            has_nearby_support = (
-                nearest_support is not None
-                and current_price - nearest_support
-                <= atr["atr"] * self.atr_multiplier
-            )
-
             short_audit = check_short_permission(
                 trend_direction=trend.get("direction"),
                 structure_direction=structure.get("direction"),
@@ -373,7 +372,10 @@ class TradingEngine:
             "current_price": current_price,
             "atr": atr["atr"],
             "atr_ratio": atr["atr_ratio"],
+            "trend_direction": trend.get("direction"),
+            "structure_direction": structure.get("direction"),
             "volume_status": volume.get("status"),
+            "has_nearby_support": has_nearby_support,
             "liquidity_target": decision.get("liquidity_target"),
             "stop_loss": stop["stop_loss"],
             "take_profit": take_profit,
@@ -454,6 +456,23 @@ class TradingEngine:
                 return {
                     "status": "rejected",
                     "reason": "做空尚未通过专项审核",
+                }
+
+            # 不仅信任分析阶段的布尔标记；执行阶段根据分析证据重新审核，
+            # 防止调用方只伪造 short_approved=True 就绕过做空限制。
+            execution_short_audit = check_short_permission(
+                trend_direction=analysis.get("trend_direction"),
+                structure_direction=analysis.get("structure_direction"),
+                volume_status=analysis.get("volume_status"),
+                atr_ratio=analysis.get("atr_ratio"),
+                is_altcoin=is_altcoin,
+                has_nearby_support=analysis.get("has_nearby_support"),
+            )
+            if not execution_short_audit["approved"]:
+                return {
+                    "status": "rejected",
+                    "reason": "执行阶段做空专项复核未通过",
+                    "short_audit": execution_short_audit,
                 }
 
         if not validate_market_data(
