@@ -526,3 +526,8 @@
 - [x] 新增结构完整、事件链合法但订单状态与成交量不可能匹配的备份篡改回归，验证备份恢复前拒绝此类逻辑损坏。
 - [x] 代码与测试CI #1456成功：1880 passed；Docker构建、pip-audit和CycloneDX SBOM步骤通过：https://github.com/2862133086-a11y/binance-ai-trader-v2/actions/runs/51621368206
 - [!] 此检查增强备份拒绝能力，但不等于完整的账户快照—订单—持仓跨表语义对账；恢复后仍必须执行服务层执行就绪检查与订单核对。真实Linux灾备演练、异地备份和长时间纸面运行尚未完成。
+
+- [x] 继续补齐备份跨表语义：凡账户快照持仓带有 entry_order_id，必须能关联到同账户的 OPEN intent，交易对/方向一致，开仓订单累计成交量必须等于当前持仓数量加已实现平仓数量；持仓若带 close_order_id，也必须关联同账户 CLOSE intent，且订单累计成交量与持仓记录一致。
+- [x] 新增“SQLite结构与订单事件链均合法、但账户持仓与开仓订单累计成交量脱节”的备份篡改测试；备份校验在恢复前拒绝该逻辑损坏。
+- [x] 跨表语义校验最终CI #1459成功：1881 passed；Docker构建、pip-audit和CycloneDX SBOM生成/上传通过：https://github.com/2862133086-a11y/binance-ai-trader-v2/actions/runs/51621891676
+- [!] 对于没有 entry_order_id 的旧版/手工持仓，校验保留兼容，不强行虚构订单关联；恢复后仍须进行PaperTrader语义校验与服务层执行就绪检查。
