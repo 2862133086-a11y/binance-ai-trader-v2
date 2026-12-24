@@ -113,3 +113,32 @@ def test_funding_research_config_requires_explicit_enable_and_valid_symbols():
         FundingResearchConfig.from_env({})
     with pytest.raises(ValueError, match="symbols"):
         FundingResearchConfig(symbols=(), database_path="data/test.sqlite3")
+
+
+def test_funding_research_runtime_rejects_stale_or_wrong_symbol_snapshot(tmp_path):
+    now_ms = 1_800_000_000_000
+    config = FundingResearchConfig(
+        symbols=("BTCUSDT",),
+        database_path=str(tmp_path / "funding.sqlite3"),
+    )
+    store = FundingArbitrageHistoryStore(config.database_path)
+    evaluator_calls = []
+    runtime = FundingResearchRuntime(
+        config,
+        history_store=store,
+        snapshot_fetcher=lambda symbol: {
+            "status": "success",
+            "symbol": "ETHUSDT",
+            "timestamp_ms": now_ms - 10_000,
+            "next_funding_time_ms": now_ms + 8 * 3_600_000,
+            "funding_interval_hours": 8,
+        },
+        evaluator=lambda *args, **kwargs: evaluator_calls.append(args),
+        clock=lambda: now_ms,
+    )
+    result = runtime.run_once()
+    assert result["reports"][0]["decision"] == "HOLD"
+    assert evaluator_calls == []
+    assert store.load_all_opportunity_snapshots(
+        start_time_ms=now_ms - 1000, end_time_ms=now_ms,
+    ) == []
