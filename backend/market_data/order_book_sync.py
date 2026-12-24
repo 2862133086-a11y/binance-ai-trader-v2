@@ -5,6 +5,7 @@
 """
 
 from decimal import Decimal, InvalidOperation
+import threading
 
 
 class FuturesOrderBookSynchronizer:
@@ -14,6 +15,7 @@ class FuturesOrderBookSynchronizer:
         if isinstance(max_buffer, bool) or not isinstance(max_buffer, int) or not 1 <= max_buffer <= 100_000:
             raise ValueError("max_buffer 必须是 1 到 100000 之间的整数")
         self.symbol = symbol.strip().upper()
+        self._lock = threading.RLock()
         self.max_buffer = max_buffer
         self.last_update_id = None
         self.synchronized = False
@@ -95,6 +97,10 @@ class FuturesOrderBookSynchronizer:
         return {"status": "gap", "message": reason, "synchronized": False}
 
     def add_event(self, event):
+        with self._lock:
+            return self._add_event_locked(event)
+
+    def _add_event_locked(self, event):
         try:
             parsed = self._parse_event(event)
         except ValueError as error:
@@ -122,6 +128,10 @@ class FuturesOrderBookSynchronizer:
         return {"status": "updated", "synchronized": True, "last_update_id": self.last_update_id}
 
     def load_snapshot(self, snapshot):
+        with self._lock:
+            return self._load_snapshot_locked(snapshot)
+
+    def _load_snapshot_locked(self, snapshot):
         if not isinstance(snapshot, dict):
             return {"status": "error", "message": "REST 快照必须是对象", "synchronized": False}
         try:
@@ -155,6 +165,10 @@ class FuturesOrderBookSynchronizer:
         return {"status": "synchronized", "synchronized": True, "last_update_id": self.last_update_id}
 
     def snapshot(self, *, depth=None):
+        with self._lock:
+            return self._snapshot_locked(depth=depth)
+
+    def _snapshot_locked(self, *, depth=None):
         if not self.synchronized:
             return {"status": "error", "message": "订单簿尚未同步或已因序列缺口失效", "synchronized": False}
         if depth is not None and (
