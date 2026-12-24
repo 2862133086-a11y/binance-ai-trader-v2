@@ -51,6 +51,7 @@ def evaluate_funding_arbitrage(
     basis_risk_buffer_rate,
     funding_haircut=0.5,
     spot_borrow_rate_per_hour=0.0,
+    spot_borrow_available=False,
 ):
     """评估一组等名义价值的现货/永续对冲，返回成本后模拟准入结果。
 
@@ -104,6 +105,8 @@ def evaluate_funding_arbitrage(
         return _reject("资金费收入折扣必须大于零且不超过1")
     if spot_borrow_rate_per_hour < 0:
         return _reject("现货借币小时利率不能为负数")
+    if not isinstance(spot_borrow_available, bool):
+        return _reject("现货借币可用性必须是布尔值")
     if now_ms - data_timestamp_ms < 0 or now_ms - data_timestamp_ms > MAX_DATA_AGE_MS:
         return _reject("预测资金费率行情过期或时间戳位于未来")
     if next_funding_time_ms <= now_ms:
@@ -129,6 +132,8 @@ def evaluate_funding_arbitrage(
         gross_funding = notional_usdt * predicted_funding_rate * funding_events
         borrow_cost = 0.0
     elif predicted_funding_rate < 0:
+        if not spot_borrow_available:
+            return _reject("负资金费率套利需要确认现货借币可用，当前未确认")
         direction = "spot_short_perpetual_long"
         spot_side = "short"
         perpetual_side = "long"
