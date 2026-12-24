@@ -714,3 +714,49 @@ def test_negative_equity_open_position_restores_and_can_still_be_closed(tmp_path
         assert recovered.bankrupt is True
     finally:
         store.close()
+
+
+
+def test_funding_settlement_duplicate_is_rejected_after_account_restore(tmp_path):
+    store = FundingArbitrageAccountStore(str(tmp_path / "funding-idempotency.sqlite3"))
+    try:
+        trader = make_trader(state_store=store, account_key="funding-idempotency")
+        opened = trader.open_position(
+            candidate(),
+            timestamp_ms=1_000,
+            spot_reference_price=100_000,
+            perpetual_reference_price=100_000,
+        )
+        assert opened["status"] == "opened"
+
+        funding_timestamp = 8 * 60 * 60 * 1000
+        first = trader.settle_funding(
+            funding_rate=0.001,
+            mark_price=100_000,
+            timestamp_ms=funding_timestamp,
+        )
+        assert first["status"] == "settled"
+        balance_after_settlement = trader.balance
+
+        recovered = make_trader(
+            state_store=store,
+            account_key="funding-idempotency",
+        )
+        duplicate = recovered.settle_funding(
+            funding_rate=0.001,
+            mark_price=100_000,
+            timestamp_ms=funding_timestamp,
+        )
+        assert duplicate["status"] == "rejected"
+        assert recovered.balance == balance_after_settlement
+        assert recovered.position["funding_events"] == 1
+
+        next_period = recovered.settle_funding(
+            funding_rate=0.001,
+            mark_price=100_000,
+            timestamp_ms=funding_timestamp + 8 * 60 * 60 * 1000,
+        )
+        assert next_period["status"] == "settled"
+        assert recovered.position["funding_events"] == 2
+    finally:
+        store.close()
