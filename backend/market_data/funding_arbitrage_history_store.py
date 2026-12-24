@@ -131,8 +131,13 @@ class FundingArbitrageHistoryStore:
                 raise ValueError(f"第{index}条永续标记价格无效")
             if not _finite(spot) or spot <= 0:
                 raise ValueError(f"第{index}条现货价格无效")
-            if not _timestamp(spot_timestamp) or spot_timestamp >= timestamp:
-                raise ValueError(f"第{index}条现货价格时间必须早于资金费结算时间")
+            if (
+                not _timestamp(spot_timestamp)
+                or spot_timestamp >= timestamp
+                or timestamp - spot_timestamp > 60_000
+            ):
+                raise ValueError(f"第{index}条现货价格时间必须早于结算且不超过60秒")
+
             if not isinstance(source, str) or not source.strip():
                 raise ValueError(f"第{index}条现货价格来源缺失")
             normalized.append((
@@ -145,8 +150,10 @@ class FundingArbitrageHistoryStore:
             self._require_open()
             connection = self._connection
             inserted = 0
+            transaction_started = False
             try:
                 connection.execute("BEGIN IMMEDIATE")
+                transaction_started = True
                 for row in normalized:
                     existing = connection.execute(
                         """
@@ -178,8 +185,10 @@ class FundingArbitrageHistoryStore:
                     )
                     inserted += 1
                 connection.execute("COMMIT")
+                transaction_started = False
             except Exception:
-                connection.execute("ROLLBACK")
+                if transaction_started:
+                    connection.execute("ROLLBACK")
                 raise
             return {"status": "stored", "inserted": inserted, "duplicates": len(normalized) - inserted}
 
