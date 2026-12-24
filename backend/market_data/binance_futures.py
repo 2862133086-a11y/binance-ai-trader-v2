@@ -423,11 +423,27 @@ def get_futures_leverage_context(symbol="BTCUSDT", period="5m", limit=12):
         first_interest = records[0]["open_interest"]
         latest_interest = records[-1]["open_interest"]
         funding_rate = funding["latest"]["funding_rate"]
+        funding_timestamp = funding["latest"]["timestamp"]
         oi_change_percent = (latest_interest - first_interest) / first_interest * 100
     except (KeyError, IndexError, TypeError, ZeroDivisionError):
         return {"status": "error", "symbol": str(symbol).strip().upper(), "message": "杠杆背景数据结构无效"}
 
-    if not all(math.isfinite(value) for value in (first_interest, latest_interest, funding_rate, oi_change_percent)) or first_interest <= 0:
+    if (
+        any(
+            isinstance(value, bool)
+            for value in (
+                first_interest,
+                latest_interest,
+                funding_rate,
+                funding_timestamp,
+            )
+        )
+        or not isinstance(funding_timestamp, int)
+        or funding_timestamp <= 0
+        or not all(math.isfinite(value) for value in (first_interest, latest_interest, funding_rate, oi_change_percent))
+        or first_interest <= 0
+        or latest_interest <= 0
+    ):
         return {"status": "error", "symbol": open_interest["symbol"], "message": "杠杆背景指标计算无效"}
 
     # 初始研究标签，不是交易信号，也不直接决定做多或做空。
@@ -449,7 +465,7 @@ def get_futures_leverage_context(symbol="BTCUSDT", period="5m", limit=12):
         "open_interest_change_percent": round(oi_change_percent, 6),
         "funding_rate": funding_rate,
         "funding_rate_percent": round(funding_rate * 100, 6),
-        "funding_timestamp": funding["latest"]["timestamp"],
+        "funding_timestamp": funding_timestamp,
         "leverage_signal": leverage_signal,
         "warning": "资金费率和未平仓量仅作杠杆背景研究；标签阈值尚未独立校准，不能作为交易指令。",
     }
