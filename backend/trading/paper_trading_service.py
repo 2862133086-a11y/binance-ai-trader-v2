@@ -737,6 +737,18 @@ class PaperTradingService:
             }
         return {"status": "rejected", "reason": missing_reason, "order_id": order_id}
 
+    @staticmethod
+    def _restore_replayed_account_snapshot(trader, replay):
+        """重复成交回报命中时，将同一SQLite事务读出的账户快照同步回当前worker。"""
+        version = replay.get("account_version")
+        state = replay.get("account_state")
+        if isinstance(version, bool) or not isinstance(version, int) or version < 1:
+            raise RuntimeError("重复成交回报缺少有效账户快照版本")
+        if not isinstance(state, dict):
+            raise RuntimeError("重复成交回报缺少有效账户快照内容")
+        trader._load_state(payload=state)
+        trader._state_version = version
+
     def apply_open_fill(
         self, order_id, fill_quantity, fill_price, *,
         expected_order_version, event_id, stop_loss=None,
@@ -811,9 +823,18 @@ class PaperTradingService:
                 "order_id": order_id,
             }
         if replay is not None:
+            try:
+                self._restore_replayed_account_snapshot(trader, replay)
+            except Exception as error:
+                return {
+                    "status": "reconciliation_required",
+                    "reason": f"重复开仓成交的账户快照无法安全同步：{type(error).__name__}",
+                    "order_id": order_id,
+                }
             return {
                 "status": "duplicate", "order": replay["order"],
                 "position": trader.position, "balance": trader.balance,
+                "account_version": replay["account_version"],
                 "order_id": order_id,
                 "remaining_quantity": replay["order"].remaining_quantity,
             }
@@ -1135,9 +1156,18 @@ class PaperTradingService:
                 "order_id": order_id,
             }
         if replay is not None:
+            try:
+                self._restore_replayed_account_snapshot(trader, replay)
+            except Exception as error:
+                return {
+                    "status": "reconciliation_required",
+                    "reason": f"重复平仓成交的账户快照无法安全同步：{type(error).__name__}",
+                    "order_id": order_id,
+                }
             return {
                 "status": "duplicate", "order": replay["order"],
                 "position": trader.position, "balance": trader.balance,
+                "account_version": replay["account_version"],
                 "order_id": order_id,
             }
         position = trader.position
