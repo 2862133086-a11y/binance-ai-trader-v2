@@ -1,6 +1,6 @@
 """动态仓位管理模块。
 
-根据止损距离计算仓位，并执行普通币与山寨币的风险和仓位限制。
+根据止损距离、手续费和滑点计算仓位，并执行普通币与山寨币限制。
 仓位金额为名义价值，不是保证金金额。
 """
 
@@ -18,7 +18,6 @@ _QUANTITY_STEP = Decimal("0.00000001")
 
 def _valid_number(value):
     """检查是否为有限数字，拒绝 bool 和超大整数。"""
-
     if not isinstance(value, (int, float)) or isinstance(value, bool):
         return False
 
@@ -30,7 +29,6 @@ def _valid_number(value):
 
 def _to_decimal(value):
     """通过字符串转换，避免直接从二进制浮点数构造 Decimal。"""
-
     try:
         return Decimal(str(value))
     except (InvalidOperation, TypeError, ValueError):
@@ -46,17 +44,18 @@ def calculate_position_size(
     is_altcoin=False,
     altcoin_position_limit=0.05,
     direction=None,
+    fee_rate=0.0,
+    slippage_rate=0.0,
 ):
-    """根据止损距离计算允许开仓的仓位。
+    """根据止损距离及交易成本计算允许开仓的仓位。
 
-    普通币单笔风险上限：账户资金的 0.5%。
-    山寨币单笔风险上限：账户资金的 0.25%。
-    普通币最大名义仓位：账户资金的 20%。
-    山寨币最大名义仓位：账户资金的 5%。
+    risk_percent 是包含预计开平仓手续费和不利滑点后的总风险预算。
+    fee_rate 是单边手续费率，开仓和平仓各计一次。
+    slippage_rate 是单边不利滑点率，入场和止损退出各计一次。
+    成本参数默认 0，以保持旧调用方式的兼容性。
 
     direction:
-        long 或 short。
-        如果提供，会严格检查止损方向。
+        long 或 short。使用非零滑点时必须提供方向。
     """
 
     values = (
@@ -66,6 +65,8 @@ def calculate_position_size(
         risk_percent,
         max_position_percent,
         altcoin_position_limit,
+        fee_rate,
+        slippage_rate,
     )
 
     if not all(_valid_number(value) for value in values):
@@ -86,6 +87,12 @@ def calculate_position_size(
     if not 0 < altcoin_position_limit <= MAX_ALTCOIN_POSITION_PERCENT:
         raise ValueError("山寨币仓位不能超过账户资金的 5%")
 
+    if not 0 <= fee_rate <= 0.01:
+        raise ValueError("单边手续费率必须在 0 到 1% 之间")
+
+    if not 0 <= slippage_rate <= 0.02:
+        raise ValueError("单边滑点率必须在 0 到 2% 之间")
+
     if not isinstance(is_altcoin, bool):
         raise ValueError("is_altcoin 必须是布尔值")
 
@@ -98,8 +105,9 @@ def calculate_position_size(
 
         if direction == "short" and stop_loss <= entry_price:
             raise ValueError("做空止损必须高于入场价格")
+    elif slippage_rate > 0:
+        raise ValueError("使用滑点计算时必须提供 long 或 short 方向")
 
-    # 山寨币风险比例不得超过 0.25%；普通币不得超过 0.5%。
     effective_risk_percent = min(
         risk_percent,
         MAX_ALTCOIN_RISK_PERCENT if is_altcoin else MAX_RISK_PERCENT,
@@ -111,14 +119,39 @@ def calculate_position_size(
     risk_ratio = _to_decimal(effective_risk_percent)
     position_ratio = _to_decimal(max_position_percent)
     altcoin_limit_ratio = _to_decimal(altcoin_position_limit)
+    fee = _to_decimal(fee_rate)
+    slippage = _to_decimal(slippage_rate)
 
-    stop_distance = abs(entry - stop)
+    if direction == "long":
+        execution_entry = entry * (Decimal("1") + slippage)
+        execution_stop = stop * (Decimal("1") - slippage)
+    elif direction == "short":
+        execution_entry = entry * (Decimal("1") - slippage)
+        execution_stop = stop * (Decimal("1") + slippage)
+    else:
+        # 兼容未提供方向的旧调用；不利滑点为零。
+        execution_entry = entry
+        execution_stop = stop
 
-    if stop_distance <= 0:
-        raise ValueError("止损距离无效")
+    if execution_entry <= 0 or execution_stop <= 0:
+        raise ValueError("滑点后的执行价格必须大于 0")
+
+    gross_loss_per_unit = abs(execution_entry - execution_stop)
+    entry_fee_per_unit = execution_entry * fee
+    exit_fee_per_unit = execution_stop * fee
+
+    # 每单位总风险包含价格损失、开仓手续费和平仓手续费。
+    total_risk_per_unit = (
+        gross_loss_per_unit
+        + entry_fee_per_unit
+        + exit_fee_per_unit
+    )
+
+    if not total_risk_per_unit.is_finite() or total_risk_per_unit <= 0:
+        raise ValueError("每单位总风险计算结果无效")
 
     risk_amount = balance * risk_ratio
-    quantity_by_risk = risk_amount / stop_distance
+    quantity_by_risk = risk_amount / total_risk_per_unit
 
     position_limit = balance * position_ratio
 
@@ -131,13 +164,13 @@ def calculate_position_size(
     if position_limit <= 0:
         raise ValueError("仓位上限无效")
 
-    quantity_by_limit = position_limit / entry
+    # 仓位上限按预计实际入场成交价计算，避免滑点后突破名义仓位限制。
+    quantity_by_limit = position_limit / execution_entry
     quantity = min(quantity_by_risk, quantity_by_limit)
 
     if not quantity.is_finite() or quantity <= 0:
         raise ValueError("计算出的仓位数量无效")
 
-    # 向下截断到 8 位小数，绝不通过四舍五入放大风险。
     rounded_quantity = quantity.quantize(
         _QUANTITY_STEP,
         rounding=ROUND_DOWN,
@@ -146,8 +179,8 @@ def calculate_position_size(
     if not rounded_quantity.is_finite() or rounded_quantity <= 0:
         raise ValueError("仓位数量精度处理后无效")
 
-    position_value = rounded_quantity * entry
-    actual_risk = rounded_quantity * stop_distance
+    position_value = rounded_quantity * execution_entry
+    actual_risk = rounded_quantity * total_risk_per_unit
 
     if not position_value.is_finite() or not actual_risk.is_finite():
         raise ValueError("仓位计算结果无效")
@@ -156,12 +189,12 @@ def calculate_position_size(
         raise ValueError("计算出的名义仓位超过限制")
 
     if actual_risk > risk_amount:
-        raise ValueError("计算出的实际风险超过单笔风险上限")
+        raise ValueError("计算出的含成本总风险超过单笔风险上限")
 
     quantity_result = float(rounded_quantity)
     position_value_result = float(position_value)
     actual_risk_result = float(actual_risk)
-    stop_distance_result = float(stop_distance)
+    stop_distance_result = float(gross_loss_per_unit)
 
     result_values = (
         quantity_result,
@@ -169,6 +202,7 @@ def calculate_position_size(
         actual_risk_result,
         stop_distance_result,
     )
+
     if not all(_valid_number(value) for value in result_values):
         raise ValueError("仓位计算结果超出可用数值范围")
 
