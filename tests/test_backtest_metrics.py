@@ -830,3 +830,24 @@ def test_equity_curve_reaches_new_high_after_drawdown():
     assert metrics["net_profit"] == 30
     assert metrics["max_drawdown"] == 13.64
     assert metrics["total_return"] == 15
+def test_equity_curve_uses_largest_of_multiple_drawdowns():
+    """出现多个回撤时，应取最大的一次。"""
+    result = make_result(
+        trades=[
+            make_trade(-10, 190),
+            make_trade(20, 210),
+            make_trade(-30, 180),
+            make_trade(10, 190),
+            make_trade(20, 210),
+        ],
+        initial_balance=200,
+    )
+
+    result["equity_curve"] = [200, 190, 210, 180, 190, 210]
+
+    metrics = calculate_backtest_metrics(result)
+
+    assert metrics["total_trades"] == 5
+    assert metrics["net_profit"] == 10
+    assert metrics["max_drawdown"] == 14.29
+    assert metrics["total_return"] == 5
