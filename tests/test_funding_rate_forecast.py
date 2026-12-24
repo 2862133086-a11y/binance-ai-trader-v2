@@ -35,6 +35,7 @@ def test_ewma_forecast_uses_multiple_historical_rates_and_returns_snapshot():
     assert result["model"] == "ewma_baseline_v1"
     assert result["forecast"]["source"] == "ewma_baseline_v1"
     assert result["forecast"]["symbol"] == "BTCUSDT"
+    assert result["forecast"]["timestamp_ms"] == result["forecast"]["forecast_timestamp_ms"]
     assert result["forecast"]["predicted_funding_rate"] != make_history()[-1]["funding_rate"]
     assert result["metrics"]["sample_count"] == 5
     assert "尚未经过完整样本外校准" in result["warning"]
