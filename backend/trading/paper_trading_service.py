@@ -1094,25 +1094,120 @@ class PaperTradingService:
 
 
     def get_order_reconciliation_report(self):
-        """只读列出未终结订单，并与当前模拟持仓作保守匹配；绝不自动修复。"""
+        """只读核对活动订单、持久化intent与账户快照；不自动重放或修复。"""
         active_orders = self.order_state_store.list_orders(active_only=True)
-        position = self.trading_engine.paper_trader.position
+        trader = self.trading_engine.paper_trader
+        persisted = self.order_state_store.load_account_snapshot(self.account_key)
+        account_state = persisted["state"] if persisted is not None else None
+        persisted_position = (
+            account_state.get("position")
+            if isinstance(account_state, dict)
+            else None
+        )
+        position = (
+            persisted_position
+            if persisted is not None
+            else trader.position
+        )
         items = []
+
         for order in active_orders:
-            expected_side = (
-                "long" if order.side == "BUY" else "short"
-            )
-            position_matches = bool(
-                position is not None
-                and position.symbol == order.symbol
-                and position.side == expected_side
-                and math.isclose(
-                    position.quantity,
-                    order.quantity,
-                    rel_tol=1e-9,
-                    abs_tol=1e-12,
+            intent_status = "missing"
+            intent_type = None
+            intent = None
+            try:
+                record = self.order_state_store.get_order_intent(
+                    self.account_key, order.order_id
                 )
-            )
+                if record is not None:
+                    intent = record["payload"]
+                    intent_type = record["intent_type"]
+                    if (
+                        intent.get("symbol") != order.symbol
+                        or not math.isclose(
+                            float(intent.get("quantity", 0)),
+                            order.quantity,
+                            rel_tol=1e-9,
+                            abs_tol=1e-12,
+                        )
+                    ):
+                        intent_status = "order_mismatch"
+                    else:
+                        expected_side = (
+                            ("BUY" if intent.get("side") == "long" else "SELL")
+                            if intent_type == "OPEN"
+                            else ("SELL" if intent.get("side") == "long" else "BUY")
+                        )
+                        intent_status = (
+                            "valid" if order.side == expected_side else "order_mismatch"
+                        )
+            except (TypeError, ValueError, KeyError):
+                intent_status = "corrupt"
+
+            position_matches = False
+            position_identity_matches = None
+            if isinstance(position, dict):
+                if intent_status == "valid" and intent_type == "OPEN":
+                    position_matches = (
+                        position.get("entry_order_id") == order.order_id
+                        and position.get("symbol") == order.symbol
+                        and position.get("side") == intent.get("side")
+                        and math.isclose(
+                            float(position.get("quantity", 0)),
+                            order.filled_quantity,
+                            rel_tol=1e-9,
+                            abs_tol=1e-12,
+                        )
+                    )
+                    position_identity_matches = bool(
+                        position_matches and position.get("position_id")
+                    )
+                elif intent_status == "valid" and intent_type == "CLOSE":
+                    position_identity_matches = (
+                        position.get("position_id")
+                        == intent.get("position_identity")
+                    )
+                    position_matches = bool(
+                        position_identity_matches
+                        and position.get("close_order_id") == order.order_id
+                    )
+            elif position is not None:
+                if intent_status == "valid" and intent_type == "OPEN":
+                    position_matches = (
+                        position.entry_order_id == order.order_id
+                        and position.symbol == order.symbol
+                        and position.side == intent.get("side")
+                        and math.isclose(
+                            position.quantity,
+                            order.filled_quantity,
+                            rel_tol=1e-9,
+                            abs_tol=1e-12,
+                        )
+                    )
+                    position_identity_matches = bool(
+                        position_matches and position.position_id
+                    )
+                elif intent_status == "valid" and intent_type == "CLOSE":
+                    position_identity_matches = (
+                        position.position_id == intent.get("position_identity")
+                    )
+                    position_matches = bool(
+                        position_identity_matches
+                        and position.close_order_id == order.order_id
+                    )
+                elif intent_status == "missing":
+                    expected_side = "long" if order.side == "BUY" else "short"
+                    position_matches = bool(
+                        position.symbol == order.symbol
+                        and position.side == expected_side
+                        and math.isclose(
+                            position.quantity,
+                            order.quantity,
+                            rel_tol=1e-9,
+                            abs_tol=1e-12,
+                        )
+                    )
+
             items.append({
                 "order_id": order.order_id,
                 "symbol": order.symbol,
@@ -1122,18 +1217,26 @@ class PaperTradingService:
                 "filled_quantity": order.filled_quantity,
                 "remaining_quantity": order.remaining_quantity,
                 "version": order.version,
+                "intent_status": intent_status,
+                "intent_type": intent_type,
                 "account_position_matches_order": position_matches,
+                "position_identity_matches": position_identity_matches,
                 "recovery_action": "manual_reconciliation_required",
                 "automatic_replay_allowed": False,
             })
+
         return {
             "mode": "paper_only",
             "read_only": True,
+            "account_key": self.account_key,
+            "account_snapshot_version": (
+                persisted["version"] if persisted is not None else None
+            ),
             "unresolved_count": len(items),
             "account_has_open_position": position is not None,
             "items": items,
             "warning": (
-                "该报告仅提供核对线索；订单库与账户快照尚非同一事务，"
-                "匹配不代表结算已原子完成，禁止据此自动重放或自动改写订单。"
+                "报告按当前账户快照、订单和intent提供核对线索；"
+                "所有未终结订单仍须人工核对，禁止自动重放或自动改写账本。"
             ),
         }
