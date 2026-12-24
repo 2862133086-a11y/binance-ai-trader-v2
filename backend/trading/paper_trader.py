@@ -21,6 +21,8 @@ import tempfile
 import threading
 import time
 import uuid
+ 
+from backend.security.runtime_mode import enforce_paper_only_mode
 from functools import wraps
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -138,6 +140,7 @@ class PaperTrader:
     history: list = field(default_factory=list, init=False)
 
     def __post_init__(self):
+        enforce_paper_only_mode()
         self._lock = threading.RLock()
 
         if not _valid_number(self.initial_balance):
