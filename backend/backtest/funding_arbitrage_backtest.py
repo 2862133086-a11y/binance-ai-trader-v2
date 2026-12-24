@@ -141,6 +141,8 @@ def build_funding_arbitrage_backtest_signal_from_store(
             "funding_rate": event["funding_rate"],
             "mark_price": event["mark_price"],
             "spot_price": event["spot_price"],
+            "spot_price_timestamp_ms": event["spot_price_timestamp_ms"],
+            "spot_price_source": event["spot_price_source"],
         }
         for event in settlements
     ]
