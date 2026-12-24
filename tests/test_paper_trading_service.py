@@ -1169,3 +1169,63 @@ def test_partial_open_fill_missing_intent_fails_closed(tmp_path):
     assert result["status"] == "reconciliation_required"
     assert trader.position is None
     assert store.get_order(order.order_id).status == "SUBMITTED"
+
+
+def test_partial_close_order_persists_exact_position_identity_and_reason(tmp_path):
+    service, trader, store = make_store_backed_service(tmp_path)
+    trader.open_position(
+        symbol="BTCUSDT", side="long", quantity=0.02,
+        entry_price=100, stop_loss=95,
+    )
+    position_id = trader.position.position_id
+    registered = service.register_partial_close_order(0.01, reason="risk_reduce")
+    assert registered["status"] == "submitted"
+    intent = store.get_order_intent("partial-service-test", registered["order_id"])
+    assert intent["payload"]["position_identity"] == position_id
+    assert intent["payload"]["reason"] == "risk_reduce"
+
+    result = service.apply_close_fill(
+        registered["order_id"], 0.01, 102,
+        expected_order_version=registered["version"],
+        event_id="close-intent-fill",
+    )
+    assert result["status"] == "partially_closed"
+    assert trader.position.position_id == position_id
+
+
+def test_close_fill_fails_closed_when_position_identity_does_not_match_intent(tmp_path):
+    service, trader, store = make_store_backed_service(tmp_path)
+    trader.open_position(
+        symbol="BTCUSDT", side="long", quantity=0.02,
+        entry_price=100, stop_loss=95,
+    )
+    registered = service.register_partial_close_order(0.01)
+    original = trader.position
+    trader.position = type(original)(**{**original.__dict__, "position_id": "different-position"})
+    result = service.apply_close_fill(
+        registered["order_id"], 0.01, 102,
+        expected_order_version=registered["version"],
+        event_id="wrong-position-close-fill",
+    )
+    assert result["status"] == "reconciliation_required"
+    assert trader.position.quantity == original.quantity
+
+
+def test_confirm_partial_close_cancel_unbinds_order_and_keeps_remaining_position(tmp_path):
+    service, trader, store = make_store_backed_service(tmp_path)
+    trader.open_position(
+        symbol="BTCUSDT", side="long", quantity=0.02,
+        entry_price=100, stop_loss=95,
+    )
+    registered = service.register_partial_close_order(0.02)
+    pending = service.request_order_cancel(
+        registered["order_id"], event_id="close-cancel-request",
+        expected_order_version=registered["version"],
+    )
+    cancelled = service.confirm_order_cancel(
+        registered["order_id"], event_id="close-cancel-confirm",
+        expected_order_version=pending["version"],
+    )
+    assert cancelled["status"] == "cancelled"
+    assert trader.position.close_order_id is None
+    assert trader.position.quantity == 0.02

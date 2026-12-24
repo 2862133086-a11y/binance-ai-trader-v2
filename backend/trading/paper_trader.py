@@ -20,6 +20,7 @@ import os
 import tempfile
 import threading
 import time
+import uuid
 from functools import wraps
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -110,6 +111,7 @@ class Position:
     realized_exit_slippage: float = 0.0
     close_order_id: str | None = None
     close_order_filled_quantity: float = 0.0
+    position_id: str = field(default_factory=lambda: uuid.uuid4().hex)
 
 
 @dataclass
@@ -455,7 +457,9 @@ class PaperTrader:
                 raise ValueError("持久化持仓字段无效") from None
 
             if (
-                not isinstance(position.symbol, str)
+                not isinstance(position.position_id, str)
+                or not position.position_id.strip()
+                or not isinstance(position.symbol, str)
                 or not position.symbol
                 or position.symbol != position.symbol.upper()
                 or position.side not in ("long", "short")
