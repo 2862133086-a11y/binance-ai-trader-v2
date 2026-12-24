@@ -150,17 +150,26 @@ def analyze_liquidity(
     equal_highs = _find_equal_levels(highs, tolerance)
     equal_lows = _find_equal_levels(lows, tolerance)
 
-    buy_side = sorted(set(highs))
-    sell_side = sorted(set(lows))
+    # 买方流动性只保留当前价格上方的止损/突破区域；
+    # 卖方流动性只保留当前价格下方的区域。
+    # 不能把价格另一侧的历史摆动点混入对应列表。
+    buy_side = sorted(
+        level for level in set(highs)
+        if level > latest_close
+    )
+    sell_side = sorted(
+        level for level in set(lows)
+        if level < latest_close
+    )
 
     nearest_high = min(
-        (level for level in buy_side if level > latest_close),
+        buy_side,
         key=lambda level: level - latest_close,
         default=None,
     )
 
     nearest_low = min(
-        (level for level in sell_side if level < latest_close),
+        sell_side,
         key=lambda level: latest_close - level,
         default=None,
     )
