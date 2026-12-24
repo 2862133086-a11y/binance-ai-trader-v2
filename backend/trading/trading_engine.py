@@ -25,6 +25,7 @@ from backend.market_data.kline_integrity_checker import (
 from backend.risk.dynamic_stop_loss import calculate_dynamic_stop
 from backend.backtest.market_regime import classify_market_regimes
 from backend.risk.position_sizer import calculate_position_size
+from backend.risk.portfolio_risk import PortfolioRiskManager
 from backend.risk.short_guard import check_short_permission
 from backend.strategy.order_book_analyzer import analyze_order_book
 from backend.strategy.atr_analyzer import analyze_atr
@@ -145,6 +146,7 @@ class TradingEngine:
             raise ValueError("风险收益比阈值无效，山寨币阈值不得低于普通币")
 
         self.paper_trader = paper_trader
+        self.portfolio_risk_manager = PortfolioRiskManager()
         self.trend_short_period = trend_short_period
         self.trend_long_period = trend_long_period
         self.atr_period = atr_period
@@ -595,6 +597,12 @@ class TradingEngine:
                 "reason": "这份策略分析已经尝试执行过，必须重新分析",
             }
 
+        if self.paper_trader.position is not None:
+            return {
+                "status": "rejected",
+                "reason": "当前模拟账户已有持仓，单仓位规则禁止再次开仓",
+            }
+
         if analysis.get("status") != "success":
             return {
                 "status": "rejected",
@@ -970,6 +978,25 @@ class TradingEngine:
                     ),
                 }
 
+            portfolio_risk = self.portfolio_risk_manager.evaluate(
+                [{
+                    "symbol": symbol,
+                    "side": side,
+                    "quantity": sized["quantity"],
+                    "entry_price": actual_entry_price,
+                    "stop_loss": stop_loss,
+                    "is_altcoin": is_altcoin,
+                    "short_approved": short_approved,
+                }],
+                account_equity=self.paper_trader.balance,
+            )
+            if not portfolio_risk["allowed"]:
+                return {
+                    "status": "rejected",
+                    "reason": "账户组合风险预算未通过",
+                    "portfolio_risk": portfolio_risk,
+                }
+
             paper_order = None
             if order_registered_callback is not None:
                 if not callable(order_registered_callback):
@@ -1026,6 +1053,7 @@ class TradingEngine:
             "position_value": sized["position_value"],
             "is_altcoin": position.is_altcoin,
             "order_book_audit": order_book_audit,
+            "portfolio_risk": portfolio_risk,
         }
 
     def update_price(
