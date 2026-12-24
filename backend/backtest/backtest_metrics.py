@@ -152,6 +152,49 @@ def calculate_backtest_metrics(result):
                 f"第{index + 1}笔交易手续费不能为负数"
             )
 
+        has_entry_fee = "entry_fee" in trade
+        has_exit_fee = "exit_fee" in trade
+
+        if has_entry_fee != has_exit_fee:
+            raise ValueError(
+                f"第{index + 1}笔交易手续费明细不完整"
+            )
+
+        if has_entry_fee:
+            entry_fee = trade["entry_fee"]
+            exit_fee = trade["exit_fee"]
+
+            if (
+                not _valid_number(entry_fee)
+                or not _valid_number(exit_fee)
+            ):
+                raise ValueError(
+                    f"第{index + 1}笔交易手续费明细无效"
+                )
+
+            entry_fee = float(entry_fee)
+            exit_fee = float(exit_fee)
+
+            if entry_fee < 0 or exit_fee < 0:
+                raise ValueError(
+                    f"第{index + 1}笔交易手续费明细不能为负数"
+                )
+
+            component_fees = entry_fee + exit_fee
+
+            if (
+                not math.isfinite(component_fees)
+                or not math.isclose(
+                    component_fees,
+                    fees,
+                    rel_tol=1e-8,
+                    abs_tol=1e-7,
+                )
+            ):
+                raise ValueError(
+                    f"第{index + 1}笔交易手续费明细与总手续费不一致"
+                )
+
         if not math.isclose(
             gross_pnl - fees,
             pnl,
