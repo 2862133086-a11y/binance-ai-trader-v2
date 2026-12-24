@@ -226,31 +226,39 @@ class FundingArbitrageHistoryStore:
         with self._lock:
             self._require_open()
             connection = self._connection
-            existing = connection.execute(
-                """
-                SELECT predicted_funding_rate, source
-                FROM funding_forecasts
-                WHERE symbol=? AND forecast_timestamp_ms=? AND target_funding_time_ms=?
-                """,
-                values[:3],
-            ).fetchone()
-            if existing is not None:
-                if (
-                    existing["predicted_funding_rate"] != values[3]
-                    or existing["source"] != values[4]
-                ):
-                    raise ValueError("同一预测时间已存在冲突的预测快照")
-                return {"status": "duplicate", "inserted": 0}
-            connection.execute(
-                """
-                INSERT INTO funding_forecasts (
-                    symbol, forecast_timestamp_ms, target_funding_time_ms,
-                    predicted_funding_rate, source
-                ) VALUES (?, ?, ?, ?, ?)
-                """,
-                values,
-            )
-            return {"status": "stored", "inserted": 1}
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                existing = connection.execute(
+                    """
+                    SELECT predicted_funding_rate, source
+                    FROM funding_forecasts
+                    WHERE symbol=? AND forecast_timestamp_ms=? AND target_funding_time_ms=?
+                    """,
+                    values[:3],
+                ).fetchone()
+                if existing is not None:
+                    if (
+                        existing["predicted_funding_rate"] != values[3]
+                        or existing["source"] != values[4]
+                    ):
+                        raise ValueError("同一预测时间已存在冲突的预测快照")
+                    connection.execute("COMMIT")
+                    return {"status": "duplicate", "inserted": 0}
+                connection.execute(
+                    """
+                    INSERT INTO funding_forecasts (
+                        symbol, forecast_timestamp_ms, target_funding_time_ms,
+                        predicted_funding_rate, source
+                    ) VALUES (?, ?, ?, ?, ?)
+                    """,
+                    values,
+                )
+                connection.execute("COMMIT")
+                return {"status": "stored", "inserted": 1}
+            except Exception:
+                if connection.in_transaction:
+                    connection.execute("ROLLBACK")
+                raise
 
     def latest_forecast_as_of(
         self,
