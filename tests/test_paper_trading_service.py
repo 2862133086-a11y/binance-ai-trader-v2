@@ -3531,3 +3531,44 @@ def test_partial_close_commit_then_process_crash_recovers_without_double_realiza
     assert recovered_trader.position.quantity == pytest.approx(0.06)
     assert recovered_trader.position.realized_quantity == pytest.approx(0.04)
     assert store.get_order(registered["order_id"]).filled_quantity == pytest.approx(0.04)
+
+
+
+def test_stale_service_after_lease_takeover_cannot_mutate_position_or_snapshot(tmp_path):
+    store = PaperOrderStateStore(tmp_path / "lease-takeover-fence.sqlite3")
+    first = PaperTradingService(
+        order_state_store=store, account_key="lease-fence",
+        require_account_lease=True,
+    )
+    first_trader = first.trading_engine.paper_trader
+    first_trader.open_position("BTCUSDT", "long", 0.1, 100, 90)
+    before = store.load_account_snapshot("lease-fence")
+    original_owner = first.account_lease_owner_id
+
+    # Stop only the old heartbeat, then hand the lease to a replacement service.
+    first._lease_heartbeat_stop.set()
+    heartbeat = first._lease_heartbeat_thread
+    if heartbeat is not None:
+        heartbeat.join(timeout=2)
+        assert not heartbeat.is_alive()
+    assert store.release_account_lease("lease-fence", original_owner) is True
+
+    replacement = PaperTradingService(
+        order_state_store=PaperOrderStateStore(tmp_path / "lease-takeover-fence.sqlite3"),
+        account_key="lease-fence",
+        require_account_lease=True,
+    )
+    assert replacement._account_lease_acquired is True
+
+    # The stale worker still believes it once held the lease; its renewal must
+    # fail before update_price can mutate the in-memory or persisted position.
+    blocked = first.update_price("BTCUSDT", 80, int(time.time() * 1000))
+    assert blocked["status"] == "reconciliation_required"
+    assert "租约丢失" in blocked["reason"]
+    after = store.load_account_snapshot("lease-fence")
+    assert after == before
+    assert first_trader.position.quantity == pytest.approx(0.1)
+    assert first_trader.balance == pytest.approx(before["state"]["balance"])
+
+    assert first.close() is False
+    assert replacement.close() is True
