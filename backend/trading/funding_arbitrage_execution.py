@@ -11,6 +11,15 @@ from backend.trading.funding_arbitrage_order_state import (
 )
 
 
+def _positive(value):
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(float(value))
+        and value > 0
+    )
+
+
 class FundingArbitrageExecutionCoordinator:
     def __init__(self, paper_trader, *, max_leg_mismatch_percent=0.01):
         if not isinstance(max_leg_mismatch_percent, (int, float)) or isinstance(max_leg_mismatch_percent, bool):
