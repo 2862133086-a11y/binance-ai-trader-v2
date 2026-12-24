@@ -3892,3 +3892,114 @@ def test_cancel_confirmation_fails_closed_when_intent_read_is_unavailable(tmp_pa
     assert "OSError" in result["reason"]
     assert store.get_order(registered["order_id"]).status == "CANCEL_PENDING"
     assert trader.position.close_order_id == registered["order_id"]
+
+def test_emergency_close_uses_fresh_rest_quote_and_persists_operator_audit(tmp_path):
+    service, trader, store = make_store_backed_service(tmp_path)
+    trader.open_position("BTCUSDT", "long", 0.1, 100, 95)
+    service.price_source = lambda symbol: {
+        "status": "success",
+        "symbol": symbol,
+        "price": 99.0,
+        "timestamp": time.time(),
+    }
+
+    result = service.emergency_close_position(
+        reason="manual risk shutdown",
+        actor="risk-operator",
+    )
+
+    assert result["status"] == "closed"
+    assert result["operator_id"] == "risk-operator"
+    assert result["source"] == "fresh_public_rest_quote"
+    assert result["reference_price"] == 99.0
+    assert result["mode"] == "paper_only"
+    assert trader.position is None
+    assert "emergency_close:risk-operator:manual risk shutdown" in result["trade"]["reason"]
+    orders = store.list_orders(account_key="partial-service-test")
+    assert len(orders) == 1
+    assert orders[0].status == "FILLED"
+
+
+def test_emergency_close_rejects_stale_quote_without_mutating_position(tmp_path):
+    service, trader, store = make_store_backed_service(tmp_path)
+    trader.open_position("BTCUSDT", "long", 0.1, 100, 95)
+    original_quantity = trader.position.quantity
+    service.price_source = lambda symbol: {
+        "status": "success",
+        "symbol": symbol,
+        "price": 99.0,
+        "timestamp": time.time() - 60,
+    }
+
+    result = service.emergency_close_position(
+        reason="manual risk shutdown",
+        actor="risk-operator",
+    )
+
+    assert result["status"] == "reconciliation_required"
+    assert result["position_unchanged"] is True
+    assert trader.position.quantity == original_quantity
+    assert store.list_orders(account_key="partial-service-test") == []
+
+
+def test_emergency_close_rejects_wrong_symbol_and_invalid_price(tmp_path):
+    service, trader, store = make_store_backed_service(tmp_path)
+    trader.open_position("BTCUSDT", "long", 0.1, 100, 95)
+    service.price_source = lambda symbol: {
+        "status": "success",
+        "symbol": "ETHUSDT",
+        "price": "99.0",
+        "timestamp": time.time(),
+    }
+
+    result = service.emergency_close_position(
+        reason="manual risk shutdown",
+        actor="risk-operator",
+    )
+
+    assert result["status"] == "reconciliation_required"
+    assert result["position_unchanged"] is True
+    assert trader.position is not None
+    assert store.list_orders(account_key="partial-service-test") == []
+
+
+def test_emergency_close_price_source_exception_preserves_position(tmp_path):
+    service, trader, store = make_store_backed_service(tmp_path)
+    trader.open_position("BTCUSDT", "long", 0.1, 100, 95)
+
+    def unavailable(_symbol):
+        raise OSError("simulated REST outage")
+
+    service.price_source = unavailable
+    result = service.emergency_close_position(
+        reason="manual risk shutdown",
+        actor="risk-operator",
+    )
+
+    assert result["status"] == "reconciliation_required"
+    assert "OSError" in result["reason"]
+    assert result["position_unchanged"] is True
+    assert trader.position is not None
+    assert store.list_orders(account_key="partial-service-test") == []
+
+
+def test_emergency_close_requires_position_and_valid_operator(tmp_path):
+    service, trader, store = make_store_backed_service(tmp_path)
+    calls = []
+    service.price_source = lambda symbol: calls.append(symbol)
+
+    no_position = service.emergency_close_position(
+        reason="manual risk shutdown",
+        actor="risk-operator",
+    )
+    assert no_position["status"] == "rejected"
+    assert calls == []
+
+    trader.open_position("BTCUSDT", "long", 0.1, 100, 95)
+    invalid_actor = service.emergency_close_position(
+        reason="manual risk shutdown",
+        actor=" " * 129,
+    )
+    assert invalid_actor["status"] == "rejected"
+    assert trader.position is not None
+    assert calls == []
