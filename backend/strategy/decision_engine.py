@@ -137,6 +137,9 @@ def make_decision(trend, atr, structure, liquidity, volume):
     if nearest_buy not in buy_levels:
         return _hold("最近买方流动性价位与列表不一致")
 
+    if nearest_buy != min(buy_levels):
+        return _hold("最近买方流动性价位不是距离当前价格最近的上方价位")
+
     # 最近卖方流动性必须存在于对应列表中
     if not _valid_number(nearest_sell):
         return _hold("最近下方卖方流动性价位无效")
@@ -146,6 +149,9 @@ def make_decision(trend, atr, structure, liquidity, volume):
 
     if nearest_sell not in sell_levels:
         return _hold("最近卖方流动性价位与列表不一致")
+
+    if nearest_sell != max(sell_levels):
+        return _hold("最近卖方流动性价位不是距离当前价格最近的下方价位")
 
     # 6. 计算最小交易空间
     try:
