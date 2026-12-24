@@ -208,8 +208,8 @@ def test_execute_opens_only_simulated_position():
 
     assert result["status"] == "executed"
     assert result["risk_reward_ratio"] > 0
-    assert result["take_profit"] == trader.position.take_profit
     assert trader.position is not None
+    assert result["take_profit"] == trader.position.take_profit
     assert trader.position.symbol == "BTCUSDT"
     assert trader.position.side == "long"
 
