@@ -1,5 +1,6 @@
 from backend.backtest.funding_arbitrage_backtest import (
     build_funding_arbitrage_backtest_signal_from_store,
+    run_funding_arbitrage_backtest,
 )
 from backend.market_data.funding_arbitrage_history_store import (
     FundingArbitrageHistoryStore,
@@ -171,6 +172,24 @@ def test_builder_skips_multi_settlement_holding_without_per_event_forecasts():
         )
         assert result["status"] == "skipped"
         assert "逐次预测快照" in result["reason"]
+    finally:
+        store.close()
+
+def test_store_backed_signal_runs_end_to_end_in_historical_backtest():
+    store = make_store()
+    try:
+        built = build(store)
+        assert built["status"] == "ready"
+        result = run_funding_arbitrage_backtest(
+            [built["signal"]],
+            initial_balance=200,
+            fee_rate=0.00002,
+            slippage_rate=0.00001,
+            max_notional_percent=0.5,
+        )
+        assert result["closed_trades"] == 1
+        assert result["trades"][0]["forecast_source"] == "forecast-v1"
+        assert result["trades"][0]["actual_funding_events"] == 1
     finally:
         store.close()
 
