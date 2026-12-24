@@ -355,6 +355,17 @@ python -m backend.trading.paper_account_backup verify \
 python -m backend.trading.paper_account_backup restore \
   --backup backups/paper-YYYYMMDD-HHMMSS.sqlite3 \
   --destination data/paper_trading-restored.sqlite3
+
+# 紧急暂停新开仓（即使服务持有租约也允许；不会自动撤销已有订单）
+python -m backend.trading.paper_account_backup pause \
+  --database data/paper_trading.sqlite3 \
+  --account-key default \
+  --reason "risk control"
+
+# 恢复新开仓（若服务仍持有有效租约则会拒绝，先停止服务或通过服务实例恢复）
+python -m backend.trading.paper_account_backup resume \
+  --database data/paper_trading.sqlite3 \
+  --account-key default
 ```
 
 恢复完成后，先检查订单恢复核对报告和账户净值，再由运维人员显式切换服务配置。恢复命令不会自动切换数据库、重放活动订单或启动交易。建议将备份复制到独立磁盘/主机，并定期执行校验；单机备份不能替代异地灾备。

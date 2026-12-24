@@ -761,7 +761,10 @@ class PaperOrderStateStore:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
-                self._assert_account_lease(db, key, lease_owner_id, timestamp)
+                # Emergency pause is monotonic toward safety and may be set even
+                # while another worker holds the account lease. Resume remains fenced.
+                if not paused:
+                    self._assert_account_lease(db, key, lease_owner_id, timestamp)
                 row = db.execute(
                     "SELECT version FROM paper_account_controls WHERE account_key=?",
                     (key,),
