@@ -1585,7 +1585,7 @@ def test_account_lease_heartbeat_renews_while_service_is_idle(tmp_path, monkeypa
         assert renew_called.wait(timeout=3)
         renewed = store.get_account_lease("lease-heartbeat")
         assert renewed["owner_id"] == service.account_lease_owner_id
-        assert renewed["expires_at"] > initial["expires_at"]
+        assert renewed["lease_until"] > initial["lease_until"]
         assert service._account_lease_acquired is True
     finally:
         assert service.close() is True
