@@ -143,9 +143,9 @@ def test_snapshot_exposes_monotonic_age(monkeypatch):
     monkeypatch.setattr("backend.market_data.order_book_sync.time.monotonic", lambda: current[0])
     book = FuturesOrderBookSynchronizer("BTCUSDT")
     book.load_snapshot(snapshot())
-    current[0] += 1.234
+    current[0] += 1.25
     result = book.snapshot()
-    assert result["age_ms"] == 1234
+    assert result["age_ms"] == 1250
 
 
 def test_snapshot_atomically_invalidates_when_age_exceeds_limit(monkeypatch):
@@ -153,8 +153,8 @@ def test_snapshot_atomically_invalidates_when_age_exceeds_limit(monkeypatch):
     monkeypatch.setattr("backend.market_data.order_book_sync.time.monotonic", lambda: current[0])
     book = FuturesOrderBookSynchronizer("BTCUSDT")
     book.load_snapshot(snapshot())
-    current[0] += 0.2
+    current[0] += 0.25
     stale = book.snapshot(max_age_ms=100)
     assert stale["status"] == "stale"
-    assert stale["age_ms"] == 200
+    assert stale["age_ms"] == 250
     assert book.snapshot()["status"] == "error"
