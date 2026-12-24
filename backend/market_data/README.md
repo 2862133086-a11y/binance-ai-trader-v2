@@ -101,3 +101,8 @@ python -m backend.market_data.public_api_smoke_test --symbol BTCUSDT
 ### 资金费率套利专用公开行情快照
 
 `funding_arbitrage_market_data.py` 只读取现货价格、永续 mark/index 价格、最近已结算费率、下一次结算时间和币安资金费规则。它会把历史 `lastFundingRate` 与未来预测值明确分开：`predicted_funding_rate` 始终为 `None`，必须由独立预测数据提供。永续快照使用交易所返回的时间戳，超过30秒或位于未来的快照会被拒绝；特殊结算间隔优先使用 `fundingInfo`，未列出的合约按币安默认8小时规则标记来源。该模块不确认现货借币可用性。
+
+
+### 历史资金费结算事件数据
+
+`get_historical_funding_settlement_events` 可按交易对和时间范围读取币安已结算资金费率及永续标记价格，并为每个结算事件匹配结算前最后一根已收盘的现货1分钟K线。为控制公共API请求量，单次最多50个结算事件。返回的现货价格是回测代理值（结算前一分钟收盘价），不是交易所精确结算现货成交价；任何事件缺少完整K线、时间错位或价格无效时，整批返回错误，不输出不完整数据。该接口只提供数据采集，不会自动生成预测费率。
