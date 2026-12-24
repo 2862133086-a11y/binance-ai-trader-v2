@@ -35,8 +35,8 @@ def build_parser():
 
 def main(argv=None):
     args = build_parser().parse_args(argv)
-    if args.start_time_ms <= 0 or args.end_time_ms < args.start_time_ms:
-        print("时间范围无效：必须为正数且开始时间不晚于结束时间", file=sys.stderr)
+    if args.start_time_ms <= 0 or args.end_time_ms <= args.start_time_ms:
+        print("时间范围无效：必须为正数且开始时间早于结束时间", file=sys.stderr)
         return 2
     if not isinstance(args.symbol, str) or not args.symbol.strip():
         print("交易对无效", file=sys.stderr)
