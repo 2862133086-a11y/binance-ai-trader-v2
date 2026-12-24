@@ -114,13 +114,6 @@ class FundingArbitragePositionLifecycleRuntime:
             )
 
         try:
-            now_ms = self.clock()
-        except Exception as error:
-            return self._result("error", f"读取监控时钟失败：{type(error).__name__}", settlement=settlement)
-        if isinstance(now_ms, bool) or not isinstance(now_ms, int) or now_ms <= 0:
-            return self._result("error", "监控时钟必须返回正整数毫秒", settlement=settlement)
-
-        try:
             snapshot = self.market_snapshot_fetcher(symbol.strip().upper())
         except Exception as error:
             return self._result(
@@ -139,6 +132,13 @@ class FundingArbitragePositionLifecycleRuntime:
                 settlement=settlement,
                 market_snapshot=snapshot if isinstance(snapshot, dict) else None,
             )
+
+        try:
+            now_ms = self.clock()
+        except Exception as error:
+            return self._result("error", f"读取监控时钟失败：{type(error).__name__}", settlement=settlement)
+        if isinstance(now_ms, bool) or not isinstance(now_ms, int) or now_ms <= 0:
+            return self._result("error", "监控时钟必须返回正整数毫秒", settlement=settlement)
 
         spot_price = snapshot.get("spot_price")
         perpetual_price = snapshot.get("perpetual_mark_price")
