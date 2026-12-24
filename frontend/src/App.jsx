@@ -63,15 +63,20 @@ export default function App() {
   const [orders, setOrders] = useState([]);
   const [review, setReview] = useState(null);
   const [reviewError, setReviewError] = useState("");
+  const [fundingOpportunities, setFundingOpportunities] = useState([]);
+  const [fundingError, setFundingError] = useState("");
 
   const loadDashboard = useCallback(async (token, signal) => {
     const headers = signal ? { signal } : {};
-    const [runtimeData, accountData, healthData, orderData, reviewResult] = await Promise.all([
+    const [runtimeData, accountData, healthData, orderData, reviewResult, fundingResult] = await Promise.all([
       request("/api/v1/runtime/status", token, headers),
       request("/api/v1/paper/account", token, headers),
       request("/api/v1/market-data/health", token, headers),
       request("/api/v1/paper/orders", token, headers),
       request("/api/v1/paper/review", token, headers)
+        .then((data) => ({ data }))
+        .catch((error) => ({ error })),
+      request("/api/v1/funding-arbitrage/opportunities?lookback_days=30&limit=50", token, headers)
         .then((data) => ({ data }))
         .catch((error) => ({ error })),
     ]);
@@ -81,6 +86,8 @@ export default function App() {
     setOrders(Array.isArray(orderData.orders) ? orderData.orders.slice(-50).reverse() : []);
     setReview(reviewResult.data || null);
     setReviewError(reviewResult.error?.message || "");
+    setFundingOpportunities(fundingResult.data?.opportunities || []);
+    setFundingError(fundingResult.error?.message || "");
     setConnected(true);
     setError("");
   }, []);
@@ -158,6 +165,8 @@ export default function App() {
     setOrders([]);
     setReview(null);
     setReviewError("");
+    setFundingOpportunities([]);
+    setFundingError("");
     setReadKey("");
     setAdminKey("");
     setNotice("");
@@ -313,6 +322,35 @@ export default function App() {
               </div>
             ) : <p className="empty">当前样本尚未形成满足最小样本数的亏损聚类。</p>}
             <p className="hint">报告只总结已平仓交易证据并提出待验证假设，不推断因果，也不会自动修改策略。</p>
+          </Panel>
+
+          <Panel title="资金费率套利研究（只读）" className="review-panel">
+            {fundingError ? (
+              <p className="empty">研究数据暂不可用：{fundingError}</p>
+            ) : fundingOpportunities.length ? (
+              <div className="table-wrap">
+                <table>
+                  <thead><tr><th>交易对</th><th>预测资金费率</th><th>基差</th><th>评估决策</th><th>执行</th></tr></thead>
+                  <tbody>
+                    {fundingOpportunities.map((item, index) => {
+                      const forecast = item.payload?.forecast?.forecast?.predicted_funding_rate;
+                      const basis = item.payload?.market_snapshot?.basis_rate;
+                      const decision = item.payload?.evaluation?.decision || "HOLD";
+                      return (
+                        <tr key={`${item.symbol}-${item.evaluated_at_ms}-${index}`}>
+                          <td>{item.symbol}</td>
+                          <td>{formatNumber(typeof forecast === "number" ? forecast * 100 : null, 4)}%</td>
+                          <td>{formatNumber(typeof basis === "number" ? basis * 10000 : null, 2)} bps</td>
+                          <td><StatusPill value={decision === "SIMULATED_CANDIDATE" ? "candidate" : "paused"} /></td>
+                          <td><StatusPill value="research_only" /></td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            ) : <p className="empty">暂无资金费率研究快照。需要独立启用研究扫描器并积累真实结算样本。</p>}
+            <p className="hint">研究候选不等于可执行交易；该扫描器不创建模拟仓位，不执行双腿订单，也不接入实盘。</p>
           </Panel>
 
           <Panel title="最近模拟订单">
