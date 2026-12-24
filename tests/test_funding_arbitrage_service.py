@@ -1,0 +1,113 @@
+import time
+
+from backend.strategy import funding_arbitrage_service as service
+
+
+def market_snapshot(symbol="BTCUSDT", timestamp=None):
+    now = int(time.time() * 1000) if timestamp is None else timestamp
+    return {
+        "status": "success",
+        "symbol": symbol,
+        "timestamp_ms": now,
+        "spot_price": 100_000.0,
+        "perpetual_mark_price": 100_010.0,
+        "perpetual_index_price": 100_005.0,
+        "spot_perpetual_basis_rate": 0.0001,
+        "observed_last_funding_rate": 0.0002,
+        "predicted_funding_rate": None,
+        "next_funding_time_ms": now + 60 * 60 * 1000,
+        "funding_interval_hours": 8,
+        "funding_interval_source": "binance_default_8h",
+    }
+
+
+def forecast(rate=0.001, *, symbol="BTCUSDT", timestamp=None):
+    return {
+        "symbol": symbol,
+        "predicted_funding_rate": rate,
+        "timestamp_ms": int(time.time() * 1000) if timestamp is None else timestamp,
+        "source": "test_forecast_model",
+    }
+
+
+def evaluate(rate=0.001, **kwargs):
+    defaults = {
+        "forecast": forecast(rate),
+        "holding_period_hours": 8,
+        "notional_usdt": 80,
+        "fee_rate": 0.00002,
+        "slippage_rate": 0.00001,
+        "basis_risk_buffer_rate": 0.00001,
+    }
+    defaults.update(kwargs)
+    return service.evaluate_funding_arbitrage_symbol("BTCUSDT", **defaults)
+
+
+def test_service_connects_market_snapshot_and_independent_forecast(monkeypatch):
+    snapshot = market_snapshot()
+    monkeypatch.setattr(service, "get_funding_arbitrage_market_snapshot", lambda symbol: snapshot)
+    result = evaluate()
+
+    assert result["decision"] == "SIMULATED_CANDIDATE"
+    assert result["mode"] == "research_only"
+    assert result["forecast_source"] == "test_forecast_model"
+    assert result["observed_last_funding_rate"] == 0.0002
+
+
+def test_service_never_uses_last_funding_rate_as_prediction(monkeypatch):
+    monkeypatch.setattr(service, "get_funding_arbitrage_market_snapshot", lambda symbol: market_snapshot())
+    result = evaluate(forecast=None)
+
+    assert result["decision"] == "HOLD"
+    assert "预测快照" in result["reason"]
+
+
+def test_negative_funding_requires_structured_borrow_confirmation(monkeypatch):
+    monkeypatch.setattr(service, "get_funding_arbitrage_market_snapshot", lambda symbol: market_snapshot())
+    missing = evaluate(-0.001)
+    assert missing["decision"] == "HOLD"
+
+    now = market_snapshot()["timestamp_ms"]
+    confirmation = {
+        "symbol": "BTCUSDT",
+        "available": True,
+        "timestamp_ms": now,
+        "source": "borrow_availability_provider",
+    }
+    result = evaluate(-0.001, spot_borrow_confirmation=confirmation)
+    assert result["decision"] == "SIMULATED_CANDIDATE"
+    assert result["direction"] == "spot_short_perpetual_long"
+
+
+def test_service_rejects_stale_or_mismatched_forecast(monkeypatch):
+    snapshot = market_snapshot()
+    monkeypatch.setattr(service, "get_funding_arbitrage_market_snapshot", lambda symbol: snapshot)
+    stale = evaluate(forecast=forecast(timestamp=snapshot["timestamp_ms"] - 30_001))
+    mismatch = evaluate(forecast=forecast(symbol="ETHUSDT", timestamp=snapshot["timestamp_ms"]))
+
+    assert stale["decision"] == "HOLD"
+    assert mismatch["decision"] == "HOLD"
+
+
+def test_service_rejects_stale_borrow_confirmation(monkeypatch):
+    snapshot = market_snapshot()
+    monkeypatch.setattr(service, "get_funding_arbitrage_market_snapshot", lambda symbol: snapshot)
+    confirmation = {
+        "symbol": "BTCUSDT",
+        "available": True,
+        "timestamp_ms": snapshot["timestamp_ms"] - 30_001,
+        "source": "borrow_provider",
+    }
+    result = evaluate(-0.001, spot_borrow_confirmation=confirmation)
+    assert result["decision"] == "HOLD"
+
+
+def test_service_returns_hold_when_public_market_data_fails(monkeypatch):
+    monkeypatch.setattr(
+        service,
+        "get_funding_arbitrage_market_snapshot",
+        lambda symbol: {"status": "error", "message": "offline"},
+    )
+    result = evaluate()
+    assert result["decision"] == "HOLD"
+    assert result["mode"] == "research_only"
