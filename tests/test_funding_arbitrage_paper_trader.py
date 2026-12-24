@@ -450,6 +450,34 @@ def test_funding_event_ids_are_scoped_to_each_new_position():
     assert trader.position["settled_funding_event_ids"] == []
 
 
+def test_close_records_final_borrow_rate_interval_and_total_cost():
+    trader = make_trader(spot_borrow_available=True, spot_borrow_rate_per_hour=0.00002)
+    opened = trader.open_position(
+        candidate(rate=-0.001), timestamp_ms=1_000,
+        spot_reference_price=100_000, perpetual_reference_price=100_000,
+    )
+    assert opened["status"] == "opened"
+    quantity = trader.position["spot_quantity"]
+    closed_at = 3_601_000
+    result = trader.close_position(
+        timestamp_ms=closed_at,
+        spot_reference_price=101_000,
+        perpetual_reference_price=99_000,
+        reason="borrow_interval_audit",
+    )
+    expected = quantity * 101_000 * 0.00002
+    assert result["status"] == "closed"
+    assert result["final_borrow_cost_usdt"] == pytest.approx(expected)
+    assert result["total_borrow_cost_usdt"] == pytest.approx(expected)
+    event = result["final_borrow_rate_event"]
+    assert event["start_time_ms"] == 1_000
+    assert event["end_time_ms"] == closed_at
+    assert event["effective_rate_per_hour"] == pytest.approx(0.00002)
+    assert event["borrow_cost_usdt"] == pytest.approx(expected)
+    assert event["spot_price_usdt"] == 101_000
+    assert event["source"] == "final_close_interval_last_known_rate"
+
+
 def test_close_is_atomic_when_one_leg_quote_is_invalid():
     trader = make_trader()
     trader.open_position(
