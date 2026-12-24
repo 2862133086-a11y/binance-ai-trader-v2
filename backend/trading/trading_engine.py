@@ -30,6 +30,7 @@ from backend.strategy.atr_analyzer import analyze_atr
 from backend.strategy.decision_engine import make_decision
 from backend.strategy.liquidity_analyzer import analyze_liquidity
 from backend.strategy.market_structure import analyze_market_structure
+from backend.strategy.multi_timeframe import analyze_multi_timeframe
 from backend.strategy.trend_analyzer import analyze_trend
 from backend.strategy.volume_analyzer import analyze_volume
 from backend.trading.paper_trader import PaperTrader
@@ -230,6 +231,7 @@ class TradingEngine:
         interval="5m",
         is_altcoin=False,
         current_time=None,
+        timeframe_klines=None,
     ):
         """分析一批已收盘K线，生成带动态止损的交易建议。
 
@@ -337,6 +339,25 @@ class TradingEngine:
 
         if atr.get("status") != "success":
             return _hold(symbol, "ATR数据不足，停止交易")
+
+        multi_timeframe = None
+        if timeframe_klines is not None:
+            multi_timeframe = analyze_multi_timeframe(
+                base_interval=interval,
+                base_klines=klines,
+                timeframe_klines=timeframe_klines,
+                current_time=now_ms,
+            )
+            if multi_timeframe.get("status") != "success":
+                return _hold(
+                    symbol,
+                    multi_timeframe.get(
+                        "reason", "多时间周期确认未通过，停止交易",
+                    ),
+                    multi_timeframe,
+                )
+            if multi_timeframe.get("direction") != trend.get("direction"):
+                return _hold(symbol, "多时间周期方向与基础策略趋势不一致")
 
         decision = make_decision(
             trend,
@@ -473,6 +494,8 @@ class TradingEngine:
             "short_approved": short_approved,
             "short_audit": short_audit,
         }
+        if multi_timeframe is not None:
+            result["multi_timeframe"] = multi_timeframe
         return self._seal_analysis(result)
 
     def execute(
