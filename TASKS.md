@@ -390,3 +390,11 @@
 - [x] 每笔部分开仓成交从当前账户的持久化intent读取参数，不允许回报调用方覆盖；缺失、损坏或账户不匹配时fail closed。
 - [x] 做空intent必须显式专项审核，且仍受PaperTrader.allow_short独立限制。
 - [~] 平仓intent、position UUID、活动订单恢复检查和撤单确认/迟到成交解绑仍待后续接入。
+
+
+## 2026-12-24 普通模拟平仓intent与持仓身份
+- [x] Position新增持久化UUID身份，旧账户快照缺失字段时兼容生成。
+- [x] 部分平仓订单与CLOSE intent同事务注册，intent记录平仓原因、目标数量和精确position identity。
+- [x] 平仓成交前核验账户、intent、订单和当前position identity；缺失或不匹配时fail closed。
+- [x] 部分平仓撤单确认后清除活动订单绑定，保留已实现盈亏和剩余持仓。
+- [~] 撤单状态与账户快照解绑目前为两个连续提交；若第二步失败会返回reconciliation_required，后续仍需做同事务账户+订单取消确认。

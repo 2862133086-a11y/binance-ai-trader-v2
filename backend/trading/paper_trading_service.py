@@ -630,6 +630,20 @@ class PaperTradingService:
             )
         except (ValueError, RuntimeError) as error:
             return {"status": "reconciliation_required", "reason": str(error), "order_id": order_id}
+        intent_record = self.order_state_store.get_order_intent(self.account_key, order_id)
+        if intent_record is not None and intent_record["intent_type"] == "CLOSE":
+            trader = self.trading_engine.paper_trader
+            position = trader.position
+            if position is not None and position.close_order_id == order_id:
+                unbound = type(position)(**{
+                    **position.__dict__, "close_order_id": None,
+                    "close_order_filled_quantity": 0.0,
+                })
+                try:
+                    trader._persist_state(position=unbound)
+                except (ValueError, RuntimeError) as error:
+                    return {"status": "reconciliation_required", "reason": f"撤单已确认但持仓解绑未完成：{error}", "order_id": order_id}
+                trader.position = unbound
         return {
             "status": "cancelled",
             "order_id": order_id,
@@ -638,7 +652,7 @@ class PaperTradingService:
             "remaining_quantity": updated.remaining_quantity,
         }
 
-    def register_partial_close_order(self, quantity=None):
+    def register_partial_close_order(self, quantity=None, *, reason="manual"):
         """注册并绑定部分平仓纸面订单；不向交易所发送任何请求。"""
         trader = self.trading_engine.paper_trader
         position = trader.position
@@ -646,6 +660,8 @@ class PaperTradingService:
             return {"status": "rejected", "reason": "当前没有持仓"}
         if trader.state_store is not self.order_state_store:
             return {"status": "rejected", "reason": "部分平仓要求账户与订单共享同一SQLite存储"}
+        if not isinstance(reason, str) or not reason.strip():
+            return {"status": "rejected", "reason": "平仓原因无效"}
         if quantity is None:
             quantity = position.quantity
         if (
@@ -686,12 +702,16 @@ class PaperTradingService:
         order_id = uuid.uuid4().hex
         created_at = time.time()
         try:
-            order = self.order_state_store.register_order(
-                order_id=order_id,
-                symbol=position.symbol,
+            intent = {
+                "intent_type": "CLOSE", "symbol": position.symbol,
+                "side": position.side, "quantity": float(quantity),
+                "reason": reason.strip(), "position_identity": position.position_id,
+            }
+            order = self.order_state_store.register_order_with_intent(
+                order_id=order_id, symbol=position.symbol,
                 side="SELL" if position.side == "long" else "BUY",
-                quantity=float(quantity),
-                created_at=created_at,
+                quantity=float(quantity), account_key=self.account_key,
+                intent=intent, created_at=created_at,
             )
             submitted = self.order_state_store.apply_event(
                 order_id,
@@ -734,6 +754,20 @@ class PaperTradingService:
         order = self.order_state_store.get_order(order_id)
         if order is None:
             return {"status": "rejected", "reason": "平仓订单不存在"}
+        try:
+            record = self.order_state_store.get_order_intent(self.account_key, order_id)
+        except ValueError as error:
+            return {"status": "reconciliation_required", "reason": f"平仓intent损坏：{error}", "order_id": order_id}
+        if record is None or record["intent_type"] != "CLOSE":
+            return {"status": "reconciliation_required", "reason": "平仓订单缺少当前账户的持久化intent", "order_id": order_id}
+        intent = record["payload"]
+        position = trader.position
+        if position is None or position.position_id != intent.get("position_identity"):
+            return {"status": "reconciliation_required", "reason": "平仓intent绑定的持仓身份与当前持仓不一致", "order_id": order_id}
+        if intent.get("symbol") != order.symbol or not math.isclose(intent.get("quantity", 0), order.quantity, rel_tol=1e-9, abs_tol=1e-12):
+            return {"status": "reconciliation_required", "reason": "平仓intent与订单不匹配", "order_id": order_id}
+        if reason != "manual" and reason != intent["reason"]:
+            return {"status": "rejected", "reason": "成交回报不得覆盖持久化平仓原因", "order_id": order_id}
         if order.status not in {"SUBMITTED", "PARTIALLY_FILLED", "CANCEL_PENDING"}:
             return {
                 "status": "rejected",
@@ -747,7 +781,7 @@ class PaperTradingService:
                 fill_price,
                 expected_order_version=expected_order_version,
                 event_id=event_id,
-                reason=reason,
+                reason=intent["reason"],
                 event_time=event_time,
             )
         except RuntimeError as error:
@@ -766,12 +800,19 @@ class PaperTradingService:
         def register_close_order(symbol, side, quantity, exit_price, reason):
             order_id = uuid.uuid4().hex
             created_at = time.time()
-            self.order_state_store.register_order(
-                order_id=order_id,
-                symbol=symbol,
+            current_position = self.trading_engine.paper_trader.position
+            if current_position is None:
+                raise RuntimeError("平仓订单注册时持仓已不存在")
+            intent = {
+                "intent_type": "CLOSE", "symbol": symbol, "side": side,
+                "quantity": float(quantity), "reason": str(reason),
+                "position_identity": current_position.position_id,
+            }
+            self.order_state_store.register_order_with_intent(
+                order_id=order_id, symbol=symbol,
                 side="SELL" if side == "long" else "BUY",
-                quantity=quantity,
-                created_at=created_at,
+                quantity=quantity, account_key=self.account_key,
+                intent=intent, created_at=created_at,
             )
             self.order_state_store.apply_event(
                 order_id,
