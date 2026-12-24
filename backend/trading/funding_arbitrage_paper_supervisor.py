@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import threading
+import time
 
 from backend.security.runtime_mode import enforce_paper_only_mode
 from backend.trading.funding_arbitrage_paper_trader import FundingArbitragePaperTrader
@@ -21,6 +22,8 @@ class FundingArbitragePaperSupervisor:
         lifecycle_runtime,
         *,
         poll_interval_seconds=30,
+        entry_cooldown_seconds=300,
+        clock=None,
         stop_event=None,
     ):
         if not isinstance(paper_trader, FundingArbitragePaperTrader):
@@ -43,7 +46,17 @@ class FundingArbitragePaperSupervisor:
         self.paper_trader = paper_trader
         self.entry_runtime = entry_runtime
         self.lifecycle_runtime = lifecycle_runtime
+        if (
+            isinstance(entry_cooldown_seconds, bool)
+            or not isinstance(entry_cooldown_seconds, int)
+            or not 1 <= entry_cooldown_seconds <= 86_400
+        ):
+            raise ValueError("entry_cooldown_seconds必须在1到86400秒之间")
         self.poll_interval_seconds = poll_interval_seconds
+        self.entry_cooldown_seconds = entry_cooldown_seconds
+        self.clock = clock or (lambda: int(time.time() * 1000))
+        if not callable(self.clock):
+            raise ValueError("clock必须可调用")
         self.stop_event = stop_event or threading.Event()
         self._cycle_lock = threading.Lock()
 
@@ -71,6 +84,9 @@ class FundingArbitragePaperSupervisor:
                 )
             position = account.get("position")
             if position is None:
+                cooldown = self._entry_cooldown_result()
+                if cooldown is not None:
+                    return cooldown
                 route = "entry"
                 runtime = self.entry_runtime
             elif isinstance(position, dict):
@@ -108,6 +124,68 @@ class FundingArbitragePaperSupervisor:
             )
         finally:
             self._cycle_lock.release()
+
+    def _entry_cooldown_result(self):
+        """从持久化平仓历史读取冷却期，重启后仍不会立即重新入场。"""
+        history = getattr(self.paper_trader, "history", None)
+        if not isinstance(history, list):
+            return self._result(
+                "reconciliation_required",
+                "模拟账户平仓历史不可读取，暂停新开仓",
+                route="entry",
+                attempted=False,
+            )
+        if not history:
+            return None
+        latest = history[-1]
+        if not isinstance(latest, dict):
+            return self._result(
+                "reconciliation_required",
+                "最近一笔平仓历史格式无效，暂停新开仓",
+                route="entry",
+                attempted=False,
+            )
+        closed_at_ms = latest.get("closed_at_ms")
+        if (
+            isinstance(closed_at_ms, bool)
+            or not isinstance(closed_at_ms, int)
+            or closed_at_ms <= 0
+        ):
+            return self._result(
+                "reconciliation_required",
+                "最近一笔平仓缺少有效时间戳，暂停新开仓",
+                route="entry",
+                attempted=False,
+            )
+        try:
+            now_ms = self.clock()
+        except Exception as error:
+            return self._result(
+                "reconciliation_required",
+                f"读取入场冷却时钟失败：{type(error).__name__}",
+                route="entry",
+                attempted=False,
+            )
+        if isinstance(now_ms, bool) or not isinstance(now_ms, int) or now_ms <= 0:
+            return self._result(
+                "reconciliation_required",
+                "入场冷却时钟必须返回正整数毫秒",
+                route="entry",
+                attempted=False,
+            )
+        elapsed_ms = now_ms - closed_at_ms
+        remaining_ms = self.entry_cooldown_seconds * 1000 - elapsed_ms
+        if remaining_ms > 0:
+            return self._result(
+                "cooldown",
+                "最近一笔模拟平仓后仍处于观察期，暂不重新扫描或开仓",
+                route="entry",
+                attempted=False,
+                remaining_ms=remaining_ms,
+                last_close_reason=latest.get("close_reason"),
+                last_closed_at_ms=closed_at_ms,
+            )
+        return None
 
     def run_forever(self, *, max_cycles=None):
         if max_cycles is not None and (
