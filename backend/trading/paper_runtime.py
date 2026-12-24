@@ -283,7 +283,8 @@ class PaperTradingRuntime:
             raise ValueError("max_cycles必须是正整数或None")
 
         cycles = 0
-        results: list[dict] = []
+        scanned_symbol_count = 0
+        last_cycle_results: list[dict] = []
         initial_status = None
         run_error = None
         try:
@@ -304,7 +305,8 @@ class PaperTradingRuntime:
                 while not self.stop_event.is_set():
                     if self._background_error is not None:
                         break
-                    results.extend(self._scan_once())
+                    last_cycle_results = self._scan_once()
+                    scanned_symbol_count += len(last_cycle_results)
                     cycles += 1
                     if max_cycles is not None and cycles >= max_cycles:
                         break
@@ -331,7 +333,8 @@ class PaperTradingRuntime:
         return {
             "status": status,
             "cycles": cycles,
-            "results": results,
+            "results": last_cycle_results,
+            "scanned_symbol_count": scanned_symbol_count,
             "execute_enabled": self.config.execute,
             "mode": "paper_only",
             "account_key": self.config.account_key,
