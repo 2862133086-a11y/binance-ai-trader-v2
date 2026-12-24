@@ -4,6 +4,8 @@
 输出信号、动态止损和流动性止盈目标，不执行下单。
 """
 
+import math
+
 from backend.risk.dynamic_stop_loss import calculate_dynamic_stop
 from backend.risk.short_guard import check_short_permission
 from backend.strategy.atr_analyzer import analyze_atr
@@ -61,9 +63,12 @@ class RuleBasedBacktestStrategy:
         if (
             isinstance(min_risk_reward_ratio, bool)
             or not isinstance(min_risk_reward_ratio, (int, float))
-            or not 0 < min_risk_reward_ratio
+            or not math.isfinite(min_risk_reward_ratio)
+            or min_risk_reward_ratio <= 0
             or isinstance(min_altcoin_risk_reward_ratio, bool)
             or not isinstance(min_altcoin_risk_reward_ratio, (int, float))
+            or not math.isfinite(min_altcoin_risk_reward_ratio)
+            or min_altcoin_risk_reward_ratio <= 0
             or min_altcoin_risk_reward_ratio < min_risk_reward_ratio
         ):
             raise ValueError("风险收益比阈值无效")
