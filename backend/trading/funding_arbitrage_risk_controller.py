@@ -9,6 +9,19 @@ from backend.risk.funding_arbitrage_guard import assess_funding_arbitrage_risk
 from backend.risk.funding_arbitrage_margin import estimate_funding_arbitrage_margin
 
 
+def _finite_number(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(float(value))
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
+def _positive_number(value):
+    return _finite_number(value) and value > 0
+
+
 class FundingArbitrageRiskController:
     def __init__(self, paper_trader):
         if not callable(getattr(paper_trader, "close_position", None)):
@@ -54,9 +67,7 @@ class FundingArbitrageRiskController:
         balance = state.get("balance")
         bankrupt = state.get("bankrupt")
         if (
-            isinstance(balance, bool)
-            or not isinstance(balance, (int, float))
-            or not math.isfinite(float(balance))
+            not _finite_number(balance)
             or not isinstance(bankrupt, bool)
         ):
             return {
@@ -66,13 +77,39 @@ class FundingArbitrageRiskController:
                 "mode": "paper_only",
             }
         if bankrupt or balance <= 0:
+            if (
+                not _positive_number(spot_price)
+                or not _positive_number(perpetual_price)
+                or isinstance(timestamp_ms, bool)
+                or not isinstance(timestamp_ms, int)
+                or timestamp_ms <= 0
+                or isinstance(spot_data_timestamp_ms, bool)
+                or not isinstance(spot_data_timestamp_ms, int)
+                or spot_data_timestamp_ms <= 0
+                or isinstance(perpetual_data_timestamp_ms, bool)
+                or not isinstance(perpetual_data_timestamp_ms, int)
+                or perpetual_data_timestamp_ms <= 0
+                or isinstance(max_data_age_ms, bool)
+                or not isinstance(max_data_age_ms, int)
+                or max_data_age_ms <= 0
+                or spot_data_timestamp_ms > timestamp_ms
+                or perpetual_data_timestamp_ms > timestamp_ms
+                or timestamp_ms - spot_data_timestamp_ms > max_data_age_ms
+                or timestamp_ms - perpetual_data_timestamp_ms > max_data_age_ms
+            ):
+                return {
+                    "status": "invalid",
+                    "decision": "PAUSE_AND_REFRESH",
+                    "reasons": ["账户权益耗尽，但双腿行情无效或过期，拒绝使用旧报价平仓"],
+                    "mode": "paper_only",
+                }
             close_result = self.paper_trader.close_position(
                 timestamp_ms=timestamp_ms,
                 spot_reference_price=spot_price,
                 perpetual_reference_price=perpetual_price,
                 reason="paper_account_insolvent_emergency_exit",
             )
-            if close_result.get("status") != "closed":
+            if not isinstance(close_result, dict) or close_result.get("status") != "closed":
                 return {
                     "status": "exit_failed",
                     "decision": "EXIT_REQUIRED",
