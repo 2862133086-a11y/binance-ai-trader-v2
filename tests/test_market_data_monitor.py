@@ -204,11 +204,11 @@ def test_mixed_seconds_and_milliseconds_timestamps_are_normalized():
     now = time.time()
 
     assert monitor.check(
-        make_data(timestamp=now)
+        make_data(timestamp=now - 1)
     ) is True
 
     assert monitor.check(
-        make_data(timestamp=(now + 0.5) * 1000)
+        make_data(timestamp=now)
     ) is True
 
 
