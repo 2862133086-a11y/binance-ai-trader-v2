@@ -51,16 +51,30 @@ def _metrics(rows):
 
 
 def evaluate_funding_forecast_accuracy(forecast_snapshots, actual_settlements):
-    """按目标结算时间对齐预测与实际资金费率，并按来源输出误差指标。"""
+    """按目标结算时间对齐每个预测快照与实际费率。
+
+    每个预测快照单独计为一个样本；同一结算事件的多次预测会分别计入，
+    因此应同时查看 unique_target_count 和平均预测提前量。
+    """
     if not isinstance(forecast_snapshots, list) or not isinstance(actual_settlements, list):
         return {"status": "error", "reason": "预测快照和实际结算数据必须为列表"}
 
     actual_by_time = {}
+    expected_symbol = None
     for index, event in enumerate(actual_settlements):
         if not isinstance(event, dict):
             return {"status": "error", "reason": f"第{index}条实际结算记录格式无效"}
         timestamp = event.get("timestamp_ms")
         rate = event.get("funding_rate")
+        symbol = event.get("symbol")
+        if symbol is not None:
+            if not isinstance(symbol, str) or not symbol.strip():
+                return {"status": "error", "reason": f"第{index}条实际结算交易对无效"}
+            normalized_symbol = symbol.strip().upper()
+            if expected_symbol is None:
+                expected_symbol = normalized_symbol
+            elif normalized_symbol != expected_symbol:
+                return {"status": "error", "reason": "预测误差评估不能混合多个交易对"}
         if (
             isinstance(timestamp, bool)
             or not isinstance(timestamp, int)
@@ -71,7 +85,10 @@ def evaluate_funding_forecast_accuracy(forecast_snapshots, actual_settlements):
             return {"status": "error", "reason": f"第{index}条实际结算时间重复或数据无效"}
         actual_by_time[timestamp] = float(rate)
 
-    latest_by_target = {}
+    matched = []
+    unmatched_forecasts = 0
+    forecast_targets = set()
+    seen_forecasts = set()
     for index, forecast in enumerate(forecast_snapshots):
         if not isinstance(forecast, dict):
             return {"status": "error", "reason": f"第{index}条预测快照格式无效"}
@@ -79,6 +96,15 @@ def evaluate_funding_forecast_accuracy(forecast_snapshots, actual_settlements):
         forecast_time = forecast.get("forecast_timestamp_ms")
         predicted = forecast.get("predicted_funding_rate")
         source = forecast.get("source")
+        symbol = forecast.get("symbol")
+        if symbol is not None:
+            if not isinstance(symbol, str) or not symbol.strip():
+                return {"status": "error", "reason": f"第{index}条预测交易对无效"}
+            normalized_symbol = symbol.strip().upper()
+            if expected_symbol is None:
+                expected_symbol = normalized_symbol
+            elif normalized_symbol != expected_symbol:
+                return {"status": "error", "reason": "预测误差评估不能混合多个交易对"}
         if (
             isinstance(target_time, bool)
             or not isinstance(target_time, int)
@@ -92,34 +118,25 @@ def evaluate_funding_forecast_accuracy(forecast_snapshots, actual_settlements):
             or not source.strip()
         ):
             return {"status": "error", "reason": f"第{index}条预测快照时间、费率或来源无效"}
-        current = latest_by_target.get(target_time)
-        candidate = {
-            "target_time": target_time,
-            "forecast_time": forecast_time,
-            "predicted": float(predicted),
-            "source": source.strip(),
-        }
-        if current is None or forecast_time > current["forecast_time"]:
-            latest_by_target[target_time] = candidate
-        elif forecast_time == current["forecast_time"] and (
-            float(predicted) != current["predicted"] or source.strip() != current["source"]
-        ):
-            return {"status": "error", "reason": "同一结算事件存在同时间但互相冲突的预测"}
-
-    matched = []
-    unmatched_forecasts = 0
-    for target_time, forecast in sorted(latest_by_target.items()):
+        identity = (target_time, forecast_time, source.strip())
+        if identity in seen_forecasts:
+            return {"status": "error", "reason": "预测快照输入存在重复记录"}
+        seen_forecasts.add(identity)
+        forecast_targets.add(target_time)
         if target_time not in actual_by_time:
             unmatched_forecasts += 1
             continue
         matched.append({
-            **forecast,
+            "target_time": target_time,
+            "forecast_time": forecast_time,
+            "predicted": float(predicted),
+            "source": source.strip(),
             "actual": actual_by_time[target_time],
-            "absolute_error": abs(forecast["predicted"] - actual_by_time[target_time]),
+            "absolute_error": abs(float(predicted) - actual_by_time[target_time]),
         })
 
     unmatched_actuals = sum(
-        1 for timestamp in actual_by_time if timestamp not in latest_by_target
+        1 for timestamp in actual_by_time if timestamp not in forecast_targets
     )
     by_source = defaultdict(list)
     for row in matched:
@@ -127,15 +144,24 @@ def evaluate_funding_forecast_accuracy(forecast_snapshots, actual_settlements):
 
     return {
         "status": "success" if matched else "insufficient_data",
-        "metrics": _metrics(matched),
+        "metrics": {
+            **_metrics(matched),
+            "unique_target_count": len({row["target_time"] for row in matched}),
+            "forecast_snapshot_count": len(matched),
+        },
         "by_source": {
-            source: _metrics(rows)
+            source: {
+                **_metrics(rows),
+                "unique_target_count": len({row["target_time"] for row in rows}),
+                "forecast_snapshot_count": len(rows),
+            }
             for source, rows in sorted(by_source.items())
         },
         "matched_events": [
             {
                 "target_funding_time_ms": row["target_time"],
                 "forecast_timestamp_ms": row["forecast_time"],
+                "lead_time_hours": (row["target_time"] - row["forecast_time"]) / 3_600_000,
                 "source": row["source"],
                 "predicted_funding_rate": row["predicted"],
                 "actual_funding_rate": row["actual"],
@@ -146,7 +172,7 @@ def evaluate_funding_forecast_accuracy(forecast_snapshots, actual_settlements):
         "unmatched_forecast_count": unmatched_forecasts,
         "unmatched_actual_count": unmatched_actuals,
         "warning": (
-            "预测误差统计依赖输入的历史预测快照完整且无未来数据；"
+            "每个预测快照均单独计样本；同一结算事件多次预测会重复计权。"
             "样本量较小时指标不稳定，不代表未来准确率。"
         ),
     }
