@@ -385,3 +385,39 @@ python -m backend.trading.paper_account_backup emergency-close \
 ## 安全审计与实盘限制
 
 当前版本安全检查记录及实盘前阻断项见 [SECURITY_AUDIT.md](SECURITY_AUDIT.md)。当前仅支持 paper 模式，不得配置或使用真实交易密钥。
+
+## 普通模拟交易持续运行入口（显式启用）
+
+新增 `backend.trading.paper_runtime` 作为普通模拟账户的应用层生命周期入口。它与只读山寨币研究监控器分开部署，**默认关闭**，不会因安装依赖、构建镜像或启动其他监控服务而自动运行。
+
+先复制 `.env.example` 中的对应配置到运行环境。推荐先使用分析观察模式：
+
+```bash
+export TRADING_MODE=paper
+export LIVE_TRADING_ENABLED=false
+export PAPER_RUNTIME_ENABLED=true
+export PAPER_RUNTIME_EXECUTE=false
+export PAPER_RUNTIME_SYMBOLS=BTCUSDT,ETHUSDT
+python -m backend.trading.paper_runtime
+```
+
+分析模式只拉取公开K线、计算策略结果并记录日志，不创建模拟订单。确认行情、策略和风险输出稳定后，若要启用**模拟成交**，再显式设置：
+
+```bash
+export PAPER_RUNTIME_EXECUTE=true
+python -m backend.trading.paper_runtime
+```
+
+运行器约束：
+
+- 仅支持 `TRADING_MODE=paper`，强制拒绝 `LIVE_TRADING_ENABLED=true`；不读取或使用私有API密钥，也没有真实下单客户端。
+- 必须显式配置 `PAPER_RUNTIME_SYMBOLS`，最多20个唯一交易对；支持5m、15m、1h K线。
+- 新账户初始余额沿用普通PaperTrader默认值 **200 USDT**；已存在账户会恢复其持久化快照，不会重置余额。
+- 账户租约在运行器中强制启用；单仓位约束和普通账户默认禁空保持不变。BTC/ETH以外的交易对统一按山寨币风险规则评估。
+- 自动启动永续ticker与实时深度WebSocket，并启动独立REST持仓保护线程；深度未同步/过期时策略开仓会被拒绝。
+- 任一执行就绪检查失败、活动订单未决或账户需要人工对账时，停止策略扫描，不自动重放订单。
+- 收到SIGINT/SIGTERM时先停止行情生产者，等待回调线程退出，再停止持仓保护并释放账户租约；若行情线程无法退出则拒绝释放租约。
+- `PAPER_RUNTIME_SCAN_INTERVAL_SECONDS`默认300秒（允许60–3600秒）；持仓保护默认每5秒检查一次。
+- 当前运行器不负责自动解决重启后未决订单，也不提供交易所真实成交核对。运行前应检查账户状态和备份；长期运行还需真实网络环境、磁盘故障及进程强杀演练。
+
+该入口仅是受控的模拟运行骨架，不代表策略已盈利或已达到实盘标准。建议先保持 `PAPER_RUNTIME_EXECUTE=false` 观察，再由运维人员显式启用模拟成交。
