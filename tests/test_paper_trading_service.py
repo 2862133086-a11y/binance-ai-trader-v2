@@ -3045,7 +3045,7 @@ def test_service_uses_synchronized_websocket_depth_for_paper_execution(monkeypat
         def get_book(self, symbol, *, max_age_ms):
             calls.append((symbol, max_age_ms))
             book = make_order_book(symbol, make_trending_klines()[-1]["close"])
-            book.update({"synchronized": True, "age_ms": 25})
+            book.update({"synchronized": True, "age_ms": 25, "timestamp": int(time.time() * 1000)})
             return book
 
     service.depth_websocket = DepthSource()
