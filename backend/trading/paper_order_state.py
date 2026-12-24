@@ -136,6 +136,18 @@ class PaperOrderStateStore:
                     payload_json TEXT NOT NULL,
                     updated_at REAL NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS paper_order_intents (
+                    order_id TEXT PRIMARY KEY REFERENCES paper_orders(order_id),
+                    account_key TEXT NOT NULL,
+                    intent_type TEXT NOT NULL CHECK(intent_type IN ('OPEN', 'CLOSE')),
+                    schema_version INTEGER NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    payload_hash TEXT NOT NULL,
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_paper_order_intents_account
+                    ON paper_order_intents(account_key, intent_type, created_at);
             """)
 
     @staticmethod
@@ -171,6 +183,135 @@ class PaperOrderStateStore:
             except Exception:
                 db.rollback()
                 raise
+
+    @staticmethod
+    def _validate_order_intent(account_key: str, intent: dict[str, Any]) -> tuple[str, str]:
+        key = PaperOrderStateStore._account_key(account_key)
+        if not isinstance(intent, dict):
+            raise ValueError("订单intent必须是对象")
+        kind = intent.get("intent_type")
+        if kind not in {"OPEN", "CLOSE"}:
+            raise ValueError("intent_type必须是OPEN或CLOSE")
+        symbol = intent.get("symbol")
+        if not isinstance(symbol, str) or not symbol or symbol != symbol.upper():
+            raise ValueError("intent symbol必须是大写交易对")
+        side = intent.get("side")
+        if side not in ({"long", "short"} if kind == "OPEN" else {"long", "short"}):
+            raise ValueError("intent side无效")
+        quantity = _number(intent.get("quantity"), "intent quantity")
+        if kind == "OPEN":
+            stop = intent.get("stop_loss")
+            if stop is None:
+                raise ValueError("OPEN intent必须持久化stop_loss")
+            _number(stop, "stop_loss")
+            target = intent.get("take_profit")
+            if target is not None:
+                _number(target, "take_profit")
+            if not isinstance(intent.get("is_altcoin"), bool):
+                raise ValueError("is_altcoin必须是布尔值")
+            if not isinstance(intent.get("short_approved"), bool):
+                raise ValueError("short_approved必须是布尔值")
+            if side == "short" and intent["short_approved"] is not True:
+                raise ValueError("做空intent必须显式通过专项审核")
+        else:
+            reason = intent.get("reason")
+            if not isinstance(reason, str) or not reason.strip():
+                raise ValueError("CLOSE intent必须包含reason")
+            identity = intent.get("position_identity")
+            if not isinstance(identity, str) or not identity.strip():
+                raise ValueError("CLOSE intent必须绑定position_identity")
+        return key, kind
+
+    def register_order_with_intent(
+        self, order_id: str, symbol: str, side: str, quantity: float,
+        *, account_key: str, intent: dict[str, Any], created_at: float | None = None,
+    ) -> PaperOrder:
+        """在同一事务内创建NEW订单及不可变交易intent，避免无参数订单孤儿化。"""
+        key, kind = self._validate_order_intent(account_key, intent)
+        qty = _number(quantity, "quantity")
+        if not isinstance(order_id, str) or not order_id.strip():
+            raise ValueError("order_id不能为空")
+        if not isinstance(symbol, str) or not symbol or symbol != symbol.upper():
+            raise ValueError("symbol必须是大写交易对")
+        if side not in {"BUY", "SELL"}:
+            raise ValueError("side必须是BUY或SELL")
+        if intent.get("symbol") != symbol or not math.isclose(float(intent["quantity"]), qty, rel_tol=1e-9, abs_tol=1e-12):
+            raise ValueError("intent与订单symbol/quantity不一致")
+        expected_order_side = ("BUY" if intent["side"] == "long" else "SELL") if kind == "OPEN" else ("SELL" if intent["side"] == "long" else "BUY")
+        if side != expected_order_side:
+            raise ValueError("intent方向与订单方向不一致")
+        payload = json.dumps(intent, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":"))
+        digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+        timestamp = time.time() if created_at is None else _number(created_at, "created_at", allow_zero=True)
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                db.execute(
+                    """INSERT INTO paper_orders
+                    (order_id, symbol, side, quantity, status, filled_quantity,
+                     created_at, updated_at, version)
+                    VALUES (?, ?, ?, ?, 'NEW', 0, ?, ?, 0)""",
+                    (order_id, symbol, side, qty, timestamp, timestamp),
+                )
+                db.execute(
+                    """INSERT INTO paper_order_intents
+                    (order_id, account_key, intent_type, schema_version, payload_json,
+                     payload_hash, created_at, updated_at)
+                    VALUES (?, ?, ?, 1, ?, ?, ?, ?)""",
+                    (order_id, key, kind, payload, digest, timestamp, timestamp),
+                )
+                row = db.execute("SELECT * FROM paper_orders WHERE order_id=?", (order_id,)).fetchone()
+                db.commit()
+                return self._from_row(row)
+            except sqlite3.IntegrityError as error:
+                db.rollback()
+                raise ValueError(f"订单或intent已存在/数据无效：{order_id}") from error
+            except Exception:
+                db.rollback()
+                raise
+
+    def get_order_intent(self, account_key: str, order_id: str) -> dict[str, Any] | None:
+        key = self._account_key(account_key)
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT * FROM paper_order_intents WHERE account_key=? AND order_id=?",
+                (key, order_id),
+            ).fetchone()
+        if row is None:
+            return None
+        try:
+            payload = json.loads(row["payload_json"])
+            digest = hashlib.sha256(row["payload_json"].encode("utf-8")).hexdigest()
+            if digest != row["payload_hash"] or row["schema_version"] != 1:
+                raise ValueError("intent checksum或schema版本无效")
+            self._validate_order_intent(key, payload)
+            if payload.get("intent_type") != row["intent_type"]:
+                raise ValueError("intent类型与索引字段不一致")
+            return {
+                "account_key": key, "order_id": order_id,
+                "intent_type": row["intent_type"], "schema_version": row["schema_version"],
+                "created_at": row["created_at"], "updated_at": row["updated_at"],
+                "payload": payload,
+            }
+        except (TypeError, json.JSONDecodeError, ValueError) as error:
+            raise ValueError("订单intent损坏或校验失败") from error
+
+    def list_order_intents(self, account_key: str, *, intent_type: str | None = None, limit: int = 500) -> list[dict[str, Any]]:
+        key = self._account_key(account_key)
+        if intent_type is not None and intent_type not in {"OPEN", "CLOSE"}:
+            raise ValueError("intent_type无效")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 5000:
+            raise ValueError("limit必须是1到5000之间的整数")
+        query = "SELECT order_id FROM paper_order_intents WHERE account_key=?"
+        params: list[Any] = [key]
+        if intent_type is not None:
+            query += " AND intent_type=?"
+            params.append(intent_type)
+        query += " ORDER BY created_at, order_id LIMIT ?"
+        params.append(limit)
+        with self._connect() as db:
+            rows = db.execute(query, params).fetchall()
+        return [self.get_order_intent(key, row["order_id"]) for row in rows]
 
     def get_order(self, order_id: str) -> PaperOrder | None:
         with self._connect() as db:

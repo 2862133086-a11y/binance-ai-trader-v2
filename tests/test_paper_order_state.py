@@ -440,3 +440,67 @@ def test_atomic_account_partial_fill_rolls_back_snapshot_on_order_cas_conflict(t
     assert order.status == "SUBMITTED"
     assert order.filled_quantity == 0
     assert len(store.list_events("partial-rollback-order")) == 1
+
+
+def test_order_and_open_intent_are_registered_atomically_and_recovered(tmp_path):
+    path = tmp_path / "intent.sqlite3"
+    store = PaperOrderStateStore(path)
+    intent = {
+        "intent_type": "OPEN", "symbol": "BTCUSDT", "side": "long",
+        "quantity": 0.25, "stop_loss": 90000.0, "take_profit": 110000.0,
+        "is_altcoin": False, "short_approved": False,
+    }
+    order = store.register_order_with_intent(
+        "intent-open-1", "BTCUSDT", "BUY", 0.25,
+        account_key="paper-main", intent=intent, created_at=10,
+    )
+    assert order.status == "NEW"
+    restored = PaperOrderStateStore(path)
+    record = restored.get_order_intent("paper-main", "intent-open-1")
+    assert record["payload"] == intent
+    assert restored.list_order_intents("paper-main", intent_type="OPEN") == [record]
+
+
+def test_order_intent_rejects_account_mismatch_and_invalid_risk_fields(tmp_path):
+    store = make_store(tmp_path)
+    intent = {
+        "intent_type": "OPEN", "symbol": "BTCUSDT", "side": "long",
+        "quantity": 1, "stop_loss": None, "take_profit": None,
+        "is_altcoin": False, "short_approved": False,
+    }
+    with pytest.raises(ValueError, match="stop_loss"):
+        store.register_order_with_intent(
+            "bad-intent", "BTCUSDT", "BUY", 1,
+            account_key="paper-main", intent=intent,
+        )
+    valid = {**intent, "stop_loss": 90000}
+    store.register_order_with_intent(
+        "good-intent", "BTCUSDT", "BUY", 1,
+        account_key="paper-main", intent=valid,
+    )
+    assert store.get_order_intent("other-account", "good-intent") is None
+    with pytest.raises(ValueError, match="专项审核"):
+        store.register_order_with_intent(
+            "unapproved-short", "BTCUSDT", "SELL", 1,
+            account_key="paper-main",
+            intent={**valid, "side": "short"},
+        )
+
+
+def test_close_intent_requires_position_identity_and_reason(tmp_path):
+    store = make_store(tmp_path)
+    intent = {
+        "intent_type": "CLOSE", "symbol": "ETHUSDT", "side": "long",
+        "quantity": 0.5, "reason": "manual",
+        "position_identity": "position-uuid-1",
+    }
+    order = store.register_order_with_intent(
+        "intent-close-1", "ETHUSDT", "SELL", 0.5,
+        account_key="paper-main", intent=intent,
+    )
+    assert store.get_order_intent("paper-main", order.order_id)["payload"]["position_identity"] == "position-uuid-1"
+    with pytest.raises(ValueError, match="position_identity"):
+        store.register_order_with_intent(
+            "intent-close-2", "ETHUSDT", "SELL", 0.5,
+            account_key="paper-main", intent={**intent, "position_identity": ""},
+        )
