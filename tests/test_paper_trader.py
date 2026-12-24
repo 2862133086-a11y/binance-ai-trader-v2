@@ -1145,3 +1145,55 @@ def test_paper_trader_rejects_semantically_corrupted_position_state(
             slippage_rate=0.0005,
             state_file=state_file,
         )
+
+
+
+@pytest.mark.parametrize(
+    "mutation,error_message",
+    [
+        ("account_balance", "账户余额与交易历史"),
+        ("trade_net_pnl", "盈亏或费用不一致"),
+        ("trade_balance", "交易余额与历史盈亏"),
+    ],
+)
+def test_paper_trader_rejects_balance_or_history_tampering(
+    tmp_path,
+    mutation,
+    error_message,
+):
+    state_file = tmp_path / "paper_account.json"
+    trader = PaperTrader(
+        initial_balance=200,
+        fee_rate=0,
+        slippage_rate=0,
+        state_file=state_file,
+    )
+    trader.open_position(
+        symbol="BTCUSDT",
+        side="long",
+        quantity=0.1,
+        entry_price=100,
+        stop_loss=95,
+    )
+    trader.close_position(exit_price=110)
+
+    payload = json.loads(state_file.read_text(encoding="utf-8"))
+    if mutation == "account_balance":
+        payload["balance"] += 1
+    elif mutation == "trade_net_pnl":
+        payload["history"][0]["net_pnl"] += 1
+    else:
+        payload["history"][0]["balance"] += 1
+
+    state_file.write_text(
+        json.dumps(payload),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match=error_message):
+        PaperTrader(
+            initial_balance=200,
+            fee_rate=0,
+            slippage_rate=0,
+            state_file=state_file,
+        )
