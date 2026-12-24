@@ -510,3 +510,23 @@ def test_inconsistent_gross_pnl_and_fees_are_rejected():
 
     with pytest.raises(ValueError):
         calculate_backtest_metrics(result)
+def test_all_breakeven_trades_have_zero_profit_metrics():
+    """全部交易持平时，盈利相关指标应正确返回0。"""
+    result = make_result([
+        make_trade(0, 200),
+        make_trade(0, 200),
+        make_trade(0, 200),
+    ])
+
+    metrics = calculate_backtest_metrics(result)
+
+    assert metrics["total_trades"] == 3
+    assert metrics["winning_trades"] == 0
+    assert metrics["losing_trades"] == 0
+    assert metrics["breakeven_trades"] == 3
+    assert metrics["win_rate"] == 0
+    assert metrics["net_profit"] == 0
+    assert metrics["total_return"] == 0
+    assert metrics["profit_factor"] == 0
+    assert metrics["average_win_loss_ratio"] == 0
+    assert metrics["expectancy"] == 0
