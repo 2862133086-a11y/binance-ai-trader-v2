@@ -133,6 +133,67 @@ def test_positive_funding_pays_short_perpetual_leg():
     assert result["funding_cashflow_usdt"] > 0
 
 
+
+def test_borrow_settlement_uses_effective_interval_rate_and_carries_forward():
+    trader = make_trader(
+        spot_borrow_available=True,
+        spot_borrow_rate_per_hour=0.00001,
+    )
+    opened = trader.open_position(
+        candidate(rate=-0.001),
+        timestamp_ms=1_000,
+        spot_reference_price=100_000,
+        perpetual_reference_price=100_000,
+    )
+    assert opened["status"] == "opened"
+
+    first = trader.settle_funding(
+        funding_rate=-0.001,
+        mark_price=100_000,
+        spot_price=100_000,
+        timestamp_ms=8 * 60 * 60 * 1000 + 1_000,
+        effective_spot_borrow_rate_per_hour=0.00002,
+    )
+    assert first["status"] == "settled"
+    assert first["borrow_cost_usdt"] == pytest.approx(0.0128)
+
+    second = trader.settle_funding(
+        funding_rate=-0.001,
+        mark_price=100_000,
+        spot_price=100_000,
+        timestamp_ms=12 * 60 * 60 * 1000 + 1_000,
+    )
+    assert second["status"] == "settled"
+    assert second["borrow_cost_usdt"] == pytest.approx(0.0064)
+    assert trader.position["spot_borrow_rate_per_hour"] == pytest.approx(0.00002)
+    assert len(trader.position["borrow_rate_events"]) == 3
+    assert trader.position["borrow_rate_events"][-1]["source"] == "last_known_rate"
+
+
+def test_invalid_borrow_rate_update_is_rejected_without_balance_change():
+    trader = make_trader(
+        spot_borrow_available=True,
+        spot_borrow_rate_per_hour=0.00001,
+    )
+    trader.open_position(
+        candidate(rate=-0.001),
+        timestamp_ms=1_000,
+        spot_reference_price=100_000,
+        perpetual_reference_price=100_000,
+    )
+    balance_before = trader.balance
+    result = trader.settle_funding(
+        funding_rate=-0.001,
+        mark_price=100_000,
+        spot_price=100_000,
+        timestamp_ms=8 * 60 * 60 * 1000 + 1_000,
+        effective_spot_borrow_rate_per_hour=float("nan"),
+    )
+    assert result["status"] == "rejected"
+    assert trader.balance == balance_before
+    assert trader.position["funding_events"] == 0
+
+
 def test_negative_funding_pays_long_perpetual_leg():
     trader = make_trader(
         spot_borrow_available=True,
