@@ -614,6 +614,14 @@ class TradingEngine:
                     "short_audit": execution_short_audit,
                 }
 
+            if not self.paper_trader.allow_short:
+                return {
+                    "status": "rejected",
+                    "reason": (
+                        "当前模拟账户默认关闭做空；完整保证金与强平模型完成前不允许启用"
+                    ),
+                }
+
         if not validate_market_data(
             {
                 "price": entry_price,
