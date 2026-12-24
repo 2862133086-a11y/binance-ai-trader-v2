@@ -143,6 +143,11 @@ def test_rule_strategy_altcoin_flag_flows_into_backtest_signal():
         {"atr_multiplier": 0},
         {"atr_multiplier": 6},
         {"min_risk_reward_ratio": 0},
+        {"min_risk_reward_ratio": float("nan")},
+        {"min_risk_reward_ratio": float("inf")},
+        {"min_altcoin_risk_reward_ratio": float("nan")},
+        {"min_altcoin_risk_reward_ratio": float("inf")},
+        {"min_altcoin_risk_reward_ratio": True},
         {"min_altcoin_risk_reward_ratio": 0.5, "min_risk_reward_ratio": 1},
     ],
 )
