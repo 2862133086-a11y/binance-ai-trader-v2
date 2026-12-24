@@ -35,13 +35,14 @@ def evaluate_funding_arbitrage_symbol(
     basis_risk_buffer_rate,
     funding_haircut=0.5,
     spot_borrow_confirmation=None,
-    spot_borrow_rate_per_hour=0.0,
+    spot_borrow_rate_per_hour=None,
 ):
     """获取最新公开行情，并用独立预测快照进行套利初筛。
 
     forecast 必须包含 symbol、predicted_funding_rate、timestamp_ms、source。
     负费率方向还必须提供借币确认对象：symbol、available=True、
-    timestamp_ms、source。布尔值本身不构成借币可用性证明。
+    timestamp_ms、source、borrow_rate_per_hour。借币可用性与利率必须由同一
+    份带时间戳的来源确认；缺失借贷利率时拒绝负费率候选。
     """
     if not isinstance(symbol, str) or not symbol.strip():
         return _hold("交易对名称无效")
@@ -97,11 +98,30 @@ def evaluate_funding_arbitrage_symbol(
         return _hold("预测快照过期或晚于市场快照", symbol)
 
     borrow_available = False
+    confirmed_borrow_rate = 0.0
     if forecast_rate < 0:
         confirmation = spot_borrow_confirmation
         if not isinstance(confirmation, dict):
             return _hold("负资金费率方向缺少现货借币可用性确认", symbol)
         borrow_time = confirmation.get("timestamp_ms")
+        confirmed_borrow_rate = confirmation.get("borrow_rate_per_hour")
+        if (
+            isinstance(confirmed_borrow_rate, bool)
+            or not isinstance(confirmed_borrow_rate, (int, float))
+            or not math.isfinite(float(confirmed_borrow_rate))
+            or confirmed_borrow_rate < 0
+        ):
+            return _hold("现货借币小时利率缺失或无效", symbol)
+        if (
+            spot_borrow_rate_per_hour is not None
+            and (
+                isinstance(spot_borrow_rate_per_hour, bool)
+                or not isinstance(spot_borrow_rate_per_hour, (int, float))
+                or not math.isfinite(float(spot_borrow_rate_per_hour))
+                or float(spot_borrow_rate_per_hour) != float(confirmed_borrow_rate)
+            )
+        ):
+            return _hold("单独传入的借币利率与带来源确认不一致", symbol)
         if (
             confirmation.get("symbol") != symbol
             or confirmation.get("available") is not True
@@ -131,7 +151,7 @@ def evaluate_funding_arbitrage_symbol(
         slippage_rate=slippage_rate,
         basis_risk_buffer_rate=basis_risk_buffer_rate,
         funding_haircut=funding_haircut,
-        spot_borrow_rate_per_hour=spot_borrow_rate_per_hour,
+        spot_borrow_rate_per_hour=confirmed_borrow_rate,
         spot_borrow_available=borrow_available,
     )
     return {
