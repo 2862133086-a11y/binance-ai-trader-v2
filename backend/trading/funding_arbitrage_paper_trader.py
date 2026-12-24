@@ -7,6 +7,7 @@
 import copy
 import math
 import threading
+import uuid
 
 
 def _number(value):
@@ -146,6 +147,8 @@ class FundingArbitragePaperTrader:
         self.balance = float(balance)
         self.bankrupt = bankrupt
         self.position = copy.deepcopy(position)
+        if self.position is not None:
+            self.position.setdefault("settled_funding_event_ids", [])
         self.history = copy.deepcopy(history)
         self.execution_events = copy.deepcopy(events)
         self._state_version = snapshot["version"]
@@ -343,9 +346,7 @@ class FundingArbitragePaperTrader:
                 return self._reject("开仓手续费超过模拟账户余额")
 
             before = self._capture_mutable_state()
-            position_id = (
-                f"{symbol.strip().upper()}:{timestamp_ms}:{len(self.history) + 1}"
-            )
+            position_id = f"{symbol.strip().upper()}:{uuid.uuid4().hex}"
             self.position = {
                 "position_id": position_id,
                 "symbol": symbol.strip().upper(),
@@ -378,6 +379,7 @@ class FundingArbitragePaperTrader:
                 "last_accounting_timestamp_ms": timestamp_ms,
                 "opened_at_ms": timestamp_ms,
                 "funding_events": 0,
+                "settled_funding_event_ids": [],
             }
             self.balance -= opening_fees
             persistence_error = self._persist_mutation(before)
@@ -399,12 +401,37 @@ class FundingArbitragePaperTrader:
 
     def settle_funding(
         self, *, funding_rate, mark_price, timestamp_ms, spot_price=None,
-        effective_spot_borrow_rate_per_hour=None,
+        effective_spot_borrow_rate_per_hour=None, funding_event_id=None,
     ):
         """按实际结算费率记账；正负费率均按永续腿方向计算现金流。"""
         with self._lock:
             if self.position is None:
                 return self._reject("当前没有待结算套利仓位")
+            if funding_event_id is not None and (
+                not isinstance(funding_event_id, str)
+                or not funding_event_id.strip()
+                or len(funding_event_id.strip()) > 256
+            ):
+                return self._reject("资金费结算事件ID无效")
+            position = self.position
+            settled_ids = position.setdefault("settled_funding_event_ids", [])
+            if (
+                not isinstance(settled_ids, list)
+                or any(not isinstance(item, str) or not item for item in settled_ids)
+            ):
+                return self._reject("持仓资金费结算事件账本损坏")
+            normalized_event_id = funding_event_id.strip() if funding_event_id is not None else None
+            if normalized_event_id is not None and normalized_event_id in settled_ids:
+                return {
+                    "status": "settled",
+                    "funding_cashflow_usdt": 0.0,
+                    "borrow_cost_usdt": 0.0,
+                    "cumulative_funding_income_usdt": round(position["funding_income_usdt"], 8),
+                    "balance": round(self.balance, 8),
+                    "bankrupt": self.bankrupt,
+                    "funding_event_id": normalized_event_id,
+                    "idempotent_replay": True,
+                }
             if not _number(funding_rate) or abs(funding_rate) > 0.05:
                 return self._reject("实际资金费率无效或超出安全范围")
             if not _positive(mark_price):
@@ -416,7 +443,6 @@ class FundingArbitragePaperTrader:
             ):
                 return self._reject("资金费结算时间戳重复、倒退或无效")
 
-            position = self.position
             if position["spot_side"] == "short" and not _positive(spot_price):
                 return self._reject("现货空头资金费结算必须提供有效现货价格以计算借币成本")
             notional = position["perpetual_quantity"] * mark_price
@@ -450,6 +476,8 @@ class FundingArbitragePaperTrader:
             position["funding_income_usdt"] += cashflow
             position["borrow_cost_usdt"] += borrow_cost
             position["funding_events"] += 1
+            if normalized_event_id is not None:
+                position["settled_funding_event_ids"].append(normalized_event_id)
             if position["spot_side"] == "short":
                 previous_accounting_time = position["last_accounting_timestamp_ms"]
                 position["spot_borrow_rate_per_hour"] = effective_borrow_rate
@@ -482,6 +510,8 @@ class FundingArbitragePaperTrader:
                 ),
                 "balance": round(self.balance, 8),
                 "bankrupt": self.bankrupt,
+                **({"funding_event_id": normalized_event_id} if normalized_event_id is not None else {}),
+                "idempotent_replay": False,
             }
 
     def record_execution_adjustment_cost(
