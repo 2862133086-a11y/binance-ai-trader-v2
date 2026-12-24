@@ -75,6 +75,8 @@ def test_builder_uses_asof_forecast_and_stored_actual_settlement():
         assert signal["predicted_funding_rate"] == 0.001
         assert len(signal["actual_funding_events"]) == 1
         assert signal["actual_funding_events"][0]["timestamp_ms"] == NEXT
+        assert signal["actual_funding_events"][0]["spot_price_source"] == "previous_closed_1m"
+        assert signal["actual_funding_events"][0]["spot_price_timestamp_ms"] == NEXT - 1
     finally:
         store.close()
 
