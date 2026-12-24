@@ -837,12 +837,30 @@ def main(argv=None):
             "emergency_unwind_failed",
             "emergency_unwind_accounting_failed",
         }
+        settlement_result = (
+            child_result.get("settlement")
+            if isinstance(child_result, dict)
+            and isinstance(child_result.get("settlement"), dict)
+            else None
+        )
+        risk_result = (
+            child_result.get("risk")
+            if isinstance(child_result, dict)
+            and isinstance(child_result.get("risk"), dict)
+            else None
+        )
         if (
             isinstance(last_cycle, dict)
             and last_cycle.get("status") in fatal_statuses
         ) or (
             isinstance(child_result, dict)
             and child_result.get("status") in fatal_statuses
+        ) or (
+            isinstance(settlement_result, dict)
+            and settlement_result.get("status") in {"error", "reconciliation_required"}
+        ) or (
+            isinstance(risk_result, dict)
+            and risk_result.get("status") in {"error", "reconciliation_required", "exit_failed"}
         ):
             return 1
         return 0 if result.get("status") == "stopped" else 1
