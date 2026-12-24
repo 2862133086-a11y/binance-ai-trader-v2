@@ -169,6 +169,12 @@ def calculate_backtest_metrics(result):
 
         if pnl > 0:
             profits.append(pnl)
+
+            if current_consecutive_losses > 0:
+                losing_streaks.append(
+                    current_consecutive_losses
+                )
+
             current_consecutive_losses = 0
             current_consecutive_wins += 1
 
@@ -194,6 +200,12 @@ def calculate_backtest_metrics(result):
 
         else:
             breakeven_trades += 1
+
+            if current_consecutive_losses > 0:
+                losing_streaks.append(
+                    current_consecutive_losses
+                )
+
             current_consecutive_losses = 0
 
             if current_consecutive_wins > 0:
@@ -213,9 +225,12 @@ def calculate_backtest_metrics(result):
         previous_balance = balance
         trade_equity_curve.append(balance)
 
-    # 如果最后一段盈利持续到最后一笔交易，也要纳入平均值。
+    # 将最后一段尚未结束的连续盈利和亏损纳入统计。
     if current_consecutive_wins > 0:
         winning_streaks.append(current_consecutive_wins)
+
+    if current_consecutive_losses > 0:
+        losing_streaks.append(current_consecutive_losses)
 
     total_trades = len(trades)
     winning_trades = len(profits)
@@ -269,6 +284,11 @@ def calculate_backtest_metrics(result):
     average_consecutive_wins = (
         sum(winning_streaks) / len(winning_streaks)
         if winning_streaks else 0
+    )
+
+    average_consecutive_losses = (
+        sum(losing_streaks) / len(losing_streaks)
+        if losing_streaks else 0
     )
 
     if average_loss > 0:
@@ -356,6 +376,7 @@ def calculate_backtest_metrics(result):
         ),
         "max_consecutive_losses": max_consecutive_losses,
         "current_consecutive_losses": current_consecutive_losses,
+        "average_consecutive_losses": average_consecutive_losses,
         "expectancy": expectancy,
         "max_single_profit": round(max_single_profit, 4),
         "max_single_loss": round(max_single_loss, 4),
