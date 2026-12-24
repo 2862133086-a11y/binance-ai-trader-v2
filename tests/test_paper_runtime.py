@@ -316,7 +316,7 @@ def test_runtime_config_defaults_and_overrides_higher_timeframe_confirmations():
     )
     assert custom.confirmation_intervals == ("1h",)
 
-    with pytest.raises(ValueError, match="更高周期"):
+    with pytest.raises(ValueError, match="高于基础周期"):
         PaperRuntimeConfig.from_env(
             valid_environment(PAPER_RUNTIME_CONFIRMATION_INTERVALS="1m")
         )
