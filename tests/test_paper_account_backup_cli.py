@@ -60,6 +60,44 @@ def test_cli_pause_and_resume_append_control_audit_events(tmp_path, capsys):
     assert len(restored.list_account_control_events("audit-account")) == 2
 
 
+def test_status_cli_shows_account_pause_active_orders_and_audit(tmp_path, capsys):
+    database = tmp_path / "status.sqlite3"
+    store = PaperOrderStateStore(database)
+    store.save_account_snapshot(
+        "status-account", {"balance": 200, "position": None},
+        expected_version=0,
+    )
+    store.register_order_with_intent(
+        "status-order", "BTCUSDT", "BUY", 0.1,
+        account_key="status-account",
+        intent={
+            "intent_type": "OPEN", "symbol": "BTCUSDT", "side": "long",
+            "quantity": 0.1, "stop_loss": 90, "take_profit": None,
+            "is_altcoin": False, "short_approved": False,
+        },
+    )
+    store.apply_event(
+        "status-order", event_id="status-submit", status="SUBMITTED",
+        expected_version=0, account_key="status-account",
+    )
+    control = store.get_account_control("status-account")
+    store.set_account_trading_paused(
+        "status-account", True, reason="status test",
+        expected_version=control["version"], actor="test",
+    )
+
+    assert main([
+        "status", "--database", str(database),
+        "--account-key", "status-account",
+    ]) == 0
+    import json
+    output = json.loads(capsys.readouterr().out)
+    assert output["control"]["paused"] is True
+    assert output["active_orders"][0]["order_id"] == "status-order"
+    assert output["active_orders"][0]["intent_type"] == "OPEN"
+    assert output["control_audit"][0]["reason"] == "status test"
+
+
 def test_backup_cli_refuses_missing_source_and_existing_restore_destination(tmp_path, capsys):
     missing = tmp_path / "missing.sqlite3"
     output = tmp_path / "backup.sqlite3"
