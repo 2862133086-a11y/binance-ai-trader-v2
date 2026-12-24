@@ -1177,6 +1177,22 @@ class PaperOrderStateStore:
             ).fetchall()
         return [dict(row) for row in rows]
 
+    def list_events_for_account(self, account_key: str, order_id: str) -> list[dict]:
+        """仅返回订单intent归属当前账户的事件；外账户和legacy孤儿订单不可见。"""
+        key = self._account_key(account_key)
+        if not isinstance(order_id, str) or not order_id.strip():
+            raise ValueError("order_id无效")
+        with self._connect() as db:
+            rows = db.execute(
+                """SELECT e.event_id, e.order_id, e.from_status, e.to_status, e.created_at
+                   FROM paper_order_events e
+                   JOIN paper_order_intents i ON i.order_id=e.order_id
+                   WHERE e.order_id=? AND i.account_key=?
+                   ORDER BY e.rowid""",
+                (order_id.strip(), key),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
     def apply_event(self, order_id: str, *, event_id: str, status: str,
                     filled_quantity: float | None = None,
                     average_fill_price: float | None = None,
