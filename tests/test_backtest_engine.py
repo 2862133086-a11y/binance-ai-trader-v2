@@ -1,6 +1,6 @@
 import pytest
 
-
+import backend.backtest.backtest_engine as backtest_engine_module
 from backend.backtest.backtest_engine import BacktestEngine
 
 
@@ -423,3 +423,84 @@ def test_backtest_result_is_accepted_by_performance_metrics():
     assert result["equity_curve"][0] == result["initial_balance"]
     assert result["equity_curve"][-1] == result["final_balance"]
     assert metrics["max_drawdown"] >= 0
+
+
+def test_backtest_rejects_trade_when_shared_guard_denies(monkeypatch):
+    """统一交易安全审核拒绝时，回测不得记录开仓。"""
+    def deny_trade(**kwargs):
+        return {
+            "allowed": False,
+            "reason": "测试：统一风控拒绝",
+        }
+
+    monkeypatch.setattr(
+        backtest_engine_module,
+        "check_trade_permission",
+        deny_trade,
+    )
+
+    engine = BacktestEngine(
+        initial_balance=200,
+        fee_rate=0,
+        slippage_rate=0,
+    )
+
+    prices = [
+        make_candle(100, 101, 99, 100),
+        make_candle(100, 103, 99, 102),
+        make_candle(102, 105, 101, 104),
+    ]
+
+    def strategy(history):
+        if len(history) == 1:
+            return {"signal": "long", "stop_loss": 95}
+        return "hold"
+
+    result = engine.run(prices, strategy)
+
+    assert result["total_trades"] == 0
+    assert result["final_balance"] == 200
+
+
+def test_backtest_shared_guard_receives_execution_prices(monkeypatch):
+    """统一审核应收到滑点调整后的入场价和止损执行价。"""
+    original_guard = backtest_engine_module.check_trade_permission
+    calls = []
+
+    def capture_guard(**kwargs):
+        calls.append(kwargs)
+        return original_guard(**kwargs)
+
+    monkeypatch.setattr(
+        backtest_engine_module,
+        "check_trade_permission",
+        capture_guard,
+    )
+
+    engine = BacktestEngine(
+        initial_balance=200,
+        fee_rate=0.001,
+        slippage_rate=0.0005,
+    )
+
+    prices = [
+        make_candle(100, 101, 99, 100),
+        make_candle(100, 103, 99, 102),
+        make_candle(102, 105, 101, 104),
+    ]
+
+    def strategy(history):
+        if len(history) == 1:
+            return {"signal": "long", "stop_loss": 95}
+        return "hold"
+
+    result = engine.run(prices, strategy)
+
+    assert result["total_trades"] == 1
+    assert len(calls) == 1
+    assert calls[0]["decision"] == "LONG"
+    assert calls[0]["current_position"] is False
+    assert calls[0]["entry_price"] == pytest.approx(100.05)
+    assert calls[0]["stop_loss"] == pytest.approx(95 * (1 - 0.0005))
+    assert calls[0]["risk_amount"] > 0
+    assert calls[0]["account_balance"] == 200
