@@ -338,11 +338,15 @@ class FundingArbitragePaperTrader:
             if not math.isfinite(cashflow) or not math.isfinite(borrow_cost):
                 return self._reject("资金费或借币成本计算溢出")
 
+            before = self._capture_mutable_state()
             position["funding_income_usdt"] += cashflow
             position["borrow_cost_usdt"] += borrow_cost
             position["funding_events"] += 1
             position["last_accounting_timestamp_ms"] = timestamp_ms
             self.balance += cashflow - borrow_cost
+            persistence_error = self._persist_mutation(before)
+            if persistence_error is not None:
+                return self._reject(f"资金费结算持久化失败并已回滚：{persistence_error}")
             return {
                 "status": "settled",
                 "funding_cashflow_usdt": round(cashflow, 8),
