@@ -339,3 +339,15 @@
 - [x] 山寨币只读监控器 CLI 启动时安装脱敏；覆盖格式化参数、映射字段、键值文本和 Bearer 凭证测试。
 - [x] CI：提交 `4e1f96546e11c9157f087cb3cf81d0bf56661711`，Actions run #51604795947 全部 jobs 成功；1806 项测试通过，Docker build、非 root/只读容器检查、pip-audit 和 CycloneDX SBOM 均成功。
 - [~] 当前进程级脱敏已接入山寨币监控 CLI；其他未来服务入口仍需在各自进程启动时显式调用安装器。日志脱敏不能替代禁止记录原始凭证的开发规范。
+
+### 2026-12-24 订单恢复与SQLite备份验证加固（最新）
+
+- [x] 恢复状态检查不再仅凭订单为 NEW 就允许自动重提；必须验证账户归属、intent schema、严格JSON、SHA-256、交易对、数量和订单方向。缺失/损坏/不匹配统一进入 manual_review。
+- [x] 持久化JSON统一拒绝重复字段、NaN、Infinity、数值溢出和超大整数；覆盖账户快照、订单intent及备份校验路径。
+- [x] SQLite备份校验除 integrity_check、foreign_key_check、账户快照和intent哈希外，进一步验证intent语义及其与订单交易对、数量、买卖方向的绑定。
+- [x] 备份校验逐订单核对事件链：事件数量与订单version一致、from_status/to_status连续且转换合法、事件时间不倒退、最终事件状态/时间与订单当前状态一致，并校验事件ID/哈希格式和累计成交量边界。
+- [x] 回归测试覆盖缺失intent、intent哈希损坏、重新计算哈希后的语义篡改、订单与intent数量不一致、重复JSON键、非有限值、事件链断裂及version/事件数量漂移。
+- [x] 最新主分支提交 `2684f39d5e95bead11c05efcb9e39d71521d32ad`；Actions run #51608450920 全部 jobs 成功：1822 passed，Docker build、pip-audit、CycloneDX SBOM生成/上传成功。
+- [~] 备份验证属于离线一致性校验，不代替独立主机恢复演练、异地备份和恢复后的账户/订单人工核验。
+- [~] 事件表只持久化事件哈希和状态转移元数据，不保存可重算原始事件payload；当前能验证事件链结构，不能从事件表独立重算每个payload哈希。
+
