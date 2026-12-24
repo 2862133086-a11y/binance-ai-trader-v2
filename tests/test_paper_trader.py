@@ -1252,3 +1252,76 @@ def test_allow_short_configuration_is_persisted_and_validated(tmp_path):
 def test_allow_short_must_be_boolean():
     with pytest.raises(ValueError, match="allow_short"):
         PaperTrader(allow_short=1)
+
+
+def test_extreme_short_gap_closes_position_and_records_negative_equity():
+    trader = PaperTrader(
+        initial_balance=200,
+        allow_short=True,
+        cooldown_seconds=0,
+    )
+    trader.open_position(
+        symbol="BTCUSDT",
+        side="short",
+        quantity=0.18,
+        entry_price=100,
+        stop_loss=105,
+        short_approved=True,
+    )
+
+    result = trader.update_price("BTCUSDT", 2_000)
+
+    assert result["reason"] == "stop_loss"
+    assert result["balance"] < 0
+    assert result["bankrupt"] is True
+    assert trader.balance < 0
+    assert trader.bankrupt is True
+    assert trader.position is None
+    with pytest.raises(ValueError, match="破产"):
+        trader.open_position(
+            symbol="BTCUSDT",
+            side="long",
+            quantity=0.01,
+            entry_price=100,
+            stop_loss=95,
+        )
+
+
+def test_negative_equity_gap_exit_persists_and_restores_bankruptcy(tmp_path):
+    state_file = tmp_path / "paper-bankrupt.json"
+    trader = PaperTrader(
+        initial_balance=200,
+        allow_short=True,
+        cooldown_seconds=0,
+        state_file=str(state_file),
+    )
+    trader.open_position(
+        symbol="BTCUSDT",
+        side="short",
+        quantity=0.18,
+        entry_price=100,
+        stop_loss=105,
+        short_approved=True,
+    )
+    result = trader.update_price("BTCUSDT", 2_000)
+    assert result["balance"] < 0
+    assert result["bankrupt"] is True
+
+    recovered = PaperTrader(
+        initial_balance=200,
+        allow_short=True,
+        cooldown_seconds=0,
+        state_file=str(state_file),
+    )
+    assert recovered.balance < 0
+    assert recovered.bankrupt is True
+    assert recovered.position is None
+    assert len(recovered.history) == 1
+    with pytest.raises(ValueError, match="破产"):
+        recovered.open_position(
+            symbol="BTCUSDT",
+            side="long",
+            quantity=0.01,
+            entry_price=100,
+            stop_loss=95,
+        )
