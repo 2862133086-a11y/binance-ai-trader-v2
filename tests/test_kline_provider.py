@@ -770,3 +770,23 @@ def test_fetch_klines_rejects_unbounded_retry_configuration():
         BinanceKlineProvider(max_retries=6)
     with pytest.raises(ValueError, match="backoff_base_seconds"):
         BinanceKlineProvider(backoff_base_seconds=5.1)
+
+
+def test_spot_kline_provider_uses_public_spot_endpoint(monkeypatch):
+    from backend.market_data.kline_provider import BinanceSpotKlineProvider
+
+    captured = {}
+
+    def fake_request(request, **kwargs):
+        captured["url"] = request.full_url
+        return []
+
+    monkeypatch.setattr(
+        "backend.market_data.kline_provider.request_json",
+        fake_request,
+    )
+    result = BinanceSpotKlineProvider().fetch_klines(
+        "BTCUSDT", interval="1m", limit=10,
+    )
+    assert "https://api.binance.com/api/v3/klines" in captured["url"]
+    assert result["status"] == "error"
