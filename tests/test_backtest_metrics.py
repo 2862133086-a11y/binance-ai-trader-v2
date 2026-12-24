@@ -932,3 +932,20 @@ def test_equity_curve_updates_peak_multiple_times():
     assert metrics["net_profit"] == 25
     assert metrics["max_drawdown"] == 10
     assert metrics["total_return"] == 12.5
+def test_equity_curve_drawdown_reaches_100_percent():
+    """资金余额跌至零时，最大回撤应为100%。"""
+    result = make_result(
+        trades=[
+            make_trade(-200, 0),
+        ],
+        initial_balance=200,
+    )
+
+    result["equity_curve"] = [200, 0]
+
+    metrics = calculate_backtest_metrics(result)
+
+    assert metrics["total_trades"] == 1
+    assert metrics["net_profit"] == -200
+    assert metrics["max_drawdown"] == 100
+    assert metrics["total_return"] == -100
