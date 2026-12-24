@@ -44,7 +44,7 @@ def test_positive_funding_selects_spot_long_perpetual_short():
 
 def test_negative_funding_selects_spot_short_perpetual_long():
     result = evaluate_funding_arbitrage(
-        **make_args(predicted_funding_rate=-0.001)
+        **make_args(predicted_funding_rate=-0.001, spot_borrow_available=True)
     )
 
     assert result["status"] == "eligible"
@@ -122,3 +122,13 @@ def test_result_is_simulation_only_and_warns_about_unmodeled_risks():
 
     assert result["decision"] == "SIMULATED_CANDIDATE"
     assert "不代表可执行订单" in result["warning"]
+
+
+
+def test_negative_funding_without_confirmed_borrow_is_rejected():
+    result = evaluate_funding_arbitrage(
+        **make_args(predicted_funding_rate=-0.001)
+    )
+
+    assert result["status"] == "hold"
+    assert "借币可用" in result["reason"]
