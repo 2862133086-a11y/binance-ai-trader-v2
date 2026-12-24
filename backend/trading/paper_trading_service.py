@@ -838,15 +838,32 @@ class PaperTradingService:
                 event_time=event_time,
             )
         except RuntimeError as error:
-            current_order = self.order_state_store.get_order_for_account(self.account_key, order_id)
+            try:
+                current_order = self.order_state_store.get_order_for_account(
+                    self.account_key, order_id
+                )
+                current_order_status = (
+                    current_order.status if current_order is not None else None
+                )
+                order_read_error = None
+            except Exception as read_error:
+                current_order_status = None
+                order_read_error = type(read_error).__name__
             return {
                 "status": "reconciliation_required",
                 "reason": f"账户/订单版本或SQLite提交不一致，禁止自动重放：{error}",
                 "order_id": order_id,
-                "order_status": current_order.status if current_order is not None else None,
+                "order_status": current_order_status,
+                "order_read_error": order_read_error,
             }
         except (ValueError, KeyError) as error:
             return {"status": "rejected", "reason": str(error), "order_id": order_id}
+        except Exception as error:
+            return {
+                "status": "reconciliation_required",
+                "reason": f"开仓成交提交出现未预期异常，状态未知，禁止重试：{type(error).__name__}",
+                "order_id": order_id,
+            }
         return {
             **result,
             "order_id": order_id,
@@ -1171,6 +1188,12 @@ class PaperTradingService:
             }
         except (ValueError, KeyError) as error:
             return {"status": "rejected", "reason": str(error), "order_id": order_id}
+        except Exception as error:
+            return {
+                "status": "reconciliation_required",
+                "reason": f"平仓成交提交出现未预期异常，状态未知，禁止重试：{type(error).__name__}",
+                "order_id": order_id,
+            }
         return {**result, "order_id": order_id}
 
     def _make_close_order_callback(self, order_context):
