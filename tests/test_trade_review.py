@@ -24,6 +24,7 @@ def make_trade(
 
     trader = PaperTrader(
         initial_balance=200,
+        allow_short=True,
         fee_rate=0.001,
         slippage_rate=0.0005,
     )
