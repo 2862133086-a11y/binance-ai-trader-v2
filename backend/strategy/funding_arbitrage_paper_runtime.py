@@ -145,6 +145,12 @@ class FundingPaperExecutionConfig:
                 reentry_cooldown_seconds=int(
                     values.get("FUNDING_PAPER_REENTRY_COOLDOWN_SECONDS", "3600")
                 ),
+                position_poll_interval_seconds=int(
+                    values.get("FUNDING_PAPER_POSITION_POLL_SECONDS", "10")
+                ),
+                reentry_cooldown_seconds=int(
+                    values.get("FUNDING_PAPER_REENTRY_COOLDOWN_SECONDS", "3600")
+                ),
             )
         except (TypeError, ValueError, OverflowError) as error:
             raise ValueError("资金费率纸面执行环境配置无效") from error
