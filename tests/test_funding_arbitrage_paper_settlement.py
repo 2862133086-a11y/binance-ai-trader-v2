@@ -52,9 +52,12 @@ def make_scheduler(tmp_path, trader, events, now=3_000, limit=50):
         trader,
         store,
         event_fetcher=lambda symbol, **kwargs: {
-            "status": "success" if events else "empty",
+            "status": "partial" if len(events) >= kwargs["max_events"] else "success",
             "symbol": symbol,
             "data": events,
+            "downloaded_events": len(events),
+            "has_more": len(events) >= kwargs["max_events"],
+            "next_start_time_ms": 3_001 if len(events) >= kwargs["max_events"] else None,
         },
         clock=lambda: now,
         max_events_per_cycle=limit,
@@ -104,13 +107,14 @@ def test_settlement_scheduler_rejects_future_or_unsorted_events(tmp_path):
 def test_settlement_scheduler_refuses_truncated_batch(tmp_path):
     trader = FakePaperTrader()
     scheduler, store = make_scheduler(
-        tmp_path, trader, [event(2_000), event(2_500)], limit=2
+        tmp_path, trader, [event(2_000), event(2_500), event(2_700)], limit=2
     )
 
     result = scheduler.run_once()
 
     assert result["status"] == "reconciliation_required"
-    assert "分页补齐" in result["reason"]
+    assert "分页上限" in result["reason"]
+    assert result["next_start_time_ms"] == 3_001
     assert trader.calls == []
     store.close()
 
@@ -214,5 +218,37 @@ def test_settlement_scheduler_rejects_non_integer_clock(tmp_path):
 
     assert result["status"] == "error"
     assert "正整数" in result["reason"]
+    assert trader.calls == []
+    store.close()
+
+
+def test_settlement_scheduler_accepts_complete_multi_page_history(tmp_path):
+    trader = FakePaperTrader()
+    scheduler, store = make_scheduler(
+        tmp_path, trader, [event(2_000), event(2_500)], limit=3
+    )
+
+    result = scheduler.run_once()
+
+    assert result["status"] == "settled"
+    assert result["count"] == 2
+    assert [call["timestamp_ms"] for call in trader.calls] == [2_000, 2_500]
+    store.close()
+
+
+def test_settlement_scheduler_rejects_download_count_mismatch(tmp_path):
+    trader = FakePaperTrader()
+    scheduler, store = make_scheduler(tmp_path, trader, [event()])
+    scheduler.event_fetcher = lambda symbol, **kwargs: {
+        "status": "success",
+        "symbol": symbol,
+        "data": [event()],
+        "downloaded_events": 2,
+        "has_more": False,
+    }
+
+    result = scheduler.run_once()
+
+    assert result["status"] == "reconciliation_required"
     assert trader.calls == []
     store.close()
