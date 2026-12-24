@@ -1,5 +1,7 @@
 import time
 
+import pytest
+
 from backend.strategy.funding_rate_arbitrage import evaluate_funding_arbitrage
 from backend.trading.funding_arbitrage_execution import FundingArbitrageExecutionCoordinator
 from backend.trading.funding_arbitrage_paper_trader import FundingArbitragePaperTrader
@@ -72,6 +74,11 @@ def test_order_book_depth_simulation_opens_with_actual_vwaps():
     assert result["perpetual_fill"]["side"] == "SELL"
     assert trader.position["spot_entry_price"] == 100_100
     assert trader.position["perpetual_entry_price"] == 99_900
+    assert result["residual_base_quantity"] == 0
+    assert result["estimated_residual_unwind_cost_usdt"] == 0
+    assert trader.position["spot_quantity"] == pytest.approx(
+        trader.position["perpetual_quantity"]
+    )
 
 
 def test_order_book_depth_imbalance_triggers_emergency_unwind():
