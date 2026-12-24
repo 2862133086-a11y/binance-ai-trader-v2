@@ -374,25 +374,25 @@ def test_paper_runtime_integrates_idempotent_actual_funding_settlement(tmp_path)
     assert opened["status"] == "opened"
 
     funding_event = {
-        "timestamp_ms": 2_000,
+        "timestamp_ms": 120_000,
         "funding_rate": 0.0001,
         "mark_price": 101.0,
         "spot_price": 100.0,
-        "spot_price_timestamp_ms": 1_000,
+        "spot_price_timestamp_ms": 60_000,
         "spot_price_source": "previous_closed_1m",
     }
     calls = []
 
     def fetch_events(symbol, **kwargs):
         calls.append(kwargs["start_time_ms"])
-        events = [funding_event] if kwargs["start_time_ms"] <= 2_000 else []
+        events = [funding_event] if kwargs["start_time_ms"] <= 120_000 else []
         return {"status": "success", "data": events}
 
     scheduler = FundingArbitragePaperSettlementScheduler(
         trader,
         history_store,
         event_fetcher=fetch_events,
-        clock=lambda: 3_000,
+        clock=lambda: 180_000,
     )
     research = FakeResearchRuntime([])
     runtime = FundingArbitragePaperRuntime(
@@ -413,7 +413,7 @@ def test_paper_runtime_integrates_idempotent_actual_funding_settlement(tmp_path)
     assert second["status"] == "position_active"
     assert second["settlement"]["status"] == "no_new_events"
     assert trader.balance == balance_after_settlement
-    assert calls == [1_001, 2_001]
+    assert calls == [1_001, 120_001]
     assert research.calls == 0
 
     history_store.close()
