@@ -820,5 +820,29 @@ def test_order_state_settlement_atomically_persists_account_and_completed_result
         )
         assert replay["idempotent_replay"] is True
         assert store.load_snapshot("atomic-account")["version"] == 2
+
+        restored_trader = FundingArbitragePaperTrader(
+            initial_balance=200,
+            fee_rate=0.0002,
+            slippage_rate=0.0001,
+            max_notional_percent=0.5,
+            state_store=store,
+            account_key="atomic-account",
+        )
+        restored_machine = FundingArbitrageOrderStateMachine.restore_from_store(
+            store, "BTCUSDT-atomic"
+        )
+        restored_result = FundingArbitrageExecutionCoordinator(
+            restored_trader
+        ).execute_from_order_state(
+            make_candidate(),
+            restored_machine,
+            timestamp_ms=1_007,
+            spot_reference_price=100_000,
+            perpetual_reference_price=100_000,
+        )
+        assert restored_result["idempotent_replay"] is True
+        assert restored_trader.position is not None
+        assert store.load_snapshot("atomic-account")["version"] == 2
     finally:
         store.close()
