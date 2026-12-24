@@ -670,3 +670,35 @@ def test_expired_lease_cannot_be_bypassed_with_old_event_timestamp(tmp_path):
             lease_owner_id="owner-a",
         )
     assert store.get_order(order.order_id).status == "NEW"
+
+
+def test_list_orders_filters_by_intent_account_but_keeps_legacy_orphans_visible(tmp_path):
+    store = make_store(tmp_path)
+    intent_a = {
+        "intent_type": "OPEN", "symbol": "BTCUSDT", "side": "long",
+        "quantity": 1, "stop_loss": 90, "take_profit": None,
+        "is_altcoin": False, "short_approved": False,
+    }
+    intent_b = {
+        "intent_type": "OPEN", "symbol": "ETHUSDT", "side": "long",
+        "quantity": 2, "stop_loss": 1800, "take_profit": None,
+        "is_altcoin": False, "short_approved": False,
+    }
+    store.register_order_with_intent(
+        "account-a-order", "BTCUSDT", "BUY", 1,
+        account_key="account-a", intent=intent_a,
+    )
+    store.register_order_with_intent(
+        "account-b-order", "ETHUSDT", "BUY", 2,
+        account_key="account-b", intent=intent_b,
+    )
+    store.register_order("legacy-orphan", "SOLUSDT", "BUY", 3)
+    assert {x.order_id for x in store.list_orders(active_only=True, account_key="account-a")} == {
+        "account-a-order", "legacy-orphan",
+    }
+    assert {x.order_id for x in store.list_orders(active_only=True, account_key="account-b")} == {
+        "account-b-order", "legacy-orphan",
+    }
+    assert {x.order_id for x in store.list_orders(active_only=True)} == {
+        "account-a-order", "account-b-order", "legacy-orphan",
+    }
