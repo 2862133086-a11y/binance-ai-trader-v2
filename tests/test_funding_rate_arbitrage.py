@@ -256,3 +256,14 @@ def test_multi_settlement_forecast_direction_flip_is_rejected():
     assert result["decision"] == "HOLD"
     assert "方向发生变化" in result["reason"]
 
+def test_settlement_exactly_at_planned_exit_is_not_counted():
+    now = int(time.time() * 1000)
+    result = evaluate_funding_arbitrage(**make_args(
+        next_funding_time_ms=now + 60 * 60 * 1000,
+        holding_period_hours=1,
+        now_ms=now,
+        data_timestamp_ms=now,
+    ))
+    assert result["decision"] == "HOLD"
+    assert "没有资金费结算" in result["reason"]
+
