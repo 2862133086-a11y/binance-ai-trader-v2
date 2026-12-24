@@ -1,0 +1,67 @@
+name: Altcoin Public Market Scan
+
+on:
+  workflow_dispatch:
+    inputs:
+      interval:
+        description: "Kline interval"
+        required: true
+        default: "5m"
+        type: choice
+        options:
+          - "5m"
+          - "15m"
+          - "1h"
+      limit:
+        description: "Number of recent closed klines"
+        required: true
+        default: 100
+        type: number
+      max_symbols:
+        description: "Maximum liquid altcoins to scan (1-50)"
+        required: true
+        default: 20
+        type: number
+      min_quote_volume:
+        description: "Minimum 24h quote volume in USDT"
+        required: true
+        default: 5000000
+        type: number
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Scan public altcoin market
+        run: |
+          python -m backend.strategy.altcoin_scanner \
+            --interval "${{ inputs.interval }}" \
+            --limit "${{ inputs.limit }}" \
+            --max-symbols "${{ inputs.max_symbols }}" \
+            --min-quote-volume "${{ inputs.min_quote_volume }}" \
+            > altcoin_scan_report.json
+
+      - name: Upload research report
+        uses: actions/upload-artifact@v4
+        with:
+          name: altcoin-scan-report-${{ github.run_number }}
+          path: altcoin_scan_report.json
+          if-no-files-found: error
+          retention-days: 14
