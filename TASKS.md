@@ -479,3 +479,10 @@
 - [x] 普通账户save_account_snapshot在同一SQLite事务中检查活动订单，阻止绕过PaperTradingService直接开仓/改写快照。
 - [x] 该保护保留已有订单原子成交路径；活动订单存在时，必须先完成或核对订单。
 - [x] 新增直接PaperTrader开仓遇到活动订单时事务拒绝且内存/持久化快照不变测试。
+
+
+## 2026-12-24 活动订单绑定快照写入兼容修复
+- [x] 仅允许账户当前唯一活动订单与持仓的entry_order_id或close_order_id精确匹配时，更新对应账户快照。
+- [x] OPEN/CLOSE intent类型与绑定字段必须匹配；legacy无intent订单仅在持仓快照显式绑定同一订单ID时兼容底层PaperTrader账本测试/操作。
+- [x] PaperTradingService成交入口仍强制校验持久化intent；缺失intent的活动订单不会被自动恢复或自动撮合。
+- [x] 覆盖部分开仓、部分平仓、数据库失败回滚及错误订单绑定保护。
