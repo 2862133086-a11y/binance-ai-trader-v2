@@ -1,4 +1,5 @@
 import json
+import time
 
 from backend.market_data.binance_depth_websocket import BinanceFuturesDepthWebSocket
 
@@ -6,7 +7,7 @@ from backend.market_data.binance_depth_websocket import BinanceFuturesDepthWebSo
 def depth_event(first, final, previous, bids=None, asks=None):
     return {
         "e": "depthUpdate",
-        "E": 1_800_000_000_000,
+        "E": int(time.time() * 1000),
         "s": "BTCUSDT",
         "U": first,
         "u": final,
@@ -96,3 +97,21 @@ def test_depth_stream_ignores_unsubscribed_or_invalid_messages():
     assert client.handle_message("not-json")["status"] == "ignored"
     assert client.handle_message(depth_event(1, 2, 0) | {"s": "ETHUSDT"})["status"] == "ignored"
     assert client.handle_message({"data": []})["status"] == "ignored"
+
+
+def test_depth_stream_stale_event_invalidates_book_and_requests_snapshot():
+    gaps = []
+    client = BinanceFuturesDepthWebSocket(
+        ["BTCUSDT"],
+        snapshot_fetcher=lambda symbol: rest_snapshot(),
+        on_gap=gaps.append,
+        snapshot_retries=0,
+    )
+    client.synchronizers["BTCUSDT"].load_snapshot(rest_snapshot())
+    stale = depth_event(101, 102, 100)
+    stale["E"] = 1
+    result = client.handle_message(stale)
+    assert result["status"] == "gap"
+    join_workers(client)
+    assert gaps[0]["status"] == "stale_depth_event"
+    assert client.synchronizers["BTCUSDT"].snapshot()["status"] == "success"
