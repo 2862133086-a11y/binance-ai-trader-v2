@@ -186,3 +186,18 @@ finally:
 行情质量快照
 
 `MarketDataMonitor.snapshot()`输出收到/接受/拒绝计数、拒绝原因分布、每个交易对最后行情时间、数据年龄和healthy/stale状态，并对超过配置最大延迟的交易对生成stale_market_data告警。`PaperTradingService.get_market_data_health()`与普通模拟运行器结果暴露该快照，供后续API/仪表盘使用。计数器可独立重置而不清除最后可信行情状态。
+
+
+现货/永续历史K线归档
+
+`KlineArchiveStore`按market/symbol/interval/open_time建立唯一键，支持spot与futures分开归档、幂等重复写入、内容冲突拒绝、SHA-256完整性校验、时间范围读取、覆盖范围查询和缺失周期检测。`BinanceSpotKlineProvider`与永续provider共享分页、重试和K线完整性检查。
+
+示例下载并归档指定历史区间：
+
+```bash
+python -m backend.market_data.kline_archive_cli \\
+  --market spot --symbol BTCUSDT --interval 1h \\
+  --start-time-ms 1704067200000 --end-time-ms 1706745600000
+```
+
+数据存入被Git忽略的 `data/market_history.sqlite3`；命令只读取公开行情，不需要API密钥，也不触发交易。
