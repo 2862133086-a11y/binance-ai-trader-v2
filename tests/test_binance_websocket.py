@@ -315,10 +315,11 @@ def test_subscription_url_contains_all_symbols(monkeypatch):
     def fake_websocket_app(url, **kwargs):
         assert "btcusdt@ticker" in url
         assert "ethusdt@ticker" in url
-
-        client.running = False
-
         return fake_ws
+
+    fake_ws.run_forever.side_effect = (
+        lambda **kwargs: setattr(client, "running", False)
+    )
 
     monkeypatch.setattr(
         "backend.market_data.binance_websocket.websocket.WebSocketApp",
