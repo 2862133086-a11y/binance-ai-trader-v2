@@ -104,3 +104,42 @@ python -m backend.strategy.altcoin_monitor --interval-seconds 300 --max-symbols 
 
 
 也可在GitHub仓库 **Actions** 页面手动运行 `Altcoin Public Market Scan`，设置周期、K线数量、扫描币种数和24小时成交额门槛。扫描结果会作为JSON报告保存为Actions Artifact（保留14天）。该工作流只访问公开行情，不需要交易密钥，也不会执行模拟或真实订单。
+
+
+资金费率套利研究模块
+
+`funding_rate_arbitrage.py` 提供独立的现货/USDT永续合约对冲收益估算，不与方向性趋势策略混用：
+
+- 正预测资金费率：模拟现货多头 + 永续合约空头。
+- 负预测资金费率：模拟现货空头 + 永续合约多头；必须显式确认现货借币可用，并计入借币利息。
+- 结算次数根据交易所实际结算间隔、下一次结算时间和计划持有期计算，不假设所有合约都是8小时结算。
+- 收益估算扣除两条腿开平仓共四次手续费、四次滑点、借币成本和基差风险准备金；预测资金费收入默认打五折。
+- 资金费率必须是下一结算周期的预测值（小数形式），不能把历史已结算资金费率直接当成未来收益。当前模块是确定性计算器，不会自行预测资金费率，也不会自动获取现货借币额度。
+- 数据超过30秒、时间戳位于未来、结算周期/下一结算时间不明、计划持有期内无结算，或成本后预期净收益不为正时，均返回HOLD。
+- 输出的 `SIMULATED_CANDIDATE` 仅代表通过初步数学成本筛选，不是可执行交易信号。尚未覆盖基差突变、保证金和强平、借币召回、腿间成交失败、交易所故障等完整风险。
+
+示例：
+
+```python
+from backend.strategy.funding_rate_arbitrage import (
+    evaluate_funding_arbitrage,
+)
+
+result = evaluate_funding_arbitrage(
+    symbol="BTCUSDT",
+    spot_price=100000,
+    perpetual_mark_price=100050,
+    predicted_funding_rate=0.001,  # 0.1%，小数格式；必须是预测值
+    funding_interval_hours=8,      # 必须来自合约实际规则
+    next_funding_time_ms=next_funding_time_ms,
+    data_timestamp_ms=data_timestamp_ms,
+    now_ms=now_ms,
+    holding_period_hours=8,
+    notional_usdt=100,
+    fee_rate=0.0002,
+    slippage_rate=0.0001,
+    basis_risk_buffer_rate=0.0002,
+)
+```
+
+该模块当前只做数学评估，不连接真实账户，不提交真实或模拟成交订单。必须在补齐可靠预测费率、现货借币数据、两腿同步模拟执行和组合保证金监控后，才能进入完整的自动模拟套利阶段。
