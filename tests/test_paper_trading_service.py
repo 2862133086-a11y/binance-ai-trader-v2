@@ -944,6 +944,23 @@ def test_default_service_close_failure_keeps_position_and_submitted_order(tmp_pa
     assert snapshot["state"]["position"]["close_order_id"] == result["order_id"]
     assert trader.position.close_order_id == result["order_id"]
     assert store.get_recovery_status(result["order_id"])["recovery_action"] == "reconcile_before_action"
+
+    # 模拟进程重启：从同一SQLite恢复后，报告必须仍能把活动订单关联到原持仓。
+    restarted = PaperTradingService(
+        order_state_store=PaperOrderStateStore(tmp_path / "close-failure.sqlite3"),
+        account_key="close-failure",
+    )
+    report = restarted.get_order_reconciliation_report()
+    assert report["unresolved_count"] == 1
+    item = report["items"][0]
+    assert item["order_id"] == result["order_id"]
+    assert item["intent_status"] == "valid"
+    assert item["intent_type"] == "CLOSE"
+    assert item["account_position_matches_order"] is True
+    assert item["position_identity_matches"] is True
+    assert item["position_fill_quantity_matches"] is True
+    assert item["automatic_replay_allowed"] is False
+    assert item["recovery_action"] == "manual_reconciliation_required"
     assert callable(original_commit)
 
 
@@ -1994,3 +2011,10 @@ def test_close_order_binding_failure_keeps_submitted_order_for_reconciliation(tm
     assert intent["intent_type"] == "CLOSE"
     assert intent["payload"]["position_identity"] == trader.position.position_id
     assert store.get_recovery_status(result["order_id"])["recovery_action"] == "reconcile_before_action"
+    report = service.get_order_reconciliation_report()
+    assert report["unresolved_count"] == 1
+    item = report["items"][0]
+    assert item["intent_status"] == "valid"
+    assert item["position_identity_matches"] is True
+    assert item["account_position_matches_order"] is False
+    assert item["automatic_replay_allowed"] is False
