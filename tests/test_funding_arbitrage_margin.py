@@ -88,6 +88,7 @@ def test_margin_estimator_rejects_same_direction_legs():
         {"spot_price": float("nan")},
         {"spot_collateral_rate": 0},
         {"perpetual_initial_margin_rate": 0.01, "perpetual_maintenance_margin_rate": 0.02},
+        {"perpetual_maintenance_margin_rate": 0},
         {"additional_buffer_rate": 1.1},
         {"minimum_maintenance_coverage": 101},
     ],
