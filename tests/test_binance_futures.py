@@ -43,6 +43,7 @@ def test_get_futures_price_success():
     assert result["status"] == "success"
     assert result["symbol"] == "BTCUSDT"
     assert result["price"] == 95000.50
+    assert result["timestamp"] > 0
 
 
 def test_symbol_normalization():
