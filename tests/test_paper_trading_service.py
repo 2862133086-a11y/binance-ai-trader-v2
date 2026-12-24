@@ -3634,3 +3634,48 @@ def test_partial_close_fill_after_confirmed_cancel_is_rejected_without_realizati
     assert trader.position.quantity == pytest.approx(0.02)
     assert trader.position.realized_quantity == 0
     assert trader.history == []
+
+
+def test_service_fetches_configured_higher_timeframes_and_passes_them_to_engine(monkeypatch):
+    service, _ = make_service(monkeypatch)
+    calls = []
+    original_fetch = service.kline_provider.fetch_and_cache
+
+    def fetch(**kwargs):
+        calls.append(kwargs["interval"])
+        return original_fetch(**kwargs)
+
+    monkeypatch.setattr(service.kline_provider, "fetch_and_cache", fetch)
+    captured = {}
+
+    def analyze(**kwargs):
+        captured.update(kwargs)
+        return {
+            "status": "hold", "symbol": kwargs["symbol"],
+            "decision": "HOLD", "reasons": ["test"],
+        }
+
+    monkeypatch.setattr(service.trading_engine, "analyze", analyze)
+    service.confirmation_intervals = ("15m", "1h")
+    result = service.evaluate_symbol("BTCUSDT", execute=False)
+
+    assert result["status"] == "hold"
+    assert calls == ["5m", "15m", "1h"]
+    assert set(captured["timeframe_klines"]) == {"15m", "1h"}
+
+
+def test_service_holds_if_higher_timeframe_data_is_unavailable(monkeypatch):
+    service, _ = make_service(monkeypatch)
+    original_fetch = service.kline_provider.fetch_and_cache
+
+    def fetch(**kwargs):
+        if kwargs["interval"] == "1h":
+            return {"status": "error", "message": "unavailable"}
+        return original_fetch(**kwargs)
+
+    monkeypatch.setattr(service.kline_provider, "fetch_and_cache", fetch)
+    service.confirmation_intervals = ("15m", "1h")
+    result = service.evaluate_symbol("BTCUSDT", execute=False)
+
+    assert result["status"] == "hold"
+    assert "1h确认行情不可用" in result["reasons"][0]
