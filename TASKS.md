@@ -544,3 +544,6 @@
 - [x] 再收紧持仓—订单语义绑定：开仓intent中的止损、止盈、山寨币标记必须与快照持仓一致；开仓订单有成交时，其成交均价必须与持仓入场价一致。
 - [x] 平仓订单必须处于仍可成交的SUBMITTED/PARTIALLY_FILLED/CANCEL_PENDING状态，并且CLOSE intent的position_identity必须精确匹配当前持仓position_id；避免备份把另一笔持仓的平仓订单误关联进来。
 - [x] 最终代码/测试CI #1465成功：1883 passed；Docker构建、pip-audit及CycloneDX SBOM步骤通过：https://github.com/2862133086-a11y/binance-ai-trader-v2/actions/runs/51622850236
+
+- [x] 补充正向备份回归：通过真实PaperTrader创建合法的部分开仓成交，验证持仓数量、订单累计成交量、入场均价、止损/止盈和山寨币标记一致时，在线备份与独立校验正常通过，避免跨表防护误拒绝合法账户。
+- [x] 正向备份回归CI #1468成功：1884 passed；Docker构建、pip-audit、CycloneDX SBOM生成/上传全部通过：https://github.com/2862133086-a11y/binance-ai-trader-v2/actions/runs/51623136497
