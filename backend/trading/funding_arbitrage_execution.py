@@ -6,6 +6,10 @@
 import math
 import threading
 
+from backend.trading.funding_arbitrage_order_state import (
+    FundingArbitrageOrderStateMachine,
+)
+
 
 class FundingArbitrageExecutionCoordinator:
     def __init__(self, paper_trader, *, max_leg_mismatch_percent=0.01):
@@ -178,6 +182,137 @@ class FundingArbitrageExecutionCoordinator:
             }
             self.events.append(event)
             return event
+
+    def execute_from_order_state(
+        self,
+        candidate,
+        order_state_machine,
+        *,
+        timestamp_ms,
+        spot_reference_price,
+        perpetual_reference_price,
+    ):
+        """根据双腿模拟订单状态机结果路由开仓、等待或紧急退出。"""
+        if not isinstance(order_state_machine, FundingArbitrageOrderStateMachine):
+            return self._reject("订单状态机类型无效")
+        state = order_state_machine.get_state()
+        if not isinstance(candidate, dict) or candidate.get("symbol") != state.get("symbol"):
+            return self._reject("订单状态机与套利候选交易对不匹配")
+        if (
+            isinstance(timestamp_ms, bool)
+            or not isinstance(timestamp_ms, int)
+            or timestamp_ms <= 0
+        ):
+            return self._reject("模拟成交时间戳无效")
+
+        expected_sides = (
+            ("BUY", "SELL")
+            if candidate.get("direction") == "spot_long_perpetual_short"
+            else ("SELL", "BUY")
+            if candidate.get("direction") == "spot_short_perpetual_long"
+            else None
+        )
+        if expected_sides is None or (
+            state["legs"]["spot"]["side"],
+            state["legs"]["perpetual"]["side"],
+        ) != expected_sides:
+            return self._reject("模拟订单双腿方向与套利候选不匹配")
+
+        spot_leg = state["legs"]["spot"]
+        perp_leg = state["legs"]["perpetual"]
+        spot_target = candidate.get("spot_notional_usdt")
+        perp_target = candidate.get("perpetual_notional_usdt")
+        if (
+            not _positive(spot_target)
+            or not _positive(perp_target)
+        ):
+            return self._reject("候选双腿名义金额无效")
+
+        spot_filled_notional = (
+            spot_leg["filled_quantity"] * spot_leg["average_fill_price"]
+            if spot_leg["filled_quantity"] > 0 else 0.0
+        )
+        perp_filled_notional = (
+            perp_leg["filled_quantity"] * perp_leg["average_fill_price"]
+            if perp_leg["filled_quantity"] > 0 else 0.0
+        )
+        spot_fraction = spot_filled_notional / spot_target
+        perp_fraction = perp_filled_notional / perp_target
+        if (
+            not math.isfinite(spot_fraction)
+            or not math.isfinite(perp_fraction)
+            or spot_fraction > 1.05
+            or perp_fraction > 1.05
+        ):
+            return self._reject("订单状态机成交名义金额与候选规模严重不符")
+        spot_fraction = min(1.0, spot_fraction)
+        perp_fraction = min(1.0, perp_fraction)
+
+        aggregate = state["aggregate_status"]
+        if aggregate == "HEDGED_FILLED":
+            spot_fill_price = spot_leg["average_fill_price"]
+            perp_fill_price = perp_leg["average_fill_price"]
+            spot_factor = 1 + self.paper_trader.slippage_rate if spot_leg["side"] == "BUY" else 1 - self.paper_trader.slippage_rate
+            perp_factor = 1 + self.paper_trader.slippage_rate if perp_leg["side"] == "BUY" else 1 - self.paper_trader.slippage_rate
+            return self.execute_open(
+                candidate,
+                timestamp_ms=timestamp_ms,
+                spot_reference_price=spot_fill_price / spot_factor,
+                perpetual_reference_price=perp_fill_price / perp_factor,
+                spot_fill_fraction=spot_fraction,
+                perpetual_fill_fraction=perp_fraction,
+            )
+
+        if aggregate == "CLOSED_NO_FILL":
+            event = {
+                "status": "no_fill",
+                "spot_filled_usdt": 0.0,
+                "perpetual_filled_usdt": 0.0,
+                "source": "order_state_machine",
+                "mode": "paper_only",
+            }
+            with self._lock:
+                self.events.append(event)
+            return event
+
+        if aggregate == "EMERGENCY_UNWIND_REQUIRED":
+            emergency_cost = (
+                spot_filled_notional + perp_filled_notional
+            ) * (
+                2 * self.paper_trader.fee_rate
+                + 2 * self.paper_trader.slippage_rate
+            )
+            ledger = self.paper_trader.record_standalone_execution_cost(
+                emergency_cost,
+                reason="order_state_machine_unhedged_emergency_unwind",
+                timestamp_ms=timestamp_ms,
+            )
+            event = {
+                "status": "emergency_unwind" if ledger.get("status") == "recorded" else "emergency_unwind_accounting_failed",
+                "source": "order_state_machine",
+                "spot_filled_usdt": round(spot_filled_notional, 8),
+                "perpetual_filled_usdt": round(perp_filled_notional, 8),
+                "estimated_emergency_cost_usdt": round(emergency_cost, 8),
+                "ledger_result": ledger,
+                "position_opened": False,
+                "mode": "paper_only",
+            }
+            with self._lock:
+                self.events.append(event)
+            return event
+
+        if aggregate in {"CANCEL_OTHER_LEG_REQUIRED", "HEDGE_INCOMPLETE"}:
+            status = "cancel_other_leg_required"
+        else:
+            status = "awaiting_order_updates"
+        return {
+            "status": status,
+            "aggregate_order_status": aggregate,
+            "spot_filled_usdt": round(spot_filled_notional, 8),
+            "perpetual_filled_usdt": round(perp_filled_notional, 8),
+            "position_opened": False,
+            "mode": "paper_only",
+        }
 
     def get_state(self):
         with self._lock:
