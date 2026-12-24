@@ -42,3 +42,10 @@ sudo systemctl status binance-paper-api.service
 ## 数据目录
 
 systemd通过`StateDirectory=binance-ai-trader`提供`/var/lib/binance-ai-trader`可写目录。SQLite数据库、归档文件和备份应放在该目录或明确配置的受控路径中。
+
+## 前端与Nginx
+
+1. 在项目目录执行`cd frontend && npm install && npm run build`。
+2. 将`deploy/nginx/binance-paper.conf`复制到Nginx配置目录，替换`paper.example.com`及证书路径；配置API_HOST仍为`127.0.0.1`，并将域名加入`API_ALLOWED_HOSTS`。
+3. Nginx托管`frontend/dist`并把`/api`、`/healthz`代理到本机FastAPI。示例包含TLS、CSP、HSTS、Referrer-Policy、Permissions-Policy和基础API速率限制。
+4. 不要把API/admin密钥放入`VITE_*`变量或静态文件；浏览器分别输入密钥，凭证只驻留页面内存。
