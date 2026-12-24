@@ -1,6 +1,7 @@
 """FastAPI控制面认证、权限和模拟账户路由测试。"""
 
 from types import SimpleNamespace
+import time
 
 from fastapi.testclient import TestClient
 
@@ -208,7 +209,7 @@ def test_api_exposes_funding_research_opportunities_read_only(tmp_path):
     )
 
     store = FundingArbitrageHistoryStore(tmp_path / "funding.sqlite3")
-    now_ms = 1_800_000_000_000
+    now_ms = int(time.time() * 1000)
     store.record_opportunity_snapshot(
         symbol="BTCUSDT",
         evaluated_at_ms=now_ms,
@@ -229,5 +230,5 @@ def test_api_exposes_funding_research_opportunities_read_only(tmp_path):
         headers=auth(READ_KEY),
     )
     assert response.status_code == 200
-    assert response.json()["count"] == 0
+    assert response.json()["count"] == 1
     store.close()
