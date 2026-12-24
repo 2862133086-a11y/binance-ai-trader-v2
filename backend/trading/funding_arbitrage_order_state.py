@@ -173,6 +173,26 @@ class FundingArbitrageOrderStateMachine:
                     and not _positive(leg.get("average_fill_price"))
                 )
                 or (
+                    leg["filled_quantity"] > 0
+                    and not _positive(leg.get("average_fill_price"))
+                )
+                or (
+                    leg["filled_quantity"] == 0
+                    and leg.get("average_fill_price") is not None
+                )
+                or (
+                    leg.get("status") in {"NEW", "SUBMITTED"}
+                    and leg["filled_quantity"] != 0
+                )
+                or (
+                    leg.get("status") == "PARTIALLY_FILLED"
+                    and not 0 < leg["filled_quantity"] < leg["quantity"]
+                )
+                or (
+                    leg.get("status") == "FILLED"
+                    and leg["filled_quantity"] != leg["quantity"]
+                )
+                or (
                     leg.get("updated_at_ms") is not None
                     and (
                         isinstance(leg["updated_at_ms"], bool)
