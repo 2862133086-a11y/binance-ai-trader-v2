@@ -610,3 +610,78 @@ def get_funding_arbitrage_order_books(
         "max_receive_skew_ms": max_receive_skew_ms,
         "warning": "时间戳为本机接收时间；两条腿并行请求仍不保证撮合时订单簿不变。",
     }
+
+
+def get_funding_arbitrage_risk_market_snapshot(symbol):
+    """只取风险退出所需的现货价和永续标记价，不依赖资金费规则接口。"""
+    if not isinstance(symbol, str):
+        return {"status": "error", "message": "交易对必须是字符串"}
+    symbol = symbol.strip().upper()
+    if not symbol or not symbol.isalnum() or len(symbol) > 30:
+        return {"status": "error", "message": "交易对格式无效"}
+
+    try:
+        query = urlencode({"symbol": symbol})
+        spot = _get_json(f"{SPOT_BASE_URL}/api/v3/ticker/price?{query}")
+        spot_observed_at_ms = int(time.time() * 1000)
+        premium = _get_json(
+            f"{FUTURES_BASE_URL}/fapi/v1/premiumIndex?{query}"
+        )
+        perpetual_observed_at_ms = int(time.time() * 1000)
+        if not isinstance(spot, dict) or not isinstance(premium, dict):
+            raise ValueError("现货或永续风险行情响应格式无效")
+        if spot.get("symbol") != symbol or premium.get("symbol") != symbol:
+            raise ValueError("现货与永续风险行情交易对不匹配")
+        spot_price = spot.get("price")
+        mark_price = premium.get("markPrice")
+        market_timestamp = premium.get("time")
+        if not _finite_positive(spot_price) or not _finite_positive(mark_price):
+            raise ValueError("现货或永续标记价格无效")
+        if (
+            isinstance(market_timestamp, bool)
+            or not isinstance(market_timestamp, int)
+            or market_timestamp <= 0
+        ):
+            raise ValueError("永续风险行情时间戳无效")
+        now_ms = int(time.time() * 1000)
+        if market_timestamp > now_ms + 60_000 or now_ms - market_timestamp > 30_000:
+            raise ValueError("永续风险行情已过期或时间戳位于未来")
+        cross_source = compare_cross_source_quotes(
+            {
+                "symbol": symbol,
+                "price": float(spot_price),
+                "timestamp_ms": spot_observed_at_ms,
+            },
+            {
+                "symbol": symbol,
+                "price": float(mark_price),
+                "timestamp_ms": market_timestamp,
+            },
+            max_timestamp_skew_ms=10_000,
+        )
+        if cross_source["status"] != "success":
+            raise ValueError("现货与永续风险行情跨来源时间差超限")
+        return {
+            "status": "success",
+            "symbol": symbol,
+            "timestamp_ms": market_timestamp,
+            "spot_observed_at_ms": spot_observed_at_ms,
+            "perpetual_observed_at_ms": perpetual_observed_at_ms,
+            "spot_price": float(spot_price),
+            "perpetual_mark_price": float(mark_price),
+            "source_timestamp_skew_ms": cross_source["source_timestamp_skew_ms"],
+            "warning": "风险快照仅依赖公开现货价和永续标记价；仍需新鲜行情，不能替代真实保证金或清算接口。",
+        }
+    except HTTPError as error:
+        message = f"币安公开风险行情HTTP错误：{error.code}"
+    except URLError as error:
+        message = f"币安公开风险行情网络错误：{error.reason}"
+    except (ValueError, TypeError, KeyError, OverflowError) as error:
+        message = f"资金费率套利风险行情无效：{error}"
+    except Exception as error:
+        message = f"资金费率套利风险行情获取失败：{error}"
+    return {
+        "status": "error",
+        "symbol": symbol,
+        "message": message,
+    }
