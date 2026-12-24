@@ -110,6 +110,7 @@ class BinanceFuturesWebSocket:
 
         self.last_timestamps = {}
         self.last_prices = {}
+        self.gap_pending = set()
 
         self.anomaly_candidates = {}
         self.anomaly_candidate_times = {}
@@ -190,12 +191,16 @@ class BinanceFuturesWebSocket:
                     previous_timestamp is not None
                     and gap_ms > self.max_event_gap_ms
                 )
+                gap_blocked = event_gap or symbol in self.gap_pending
 
                 if event_gap:
+                    self.gap_pending.add(symbol)
+
+                if gap_blocked:
                     # A ticker event gap is not proof of a specific missing trade.
                     # Do not publish this tick as trusted data until the caller
                     # has reconciled the symbol through a public REST snapshot.
-                    status = "gap"
+                    status = "gap" if event_gap else "gap_pending"
                     should_update_price = False
                 else:
                     # 未启用异常价格检测
@@ -338,6 +343,42 @@ class BinanceFuturesWebSocket:
             OverflowError,
         ) as error:
             print("行情解析失败：", error)
+
+
+    def reconcile_symbol(self, symbol, price, timestamp):
+        """使用可信公开 REST 快照恢复缺口；恢复前持续阻止该币种行情进入缓存。"""
+        if not isinstance(symbol, str):
+            raise ValueError("symbol必须是字符串")
+        normalized_symbol = symbol.strip().lower()
+        if normalized_symbol not in self.symbols:
+            raise ValueError("symbol未订阅")
+        if not validate_price(price):
+            raise ValueError("REST快照价格无效")
+        if (
+            isinstance(timestamp, bool)
+            or not isinstance(timestamp, int)
+            or not validate_timestamp(timestamp, max_delay=30)
+        ):
+            raise ValueError("REST快照时间戳无效或已过期")
+
+        normalized_price = float(price)
+        if not math.isfinite(normalized_price):
+            raise ValueError("REST快照价格必须是有限数字")
+
+        with self._lock:
+            self.last_prices[normalized_symbol] = normalized_price
+            self.last_timestamps[normalized_symbol] = timestamp
+            self.anomaly_candidates.pop(normalized_symbol, None)
+            self.anomaly_candidate_times.pop(normalized_symbol, None)
+            self.market_monitor.record_price(normalized_symbol, normalized_price)
+            self.market_data_cache.update_price(normalized_symbol, normalized_price)
+            self.gap_pending.discard(normalized_symbol)
+        return {
+            "symbol": normalized_symbol,
+            "price": normalized_price,
+            "timestamp": timestamp,
+            "status": "reconciled",
+        }
 
     def on_error(self, ws, error):
         print("WebSocket 错误：", error)
