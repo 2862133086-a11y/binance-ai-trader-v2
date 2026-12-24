@@ -547,5 +547,5 @@ sudo systemctl enable --now binance-funding-paper-runtime.service
 sudo journalctl -u binance-funding-paper-runtime.service -f
 ```
 
-funding-paper.env 应包含研究/纸面执行启用项、研究交易对、19.9 USDT研究名义金额、10%单腿上限、4 USDT最大组合亏损、300秒冷却期，以及上文要求的三项显式保证金参数；不要放入任何交易所API密钥。服务固定将数据库写入 /var/lib/binance-funding-paper/。如果服务因对账/未知状态退出，先人工检查数据库和日志，不要直接配置自动重启。
+funding-paper.env 应包含研究/纸面执行启用项、研究交易对、19.9 USDT研究名义金额、10%单腿上限、4 USDT最大组合亏损、300秒冷却期，以及上文要求的三项显式保证金参数；不要放入任何交易所API密钥。服务固定将数据库写入 /var/lib/binance-funding-paper/。如果服务因对账/未知状态退出，先执行 sudo systemctl disable --now binance-funding-paper-runtime.service，检查数据库和日志并完成人工对账；确认安全后再手动 enable --now。不要直接配置自动重启，也不要在未对账时等待下次开机自动启动。
 
