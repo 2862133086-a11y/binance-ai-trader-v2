@@ -43,9 +43,13 @@ class FundingArbitrageHistoryStore:
             raise ValueError("数据库路径必须是非空字符串")
         if not _finite(timeout_seconds) or timeout_seconds <= 0 or timeout_seconds > 60:
             raise ValueError("数据库超时必须在0到60秒之间")
-        self.database_path = os.path.abspath(database_path)
-        parent = os.path.dirname(self.database_path)
-        os.makedirs(parent, exist_ok=True)
+        self.database_path = (
+            ":memory:" if database_path == ":memory:"
+            else os.path.abspath(database_path)
+        )
+        if self.database_path != ":memory:":
+            parent = os.path.dirname(self.database_path)
+            os.makedirs(parent, exist_ok=True)
         self._lock = threading.RLock()
         self._connection = sqlite3.connect(
             self.database_path,
