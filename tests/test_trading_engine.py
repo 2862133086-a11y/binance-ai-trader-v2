@@ -143,7 +143,11 @@ def test_altcoin_short_is_rejected_above_three_percent_atr(monkeypatch):
 
 def test_analyze_rejects_stale_latest_kline():
     engine = TradingEngine(max_market_data_delay=30)
-    stale_close_time = int(time.time() * 1000) - 600_000
+    now_ms = int(time.time() * 1000)
+    stale_open_time = (
+        (now_ms - 600_000) // 300_000
+    ) * 300_000
+    stale_close_time = stale_open_time + 299_999
 
     result = engine.analyze(
         "BTCUSDT",
@@ -260,6 +264,7 @@ def test_execute_rejects_short_without_short_approval():
         "decision": "SHORT",
         "is_altcoin": False,
         "short_approved": False,
+        "short_audit": {"approved": False, "reason": "拒绝"},
         "current_price": 100,
         "atr": 1,
         "stop_loss": 105,
@@ -303,3 +308,31 @@ def test_invalid_engine_configuration_is_rejected():
 
     with pytest.raises(ValueError):
         TradingEngine(max_entry_deviation_atr=0)
+
+
+def test_execute_short_requires_and_accepts_short_audit_evidence():
+    trader = PaperTrader(fee_rate=0, slippage_rate=0)
+    engine = TradingEngine(paper_trader=trader)
+    analysis = {
+        "status": "success",
+        "symbol": "BTCUSDT",
+        "decision": "SHORT",
+        "is_altcoin": False,
+        "short_approved": True,
+        "short_audit": {
+            "approved": True,
+            "reason": ["通过专项审核"],
+        },
+        "current_price": 100,
+        "atr": 1,
+        "stop_loss": 106.5,
+    }
+
+    result = engine.execute(
+        analysis,
+        entry_price=100,
+        entry_timestamp=time.time(),
+    )
+
+    assert result["status"] == "executed"
+    assert trader.position.side == "short"
