@@ -532,3 +532,19 @@ python -m backend.strategy.funding_arbitrage_paper_runtime
 ```
 
 该入口只连接公开现货/永续盘口、公开已结算资金费事件与独立资金费模拟账本；没有交易所账户凭证或真实下单路径。持仓存在时，每轮先补记实际结算事件；若数据暂不可用则暂停新开仓并等待下一轮，若结算结果未知则停止运行、禁止自动重试。持仓风险监控和平仓已接入纸面总控，但保证金率必须由部署者依据选定的模拟保证金模型明确配置；运行器不会猜测币安合约分档规则，也不连接真实账户读取保证金。该流程仍需在目标服务器上完成长时间端到端模拟、异常恢复和重启演练，不能视为实盘就绪。
+#### systemd部署模板（可选）
+
+仓库提供 deploy/systemd/binance-funding-paper-runtime.service。该模板使用独立系统用户、独立状态目录、只读系统文件保护和 Restart=no；遇到结算对账/未知状态退出后不会自动重启，必须先检查日志和模拟账本，再人工启动。
+
+```bash
+sudo useradd --system --home /var/lib/binance-funding-paper --shell /usr/sbin/nologin binance-funding-paper
+sudo install -d -m 0750 /etc/binance-ai-trader
+sudo install -m 0600 funding-paper.env /etc/binance-ai-trader/funding-paper.env
+sudo install -m 0644 deploy/systemd/binance-funding-paper-runtime.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now binance-funding-paper-runtime.service
+sudo journalctl -u binance-funding-paper-runtime.service -f
+```
+
+funding-paper.env 应包含研究/纸面执行启用项、研究交易对、19.9 USDT研究名义金额、10%单腿上限、4 USDT最大组合亏损、300秒冷却期，以及上文要求的三项显式保证金参数；不要放入任何交易所API密钥。服务固定将数据库写入 /var/lib/binance-funding-paper/。如果服务因对账/未知状态退出，先人工检查数据库和日志，不要直接配置自动重启。
+
