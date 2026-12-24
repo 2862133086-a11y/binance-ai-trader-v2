@@ -1,10 +1,13 @@
+from types import SimpleNamespace
+
 from backend.market_data.funding_arbitrage_history_store import FundingArbitrageHistoryStore
+from backend.trading.funding_arbitrage_paper_trader import FundingArbitragePaperTrader
 from backend.trading.funding_arbitrage_paper_settlement import (
     FundingArbitragePaperSettlementScheduler,
 )
 
 
-class FakePaperTrader:
+class FakePaperTrader(FundingArbitragePaperTrader):
     def __init__(self):
         self.position = {
             "symbol": "BTCUSDT",
@@ -133,4 +136,80 @@ def test_settlement_scheduler_requires_open_position_and_valid_clock(tmp_path):
     scheduler, store = make_scheduler(tmp_path, trader, [event()])
 
     assert scheduler.run_once()["status"] == "no_position"
+    store.close()
+
+def test_settlement_scheduler_rejects_non_paper_trader(tmp_path):
+    store = FundingArbitrageHistoryStore(str(tmp_path / "wrong-trader.sqlite3"))
+    try:
+        with pytest.raises(ValueError, match="只允许"):
+            FundingArbitragePaperSettlementScheduler(
+                SimpleNamespace(get_state=lambda: {}, settle_funding=lambda **kwargs: {}),
+                store,
+            )
+    finally:
+        store.close()
+
+
+def test_settlement_scheduler_rejects_invalid_spot_timestamp_and_source(tmp_path):
+    for index, updates in enumerate((
+        {"spot_price_timestamp_ms": 2_000},
+        {"spot_price_source": " "},
+    )):
+        trader = FakePaperTrader()
+        invalid_event = event()
+        invalid_event.update(updates)
+        scheduler, store = make_scheduler(
+            tmp_path / str(index), trader, [invalid_event]
+        )
+        result = scheduler.run_once()
+        assert result["status"] == "reconciliation_required"
+        assert trader.calls == []
+        store.close()
+
+
+def test_settlement_scheduler_rejects_malformed_account_snapshot(tmp_path):
+    trader = FakePaperTrader()
+    trader.get_state = lambda: None
+    scheduler, store = make_scheduler(tmp_path, trader, [event()])
+
+    result = scheduler.run_once()
+
+    assert result["status"] == "reconciliation_required"
+    assert "状态格式无效" in result["reason"]
+    store.close()
+
+
+def test_settlement_scheduler_reports_unknown_post_settlement_snapshot(tmp_path):
+    class SnapshotFailsAfterSettlement(FakePaperTrader):
+        def __init__(self):
+            super().__init__()
+            self.reads = 0
+
+        def get_state(self):
+            self.reads += 1
+            if self.reads > 1:
+                raise OSError("simulated account snapshot read failure")
+            return super().get_state()
+
+    trader = SnapshotFailsAfterSettlement()
+    scheduler, store = make_scheduler(tmp_path, trader, [event()])
+
+    result = scheduler.run_once()
+
+    assert result["status"] == "reconciliation_required"
+    assert result["automatic_retry_allowed"] is False
+    assert len(trader.calls) == 1
+    store.close()
+
+
+def test_settlement_scheduler_rejects_non_integer_clock(tmp_path):
+    trader = FakePaperTrader()
+    scheduler, store = make_scheduler(tmp_path, trader, [event()])
+    scheduler.clock = lambda: 3_000.0
+
+    result = scheduler.run_once()
+
+    assert result["status"] == "error"
+    assert "正整数" in result["reason"]
+    assert trader.calls == []
     store.close()
