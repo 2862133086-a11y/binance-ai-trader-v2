@@ -73,6 +73,19 @@ def evaluate_funding_arbitrage_symbol(
     if not isinstance(snapshot, dict) or snapshot.get("status") != "success":
         reason = snapshot.get("message", "公开市场快照不可用") if isinstance(snapshot, dict) else "公开市场快照格式无效"
         return _hold(reason, symbol)
+    required_snapshot_fields = (
+        "symbol", "timestamp_ms", "spot_price",
+        "perpetual_mark_price", "next_funding_time_ms",
+        "funding_interval_hours", "funding_interval_source",
+        "observed_last_funding_rate",
+    )
+    if (
+        snapshot.get("symbol") != symbol
+        or any(field not in snapshot for field in required_snapshot_fields)
+        or not isinstance(snapshot.get("funding_interval_source"), str)
+        or not snapshot.get("funding_interval_source", "").strip()
+    ):
+        return _hold("公开市场快照字段缺失或交易对不匹配", symbol)
     now_ms = snapshot.get("timestamp_ms")
     if (
         isinstance(now_ms, bool)
