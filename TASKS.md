@@ -324,3 +324,10 @@
 - [x] 原子结算失败时保留SUBMITTED订单、原持仓与原账户快照，返回reconciliation_required，禁止自动重放。
 - [~] 直接调用PaperTrader.close_position（绕过PaperTradingService）仍可更新账户快照，但不会自动创建订单；统一入口应使用PaperTradingService.close_position。
 - [~] 多服务实例同账户并发写入仍需单活动账户实例/跨进程账户协调；部分成交和撤单成交竞态尚未接入账户账本。
+
+
+## 2026-12-24 订单增量成交与撤单竞态基础
+- [x] PaperOrderStateStore 新增 apply_fill：以增量成交量和成交价累计成交，按成交量加权更新均价；每笔成交事件幂等并使用订单版本CAS。
+- [x] 支持 SUBMITTED/PARTIALLY_FILLED 增量成交；成交量不得倒退或超过订单总量，完整成交自动进入 FILLED。
+- [x] CANCEL_PENDING 状态允许记录迟到成交而保留撤单待确认状态；随后可按实际累计成交量进入 CANCELLED，保留已成交数量与剩余数量。
+- [~] 本批只完成订单状态账本，不把部分成交自动结算到 PaperTrader 的账户余额/持仓；账户级部分成交原子结算、部分平仓风险计算和撤单回报协调仍未完成。
