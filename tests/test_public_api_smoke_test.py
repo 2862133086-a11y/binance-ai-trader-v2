@@ -1,3 +1,5 @@
+import time
+
 from backend.market_data.public_api_smoke_test import (
     run_public_api_smoke_test,
 )
@@ -21,6 +23,7 @@ def good_sources():
             "status": "success",
             "symbol": symbol,
             "price": 100.0,
+            "timestamp": time.time(),
         },
         "order_book_source": lambda symbol: {
             "status": "success",
@@ -28,6 +31,7 @@ def good_sources():
             "bids": [[99.9, 10]],
             "asks": [[100.1, 10]],
             "last_update_id": 123,
+            "timestamp": time.time(),
         },
         "ticker_source": lambda: {
             "status": "success",
@@ -72,12 +76,16 @@ def test_public_api_smoke_test_reports_partial_failures():
 
 
 def test_public_api_smoke_test_reports_total_failure():
+    class BrokenProvider:
+        def fetch_klines(self, **kwargs):
+            raise RuntimeError("klines unavailable")
+
     result = run_public_api_smoke_test(
         "BTCUSDT",
         price_source=lambda symbol: {"status": "error"},
         order_book_source=lambda symbol: {"status": "error"},
         ticker_source=lambda: {"status": "error", "data": []},
-        kline_provider=FakeKlineProvider(),
+        kline_provider=BrokenProvider(),
     )
 
     assert result["status"] == "error"
