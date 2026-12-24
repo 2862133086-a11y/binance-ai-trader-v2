@@ -1612,3 +1612,28 @@ def test_paper_trader_rejects_symlink_state_parent(tmp_path):
     linked_directory.symlink_to(real_directory, target_is_directory=True)
     with pytest.raises(ValueError, match="符号链接目录"):
         PaperTrader(state_file=linked_directory / "paper.json")
+
+
+def test_paper_trader_rechecks_state_path_before_persisting(tmp_path):
+    state_file = tmp_path / "paper.json"
+    trader = PaperTrader(state_file=state_file)
+    target = tmp_path / "outside.json"
+    target.write_text('{"do_not_modify": true}', encoding="utf-8")
+    state_file.unlink()
+    state_file.symlink_to(target)
+    with pytest.raises(ValueError, match="符号链接"):
+        trader._persist_state()
+    assert target.read_text(encoding="utf-8") == '{"do_not_modify": true}'
+
+
+def test_paper_trader_rechecks_parent_path_before_persisting(tmp_path):
+    real_directory = tmp_path / "real"
+    real_directory.mkdir()
+    state_file = real_directory / "paper.json"
+    trader = PaperTrader(state_file=state_file)
+    moved_directory = tmp_path / "moved"
+    real_directory.rename(moved_directory)
+    linked_directory = tmp_path / "real"
+    linked_directory.symlink_to(moved_directory, target_is_directory=True)
+    with pytest.raises(ValueError, match="符号链接目录"):
+        trader._persist_state()
