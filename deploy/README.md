@@ -49,3 +49,14 @@ systemd通过`StateDirectory=binance-ai-trader`提供`/var/lib/binance-ai-trader
 2. 将`deploy/nginx/binance-paper.conf`复制到Nginx配置目录，替换`paper.example.com`及证书路径；配置API_HOST仍为`127.0.0.1`，并将域名加入`API_ALLOWED_HOSTS`。
 3. Nginx托管`frontend/dist`并把`/api`、`/healthz`代理到本机FastAPI。示例包含TLS、CSP、HSTS、Referrer-Policy、Permissions-Policy和基础API速率限制。
 4. 不要把API/admin密钥放入`VITE_*`变量或静态文件；浏览器分别输入密钥，凭证只驻留页面内存。
+
+
+## 资金费率研究扫描器
+
+`binance-funding-research.service`只扫描公开行情、读取历史资金费结算数据、生成EWMA下一期预测和机会快照，不执行模拟订单，也不连接交易账户。启用前在环境文件中设置`FUNDING_RESEARCH_ENABLED=true`及`FUNDING_RESEARCH_SYMBOLS`；数据库由unit固定写入`/var/lib/binance-ai-trader/funding_arbitrage_history.sqlite3`。该研究服务可与普通模拟runtime并行运行，因为它不持有模拟账户租约、不创建仓位；但它会消耗公开API请求预算。
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now binance-funding-research.service
+sudo systemctl status binance-funding-research.service
+```
