@@ -12,7 +12,10 @@ import threading
 def _number(value):
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return False
-    return math.isfinite(float(value))
+    try:
+        return math.isfinite(float(value))
+    except (OverflowError, TypeError, ValueError):
+        return False
 
 
 def _positive(value):
