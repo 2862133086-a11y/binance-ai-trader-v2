@@ -317,6 +317,7 @@ def test_borrow_rate_interval_schedule_prices_each_contiguous_segment():
     events = trader.position["borrow_rate_events"][-2:]
     assert events[0]["end_time_ms"] == events[1]["start_time_ms"]
     assert sum(item["borrow_cost_usdt"] for item in events) == pytest.approx(expected)
+    assert all(item["spot_price_usdt"] == 100_000 for item in events)
 
 
 @pytest.mark.parametrize(
