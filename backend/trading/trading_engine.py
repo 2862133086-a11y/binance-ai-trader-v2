@@ -9,7 +9,11 @@ import math
 import time
 
 from backend.market_data.data_validator import validate_market_data
-from backend.market_data.kline_integrity_checker import KlineIntegrityChecker
+from backend.market_data.kline_integrity_checker import (
+    ALIGNMENT_OFFSET_MS,
+    INTERVAL_MS,
+    KlineIntegrityChecker,
+)
 from backend.risk.dynamic_stop_loss import calculate_dynamic_stop
 from backend.risk.position_sizer import calculate_position_size
 from backend.risk.short_guard import check_short_permission
@@ -155,6 +159,32 @@ class TradingEngine:
                 "K线数据不完整或包含未收盘数据",
                 integrity.get("errors", []),
             )
+
+        if interval == "3d":
+            interval_ms = 259_200_000
+        elif interval == "1w":
+            interval_ms = 604_800_000
+        else:
+            interval_ms = INTERVAL_MS.get(interval)
+
+        if interval_ms is None:
+            return _hold(symbol, "当前分析周期不受支持")
+
+        now_ms = (
+            int(time.time() * 1000)
+            if current_time is None
+            else current_time
+        )
+        latest_close_time = klines[-1].get("close_time")
+
+        if (
+            isinstance(latest_close_time, bool)
+            or not isinstance(latest_close_time, int)
+            or latest_close_time < 0
+            or now_ms - latest_close_time
+            > interval_ms + self.max_market_data_delay * 1000
+        ):
+            return _hold(symbol, "最新K线已过期，禁止使用陈旧行情分析")
 
         try:
             closes = [candle["close"] for candle in klines]
