@@ -2536,3 +2536,88 @@ def test_duplicate_close_fill_refreshes_stale_worker_account_snapshot(tmp_path):
     assert stale_trader.position.quantity == pytest.approx(0.06)
     assert stale_trader.balance == pytest.approx(trader.balance)
     assert stale_trader._state_version == replay["account_version"]
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("fill_quantity", None),
+        ("fill_quantity", True),
+        ("fill_quantity", "0.01"),
+        ("fill_quantity", 0),
+        ("fill_quantity", -0.01),
+        ("fill_quantity", float("nan")),
+        ("fill_quantity", float("inf")),
+        ("fill_price", None),
+        ("fill_price", True),
+        ("fill_price", "100"),
+        ("fill_price", 0),
+        ("fill_price", -100),
+        ("fill_price", float("nan")),
+        ("fill_price", float("inf")),
+    ],
+)
+def test_open_fill_rejects_invalid_numeric_inputs_without_mutation(tmp_path, field, value):
+    service, trader, store = make_store_backed_service(tmp_path)
+    registered = service.register_partial_open_order(
+        "BTCUSDT", "long", 0.02, stop_loss=95,
+    )
+    kwargs = {
+        "fill_quantity": 0.01,
+        "fill_price": 100,
+        "expected_order_version": registered["version"],
+        "event_id": f"invalid-open-{field}-{str(value)}",
+    }
+    kwargs[field] = value
+
+    result = service.apply_open_fill(registered["order_id"], **kwargs)
+
+    assert result["status"] == "rejected"
+    assert trader.position is None
+    assert trader.balance == 200
+    order = store.get_order(registered["order_id"])
+    assert order.status == "NEW"
+    assert order.filled_quantity == 0
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("fill_quantity", None),
+        ("fill_quantity", True),
+        ("fill_quantity", "0.01"),
+        ("fill_quantity", 0),
+        ("fill_quantity", -0.01),
+        ("fill_quantity", float("nan")),
+        ("fill_quantity", float("inf")),
+        ("fill_price", None),
+        ("fill_price", True),
+        ("fill_price", "100"),
+        ("fill_price", 0),
+        ("fill_price", -100),
+        ("fill_price", float("nan")),
+        ("fill_price", float("inf")),
+    ],
+)
+def test_close_fill_rejects_invalid_numeric_inputs_without_mutation(tmp_path, field, value):
+    service, trader, store = make_store_backed_service(tmp_path)
+    trader.open_position("BTCUSDT", "long", 0.1, 100, 90)
+    registered = service.register_partial_close_order(0.1)
+    original_balance = trader.balance
+    original_quantity = trader.position.quantity
+    kwargs = {
+        "fill_quantity": 0.04,
+        "fill_price": 110,
+        "expected_order_version": registered["version"],
+        "event_id": f"invalid-close-{field}-{str(value)}",
+    }
+    kwargs[field] = value
+
+    result = service.apply_close_fill(registered["order_id"], **kwargs)
+
+    assert result["status"] == "rejected"
+    assert trader.position.quantity == original_quantity
+    assert trader.balance == original_balance
+    order = store.get_order(registered["order_id"])
+    assert order.status == "NEW"
+    assert order.filled_quantity == 0
