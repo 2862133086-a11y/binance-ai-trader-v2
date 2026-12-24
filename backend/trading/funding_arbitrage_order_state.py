@@ -364,6 +364,38 @@ class FundingArbitrageOrderStateMachine:
                 "order_version": order_version,
             }
 
+    def get_execution_recovery_status(self):
+        """只读检查终态执行的恢复安全状态；绝不自动重置processing领取。"""
+        with self._lock:
+            execution_status = self.execution["status"]
+            filled_quantities = {
+                name: leg["filled_quantity"]
+                for name, leg in self.legs.items()
+            }
+            has_fills = any(quantity > 0 for quantity in filled_quantities.values())
+            if execution_status == "completed":
+                recovery_action = "replay_cached_result"
+                automatic_replay_allowed = True
+            elif execution_status == "processing":
+                recovery_action = "manual_reconciliation_required"
+                automatic_replay_allowed = False
+            else:
+                recovery_action = "safe_to_claim_if_terminal"
+                automatic_replay_allowed = True
+            return {
+                "execution_status": execution_status,
+                "aggregate_order_status": self._aggregate_status(),
+                "has_fills": has_fills,
+                "filled_quantities": filled_quantities,
+                "event_count": len(self.events),
+                "durable": self._state_store is not None,
+                "order_key": self._order_key,
+                "state_version": self._state_version,
+                "recovery_action": recovery_action,
+                "automatic_replay_allowed": automatic_replay_allowed,
+                "mode": "paper_only",
+            }
+
     @staticmethod
     def _new_leg(order_id, side, quantity):
         return {
