@@ -1,0 +1,61 @@
+import pytest
+
+from backend.backtest.monte_carlo import run_monte_carlo
+
+
+def test_bootstrap_is_reproducible_and_returns_risk_distribution():
+    returns = [0.02, -0.01, 0.015, -0.03, 0.01]
+    first = run_monte_carlo(returns, simulations=500, seed=7)
+    second = run_monte_carlo(returns, simulations=500, seed=7)
+
+    assert first == second
+    assert first["method"] == "bootstrap"
+    assert first["sample_trades"] == 5
+    assert 0 <= first["bankruptcy_probability"] <= 100
+    assert first["p05_final_balance"] <= first["median_final_balance"]
+    assert first["median_final_balance"] <= first["p95_final_balance"]
+    assert 0 <= first["median_max_drawdown"] <= first["p95_max_drawdown"] <= 100
+
+
+def test_shuffle_preserves_trade_sample_and_is_order_invariant_for_final_equity():
+    returns = [0.1, -0.05, 0.02, -0.01]
+    result = run_monte_carlo(
+        returns, simulations=300, method="shuffle", seed=11
+    )
+    product = 200 * (1 + 0.1) * (1 - 0.05) * (1 + 0.02) * (1 - 0.01)
+
+    assert result["sample_trades"] == len(returns)
+    assert result["p05_final_balance"] == pytest.approx(product)
+    assert result["p95_final_balance"] == pytest.approx(product)
+
+
+def test_bootstrap_reports_bankruptcy_when_sample_contains_loss_over_100_percent():
+    result = run_monte_carlo(
+        [0.01, -1.2], simulations=100, seed=3
+    )
+
+    assert result["bankruptcy_probability"] > 0
+    assert result["p95_max_drawdown"] == 100
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"trade_returns": []},
+        {"trade_returns": [0.1, float("nan")]},
+        {"trade_returns": [True]},
+        {"trade_returns": [0.1], "initial_balance": 0},
+        {"trade_returns": [0.1], "simulations": 99},
+        {"trade_returns": [0.1], "simulations": True},
+        {"trade_returns": [0.1], "method": "unknown"},
+        {"trade_returns": [0.1], "seed": True},
+    ],
+)
+def test_monte_carlo_rejects_invalid_inputs(kwargs):
+    with pytest.raises(ValueError):
+        run_monte_carlo(**kwargs)
+
+
+def test_bootstrap_rejects_extreme_return_that_overflows_equity():
+    with pytest.raises(ValueError, match="溢出"):
+        run_monte_carlo([1e308], initial_balance=200, simulations=100)
