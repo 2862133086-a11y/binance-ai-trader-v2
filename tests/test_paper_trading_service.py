@@ -1379,7 +1379,7 @@ def test_service_account_lease_blocks_second_writer_until_owner_releases(tmp_pat
     assert third.close() is True
 
 
-def test_idempotent_replay_does_not_advance_stale_trader_account_version(tmp_path):
+def test_idempotent_replay_refreshes_stale_worker_before_next_fill(tmp_path):
     store = PaperOrderStateStore(tmp_path / "stale-worker.sqlite3")
     trader_a = PaperTrader(
         initial_balance=200, fee_rate=0, slippage_rate=0,
@@ -1417,18 +1417,20 @@ def test_idempotent_replay_does_not_advance_stale_trader_account_version(tmp_pat
         event_id="stale-worker-first-fill",
     )
     assert replay["status"] == "duplicate"
-    # 幂等重放不能把陈旧worker的版本号推进到新快照版本。
-    assert trader_b._state_version == stale_version
+    # 幂等重放应同步持久化账户状态与版本，允许worker继续处理下一笔有效增量成交。
+    assert trader_b._state_version == trader_a._state_version
+    assert trader_b.position is not None
+    assert trader_b.position.quantity == pytest.approx(0.01)
 
-    stale_write = service_b.apply_open_fill(
+    next_fill = service_b.apply_open_fill(
         registered["order_id"], 0.01, 102,
         expected_order_version=first["order"].version,
         event_id="stale-worker-second-fill",
     )
-    assert stale_write["status"] == "reconciliation_required"
-    assert store.get_order(registered["order_id"]).filled_quantity == 0.01
+    assert next_fill["status"] == "filled"
+    assert store.get_order(registered["order_id"]).filled_quantity == 0.02
     snapshot = store.load_account_snapshot("stale-worker")
-    assert snapshot["state"]["position"]["quantity"] == 0.01
+    assert snapshot["state"]["position"]["quantity"] == 0.02
 
 
 def test_stale_service_can_refresh_only_after_all_orders_are_terminal(tmp_path):
@@ -2520,7 +2522,7 @@ def test_duplicate_close_fill_refreshes_stale_worker_account_snapshot(tmp_path):
         expected_order_version=registered["version"],
         event_id="duplicate-close-refresh-snapshot",
     )
-    assert first["status"] == "partially_filled"
+    assert first["status"] == "partially_closed"
     assert stale_trader.position is None
 
     replay = stale_service.apply_close_fill(
