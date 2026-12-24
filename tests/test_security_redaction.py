@@ -51,3 +51,17 @@ def test_logging_filter_redacts_message_and_format_arguments(caplog):
         assert "[REDACTED]" in output
     finally:
         logger.filters.clear()
+
+
+
+def test_process_wide_install_redacts_child_loggers_and_future_handlers(caplog):
+    assert install_secret_redaction() is True
+    assert install_secret_redaction() is False
+    logger = logging.getLogger("redaction-process-wide.child")
+    with caplog.at_level(logging.INFO, logger="redaction-process-wide"):
+        logger.info("request api_key=%s", "global-secret")
+        logger.info("Authorization: Bearer %s", "bearer-secret")
+    output = caplog.text
+    assert "global-secret" not in output
+    assert "bearer-secret" not in output
+    assert output.count("[REDACTED]") >= 2
