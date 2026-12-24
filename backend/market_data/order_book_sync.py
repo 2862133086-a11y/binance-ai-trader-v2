@@ -6,6 +6,7 @@
 
 from decimal import Decimal, InvalidOperation
 import threading
+import time
 
 
 class FuturesOrderBookSynchronizer:
@@ -20,6 +21,7 @@ class FuturesOrderBookSynchronizer:
         self.last_update_id = None
         self.synchronized = False
         self._has_stream_event = False
+        self._last_update_monotonic = None
         self._bids = {}
         self._asks = {}
         self._buffer = []
@@ -86,6 +88,7 @@ class FuturesOrderBookSynchronizer:
         self._apply_side(self._asks, event["a"])
         self.last_update_id = event["u"]
         self._has_stream_event = True
+        self._last_update_monotonic = time.monotonic()
 
     def _is_crossed(self):
         return bool(self._bids and self._asks) and max(self._bids) >= min(self._asks)
@@ -93,6 +96,7 @@ class FuturesOrderBookSynchronizer:
     def _invalidate(self, reason, event=None):
         self.synchronized = False
         self._has_stream_event = False
+        self._last_update_monotonic = None
         self.last_update_id = None
         self._bids.clear()
         self._asks.clear()
@@ -172,6 +176,8 @@ class FuturesOrderBookSynchronizer:
 
         if self._is_crossed():
             return self._invalidate("REST 快照同步后出现交叉盘口，订单簿已失效")
+        if self._last_update_monotonic is None:
+            self._last_update_monotonic = time.monotonic()
         self.synchronized = True
         return {"status": "synchronized", "synchronized": True, "last_update_id": self.last_update_id}
 
@@ -191,10 +197,15 @@ class FuturesOrderBookSynchronizer:
         if depth is not None:
             bids = bids[:depth]
             asks = asks[:depth]
+        age_ms = max(
+            0,
+            int((time.monotonic() - self._last_update_monotonic) * 1000),
+        )
         return {
             "status": "success",
             "symbol": self.symbol,
             "last_update_id": self.last_update_id,
+            "age_ms": age_ms,
             "bids": bids,
             "asks": asks,
             "synchronized": True,
