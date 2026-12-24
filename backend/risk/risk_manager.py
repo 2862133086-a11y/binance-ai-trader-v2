@@ -63,6 +63,8 @@ def calculate_position_size(
     config=None,
     is_altcoin: bool = False,
     direction=None,
+    fee_rate: float = 0.0,
+    slippage_rate: float = 0.0,
 ) -> float:
     """通过统一仓位模块计算数量，保留旧接口与浮点数返回值。
 
@@ -132,6 +134,8 @@ def calculate_position_size(
         is_altcoin=is_altcoin,
         altcoin_position_limit=MAX_ALTCOIN_POSITION_PERCENT,
         direction=direction,
+        fee_rate=fee_rate,
+        slippage_rate=slippage_rate,
     )
 
     return result["quantity"]
