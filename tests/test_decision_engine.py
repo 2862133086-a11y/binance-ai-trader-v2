@@ -313,3 +313,25 @@ def test_make_decision_extreme_small_price_returns_hold():
     result = run_decision(inputs)
 
     assert result["decision"] == "HOLD"
+
+
+def test_make_decision_rejects_non_nearest_buy_target():
+    inputs = make_inputs()
+    inputs[3]["nearest_buy_side"] = 110
+
+    result = run_decision(inputs)
+
+    assert result["decision"] == "HOLD"
+    assert "最近" in result["reasons"][0]
+
+
+def test_make_decision_rejects_non_nearest_sell_target():
+    inputs = make_inputs()
+    inputs[0]["direction"] = "bearish"
+    inputs[2]["direction"] = "bearish"
+    inputs[3]["nearest_sell_side"] = 90
+
+    result = run_decision(inputs)
+
+    assert result["decision"] == "HOLD"
+    assert "最近" in result["reasons"][0]
