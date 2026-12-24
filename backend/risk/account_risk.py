@@ -1,0 +1,190 @@
+"""账户级风险保护模块。
+
+控制每日累计已实现亏损和连续亏损次数。
+当前状态保存在进程内存中；生产部署前应接入持久化存储。
+"""
+
+import math
+from datetime import datetime, timezone
+
+
+def _valid_number(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+
+    try:
+        return math.isfinite(float(value))
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
+class AccountRiskManager:
+    """账户级风险熔断器。
+
+    默认每日最大已实现亏损为当日开始资金的 2%，
+    连续亏损达到 3 笔后暂停当日新开仓。
+    """
+
+    def __init__(
+        self,
+        max_daily_loss_percent=0.02,
+        max_consecutive_losses=3,
+    ):
+        if (
+            not _valid_number(max_daily_loss_percent)
+            or not 0 < max_daily_loss_percent <= 0.10
+        ):
+            raise ValueError(
+                "每日最大亏损比例必须大于0且不超过10%"
+            )
+
+        if (
+            isinstance(max_consecutive_losses, bool)
+            or not isinstance(max_consecutive_losses, int)
+            or max_consecutive_losses < 1
+        ):
+            raise ValueError("连续亏损次数必须是正整数")
+
+        self.max_daily_loss_percent = float(
+            max_daily_loss_percent
+        )
+        self.max_consecutive_losses = max_consecutive_losses
+
+        self.current_day = None
+        self.day_start_balance = None
+        self.daily_net_pnl = 0.0
+        self.consecutive_losses = 0
+        self.daily_halted = False
+        self.halt_reason = None
+
+    @staticmethod
+    def _utc_now(now=None):
+        if now is None:
+            return datetime.now(timezone.utc)
+
+        if not isinstance(now, datetime):
+            raise ValueError("now 必须是 datetime")
+
+        if now.tzinfo is None or now.utcoffset() is None:
+            raise ValueError("now 必须包含时区信息")
+
+        return now.astimezone(timezone.utc)
+
+    def _rollover(self, now, account_balance=None):
+        day = now.date()
+
+        if day != self.current_day:
+            self.current_day = day
+            self.day_start_balance = (
+                float(account_balance)
+                if account_balance is not None
+                else None
+            )
+            self.daily_net_pnl = 0.0
+            self.consecutive_losses = 0
+            self.daily_halted = False
+            self.halt_reason = None
+
+        elif (
+            self.day_start_balance is None
+            and account_balance is not None
+        ):
+            self.day_start_balance = float(account_balance)
+
+    def _update_halt_state(self):
+        if self.consecutive_losses >= self.max_consecutive_losses:
+            self.daily_halted = True
+            self.halt_reason = (
+                f"连续亏损达到{self.max_consecutive_losses}笔，"
+                "暂停当日新开仓"
+            )
+            return
+
+        if self.day_start_balance is not None:
+            loss_limit = (
+                self.day_start_balance
+                * self.max_daily_loss_percent
+            )
+
+            if self.daily_net_pnl <= -loss_limit:
+                self.daily_halted = True
+                self.halt_reason = (
+                    "当日累计亏损达到每日风险上限，"
+                    "暂停当日新开仓"
+                )
+
+    def can_open(self, account_balance, now=None):
+        """检查账户是否允许开设新仓位。"""
+
+        if not _valid_number(account_balance) or account_balance <= 0:
+            return {
+                "allowed": False,
+                "reason": "账户余额无效，拒绝开仓",
+            }
+
+        try:
+            balance = float(account_balance)
+            current_time = self._utc_now(now)
+        except (TypeError, ValueError, OverflowError):
+            return {
+                "allowed": False,
+                "reason": "账户风险检查参数无效",
+            }
+
+        self._rollover(current_time, balance)
+        self._update_halt_state()
+
+        if self.daily_halted:
+            return {
+                "allowed": False,
+                "reason": self.halt_reason,
+                "daily_net_pnl": self.daily_net_pnl,
+                "consecutive_losses": self.consecutive_losses,
+            }
+
+        return {
+            "allowed": True,
+            "reason": "账户级风险检查通过",
+            "daily_net_pnl": self.daily_net_pnl,
+            "consecutive_losses": self.consecutive_losses,
+        }
+
+    def record_trade(self, net_pnl, now=None):
+        """记录已平仓交易的净盈亏并更新熔断状态。"""
+
+        if not _valid_number(net_pnl):
+            raise ValueError("交易净盈亏必须是有限数字")
+
+        try:
+            pnl = float(net_pnl)
+            current_time = self._utc_now(now)
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError("交易风险记录参数无效") from None
+
+        self._rollover(current_time)
+
+        try:
+            daily_net_pnl = math.fsum(
+                (self.daily_net_pnl, pnl)
+            )
+        except (OverflowError, ValueError):
+            raise ValueError("当日累计盈亏计算异常") from None
+
+        if not math.isfinite(daily_net_pnl):
+            raise ValueError("当日累计盈亏计算结果无效")
+
+        self.daily_net_pnl = daily_net_pnl
+
+        if pnl < 0:
+            self.consecutive_losses += 1
+        elif pnl > 0:
+            self.consecutive_losses = 0
+
+        self._update_halt_state()
+
+        return {
+            "daily_net_pnl": self.daily_net_pnl,
+            "consecutive_losses": self.consecutive_losses,
+            "halted": self.daily_halted,
+            "reason": self.halt_reason or "账户风险状态正常",
+        }
