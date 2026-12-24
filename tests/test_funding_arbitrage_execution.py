@@ -4,6 +4,7 @@ from backend.strategy.funding_rate_arbitrage import evaluate_funding_arbitrage
 from backend.trading.funding_arbitrage_execution import FundingArbitrageExecutionCoordinator
 from backend.trading.funding_arbitrage_paper_trader import FundingArbitragePaperTrader
 from backend.trading.funding_arbitrage_order_state import FundingArbitrageOrderStateMachine
+from backend.trading.funding_arbitrage_account_store import FundingArbitrageAccountStore
 
 
 def make_candidate(notional=80):
@@ -321,4 +322,43 @@ def test_order_state_machine_overfill_is_emergency_unwound():
     assert result["reason"] == "order_state_fill_exceeds_candidate_size"
     assert trader.position is None
     assert trader.balance < 200
+
+def test_recovered_persisted_order_state_can_open_paper_position():
+    store = FundingArbitrageAccountStore(":memory:")
+    try:
+        now = int(time.time() * 1000)
+        machine = FundingArbitrageOrderStateMachine(
+            symbol="BTCUSDT",
+            spot_order_id="spot-restored",
+            perpetual_order_id="perp-restored",
+            spot_side="BUY",
+            perpetual_side="SELL",
+            spot_quantity=0.0008,
+            perpetual_quantity=0.0008,
+            created_at_ms=now,
+            state_store=store,
+            order_key="BTCUSDT-restored-order",
+        )
+        order_update(machine, "spot", "SUBMITTED", 0, None, now + 1)
+        order_update(machine, "perpetual", "SUBMITTED", 0, None, now + 2)
+        order_update(machine, "spot", "FILLED", 0.0008, 100_000, now + 3)
+        order_update(machine, "perpetual", "FILLED", 0.0008, 100_000, now + 4)
+
+        recovered = FundingArbitrageOrderStateMachine.restore_from_store(
+            store, "BTCUSDT-restored-order"
+        )
+        coordinator, trader = make_coordinator()
+        result = coordinator.execute_from_order_state(
+            make_candidate(),
+            recovered,
+            timestamp_ms=now + 5,
+            spot_reference_price=100_000,
+            perpetual_reference_price=100_000,
+        )
+
+        assert result["status"] == "opened"
+        assert trader.position is not None
+        assert trader.get_state()["has_open_position"] is True
+    finally:
+        store.close()
 
