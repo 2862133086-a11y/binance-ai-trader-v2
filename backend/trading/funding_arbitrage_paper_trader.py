@@ -403,6 +403,7 @@ class FundingArbitragePaperTrader:
             amount = float(amount_usdt)
             if amount > self.balance:
                 return self._reject("独立紧急退出成本超过模拟账户余额")
+            before = self._capture_mutable_state()
             self.balance -= amount
             event = {
                 "type": "unhedged_emergency_unwind",
@@ -413,6 +414,9 @@ class FundingArbitragePaperTrader:
                 "mode": "paper_only",
             }
             self.execution_events.append(event)
+            persistence_error = self._persist_mutation(before)
+            if persistence_error is not None:
+                return self._reject(f"独立紧急退出成本持久化失败并已回滚：{persistence_error}")
             return {"status": "recorded", **event}
 
     def close_position(
