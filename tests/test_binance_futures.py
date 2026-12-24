@@ -1,5 +1,6 @@
 
 import json
+import time
 from unittest.mock import patch
 
 from urllib.error import URLError, HTTPError
@@ -457,8 +458,14 @@ def test_get_futures_leverage_context_detects_crowded_long_context():
             "symbol": "BTCUSDT",
             "period": "5m",
             "data": [
-                {"open_interest": 100},
-                {"open_interest": 106},
+                {
+                    "open_interest": 100,
+                    "timestamp": int(time.time() * 1000) - 300_000,
+                },
+                {
+                    "open_interest": 106,
+                    "timestamp": int(time.time() * 1000),
+                },
             ],
         },
     ), patch(
@@ -487,8 +494,14 @@ def test_get_futures_leverage_context_detects_short_crowding():
             "symbol": "BTCUSDT",
             "period": "5m",
             "data": [
-                {"open_interest": 100},
-                {"open_interest": 106},
+                {
+                    "open_interest": 100,
+                    "timestamp": int(time.time() * 1000) - 300_000,
+                },
+                {
+                    "open_interest": 106,
+                    "timestamp": int(time.time() * 1000),
+                },
             ],
         },
     ), patch(
@@ -514,8 +527,14 @@ def test_get_futures_leverage_context_detects_open_interest_falling():
             "symbol": "BTCUSDT",
             "period": "5m",
             "data": [
-                {"open_interest": 100},
-                {"open_interest": 94},
+                {
+                    "open_interest": 100,
+                    "timestamp": int(time.time() * 1000) - 300_000,
+                },
+                {
+                    "open_interest": 94,
+                    "timestamp": int(time.time() * 1000),
+                },
             ],
         },
     ), patch(
