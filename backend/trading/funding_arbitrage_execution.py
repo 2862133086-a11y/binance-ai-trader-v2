@@ -110,6 +110,8 @@ class FundingArbitrageExecutionCoordinator:
                 return self._reject("必须同时提供两腿实际成交数量")
             if (spot_filled_notional_usdt is None) != (perpetual_filled_notional_usdt is None):
                 return self._reject("必须同时提供两腿实际成交名义金额")
+            if quantity_mode and spot_filled_notional_usdt is not None:
+                return self._reject("实际成交数量与名义金额不能重复指定")
             if quantity_mode:
                 actual_quantities = (
                     spot_filled_quantity,
@@ -139,6 +141,11 @@ class FundingArbitrageExecutionCoordinator:
                     return self._reject("实际成交数量大于零时必须提供对应VWAP")
                 spot_filled = float(spot_filled_quantity) * float(spot_execution_price or 0)
                 perp_filled = float(perpetual_filled_quantity) * float(perpetual_execution_price or 0)
+                if (
+                    spot_filled > float(spot_notional) * 1.05
+                    or perp_filled > float(perp_notional) * 1.05
+                ):
+                    return self._reject("两腿实际成交名义金额超过候选规模上限")
             elif spot_filled_notional_usdt is None:
                 spot_filled = float(spot_notional) * float(spot_fill_fraction)
                 perp_filled = float(perp_notional) * float(perpetual_fill_fraction)
