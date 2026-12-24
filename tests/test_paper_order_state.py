@@ -1,3 +1,4 @@
+import json
 import sqlite3
 import threading
 import time
@@ -1311,17 +1312,7 @@ def test_backup_rejects_position_detached_from_open_order_ledger(tmp_path):
     backup = tmp_path / "position-backup.sqlite3"
     store = PaperOrderStateStore(source)
     store.save_account_snapshot(
-        "position-account",
-        {
-            "balance": 199,
-            "position": {
-                "symbol": "BTCUSDT", "side": "long",
-                "quantity": 0.1, "realized_quantity": 0,
-                "entry_order_id": "position-open-order",
-                "close_order_id": None,
-                "close_order_filled_quantity": 0,
-            },
-        },
+        "position-account", {"balance": 199, "position": None},
         expected_version=0,
     )
     order = store.register_order_with_intent(
@@ -1339,6 +1330,22 @@ def test_backup_rejects_position_detached_from_open_order_ledger(tmp_path):
         expected_version=0, event_time=2, account_key="position-account",
     )
     store.backup_to(backup)
+    with sqlite3.connect(backup) as db:
+        db.execute(
+            """UPDATE paper_account_snapshots SET payload_json=?
+               WHERE account_key='position-account'""",
+            (json.dumps({
+                "balance": 199,
+                "position": {
+                    "symbol": "BTCUSDT", "side": "long",
+                    "quantity": 0.1, "realized_quantity": 0,
+                    "entry_order_id": "position-open-order",
+                    "close_order_id": None,
+                    "close_order_filled_quantity": 0,
+                },
+            }),),
+        )
+        db.commit()
 
     with pytest.raises(ValueError, match="备份持仓与开仓订单/intent累计成交量不一致"):
         PaperOrderStateStore.verify_backup(backup)
