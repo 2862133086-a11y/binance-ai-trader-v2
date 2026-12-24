@@ -102,6 +102,13 @@ class Position:
     is_altcoin: bool = False
     take_profit: float | None = None
     entry_order_id: str | None = None
+    realized_gross_pnl: float = 0.0
+    realized_entry_fee: float = 0.0
+    realized_exit_fee: float = 0.0
+    realized_entry_slippage: float = 0.0
+    realized_exit_slippage: float = 0.0
+    close_order_id: str | None = None
+    close_order_filled_quantity: float = 0.0
 
 
 @dataclass
@@ -459,6 +466,13 @@ class PaperTrader:
                         or not position.entry_order_id.strip()
                     )
                 )
+                or (
+                    position.close_order_id is not None
+                    and (
+                        not isinstance(position.close_order_id, str)
+                        or not position.close_order_id.strip()
+                    )
+                )
             ):
                 raise ValueError("持久化持仓信息无效")
 
@@ -469,6 +483,12 @@ class PaperTrader:
                 position.entry_fee,
                 position.entry_reference_price,
                 position.entry_slippage,
+                position.realized_gross_pnl,
+                position.realized_entry_fee,
+                position.realized_exit_fee,
+                position.realized_entry_slippage,
+                position.realized_exit_slippage,
+                position.close_order_filled_quantity,
             )
             if not all(_valid_number(value) for value in numeric_values):
                 raise ValueError("持久化持仓包含无效数字")
@@ -489,6 +509,15 @@ class PaperTrader:
                 or position.entry_fee < 0
                 or position.entry_reference_price <= 0
                 or position.entry_slippage < 0
+                or position.realized_entry_fee < 0
+                or position.realized_exit_fee < 0
+                or position.realized_entry_slippage < 0
+                or position.realized_exit_slippage < 0
+                or position.close_order_filled_quantity < 0
+                or (
+                    position.close_order_id is None
+                    and position.close_order_filled_quantity != 0
+                )
                 or (
                     position.side == "long"
                     and position.stop_loss >= position.entry_price
@@ -690,6 +719,9 @@ class PaperTrader:
         expected_account_balance = (
             self.initial_balance
             + cumulative_net_pnl
+            + (position.realized_gross_pnl if position is not None else 0.0)
+            - (position.realized_exit_fee if position is not None else 0.0)
+            - (position.realized_entry_fee if position is not None else 0.0)
             - (position.entry_fee if position is not None else 0.0)
         )
         if (
@@ -897,6 +929,208 @@ class PaperTrader:
             "balance": new_balance, "fill_quantity": quantity,
             "fill_price": execution_price, "fee": fill_fee,
             "slippage": fill_slippage,
+        }
+
+    @_synchronized
+    def apply_partial_close_fill(
+        self, order_id, fill_quantity, fill_price, *,
+        expected_order_version, event_id, reason="manual", event_time=None,
+    ):
+        """将一笔部分平仓成交与账户快照、订单事件原子提交。"""
+        if self.state_store is None or not callable(
+            getattr(self.state_store, "commit_account_partial_fill", None)
+        ):
+            raise RuntimeError("部分平仓要求配置支持原子增量成交的SQLite state_store")
+        if self.position is None:
+            raise ValueError("当前没有可平仓持仓")
+        if not isinstance(order_id, str) or not order_id.strip():
+            raise ValueError("order_id 无效")
+        if not isinstance(event_id, str) or not event_id.strip():
+            raise ValueError("event_id 无效")
+        if not _valid_number(fill_quantity) or fill_quantity <= 0:
+            raise ValueError("平仓增量数量必须是有限正数")
+        if not _valid_number(fill_price) or fill_price <= 0:
+            raise ValueError("平仓成交价格必须是有限正数")
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError("平仓原因无效")
+        if event_time is not None and (
+            not _valid_number(event_time) or event_time < 0
+        ):
+            raise ValueError("成交事件时间无效")
+
+        p = self.position
+        order = self.state_store.get_order(order_id)
+        if order is None:
+            raise KeyError(f"平仓订单不存在：{order_id}")
+        if p.close_order_id != order_id:
+            raise RuntimeError("平仓订单未绑定当前持仓，需要人工对账")
+        if order.symbol != p.symbol:
+            raise ValueError("平仓订单交易对与当前持仓不一致")
+        expected_side = "SELL" if p.side == "long" else "BUY"
+        if order.side != expected_side:
+            raise ValueError("平仓订单方向与持仓方向不匹配")
+        if order.status not in {"SUBMITTED", "PARTIALLY_FILLED", "CANCEL_PENDING"}:
+            raise ValueError("平仓订单状态不允许新增成交")
+        if not math.isclose(
+            order.filled_quantity, p.close_order_filled_quantity,
+            rel_tol=1e-9, abs_tol=1e-12,
+        ):
+            raise RuntimeError("平仓订单累计成交量与持仓快照不一致，需要人工对账")
+        quantity = float(fill_quantity)
+        reference_price = float(fill_price)
+        if quantity > p.quantity and not math.isclose(
+            quantity, p.quantity, rel_tol=1e-9, abs_tol=1e-12
+        ):
+            raise ValueError("平仓成交数量超过当前剩余持仓")
+        if order.filled_quantity + quantity > order.quantity and not math.isclose(
+            order.filled_quantity + quantity, order.quantity,
+            rel_tol=1e-9, abs_tol=1e-12,
+        ):
+            raise ValueError("平仓成交数量超过订单剩余数量")
+
+        execution_price = reference_price * (
+            1 - self.slippage_rate if p.side == "long"
+            else 1 + self.slippage_rate
+        )
+        if not _valid_number(execution_price) or execution_price <= 0:
+            raise ValueError("滑点后的平仓价格无效")
+        gross_increment = (
+            (execution_price - p.entry_price) * quantity
+            if p.side == "long"
+            else (p.entry_price - execution_price) * quantity
+        )
+        exit_fee_increment = execution_price * quantity * self.fee_rate
+        exit_slippage_increment = abs(execution_price - reference_price) * quantity
+        ratio = quantity / p.quantity
+        entry_fee_allocated = p.entry_fee if math.isclose(
+            quantity, p.quantity, rel_tol=1e-9, abs_tol=1e-12
+        ) else p.entry_fee * ratio
+        entry_slippage_allocated = p.entry_slippage if math.isclose(
+            quantity, p.quantity, rel_tol=1e-9, abs_tol=1e-12
+        ) else p.entry_slippage * ratio
+        remaining_quantity = max(0.0, p.quantity - quantity)
+        new_balance = self.balance + gross_increment - exit_fee_increment
+        calculated = (
+            gross_increment, exit_fee_increment, exit_slippage_increment,
+            entry_fee_allocated, entry_slippage_allocated, new_balance,
+        )
+        if not all(_valid_number(value) for value in calculated):
+            raise ValueError("部分平仓计算结果异常")
+        if new_balance < 0:
+            # 允许极端跳空导致负权益，但必须同步标记破产并禁止后续开仓。
+            new_bankrupt = True
+        else:
+            new_bankrupt = False
+
+        realized_gross = p.realized_gross_pnl + gross_increment
+        realized_entry_fee = p.realized_entry_fee + entry_fee_allocated
+        realized_exit_fee = p.realized_exit_fee + exit_fee_increment
+        realized_entry_slippage = p.realized_entry_slippage + entry_slippage_allocated
+        realized_exit_slippage = p.realized_exit_slippage + exit_slippage_increment
+        remaining_entry_fee = max(0.0, p.entry_fee - entry_fee_allocated)
+        remaining_entry_slippage = max(0.0, p.entry_slippage - entry_slippage_allocated)
+
+        order_after_fill = order.filled_quantity + quantity
+        order_complete = math.isclose(
+            order_after_fill, order.quantity, rel_tol=1e-9, abs_tol=1e-12
+        )
+        position_complete = remaining_quantity <= 1e-12
+        if position_complete:
+            new_position = None
+        else:
+            new_position = Position(
+                **{
+                    **asdict(p),
+                    "quantity": remaining_quantity,
+                    "entry_fee": remaining_entry_fee,
+                    "entry_slippage": remaining_entry_slippage,
+                    "realized_gross_pnl": realized_gross,
+                    "realized_entry_fee": realized_entry_fee,
+                    "realized_exit_fee": realized_exit_fee,
+                    "realized_entry_slippage": realized_entry_slippage,
+                    "realized_exit_slippage": realized_exit_slippage,
+                    "close_order_id": None if order_complete else order_id,
+                    "close_order_filled_quantity": 0.0 if order_complete else order_after_fill,
+                }
+            )
+
+        history_item = None
+        previous_risk_state = self.account_risk_manager.snapshot()
+        previous_stop_loss_timestamp = self.last_stop_loss_timestamp
+        if position_complete:
+            total_entry_fee = realized_entry_fee
+            total_exit_fee = realized_exit_fee
+            total_gross = realized_gross
+            total_fees = total_entry_fee + total_exit_fee
+            total_net = total_gross - total_fees
+            total_entry_slippage = realized_entry_slippage
+            total_exit_slippage = realized_exit_slippage
+            history_item = {
+                "symbol": p.symbol,
+                "side": p.side,
+                "quantity": p.quantity,
+                "entry_price": p.entry_price,
+                "entry_reference_price": p.entry_reference_price,
+                "exit_price": execution_price,
+                "exit_reference_price": reference_price,
+                "stop_loss": p.stop_loss,
+                "take_profit": p.take_profit,
+                "gross_pnl": round(total_gross, 8),
+                "entry_fee": round(total_entry_fee, 8),
+                "exit_fee": round(total_exit_fee, 8),
+                "fees": round(total_fees, 8),
+                "entry_slippage": round(total_entry_slippage, 8),
+                "exit_slippage": round(total_exit_slippage, 8),
+                "net_pnl": round(total_net, 8),
+                "balance": round(new_balance, 8),
+                "bankrupt": new_bankrupt,
+                "reason": reason.strip(),
+                "is_altcoin": p.is_altcoin,
+            }
+            self.account_risk_manager.record_trade(total_net)
+            if reason.strip() == "stop_loss":
+                self.last_stop_loss_timestamp = time.time()
+
+        try:
+            result = self._persist_state(
+                balance=new_balance,
+                position=new_position,
+                history=[*self.history, history_item] if history_item is not None else self.history,
+                bankrupt=new_bankrupt,
+                paper_order_id=order_id,
+                paper_order_version=expected_order_version,
+                paper_order_event_id=event_id,
+                paper_order_partial_fill_quantity=quantity,
+                paper_order_partial_fill_price=execution_price,
+                paper_order_event_time=event_time,
+            )
+        except (ValueError, RuntimeError):
+            self.account_risk_manager.restore(previous_risk_state)
+            self.last_stop_loss_timestamp = previous_stop_loss_timestamp
+            raise
+
+        if result and result.get("idempotent_replay"):
+            return {
+                "status": "duplicate", "order": result["order"],
+                "position": self.position, "balance": self.balance,
+            }
+        self.balance = new_balance
+        self.bankrupt = new_bankrupt
+        self.position = new_position
+        if history_item is not None:
+            self.history.append(history_item)
+        return {
+            "status": "closed" if position_complete else "partially_closed",
+            "order": result["order"],
+            "position": new_position,
+            "balance": new_balance,
+            "fill_quantity": quantity,
+            "fill_price": execution_price,
+            "gross_pnl": gross_increment,
+            "exit_fee": exit_fee_increment,
+            "entry_fee_allocated": entry_fee_allocated,
+            "remaining_quantity": remaining_quantity,
+            "trade": history_item,
         }
 
     def open_position(

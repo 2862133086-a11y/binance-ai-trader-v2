@@ -7,7 +7,10 @@ import pytest
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 
-from backend.trading.paper_trader import PaperTrader
+from dataclasses import asdict
+
+from backend.trading.paper_order_state import PaperOrderStateStore
+from backend.trading.paper_trader import PaperTrader, Position
 
 
 def test_initial_balance():
@@ -1441,3 +1444,110 @@ def test_sqlite_close_persistence_failure_restores_risk_and_position(monkeypatch
     assert trader.history == []
     assert trader.account_risk_manager.snapshot() == risk_before
     monkeypatch.setattr(store, "save_account_snapshot", original_save)
+
+
+def test_partial_close_fill_allocates_entry_costs_and_records_trade_only_at_final_fill(tmp_path):
+    store = PaperOrderStateStore(tmp_path / "partial-close-trader.sqlite3")
+    trader = PaperTrader(
+        initial_balance=200, fee_rate=0.001, slippage_rate=0.001,
+        state_store=store, account_key="partial-close",
+    )
+    trader.open_position("BTCUSDT", "long", 0.1, 100, 90)
+    initial_balance = trader.balance
+    order = store.register_order("close-partial", "BTCUSDT", "SELL", 0.1)
+    submitted = store.apply_event(
+        order.order_id, event_id="close-partial-submit", status="SUBMITTED",
+        expected_version=order.version,
+    )
+    position = trader.position
+    trader._persist_state(position=Position(
+        **{**asdict(position), "close_order_id": order.order_id}
+    ))
+    trader.position = Position(**{**asdict(position), "close_order_id": order.order_id})
+
+    first = trader.apply_partial_close_fill(
+        order.order_id, 0.04, 110,
+        expected_order_version=submitted.version,
+        event_id="close-partial-fill-1",
+    )
+    assert first["status"] == "partially_closed"
+    assert math.isclose(trader.position.quantity, 0.06)
+    assert len(trader.history) == 0
+    assert math.isclose(
+        trader.position.realized_entry_fee + trader.position.entry_fee,
+        0.1 * trader.position.entry_price * trader.fee_rate,
+        rel_tol=1e-8,
+    )
+    assert trader.balance > initial_balance
+
+    second = trader.apply_partial_close_fill(
+        order.order_id, 0.06, 112,
+        expected_order_version=first["order"].version,
+        event_id="close-partial-fill-2",
+    )
+    assert second["status"] == "closed"
+    assert trader.position is None
+    assert len(trader.history) == 1
+    trade = trader.history[0]
+    assert math.isclose(trade["entry_fee"], 0.1 * 100 * trader.fee_rate, rel_tol=1e-8)
+    assert math.isclose(trade["exit_fee"], 0.04 * 110 * 1.001 * trader.fee_rate + 0.06 * 112 * 1.001 * trader.fee_rate, rel_tol=1e-8)
+    assert math.isclose(trade["net_pnl"], trade["gross_pnl"] - trade["fees"], abs_tol=1e-8)
+    restored = PaperTrader(
+        initial_balance=200, fee_rate=0.001, slippage_rate=0.001,
+        state_store=PaperOrderStateStore(store.database_path),
+        account_key="partial-close",
+    )
+    assert restored.position is None
+    assert math.isclose(restored.balance, trader.balance)
+
+
+def test_partial_close_database_failure_keeps_position_and_balance_unchanged(tmp_path, monkeypatch):
+    store = PaperOrderStateStore(tmp_path / "partial-close-failure.sqlite3")
+    trader = PaperTrader(
+        initial_balance=200, fee_rate=0, slippage_rate=0,
+        state_store=store, account_key="partial-close-failure",
+    )
+    trader.open_position("BTCUSDT", "long", 0.1, 100, 90)
+    order = store.register_order("close-fail", "BTCUSDT", "SELL", 0.1)
+    submitted = store.apply_event(
+        order.order_id, event_id="close-fail-submit", status="SUBMITTED",
+        expected_version=order.version,
+    )
+    position = Position(**{**asdict(trader.position), "close_order_id": order.order_id})
+    trader._persist_state(position=position)
+    trader.position = position
+    before = (trader.balance, trader.position.quantity, trader.position.entry_fee)
+    monkeypatch.setattr(store, "commit_account_partial_fill", lambda *a, **k: (_ for _ in ()).throw(OSError("db down")))
+    with pytest.raises(RuntimeError):
+        trader.apply_partial_close_fill(
+            order.order_id, 0.05, 110,
+            expected_order_version=submitted.version,
+            event_id="close-fail-fill",
+        )
+    assert (trader.balance, trader.position.quantity, trader.position.entry_fee) == before
+    assert store.get_order(order.order_id).status == "SUBMITTED"
+
+
+def test_partial_close_rejects_wrong_order_direction_and_overlapping_position(tmp_path):
+    store = PaperOrderStateStore(tmp_path / "partial-close-invalid.sqlite3")
+    trader = PaperTrader(
+        initial_balance=200, fee_rate=0, slippage_rate=0,
+        state_store=store, account_key="partial-close-invalid",
+    )
+    trader.open_position("BTCUSDT", "long", 0.1, 100, 90)
+    order = store.register_order("wrong-close", "BTCUSDT", "BUY", 0.1)
+    submitted = store.apply_event(
+        order.order_id, event_id="wrong-close-submit", status="SUBMITTED",
+        expected_version=order.version,
+    )
+    position = Position(**{**asdict(trader.position), "close_order_id": order.order_id})
+    trader._persist_state(position=position)
+    trader.position = position
+    with pytest.raises(ValueError, match="方向"):
+        trader.apply_partial_close_fill(
+            order.order_id, 0.05, 110,
+            expected_order_version=submitted.version,
+            event_id="wrong-close-fill",
+        )
+    assert trader.position.quantity == 0.1
+
