@@ -32,6 +32,8 @@ class BinanceFuturesWebSocket:
         anomaly_threshold_pct=None,
         market_data_cache=None,
         anomaly_candidate_timeout=DEFAULT_ANOMALY_CANDIDATE_TIMEOUT,
+        on_gap=None,
+        max_event_gap_ms=15_000,
     ):
         selected_symbols = SYMBOLS if symbols is None else symbols
 
@@ -76,7 +78,18 @@ class BinanceFuturesWebSocket:
             if not isinstance(market_data_cache, MarketDataCache):
                 raise ValueError("market_data_cache 必须是 MarketDataCache 实例")
 
+        if (
+            isinstance(max_event_gap_ms, bool)
+            or not isinstance(max_event_gap_ms, int)
+            or max_event_gap_ms < 1_000
+        ):
+            raise ValueError("max_event_gap_ms必须是至少1000毫秒的整数")
+        if on_gap is not None and not callable(on_gap):
+            raise ValueError("on_gap必须是可调用对象")
+
         self.on_price = on_price
+        self.on_gap = on_gap
+        self.max_event_gap_ms = max_event_gap_ms
         self.anomaly_threshold_pct = anomaly_threshold_pct
 
         self.anomaly_candidate_timeout = float(
@@ -167,88 +180,107 @@ class BinanceFuturesWebSocket:
                 status = "success"
                 should_update_price = True
 
-                # 未启用异常价格检测
-                if self.anomaly_threshold_pct is None:
+                previous_timestamp = self.last_timestamps.get(symbol)
+                gap_ms = (
+                    timestamp - previous_timestamp
+                    if previous_timestamp is not None
+                    else 0
+                )
+                event_gap = (
+                    previous_timestamp is not None
+                    and gap_ms > self.max_event_gap_ms
+                )
 
-                    self.last_prices[symbol] = price
-                    self.anomaly_candidates.pop(symbol, None)
-                    self.anomaly_candidate_times.pop(symbol, None)
-
-                # 首次收到该币种行情，建立价格基准
-                elif previous_price is None:
-
-                    self.last_prices[symbol] = price
-                    self.anomaly_candidates.pop(symbol, None)
-                    self.anomaly_candidate_times.pop(symbol, None)
-
+                if event_gap:
+                    # A ticker event gap is not proof of a specific missing trade.
+                    # Do not publish this tick as trusted data until the caller
+                    # has reconciled the symbol through a public REST snapshot.
+                    status = "gap"
+                    should_update_price = False
                 else:
-
-                    current_time = time.monotonic()
-
-                    candidate_price = self.anomaly_candidates.get(symbol)
-                    candidate_time = self.anomaly_candidate_times.get(symbol)
-
-                    # 异常候选超时，清除旧候选
-                    if (
-                        candidate_price is not None
-                        and candidate_time is not None
-                        and current_time - candidate_time
-                        >= self.anomaly_candidate_timeout
-                    ):
+                    # 未启用异常价格检测
+                    if self.anomaly_threshold_pct is None:
+    
+                        self.last_prices[symbol] = price
                         self.anomaly_candidates.pop(symbol, None)
                         self.anomaly_candidate_times.pop(symbol, None)
-
-                        candidate_price = None
-                        candidate_time = None
-
-                    if candidate_price is not None:
-
-                        # 新价格与候选价格接近，确认新区间
-                        if not is_price_jump(
-                            candidate_price,
-                            price,
-                            self.anomaly_threshold_pct,
-                        ):
-                            self.last_prices[symbol] = price
-
-                            self.anomaly_candidates.pop(symbol, None)
-                            self.anomaly_candidate_times.pop(symbol, None)
-
-                        # 价格回到原来的正常区间
-                        elif not is_price_jump(
-                            previous_price,
-                            price,
-                            self.anomaly_threshold_pct,
-                        ):
-                            self.last_prices[symbol] = price
-
-                            self.anomaly_candidates.pop(symbol, None)
-                            self.anomaly_candidate_times.pop(symbol, None)
-
-                        # 仍然无法确认价格变化
-                        else:
-                            price_anomaly = True
-                            status = "anomaly"
-                            should_update_price = False
-
+    
+                    # 首次收到该币种行情，建立价格基准
+                    elif previous_price is None:
+    
+                        self.last_prices[symbol] = price
+                        self.anomaly_candidates.pop(symbol, None)
+                        self.anomaly_candidate_times.pop(symbol, None)
+    
                     else:
-
-                        # 发现新的异常价格候选
-                        if is_price_jump(
-                            previous_price,
-                            price,
-                            self.anomaly_threshold_pct,
+    
+                        current_time = time.monotonic()
+    
+                        candidate_price = self.anomaly_candidates.get(symbol)
+                        candidate_time = self.anomaly_candidate_times.get(symbol)
+    
+                        # 异常候选超时，清除旧候选
+                        if (
+                            candidate_price is not None
+                            and candidate_time is not None
+                            and current_time - candidate_time
+                            >= self.anomaly_candidate_timeout
                         ):
-                            self.anomaly_candidates[symbol] = price
-                            self.anomaly_candidate_times[symbol] = current_time
-
-                            price_anomaly = True
-                            status = "anomaly"
-                            should_update_price = False
-
+                            self.anomaly_candidates.pop(symbol, None)
+                            self.anomaly_candidate_times.pop(symbol, None)
+    
+                            candidate_price = None
+                            candidate_time = None
+    
+                        if candidate_price is not None:
+    
+                            # 新价格与候选价格接近，确认新区间
+                            if not is_price_jump(
+                                candidate_price,
+                                price,
+                                self.anomaly_threshold_pct,
+                            ):
+                                self.last_prices[symbol] = price
+    
+                                self.anomaly_candidates.pop(symbol, None)
+                                self.anomaly_candidate_times.pop(symbol, None)
+    
+                            # 价格回到原来的正常区间
+                            elif not is_price_jump(
+                                previous_price,
+                                price,
+                                self.anomaly_threshold_pct,
+                            ):
+                                self.last_prices[symbol] = price
+    
+                                self.anomaly_candidates.pop(symbol, None)
+                                self.anomaly_candidate_times.pop(symbol, None)
+    
+                            # 仍然无法确认价格变化
+                            else:
+                                price_anomaly = True
+                                status = "anomaly"
+                                should_update_price = False
+    
                         else:
-                            self.last_prices[symbol] = price
-
+    
+                            # 发现新的异常价格候选
+                            if is_price_jump(
+                                previous_price,
+                                price,
+                                self.anomaly_threshold_pct,
+                            ):
+                                self.anomaly_candidates[symbol] = price
+                                self.anomaly_candidate_times[symbol] = current_time
+    
+                                price_anomaly = True
+                                status = "anomaly"
+                                should_update_price = False
+    
+                            else:
+                                self.last_prices[symbol] = price
+    
+    
                 # 只有正常价格才能更新缓存和监控器
                 if should_update_price:
 
@@ -270,7 +302,23 @@ class BinanceFuturesWebSocket:
                 "timestamp": timestamp,
                 "status": status,
                 "price_anomaly": price_anomaly,
+                "gap_ms": gap_ms,
             }
+
+            if event_gap and self.on_gap:
+                try:
+                    self.on_gap({
+                        "symbol": symbol,
+                        "previous_timestamp": previous_timestamp,
+                        "timestamp": timestamp,
+                        "gap_ms": gap_ms,
+                        "requires_rest_reconciliation": True,
+                    })
+                except Exception as error:
+                    print("行情缺口回调处理失败：", error)
+
+            if event_gap:
+                print("检测到 WebSocket 行情事件缺口，当前 tick 未写入可信缓存：", result)
 
             if price_anomaly:
                 print("检测到价格异常跳变，暂不更新缓存：", result)
