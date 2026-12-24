@@ -3317,3 +3317,63 @@ def test_service_close_refuses_to_release_lease_if_guard_wont_stop(monkeypatch):
 
     # 关闭失败时不应先停止租约心跳，避免守护线程仍可能写账却失去租约保护。
     assert service._lease_heartbeat_stop.is_set() is False
+
+
+
+def test_execution_readiness_blocks_unresolved_order_after_restart(tmp_path):
+    service, trader, store = make_store_backed_service(tmp_path)
+    registered = service.register_partial_open_order(
+        "BTCUSDT", "long", 0.02, stop_loss=95,
+    )
+    assert registered["status"] == "submitted"
+
+    readiness = service.get_execution_readiness()
+
+    assert readiness["status"] == "reconciliation_required"
+    assert registered["order_id"] in readiness["active_order_ids"]
+    assert trader.position is None
+
+
+def test_execution_readiness_requires_explicit_refresh_for_stale_worker(tmp_path):
+    store = PaperOrderStateStore(tmp_path / "stale-worker-readiness.sqlite3")
+    primary_trader = PaperTrader(
+        initial_balance=200, fee_rate=0, slippage_rate=0,
+        state_store=store, account_key="stale-worker-readiness",
+    )
+    primary = PaperTradingService(
+        trading_engine=TradingEngine(paper_trader=primary_trader),
+        order_state_store=store, account_key="stale-worker-readiness",
+    )
+    stale_trader = PaperTrader(
+        initial_balance=200, fee_rate=0, slippage_rate=0,
+        state_store=store, account_key="stale-worker-readiness",
+    )
+    stale = PaperTradingService(
+        trading_engine=TradingEngine(paper_trader=stale_trader),
+        order_state_store=store, account_key="stale-worker-readiness",
+    )
+
+    primary_trader.open_position(
+        "BTCUSDT", "long", 0.1, 100, 95,
+    )
+    readiness = stale.get_execution_readiness()
+
+    assert readiness["status"] == "reconciliation_required"
+    assert readiness["worker_account_version"] < readiness["persisted_account_version"]
+    refreshed = stale.refresh_account_from_store()
+    assert refreshed["status"] == "refreshed"
+    assert stale.get_execution_readiness()["status"] == "ready"
+    assert stale_trader.position.symbol == "BTCUSDT"
+
+
+def test_execution_readiness_fails_closed_when_snapshot_unavailable(tmp_path, monkeypatch):
+    service, trader, store = make_store_backed_service(tmp_path)
+
+    def unavailable(_account_key):
+        raise OSError("simulated SQLite read failure")
+
+    monkeypatch.setattr(store, "load_account_snapshot", unavailable)
+    readiness = service.get_execution_readiness()
+
+    assert readiness["status"] == "reconciliation_required"
+    assert "不可读取" in readiness["reason"]
