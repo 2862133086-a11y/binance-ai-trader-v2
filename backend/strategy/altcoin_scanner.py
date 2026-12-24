@@ -9,7 +9,10 @@ import json
 import math
 import sys
 
-from backend.market_data.binance_futures import get_futures_24h_tickers
+from backend.market_data.binance_futures import (
+    get_futures_24h_tickers,
+    get_futures_leverage_context,
+)
 from backend.market_data.kline_provider import BinanceKlineProvider
 from backend.strategy.altcoin_anomaly import analyze_altcoin_anomaly
 
@@ -37,6 +40,7 @@ class AltcoinAnomalyScanner:
         kline_provider=None,
         alert_score_threshold=60.0,
         ticker_source=None,
+        leverage_context_source=None,
     ):
         if kline_provider is None:
             kline_provider = BinanceKlineProvider()
@@ -59,9 +63,15 @@ class AltcoinAnomalyScanner:
         if not callable(ticker_source):
             raise ValueError("ticker_source必须可调用")
 
+        if leverage_context_source is None:
+            leverage_context_source = get_futures_leverage_context
+        if not callable(leverage_context_source):
+            raise ValueError("leverage_context_source必须可调用")
+
         self.kline_provider = kline_provider
         self.alert_score_threshold = float(alert_score_threshold)
         self.ticker_source = ticker_source
+        self.leverage_context_source = leverage_context_source
 
     @staticmethod
     def _validate_symbol(symbol):
@@ -323,14 +333,64 @@ class AltcoinAnomalyScanner:
             item["symbol"]: item
             for item in selected
         }
+        leverage_context_errors = 0
+        leverage_period = (
+            interval
+            if interval in {
+                "5m", "15m", "30m", "1h", "2h",
+                "4h", "6h", "12h", "1d",
+            }
+            else "5m"
+        )
         for item in result["results"]:
             item["market_context"] = context_by_symbol.get(
                 item.get("symbol")
             )
+            if item.get("status") != "success":
+                continue
+
+            try:
+                leverage_context = self.leverage_context_source(
+                    item["symbol"],
+                    period=leverage_period,
+                    limit=12,
+                )
+            except Exception as error:
+                leverage_context = {
+                    "status": "error",
+                    "message": str(error),
+                }
+
+            if (
+                not isinstance(leverage_context, dict)
+                or leverage_context.get("status") != "success"
+                or leverage_context.get("symbol") != item["symbol"]
+            ):
+                leverage_context_errors += 1
+                item["leverage_context"] = {
+                    "status": "error",
+                    "message": (
+                        leverage_context.get(
+                            "message",
+                            "杠杆背景数据无效",
+                        )
+                        if isinstance(leverage_context, dict)
+                        else "杠杆背景数据格式无效"
+                    ),
+                }
+            else:
+                item["leverage_context"] = leverage_context
+
+        if (
+            leverage_context_errors
+            and result.get("status") == "success"
+        ):
+            result["status"] = "partial"
 
         return {
             **result,
             "candidate_count": len(candidates),
+            "leverage_context_error_count": leverage_context_errors,
             "selected_symbols": [
                 item["symbol"]
                 for item in selected
