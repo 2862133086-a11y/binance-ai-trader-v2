@@ -344,8 +344,8 @@ class PaperTradingRuntime:
 def main(argv: Sequence[str] | None = None) -> int:
     del argv  # Reserved for future CLI flags; configuration is environment-only.
     install_secret_redaction()
-    enforce_paper_only_mode()
     try:
+        enforce_paper_only_mode()
         config = PaperRuntimeConfig.from_env()
         runtime = PaperTradingRuntime(config)
     except Exception as error:
