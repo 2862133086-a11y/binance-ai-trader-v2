@@ -39,6 +39,15 @@ def main(argv=None):
             "message": fetched.get("message", "K线下载失败"),
         }, ensure_ascii=False))
         return 1
+    if not fetched.get("data"):
+        print(json.dumps({
+            "status": "empty",
+            "market": args.market,
+            "symbol": args.symbol.strip().upper(),
+            "interval": args.interval,
+            "message": "指定时间范围没有可归档的已收盘K线",
+        }, ensure_ascii=False))
+        return 0
 
     store = KlineArchiveStore(args.database)
     archived = store.append_klines(
