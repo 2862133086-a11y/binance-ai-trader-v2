@@ -114,8 +114,8 @@ def get_historical_funding_settlement_events(
         # 避免无效批次触发多余公共API请求。
         records = []
         for index, (timestamp, rate, mark_price) in enumerate(validated_funding):
-            candle_start = timestamp - 60_000
-            candle_end = timestamp - 1
+            candle_start = (timestamp // 60_000 - 1) * 60_000
+            candle_end = candle_start + 59_999
             spot_query = urlencode({
                 "symbol": symbol,
                 "interval": "1m",
@@ -145,6 +145,7 @@ def get_historical_funding_settlement_events(
             if (
                 candle_open != candle_start
                 or candle_close != candle_end
+                or candle_close >= timestamp
                 or not _finite_positive(spot_close)
             ):
                 raise ValueError(f"第{index}条结算前现货K线时间或收盘价无效")
