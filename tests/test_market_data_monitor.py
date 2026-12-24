@@ -227,20 +227,21 @@ def test_mixed_timestamp_units_still_reject_older_data():
 
 def test_monitor_snapshot_reports_counts_and_stale_symbols():
     monitor = MarketDataMonitor(max_delay=10)
+    now = time.time()
     assert monitor.check({
         "symbol": "BTCUSDT", "price": 100,
-        "timestamp": 1_000_000,
+        "timestamp": now,
     })
     assert not monitor.check({
         "symbol": "BTCUSDT", "price": 101,
-        "timestamp": 1_000_000,
+        "timestamp": now,
     })
     assert not monitor.check({
         "symbol": "ETHUSDT", "price": 0,
-        "timestamp": 1_000_001,
+        "timestamp": now,
     })
 
-    healthy = monitor.snapshot(now_ms=1_005_000)
+    healthy = monitor.snapshot(now_ms=int((now + 5) * 1000))
     assert healthy["status"] == "healthy"
     assert healthy["received_count"] == 3
     assert healthy["accepted_count"] == 1
@@ -248,7 +249,7 @@ def test_monitor_snapshot_reports_counts_and_stale_symbols():
     assert healthy["rejected_by_reason"]["duplicate_or_old"] == 1
     assert healthy["rejected_by_reason"]["invalid_price"] == 1
 
-    stale = monitor.snapshot(now_ms=1_020_000)
+    stale = monitor.snapshot(now_ms=int((now + 20) * 1000))
     assert stale["status"] == "degraded"
     assert stale["symbols"]["BTCUSDT"]["status"] == "stale"
     assert stale["alerts"][0]["type"] == "stale_market_data"
