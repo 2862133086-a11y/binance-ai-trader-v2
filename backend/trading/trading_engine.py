@@ -612,19 +612,27 @@ class TradingEngine:
                     "order_book_audit": order_book_audit,
                 }
 
+            # PaperTrader还会对订单簿参考成交价施加模拟开仓滑点；
+            # 最低RR必须按最终模拟成交价核验，不能只按参考价核验。
             if side == "long":
+                actual_entry_price = reference_entry_price * (
+                    1 + self.paper_trader.slippage_rate
+                )
                 execution_risk_distance = (
-                    reference_entry_price - stop_loss
+                    actual_entry_price - stop_loss
                 )
                 execution_reward_distance = (
-                    take_profit - reference_entry_price
+                    take_profit - actual_entry_price
                 )
             else:
+                actual_entry_price = reference_entry_price * (
+                    1 - self.paper_trader.slippage_rate
+                )
                 execution_risk_distance = (
-                    stop_loss - reference_entry_price
+                    stop_loss - actual_entry_price
                 )
                 execution_reward_distance = (
-                    reference_entry_price - take_profit
+                    actual_entry_price - take_profit
                 )
 
             if (
