@@ -413,18 +413,41 @@ class BinanceKlineProvider:
         symbol,
         interval="5m",
         limit=500,
+        start_time_ms=None,
+        end_time_ms=None,
     ):
         """从币安获取并检查已经收盘的历史 K 线。"""
 
         symbol = self._validate_symbol(symbol)
         interval = self._validate_interval(interval)
         limit = self._validate_limit(limit)
+        for field, value in (
+            ("start_time_ms", start_time_ms),
+            ("end_time_ms", end_time_ms),
+        ):
+            if value is not None and (
+                isinstance(value, bool)
+                or not isinstance(value, int)
+                or value < 0
+            ):
+                raise ValueError(f"{field}必须是非负毫秒整数")
+        if (
+            start_time_ms is not None
+            and end_time_ms is not None
+            and start_time_ms > end_time_ms
+        ):
+            raise ValueError("start_time_ms不能晚于end_time_ms")
 
-        params = urlencode({
+        request_params = {
             "symbol": symbol,
             "interval": interval,
             "limit": limit,
-        })
+        }
+        if start_time_ms is not None:
+            request_params["startTime"] = start_time_ms
+        if end_time_ms is not None:
+            request_params["endTime"] = end_time_ms
+        params = urlencode(request_params)
 
         request = Request(
             f"{BASE_URL}?{params}",
@@ -545,6 +568,174 @@ class BinanceKlineProvider:
             "interval": interval,
             "count": len(parsed),
             "data": parsed,
+        }
+
+
+    @staticmethod
+    def _next_kline_open_time(last_open_time, interval):
+        """计算下一根K线开盘时间，正确处理自然月周期。"""
+        if interval == "1M":
+            current = datetime.fromtimestamp(
+                last_open_time / 1000,
+                tz=timezone.utc,
+            )
+            if current.month == 12:
+                next_open = datetime(
+                    current.year + 1, 1, 1, tzinfo=timezone.utc,
+                )
+            else:
+                next_open = datetime(
+                    current.year, current.month + 1, 1,
+                    tzinfo=timezone.utc,
+                )
+            return int(next_open.timestamp() * 1000)
+        return last_open_time + KlineIntegrityChecker(interval).interval_ms
+
+    def fetch_klines_range(
+        self,
+        symbol,
+        interval,
+        start_time_ms,
+        end_time_ms,
+        *,
+        limit=1000,
+        max_pages=20,
+    ):
+        """有界分页获取历史K线；任一页或跨页连续性异常时整批失败。"""
+        symbol = self._validate_symbol(symbol)
+        interval = self._validate_interval(interval)
+        limit = self._validate_limit(limit)
+        if (
+            isinstance(start_time_ms, bool)
+            or not isinstance(start_time_ms, int)
+            or start_time_ms < 0
+        ):
+            raise ValueError("start_time_ms必须是非负毫秒整数")
+        if (
+            isinstance(end_time_ms, bool)
+            or not isinstance(end_time_ms, int)
+            or end_time_ms < start_time_ms
+        ):
+            raise ValueError("end_time_ms必须是大于等于start_time_ms的毫秒整数")
+        if (
+            isinstance(max_pages, bool)
+            or not isinstance(max_pages, int)
+            or not 1 <= max_pages <= 100
+        ):
+            raise ValueError("max_pages必须是1到100之间的整数")
+
+        cursor = start_time_ms
+        combined = []
+        pages = 0
+        while cursor <= end_time_ms and pages < max_pages:
+            result = self.fetch_klines(
+                symbol,
+                interval=interval,
+                limit=limit,
+                start_time_ms=cursor,
+                end_time_ms=end_time_ms,
+            )
+            pages += 1
+            if result["status"] != "success":
+                return {
+                    "status": "error",
+                    "message": f"第{pages}页K线获取或完整性检查失败：{result.get('message', '未知错误')}",
+                    "symbol": symbol,
+                    "interval": interval,
+                    "pages": pages,
+                    "count": 0,
+                    "data": [],
+                }
+
+            page_data = result["data"]
+            if not page_data:
+                break
+            if page_data[0]["open_time"] < cursor:
+                return {
+                    "status": "error",
+                    "message": "分页响应早于请求游标，拒绝拼接",
+                    "symbol": symbol,
+                    "interval": interval,
+                    "pages": pages,
+                    "count": 0,
+                    "data": [],
+                }
+            if page_data[-1]["open_time"] > end_time_ms:
+                return {
+                    "status": "error",
+                    "message": "分页响应超出请求结束时间，拒绝拼接",
+                    "symbol": symbol,
+                    "interval": interval,
+                    "pages": pages,
+                    "count": 0,
+                    "data": [],
+                }
+
+            if combined and page_data[0]["open_time"] <= combined[-1]["open_time"]:
+                return {
+                    "status": "error",
+                    "message": "分页K线重复或时间倒退，拒绝拼接",
+                    "symbol": symbol,
+                    "interval": interval,
+                    "pages": pages,
+                    "count": 0,
+                    "data": [],
+                }
+
+            combined.extend(page_data)
+            next_cursor = self._next_kline_open_time(
+                page_data[-1]["open_time"], interval,
+            )
+            if next_cursor <= cursor:
+                return {
+                    "status": "error",
+                    "message": "分页游标未向前推进，拒绝继续请求",
+                    "symbol": symbol,
+                    "interval": interval,
+                    "pages": pages,
+                    "count": 0,
+                    "data": [],
+                }
+            cursor = next_cursor
+
+            if len(page_data) < limit:
+                break
+
+        if cursor <= end_time_ms and pages >= max_pages:
+            return {
+                "status": "error",
+                "message": "达到最大分页次数，数据范围可能不完整",
+                "symbol": symbol,
+                "interval": interval,
+                "pages": pages,
+                "count": 0,
+                "data": [],
+            }
+
+        if combined:
+            now_ms = int(time.time() * 1000)
+            integrity = self._validate_integrity(
+                combined, interval, now_ms,
+            )
+            if not integrity["valid"]:
+                return {
+                    "status": "error",
+                    "message": "跨页K线完整性检查失败：" + "；".join(integrity["errors"]),
+                    "symbol": symbol,
+                    "interval": interval,
+                    "pages": pages,
+                    "count": 0,
+                    "data": [],
+                }
+
+        return {
+            "status": "success",
+            "message": "历史K线分页获取并完成跨页校验",
+            "symbol": symbol,
+            "interval": interval,
+            "pages": pages,
+            "count": len(combined),
+            "data": combined,
         }
 
     def fetch_and_cache(
