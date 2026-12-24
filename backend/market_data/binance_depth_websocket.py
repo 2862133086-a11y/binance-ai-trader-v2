@@ -292,8 +292,10 @@ class BinanceFuturesDepthWebSocket:
     def stop(self):
         with self._lock:
             self._stop_event.set()
+            self.connected = False
             self._connection_epoch += 1
             app = self._ws_app
+        self._invalidate_all_books("深度 WebSocket 已停止，本地订单簿失效", "stopped")
         if app is not None:
             try:
                 app.close()
