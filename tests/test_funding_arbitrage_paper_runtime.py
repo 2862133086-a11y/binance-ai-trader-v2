@@ -304,3 +304,46 @@ def test_paper_runtime_config_validates_settlement_batch_limit():
         max_settlement_events_per_cycle=25,
     )
     assert config.max_settlement_events_per_cycle == 25
+
+def test_paper_runtime_halts_insolvent_account_with_open_position(tmp_path):
+    runtime, trader, research, store = make_runtime(tmp_path, [])
+    trader.position = {"symbol": "BTCUSDT"}
+    trader.balance = 0
+    trader.bankrupt = True
+    scheduler = FakeSettlementScheduler({"status": "no_new_events"})
+    runtime.settlement_scheduler = scheduler
+
+    result = runtime.run_once()
+
+    assert result["status"] == "reconciliation_required"
+    assert runtime.stop_event.is_set()
+    assert scheduler.calls == 0
+    assert research.calls == 0
+    store.close()
+
+
+def test_paper_runtime_halts_if_settlement_exhausts_equity(tmp_path):
+    runtime, trader, research, store = make_runtime(tmp_path, [])
+    trader.position = {"symbol": "BTCUSDT"}
+
+    class InsolventSettlement:
+        def run_once(self):
+            trader.balance = 0
+            trader.bankrupt = True
+            return {"status": "settled", "count": 1}
+
+    runtime.settlement_scheduler = InsolventSettlement()
+    result = runtime.run_once()
+
+    assert result["status"] == "reconciliation_required"
+    assert runtime.stop_event.is_set()
+    assert research.calls == 0
+    store.close()
+
+
+def test_paper_runtime_reads_settlement_batch_limit_from_env():
+    config = FundingPaperExecutionConfig.from_env({
+        "FUNDING_PAPER_EXECUTION_ENABLED": "true",
+        "FUNDING_PAPER_SETTLEMENT_MAX_EVENTS_PER_CYCLE": "12",
+    })
+    assert config.max_settlement_events_per_cycle == 12
