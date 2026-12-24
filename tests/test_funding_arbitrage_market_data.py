@@ -275,3 +275,55 @@ def test_snapshot_exposes_source_observation_timestamps(monkeypatch):
     assert result["perpetual_observed_at_ms"] > 0
     assert result["source_timestamp_skew_ms"] <= 10_000
     assert isinstance(result["basis_alerts"], list)
+
+
+def test_risk_market_snapshot_uses_only_spot_and_perpetual_price_endpoints(monkeypatch):
+    payloads = responses()
+    calls = []
+    iterator = iter(payloads)
+    monkeypatch.setattr(
+        market,
+        "_get_json",
+        lambda url: (calls.append(url), next(iterator))[1],
+    )
+
+    result = market.get_funding_arbitrage_risk_market_snapshot("btcusdt")
+
+    assert result["status"] == "success"
+    assert result["symbol"] == "BTCUSDT"
+    assert result["spot_price"] == 100_000.0
+    assert result["perpetual_mark_price"] == 100_010.0
+    assert len(calls) == 2
+    assert all("fundingInfo" not in url for url in calls)
+
+
+def test_risk_market_snapshot_rejects_stale_perpetual_price(monkeypatch):
+    patch_responses(monkeypatch, responses(premium_time_offset_ms=-31_000))
+
+    result = market.get_funding_arbitrage_risk_market_snapshot("BTCUSDT")
+
+    assert result["status"] == "error"
+    assert "过期" in result["message"]
+
+
+def test_risk_market_snapshot_rejects_mismatched_symbol(monkeypatch):
+    payloads = responses()
+    payloads[0]["symbol"] = "ETHUSDT"
+    patch_responses(monkeypatch, payloads)
+
+    result = market.get_funding_arbitrage_risk_market_snapshot("BTCUSDT")
+
+    assert result["status"] == "error"
+    assert "交易对不匹配" in result["message"]
+
+
+def test_risk_market_snapshot_reports_public_network_failure(monkeypatch):
+    def fail(_url):
+        raise URLError("offline")
+
+    monkeypatch.setattr(market, "_get_json", fail)
+
+    result = market.get_funding_arbitrage_risk_market_snapshot("BTCUSDT")
+
+    assert result["status"] == "error"
+    assert "网络错误" in result["message"]
