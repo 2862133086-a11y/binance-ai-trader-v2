@@ -611,3 +611,25 @@ def test_fee_ratio_overflow_is_rejected():
 
     with pytest.raises(ValueError):
         calculate_backtest_metrics(result)
+def test_profit_ratios_overflow_are_rejected():
+    """平均盈亏比和盈利因子溢出时应拒绝无效结果。"""
+    result = make_result(
+        trades=[
+            make_trade(
+                1e307,
+                1.1e308,
+                gross_pnl=1e307,
+                fees=0,
+            ),
+            make_trade(
+                -1e-308,
+                1.1e308,
+                gross_pnl=-1e-308,
+                fees=0,
+            ),
+        ],
+        initial_balance=1e308,
+    )
+
+    with pytest.raises(ValueError):
+        calculate_backtest_metrics(result)
