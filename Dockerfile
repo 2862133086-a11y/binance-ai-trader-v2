@@ -8,11 +8,10 @@ WORKDIR /app
 COPY requirements.txt /app/requirements.txt
 RUN python -m pip install --no-cache-dir --upgrade pip \
     && python -m pip install --no-cache-dir -r /app/requirements.txt \
-    && useradd --uid 10001 --create-home --shell /usr/sbin/nologin app \
     && mkdir -p /app/data \
-    && chown -R app:app /app
+    && chown -R 10001:10001 /app
 
-COPY --chown=app:app backend /app/backend
+COPY --chown=10001:10001 backend /app/backend
 
 USER 10001:10001
 
