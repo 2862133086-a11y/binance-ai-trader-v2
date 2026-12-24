@@ -8,7 +8,10 @@
 import math
 import time
 
-from backend.market_data.data_validator import validate_market_data
+from backend.market_data.data_validator import (
+    validate_market_data,
+    validate_timestamp,
+)
 from backend.market_data.kline_integrity_checker import (
     INTERVAL_MS,
     KlineIntegrityChecker,
@@ -16,6 +19,7 @@ from backend.market_data.kline_integrity_checker import (
 from backend.risk.dynamic_stop_loss import calculate_dynamic_stop
 from backend.risk.position_sizer import calculate_position_size
 from backend.risk.short_guard import check_short_permission
+from backend.strategy.order_book_analyzer import analyze_order_book
 from backend.strategy.atr_analyzer import analyze_atr
 from backend.strategy.decision_engine import make_decision
 from backend.strategy.liquidity_analyzer import analyze_liquidity
@@ -309,6 +313,7 @@ class TradingEngine:
         entry_price,
         entry_timestamp,
         entry_symbol,
+        order_book,
     ):
         """将已批准的分析建议送入模拟交易账户。
 
@@ -384,6 +389,20 @@ class TradingEngine:
                 "reason": "最新行情无效、过期或时间戳位于未来",
             }
 
+        if (
+            not isinstance(order_book, dict)
+            or order_book.get("status") != "success"
+            or order_book.get("symbol") != symbol
+            or not validate_timestamp(
+                order_book.get("timestamp"),
+                max_delay=self.max_market_data_delay,
+            )
+        ):
+            return {
+                "status": "rejected",
+                "reason": "订单簿缺失、币种不匹配或行情已过期",
+            }
+
         current_price = analysis.get("current_price")
         atr = analysis.get("atr")
         stop_loss = analysis.get("stop_loss")
@@ -428,6 +447,20 @@ class TradingEngine:
                     "reason": "风险限制下无法计算出有效仓位",
                 }
 
+            order_book_audit = analyze_order_book(
+                order_book,
+                side=side,
+                quantity=sized["quantity"],
+                is_altcoin=is_altcoin,
+            )
+
+            if not order_book_audit["allowed"]:
+                return {
+                    "status": "rejected",
+                    "reason": "订单簿风险审核未通过",
+                    "order_book_audit": order_book_audit,
+                }
+
             position = self.paper_trader.open_position(
                 symbol=symbol,
                 side=side,
@@ -454,6 +487,7 @@ class TradingEngine:
             "risk_amount": sized["risk_amount"],
             "position_value": sized["position_value"],
             "is_altcoin": position.is_altcoin,
+            "order_book_audit": order_book_audit,
         }
 
     def update_price(self, symbol, market_price, timestamp):
