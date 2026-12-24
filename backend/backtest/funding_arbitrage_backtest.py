@@ -110,10 +110,9 @@ def run_funding_arbitrage_backtest(
             if not _valid_number(mark) or mark <= 0:
                 raise ValueError(f"第{index}条资金费结算标记价格无效")
             predicted_rate = signal.get("predicted_funding_rate")
-            if _valid_number(predicted_rate) and predicted_rate < 0:
-                spot_settlement_price = event.get("spot_price")
-                if not _valid_number(spot_settlement_price) or spot_settlement_price <= 0:
-                    raise ValueError(f"第{index}条现货空头资金费事件缺少有效现货价格")
+            spot_settlement_price = event.get("spot_price")
+            if not _valid_number(spot_settlement_price) or spot_settlement_price <= 0:
+                raise ValueError(f"第{index}条资金费事件缺少有效现货价格")
             last_event = ts
 
     trader = FundingArbitragePaperTrader(
@@ -125,6 +124,7 @@ def run_funding_arbitrage_backtest(
         spot_borrow_available=True,
     )
     equity_curve = [float(initial_balance)]
+    equity_curve_timestamps = []
     trades = []
     skipped = []
 
@@ -191,6 +191,20 @@ def run_funding_arbitrage_backtest(
             if settled.get("status") != "settled":
                 failed = settled.get("reason", "实际资金费结算失败")
                 break
+            position = trader.position
+            spot_sign = 1 if position["spot_side"] == "long" else -1
+            perpetual_sign = 1 if position["perpetual_side"] == "long" else -1
+            marked_price_pnl = (
+                (event["spot_price"] - position["spot_entry_price"])
+                * position["spot_quantity"] * spot_sign
+                + (event["mark_price"] - position["perpetual_entry_price"])
+                * position["perpetual_quantity"] * perpetual_sign
+            )
+            marked_equity = trader.balance + marked_price_pnl
+            if not math.isfinite(marked_equity):
+                raise ValueError(f"第{index}笔回测结算时净值计算溢出")
+            equity_curve.append(marked_equity)
+            equity_curve_timestamps.append(event["timestamp_ms"])
         if failed:
             # 不伪造平仓报价；回测记录异常并停止，避免继续输出失真的绩效。
             raise ValueError(f"第{index}笔回测实际资金费入账失败：{failed}")
@@ -222,6 +236,7 @@ def run_funding_arbitrage_backtest(
             "direction": closed["direction"],
         })
         equity_curve.append(trader.balance)
+        equity_curve_timestamps.append(exit_time)
 
     peak = equity_curve[0]
     max_drawdown = 0.0
@@ -246,9 +261,12 @@ def run_funding_arbitrage_backtest(
         "trades": trades,
         "skipped": skipped,
         "equity_curve": [round(value, 8) for value in equity_curve],
+        "equity_curve_timestamps_ms": equity_curve_timestamps,
+        "drawdown_sampling": "initial_balance_plus_funding_settlement_marks_and_trade_exits",
         "warning": (
-            "回测依赖调用方提供的历史预测快照和实际结算事件；"
-            "预测快照必须是当时可得数据。结果未覆盖保证金强平、订单簿冲击、"
+            "回测依赖调用方提供的历史预测快照、资金费结算时现货/永续价格和实际结算事件；"
+            "预测快照必须是当时可得数据。回撤只采样资金费结算时点和交易退出点，"
+            "不等于完整逐分钟/逐笔最大回撤。结果未覆盖保证金强平、订单簿冲击，"
             "借币召回及真实成交延迟，不能视为实盘收益。"
         ),
     }
