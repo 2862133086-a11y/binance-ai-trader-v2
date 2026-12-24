@@ -247,9 +247,10 @@ class PaperTradingService:
                 self.account_lease_owner_id,
                 ttl_seconds=self.account_lease_ttl_seconds,
             )
-        except (ValueError, RuntimeError) as error:
+        except Exception as error:
+            # 存储暂时不可用也必须fail closed；不能让数据库异常穿透账户写入口。
             renewed = False
-            detail = str(error)
+            detail = f"租约续租失败（{type(error).__name__}）"
         else:
             detail = "租约已过期或已被其他服务实例接管"
         if not renewed:
@@ -294,15 +295,16 @@ class PaperTradingService:
         heartbeat = self._lease_heartbeat_thread
         if heartbeat is not None and heartbeat.is_alive():
             heartbeat.join(timeout=max(1.0, min(self.account_lease_ttl_seconds, 5.0)))
-        if not self.require_account_lease or not self._account_lease_acquired:
+        if not self.require_account_lease:
             return False
+        # release是owner-scoped：即使心跳已将本地状态标记为失效，也应尝试清理
+        # 本owner遗留的租约；若已被接管，不会删除新owner的租约。
         released = self.order_state_store.release_account_lease(
             self.account_key, self.account_lease_owner_id
         )
         self._account_lease_acquired = False
-        trader = getattr(self.trading_engine, "paper_trader", None)
-        if trader is not None and getattr(trader, "account_lease_owner_id", None) == self.account_lease_owner_id:
-            trader.account_lease_owner_id = None
+        # 保留PaperTrader中的旧owner标识。租约释放/被接管后，旧trader的直接
+        # 写入仍会被SQLite fencing拒绝，不能通过清空owner退化为无租约写入。
         return released
 
     def evaluate_symbol(
