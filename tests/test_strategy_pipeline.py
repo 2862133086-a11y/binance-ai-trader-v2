@@ -65,6 +65,10 @@ def test_registered_strategy_pipeline_uses_same_data_and_records_hashes(tmp_path
         item["metrics"]["deployment_authorized"] is False
         for item in experiments
     )
+    assert {
+        item["metrics"]["comparison"]["strategy"]
+        for item in experiments
+    } == {"version_1", "version_2"}
 
 
 def test_registered_strategy_pipeline_rejects_bad_dataset_and_versions(tmp_path):
