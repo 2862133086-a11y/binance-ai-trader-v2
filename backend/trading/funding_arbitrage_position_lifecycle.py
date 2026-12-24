@@ -190,16 +190,18 @@ class FundingArbitragePositionLifecycleRuntime:
             margin_context = self.margin_provider(position, account, snapshot)
         except Exception as error:
             return self._result(
-                "pause_and_refresh",
+                "reconciliation_required",
                 f"保证金上下文不可用：{type(error).__name__}",
                 settlement=settlement,
+                automatic_retry_allowed=False,
             )
         required = {"margin_equity_usdt", "maintenance_margin_usdt"}
         if not isinstance(margin_context, dict) or not required.issubset(margin_context):
             return self._result(
-                "pause_and_refresh",
+                "reconciliation_required",
                 "保证金上下文缺少权益或维持保证金数据",
                 settlement=settlement,
+                automatic_retry_allowed=False,
             )
         allowed = required | {
             "max_basis_deviation_rate",
@@ -214,9 +216,10 @@ class FundingArbitragePositionLifecycleRuntime:
         }
         if not set(margin_context).issubset(allowed):
             return self._result(
-                "pause_and_refresh",
+                "reconciliation_required",
                 "保证金上下文包含未知字段，拒绝隐式忽略风险参数",
                 settlement=settlement,
+                automatic_retry_allowed=False,
             )
         if not all(
             self._finite(value)
@@ -224,9 +227,10 @@ class FundingArbitragePositionLifecycleRuntime:
             if key in {"margin_equity_usdt", "maintenance_margin_usdt"}
         ) or margin_context["margin_equity_usdt"] < 0 or margin_context["maintenance_margin_usdt"] <= 0:
             return self._result(
-                "pause_and_refresh",
+                "reconciliation_required",
                 "保证金权益或维持保证金数值无效",
                 settlement=settlement,
+                automatic_retry_allowed=False,
             )
 
         try:
