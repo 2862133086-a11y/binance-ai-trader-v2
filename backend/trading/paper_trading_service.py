@@ -858,7 +858,16 @@ class PaperTradingService:
         lease_error = self._account_lease_guard()
         if lease_error is not None:
             return lease_error
-        order = self.order_state_store.get_order_for_account(self.account_key, order_id)
+        try:
+            order = self.order_state_store.get_order_for_account(
+                self.account_key, order_id
+            )
+        except Exception as error:
+            return {
+                "status": "reconciliation_required",
+                "reason": f"撤单前订单账本不可读取：{type(error).__name__}",
+                "order_id": order_id,
+            }
         if order is None:
             return self._account_scoped_order_missing_result(
                 order_id, purpose="撤单", missing_reason="订单不存在",
@@ -867,6 +876,12 @@ class PaperTradingService:
             intent_record = self.order_state_store.get_order_intent(self.account_key, order_id)
         except ValueError as error:
             return {"status": "reconciliation_required", "reason": f"订单intent损坏：{error}", "order_id": order_id}
+        except Exception as error:
+            return {
+                "status": "reconciliation_required",
+                "reason": f"撤单前订单intent不可读取：{type(error).__name__}",
+                "order_id": order_id,
+            }
         if intent_record is None:
             return {
                 "status": "reconciliation_required",
@@ -887,6 +902,12 @@ class PaperTradingService:
             )
         except (ValueError, RuntimeError) as error:
             return {"status": "reconciliation_required", "reason": str(error), "order_id": order_id}
+        except Exception as error:
+            return {
+                "status": "reconciliation_required",
+                "reason": f"撤单请求提交结果未知：{type(error).__name__}",
+                "order_id": order_id,
+            }
         return {
             "status": "cancel_pending",
             "order_id": order_id,
@@ -900,7 +921,16 @@ class PaperTradingService:
         lease_error = self._account_lease_guard()
         if lease_error is not None:
             return lease_error
-        order = self.order_state_store.get_order_for_account(self.account_key, order_id)
+        try:
+            order = self.order_state_store.get_order_for_account(
+                self.account_key, order_id
+            )
+        except Exception as error:
+            return {
+                "status": "reconciliation_required",
+                "reason": f"撤单确认前订单账本不可读取：{type(error).__name__}",
+                "order_id": order_id,
+            }
         if order is None:
             return self._account_scoped_order_missing_result(
                 order_id, purpose="撤单确认", missing_reason="订单不存在",
@@ -921,6 +951,12 @@ class PaperTradingService:
             return {
                 "status": "reconciliation_required",
                 "reason": f"撤单intent损坏：{error}",
+                "order_id": order_id,
+            }
+        except Exception as error:
+            return {
+                "status": "reconciliation_required",
+                "reason": f"撤单确认前订单intent不可读取：{type(error).__name__}",
                 "order_id": order_id,
             }
         if intent_record is None:
@@ -962,6 +998,12 @@ class PaperTradingService:
             return {
                 "status": "reconciliation_required",
                 "reason": f"原子撤单/持仓解绑失败：{error}",
+                "order_id": order_id,
+            }
+        except Exception as error:
+            return {
+                "status": "reconciliation_required",
+                "reason": f"原子撤单提交结果未知：{type(error).__name__}",
                 "order_id": order_id,
             }
 
