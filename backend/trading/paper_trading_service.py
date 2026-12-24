@@ -85,6 +85,8 @@ class PaperTradingService:
         trading_engine=None,
         price_source=None,
         order_book_source=None,
+        depth_websocket=None,
+        max_depth_book_age_ms=5000,
         market_data_monitor=None,
         max_price_jump_pct=0.05,
         max_altcoin_price_jump_pct=0.03,
@@ -187,6 +189,17 @@ class PaperTradingService:
             if order_book_source is not None
             else get_futures_order_book
         )
+        if depth_websocket is not None and not callable(getattr(depth_websocket, "get_book", None)):
+            raise ValueError("depth_websocket 必须提供 get_book(symbol, max_age_ms=...) 方法")
+        if (
+            isinstance(max_depth_book_age_ms, bool)
+            or not isinstance(max_depth_book_age_ms, int)
+            or not 100 <= max_depth_book_age_ms <= 60_000
+        ):
+            raise ValueError("max_depth_book_age_ms 必须是 100 到 60000 毫秒之间的整数")
+        self.depth_websocket = depth_websocket
+        self.max_depth_book_age_ms = max_depth_book_age_ms
+
         self.market_data_monitor = (
             market_data_monitor
             if market_data_monitor is not None
@@ -543,7 +556,31 @@ class PaperTradingService:
             }
 
         try:
-            order_book = self.order_book_source(symbol)
+            if self.depth_websocket is not None:
+                # 注入的深度流仅允许消费已同步且新鲜的本地订单簿；
+                # stale/gap/error 均 fail closed，绝不回退到另一份 REST 盘口。
+                order_book = self.depth_websocket.get_book(
+                    symbol, max_age_ms=self.max_depth_book_age_ms,
+                )
+                if (
+                    not isinstance(order_book, dict)
+                    or order_book.get("status") != "success"
+                    or order_book.get("synchronized") is not True
+                    or not _valid_nonnegative_timestamp(order_book.get("age_ms"))
+                    or order_book.get("age_ms") > self.max_depth_book_age_ms
+                ):
+                    return {
+                        "status": "rejected",
+                        "reason": (
+                            order_book.get("message", "实时订单簿未同步或已过期")
+                            if isinstance(order_book, dict)
+                            else "实时订单簿返回格式无效"
+                        ),
+                        "stage": "order_book",
+                        "analysis": analysis,
+                    }
+            else:
+                order_book = self.order_book_source(symbol)
         except Exception as error:
             return {
                 "status": "rejected",
