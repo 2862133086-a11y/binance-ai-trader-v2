@@ -136,5 +136,10 @@ def test_invalid_trade_pnl_is_rejected(value):
 def test_naive_datetime_is_rejected():
     manager = AccountRiskManager()
 
-    with pytest.raises(ValueError):
-        manager.can_open(200, now=datetime(2026, 12, 24, 10))
+    result = manager.can_open(
+        200,
+        now=datetime(2026, 12, 24, 10),
+    )
+
+    assert result["allowed"] is False
+    assert "参数无效" in result["reason"]
