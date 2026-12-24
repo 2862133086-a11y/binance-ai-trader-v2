@@ -530,9 +530,9 @@ class BacktestEngine:
         ):
             raise ValueError("平仓计算出现无效数值")
 
-        if new_balance < 0:
-            raise ValueError("平仓后账户余额不能为负数")
-
+        # 简化现货式空单研究回测允许显式记录负余额（未覆盖保证金强平）。
+        # 负余额代表理论负债：回测必须保留该结果，而不是抛异常丢失整段风险数据。
+        # 账户净值归零或为负后，run() 会停止所有后续开仓。
         # 保留原始计算精度，避免多笔交易累计舍入误差。
         self.balance = new_balance
 
@@ -643,7 +643,11 @@ class BacktestEngine:
 
             # 使用上一根K线收盘后产生的信号，
             # 在当前K线开盘时尝试成交。
-            if pending_signal is not None and position is None:
+            if (
+                pending_signal is not None
+                and position is None
+                and self.balance > 0
+            ):
                 position = self._open_position(
                     pending_signal,
                     candle,
@@ -763,6 +767,7 @@ class BacktestEngine:
             if (
                 index < total_candles - 1
                 and position is None
+                and self.balance > 0
                 and index >= cooldown_until_index
             ):
 
@@ -786,6 +791,7 @@ class BacktestEngine:
                 self.balance - self.initial_balance,
                 8,
             ),
+            "bankrupt": self.balance <= 0,
             "total_trades": len(self.trades),
             "trades": self.trades,
             "equity_curve": self.equity_curve,
