@@ -1147,15 +1147,32 @@ class PaperTradingService:
                 event_time=event_time,
             )
         except RuntimeError as error:
-            current_order = self.order_state_store.get_order_for_account(self.account_key, order_id)
+            try:
+                current_order = self.order_state_store.get_order_for_account(
+                    self.account_key, order_id
+                )
+                current_order_status = (
+                    current_order.status if current_order is not None else None
+                )
+                order_read_error = None
+            except Exception as read_error:
+                current_order_status = None
+                order_read_error = type(read_error).__name__
             return {
                 "status": "reconciliation_required",
                 "reason": f"账户/订单版本或SQLite提交不一致，禁止自动重放：{error}",
                 "order_id": order_id,
-                "order_status": current_order.status if current_order is not None else None,
+                "order_status": current_order_status,
+                "order_read_error": order_read_error,
             }
         except (ValueError, KeyError) as error:
             return {"status": "rejected", "reason": str(error), "order_id": order_id}
+        except Exception as error:
+            return {
+                "status": "reconciliation_required",
+                "reason": f"开仓成交提交出现未预期异常，状态未知，禁止重试：{type(error).__name__}",
+                "order_id": order_id,
+            }
         return {
             **result,
             "order_id": order_id,
@@ -1167,7 +1184,16 @@ class PaperTradingService:
         lease_error = self._account_lease_guard()
         if lease_error is not None:
             return lease_error
-        order = self.order_state_store.get_order_for_account(self.account_key, order_id)
+        try:
+            order = self.order_state_store.get_order_for_account(
+                self.account_key, order_id
+            )
+        except Exception as error:
+            return {
+                "status": "reconciliation_required",
+                "reason": f"撤单前订单账本不可读取：{type(error).__name__}",
+                "order_id": order_id,
+            }
         if order is None:
             return self._account_scoped_order_missing_result(
                 order_id, purpose="撤单", missing_reason="订单不存在",
@@ -1176,6 +1202,12 @@ class PaperTradingService:
             intent_record = self.order_state_store.get_order_intent(self.account_key, order_id)
         except ValueError as error:
             return {"status": "reconciliation_required", "reason": f"订单intent损坏：{error}", "order_id": order_id}
+        except Exception as error:
+            return {
+                "status": "reconciliation_required",
+                "reason": f"撤单前订单intent不可读取：{type(error).__name__}",
+                "order_id": order_id,
+            }
         if intent_record is None:
             return {
                 "status": "reconciliation_required",
@@ -1196,6 +1228,12 @@ class PaperTradingService:
             )
         except (ValueError, RuntimeError) as error:
             return {"status": "reconciliation_required", "reason": str(error), "order_id": order_id}
+        except Exception as error:
+            return {
+                "status": "reconciliation_required",
+                "reason": f"撤单请求提交结果未知：{type(error).__name__}",
+                "order_id": order_id,
+            }
         return {
             "status": "cancel_pending",
             "order_id": order_id,
@@ -1209,7 +1247,16 @@ class PaperTradingService:
         lease_error = self._account_lease_guard()
         if lease_error is not None:
             return lease_error
-        order = self.order_state_store.get_order_for_account(self.account_key, order_id)
+        try:
+            order = self.order_state_store.get_order_for_account(
+                self.account_key, order_id
+            )
+        except Exception as error:
+            return {
+                "status": "reconciliation_required",
+                "reason": f"撤单确认前订单账本不可读取：{type(error).__name__}",
+                "order_id": order_id,
+            }
         if order is None:
             return self._account_scoped_order_missing_result(
                 order_id, purpose="撤单确认", missing_reason="订单不存在",
@@ -1230,6 +1277,12 @@ class PaperTradingService:
             return {
                 "status": "reconciliation_required",
                 "reason": f"撤单intent损坏：{error}",
+                "order_id": order_id,
+            }
+        except Exception as error:
+            return {
+                "status": "reconciliation_required",
+                "reason": f"撤单确认前订单intent不可读取：{type(error).__name__}",
                 "order_id": order_id,
             }
         if intent_record is None:
@@ -1254,6 +1307,12 @@ class PaperTradingService:
                 return {
                     "status": "reconciliation_required",
                     "reason": f"撤单幂等回放无法安全恢复账户快照：{error}",
+                    "order_id": order_id,
+                }
+            except Exception as error:
+                return {
+                    "status": "reconciliation_required",
+                    "reason": f"撤单幂等回放结果未知：{type(error).__name__}",
                     "order_id": order_id,
                 }
             if not result.get("idempotent_replay"):
@@ -1304,6 +1363,12 @@ class PaperTradingService:
             return {
                 "status": "reconciliation_required",
                 "reason": f"原子撤单/持仓解绑失败：{error}",
+                "order_id": order_id,
+            }
+        except Exception as error:
+            return {
+                "status": "reconciliation_required",
+                "reason": f"原子撤单提交结果未知：{type(error).__name__}",
                 "order_id": order_id,
             }
 
@@ -1527,6 +1592,12 @@ class PaperTradingService:
             }
         except (ValueError, KeyError) as error:
             return {"status": "rejected", "reason": str(error), "order_id": order_id}
+        except Exception as error:
+            return {
+                "status": "reconciliation_required",
+                "reason": f"平仓成交提交出现未预期异常，状态未知，禁止重试：{type(error).__name__}",
+                "order_id": order_id,
+            }
         return {**result, "order_id": order_id}
 
     def _make_close_order_callback(self, order_context):
