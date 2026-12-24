@@ -44,7 +44,7 @@ def analyze_liquidity_sweep(
         raise ValueError("volume_period必须是正整数")
     if not _valid_ratio(min_sweep_ratio, lower=0, upper=0.05):
         raise ValueError("min_sweep_ratio必须大于0且不超过5%")
-    if not _valid_ratio(min_wick_ratio, lower=0, upper=1, lower_open=True):
+    if not _valid_ratio(min_wick_ratio, lower=0, upper=1, lower_open=False):
         raise ValueError("min_wick_ratio必须大于0且不超过1")
     if not _valid_ratio(min_volume_ratio, lower=0, upper=100, lower_open=True):
         raise ValueError("min_volume_ratio必须大于0且不超过100")
