@@ -60,8 +60,9 @@ class BinanceFuturesDepthWebSocket:
         self.websocket_app_factory = websocket_app_factory or websocket.WebSocketApp
 
         self._lock = threading.RLock()
-        self._snapshot_inflight = set()
+        self._snapshot_inflight = {}
         self._snapshot_threads = {}
+        self._connection_epoch = 0
         self._stop_event = threading.Event()
         self._ws_app = None
         self.connected = False
@@ -101,25 +102,29 @@ class BinanceFuturesDepthWebSocket:
 
     def _schedule_snapshot(self, symbol, reason):
         with self._lock:
-            if self._stop_event.is_set() or symbol in self._snapshot_inflight:
+            if self._stop_event.is_set():
                 return False
-            self._snapshot_inflight.add(symbol)
+            epoch = self._connection_epoch
+            if self._snapshot_inflight.get(symbol) == epoch:
+                return False
+            self._snapshot_inflight[symbol] = epoch
             worker = threading.Thread(
                 target=self._snapshot_worker,
-                args=(symbol, reason),
-                name=f"depth-snapshot-{symbol.lower()}",
+                args=(symbol, reason, epoch),
+                name=f"depth-snapshot-{symbol.lower()}-{epoch}",
                 daemon=True,
             )
-            self._snapshot_threads[symbol] = worker
+            self._snapshot_threads[(symbol, epoch)] = worker
             worker.start()
             return True
 
-    def _snapshot_worker(self, symbol, reason):
+    def _snapshot_worker(self, symbol, reason, epoch):
         last_error = None
         try:
             for attempt in range(self.snapshot_retries + 1):
-                if self._stop_event.is_set():
-                    return
+                with self._lock:
+                    if self._stop_event.is_set() or epoch != self._connection_epoch:
+                        return
                 try:
                     raw = self.snapshot_fetcher(symbol)
                     if not isinstance(raw, dict):
@@ -130,7 +135,12 @@ class BinanceFuturesDepthWebSocket:
                             "bids": raw.get("bids"),
                             "asks": raw.get("asks"),
                         }
-                    result = self.synchronizers[symbol].load_snapshot(raw)
+                    # Keep the epoch check and snapshot application atomic with
+                    # disconnect/reconnect transitions.
+                    with self._lock:
+                        if self._stop_event.is_set() or epoch != self._connection_epoch:
+                            return
+                        result = self.synchronizers[symbol].load_snapshot(raw)
                     if result.get("status") == "synchronized":
                         self._publish_book(symbol)
                         return
@@ -139,6 +149,9 @@ class BinanceFuturesDepthWebSocket:
                     last_error = str(error)
                 if attempt < self.snapshot_retries:
                     self._stop_event.wait(min(0.25 * (2 ** attempt), 2.0))
+            with self._lock:
+                if self._stop_event.is_set() or epoch != self._connection_epoch:
+                    return
             self._notify_gap({
                 "symbol": symbol,
                 "status": "snapshot_failed",
@@ -148,8 +161,9 @@ class BinanceFuturesDepthWebSocket:
             })
         finally:
             with self._lock:
-                self._snapshot_inflight.discard(symbol)
-                self._snapshot_threads.pop(symbol, None)
+                if self._snapshot_inflight.get(symbol) == epoch:
+                    self._snapshot_inflight.pop(symbol, None)
+                self._snapshot_threads.pop((symbol, epoch), None)
 
     def handle_message(self, message):
         try:
@@ -199,7 +213,9 @@ class BinanceFuturesDepthWebSocket:
         self.handle_message(message)
 
     def on_open(self, ws):
-        self.connected = True
+        with self._lock:
+            self.connected = True
+            self._connection_epoch += 1
         for symbol in self.symbols:
             self._schedule_snapshot(symbol, "websocket_open")
 
@@ -214,14 +230,18 @@ class BinanceFuturesDepthWebSocket:
             })
 
     def on_close(self, ws, status_code, message):
-        self.connected = False
+        with self._lock:
+            self.connected = False
+            self._connection_epoch += 1
         self._invalidate_all_books(
             f"WebSocket 已断开（{status_code}: {message}），本地订单簿失效",
             "websocket_closed",
         )
 
     def on_error(self, ws, error):
-        self.connected = False
+        with self._lock:
+            self.connected = False
+            self._connection_epoch += 1
         self._invalidate_all_books(
             f"WebSocket 发生错误：{error}",
             "websocket_error",
@@ -251,15 +271,18 @@ class BinanceFuturesDepthWebSocket:
                 with self._lock:
                     if self._ws_app is app:
                         self._ws_app = None
-                self.connected = False
+                    if self.connected:
+                        self.connected = False
+                        self._connection_epoch += 1
             if self._stop_event.is_set():
                 break
             self._stop_event.wait(retry_delay)
             retry_delay = min(retry_delay * 2, MAX_RETRY_DELAY)
 
     def stop(self):
-        self._stop_event.set()
         with self._lock:
+            self._stop_event.set()
+            self._connection_epoch += 1
             app = self._ws_app
         if app is not None:
             try:
