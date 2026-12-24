@@ -647,7 +647,8 @@ def test_long_and_short_balance_reconciliation(
     expected_balance = entry_balance + expected_gross - expected_exit_fee
 
     assert result["gross_pnl"] == pytest.approx(expected_gross)
-    assert result["exit_fee"] == pytest.approx(expected_exit_fee)
+    # 交易历史字段按 8 位小数保存，比较时采用相同精度。
+    assert result["exit_fee"] == pytest.approx(round(expected_exit_fee, 8))
     assert result["net_pnl"] == pytest.approx(
         expected_gross - position.entry_fee - expected_exit_fee
     )
