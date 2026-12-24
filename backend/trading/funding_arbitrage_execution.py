@@ -556,7 +556,13 @@ class FundingArbitrageExecutionCoordinator:
                 **self._reject(
                     claim.get("reason", "该订单终态正在处理，禁止重复执行")
                 ),
+                "status": (
+                    "recovery_required"
+                    if claim.get("status") == "in_progress"
+                    else "rejected"
+                ),
                 "execution_state": claim.get("status"),
+                "automatic_replay_allowed": False,
             }
 
         result = self._execute_from_order_state_once(
@@ -569,9 +575,11 @@ class FundingArbitrageExecutionCoordinator:
         completed = order_state_machine.complete_execution(result)
         if completed.get("status") != "completed":
             return {
-                "status": "execution_result_persistence_failed",
+                "status": "recovery_required",
                 "reason": completed.get("reason", "无法持久化订单执行结果"),
                 "underlying_result": result,
+                "execution_state": "processing",
+                "automatic_replay_allowed": False,
                 "mode": "paper_only",
             }
         return result
