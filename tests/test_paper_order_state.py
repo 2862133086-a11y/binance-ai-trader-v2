@@ -125,6 +125,43 @@ def test_restart_recovers_state_and_recovery_is_fail_closed(tmp_path):
     assert state["automatic_resubmit_allowed"] is False
 
 
+def test_recovery_never_auto_submits_new_order_without_valid_intent(tmp_path):
+    store = make_store(tmp_path)
+    store.register_order("legacy-new", "BTCUSDT", "BUY", 1, created_at=1)
+    status = store.get_recovery_status("legacy-new")
+    assert status["recovery_action"] == "manual_review"
+    assert status["intent_valid"] is False
+    assert status["automatic_resubmit_allowed"] is False
+
+    register_account_open_order(
+        store, "valid-new", "BTCUSDT", 1, "recovery-account",
+        created_at=1,
+    )
+    valid = store.get_recovery_status("valid-new")
+    assert valid["recovery_action"] == "safe_to_submit"
+    assert valid["intent_valid"] is True
+    assert valid["automatic_resubmit_allowed"] is True
+
+
+def test_recovery_rejects_tampered_intent_checksum(tmp_path):
+    import sqlite3
+
+    store = make_store(tmp_path)
+    register_account_open_order(
+        store, "tampered-new", "BTCUSDT", 1, "recovery-account",
+        created_at=1,
+    )
+    with sqlite3.connect(store.database_path) as connection:
+        connection.execute(
+            "UPDATE paper_order_intents SET payload_json=? WHERE account_key=? AND order_id=?",
+            ('{"intent_type":"OPEN","symbol":"BTCUSDT"}', "recovery-account", "tampered-new"),
+        )
+    status = store.get_recovery_status("tampered-new")
+    assert status["recovery_action"] == "manual_review"
+    assert status["intent_valid"] is False
+    assert status["automatic_resubmit_allowed"] is False
+
+
 def test_stale_version_is_rejected(tmp_path):
     store = make_store(tmp_path)
     store.register_order("o-7", "BTCUSDT", "BUY", 1, created_at=1)
