@@ -558,3 +558,14 @@ def test_very_small_initial_balance():
     assert metrics["net_profit"] == pytest.approx(0.005)
     assert metrics["total_return"] == pytest.approx(50)
     assert metrics["max_drawdown"] == 25
+def test_total_return_overflow_is_rejected():
+    """收益率计算发生溢出时应拒绝无效结果。"""
+    result = make_result(
+        trades=[
+            make_trade(1e308, 1e308),
+        ],
+        initial_balance=1e-308,
+    )
+
+    with pytest.raises(ValueError):
+        calculate_backtest_metrics(result)
