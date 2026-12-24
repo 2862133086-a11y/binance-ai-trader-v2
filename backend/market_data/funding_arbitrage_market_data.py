@@ -80,8 +80,17 @@ def get_historical_funding_settlement_events(
         funding_payload = _get_json(
             f"{FUTURES_BASE_URL}/fapi/v1/fundingRate?{query}"
         )
-        if not isinstance(funding_payload, list) or not funding_payload:
-            raise ValueError("历史资金费率数据为空或格式无效")
+        if not isinstance(funding_payload, list):
+            raise ValueError("历史资金费率数据格式无效")
+        if not funding_payload:
+            if allow_empty:
+                return {
+                    "status": "empty",
+                    "symbol": symbol,
+                    "data": [],
+                    "message": "该时间范围没有更多历史资金费事件",
+                }
+            raise ValueError("历史资金费率数据为空")
         if len(funding_payload) > limit:
             raise ValueError("历史资金费率返回数量超过请求上限")
 
