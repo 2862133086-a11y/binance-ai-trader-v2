@@ -547,3 +547,11 @@
 
 - [x] 补充正向备份回归：通过真实PaperTrader创建合法的部分开仓成交，验证持仓数量、订单累计成交量、入场均价、止损/止盈和山寨币标记一致时，在线备份与独立校验正常通过，避免跨表防护误拒绝合法账户。
 - [x] 正向备份回归CI #1468成功：1884 passed；Docker构建、pip-audit、CycloneDX SBOM生成/上传全部通过：https://github.com/2862133086-a11y/binance-ai-trader-v2/actions/runs/51623136497
+
+### 2026-12-25 多时间周期趋势确认接入
+
+- [x] 新增 `backend/strategy/multi_timeframe.py`：只接收已收盘高周期K线，逐周期检查完整性、UTC周期边界、时效和收盘时间先后关系；基础与高周期方向必须一致，否则返回HOLD。
+- [x] TradingEngine支持可选多周期确认，PaperTradingService支持按配置获取高周期K线；运行器默认5m确认15m/1h、15m确认1h/4h、1h确认4h/1d，可用 `PAPER_RUNTIME_CONFIRMATION_INTERVALS` 覆盖。
+- [x] 任一确认周期缺失、过期、时间错位、不是更高周期或趋势冲突，均拒绝生成可执行信号；未配置时保持旧调用兼容。
+- [x] 自动化CI #1480成功：1890 passed，Docker构建通过；相关提交：`96fe458`、`59be393`、`564d8d4`、`13670ef`、`9aff292`。
+- [!] 多周期趋势只是方向过滤，不代表预测准确率已验证；阈值、市场分层和样本外表现留待功能完整后统一研究。
