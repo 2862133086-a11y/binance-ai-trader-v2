@@ -1,0 +1,141 @@
+import pytest
+
+from backend.market_data.funding_arbitrage_history_store import (
+    FundingArbitrageHistoryStore,
+)
+
+
+def event(timestamp, **overrides):
+    value = {
+        "timestamp_ms": timestamp,
+        "funding_rate": 0.0001,
+        "mark_price": 100_010.0,
+        "spot_price": 100_005.0,
+        "spot_price_timestamp_ms": timestamp - 1,
+        "spot_price_source": "binance_spot_1m_previous_closed_candle",
+    }
+    value.update(overrides)
+    return value
+
+
+def test_history_store_round_trips_settlement_events_and_forecasts(tmp_path):
+    store = FundingArbitrageHistoryStore(str(tmp_path / "history.sqlite3"))
+    try:
+        result = store.record_settlement_events(
+            "btcusdt", [event(1_700_000_000_000), event(1_700_028_800_000)]
+        )
+        assert result == {"status": "stored", "inserted": 2, "duplicates": 0}
+        loaded = store.load_settlement_events(
+            "BTCUSDT",
+            start_time_ms=1_700_000_000_000,
+            end_time_ms=1_700_028_800_000,
+        )
+        assert [item["timestamp_ms"] for item in loaded] == [
+            1_700_000_000_000,
+            1_700_028_800_000,
+        ]
+
+        forecast_result = store.record_forecast_snapshot(
+            symbol="BTCUSDT",
+            forecast_timestamp_ms=1_700_000_000_000,
+            target_funding_time_ms=1_700_028_800_000,
+            predicted_funding_rate=0.0002,
+            source="forecast-model-v1",
+        )
+        assert forecast_result == {"status": "stored", "inserted": 1}
+        forecasts = store.load_forecast_snapshots(
+            "BTCUSDT",
+            start_time_ms=1_700_000_000_000,
+            end_time_ms=1_700_000_000_000,
+        )
+        assert forecasts == [{
+            "forecast_timestamp_ms": 1_700_000_000_000,
+            "target_funding_time_ms": 1_700_028_800_000,
+            "predicted_funding_rate": 0.0002,
+            "source": "forecast-model-v1",
+        }]
+    finally:
+        store.close()
+
+
+def test_settlement_insert_is_idempotent_but_rejects_conflicts(tmp_path):
+    store = FundingArbitrageHistoryStore(str(tmp_path / "history.sqlite3"))
+    try:
+        original = event(1_700_000_000_000)
+        first = store.record_settlement_events("BTCUSDT", [original])
+        duplicate = store.record_settlement_events("BTCUSDT", [original])
+        assert first["inserted"] == 1
+        assert duplicate == {"status": "stored", "inserted": 0, "duplicates": 1}
+
+        conflicting = event(1_700_000_000_000, funding_rate=0.0003)
+        with pytest.raises(ValueError, match="冲突"):
+            store.record_settlement_events("BTCUSDT", [conflicting])
+        assert len(store.load_settlement_events(
+            "BTCUSDT",
+            start_time_ms=1_700_000_000_000,
+            end_time_ms=1_700_000_000_000,
+        )) == 1
+    finally:
+        store.close()
+
+
+def test_settlement_store_rejects_future_spot_mark_and_invalid_values(tmp_path):
+    store = FundingArbitrageHistoryStore(str(tmp_path / "history.sqlite3"))
+    try:
+        with pytest.raises(ValueError, match="早于"):
+            store.record_settlement_events(
+                "BTCUSDT",
+                [event(1_700_000_000_000, spot_price_timestamp_ms=1_700_000_000_000)],
+            )
+        with pytest.raises(ValueError, match="费率"):
+            store.record_settlement_events(
+                "BTCUSDT", [event(1_700_000_000_000, funding_rate=float("nan"))]
+            )
+        with pytest.raises(ValueError, match="未排序"):
+            store.record_settlement_events(
+                "BTCUSDT", [event(1_700_000_000_000), event(1_699_999_999_999)]
+            )
+    finally:
+        store.close()
+
+
+def test_forecast_store_rejects_lookahead_and_conflicting_snapshot(tmp_path):
+    store = FundingArbitrageHistoryStore(str(tmp_path / "history.sqlite3"))
+    try:
+        with pytest.raises(ValueError, match="顺序"):
+            store.record_forecast_snapshot(
+                symbol="BTCUSDT",
+                forecast_timestamp_ms=1000,
+                target_funding_time_ms=1000,
+                predicted_funding_rate=0.001,
+                source="model",
+            )
+
+        values = {
+            "symbol": "BTCUSDT",
+            "forecast_timestamp_ms": 1000,
+            "target_funding_time_ms": 2000,
+            "predicted_funding_rate": 0.001,
+            "source": "model",
+        }
+        assert store.record_forecast_snapshot(**values)["inserted"] == 1
+        assert store.record_forecast_snapshot(**values)["status"] == "duplicate"
+        with pytest.raises(ValueError, match="冲突"):
+            store.record_forecast_snapshot(
+                **{**values, "predicted_funding_rate": 0.002}
+            )
+    finally:
+        store.close()
+
+
+def test_history_store_rejects_invalid_timestamp_types_and_closed_access(tmp_path):
+    store = FundingArbitrageHistoryStore(str(tmp_path / "history.sqlite3"))
+    with pytest.raises(ValueError, match="时间戳"):
+        store.record_settlement_events("BTCUSDT", [event(True)])
+    with pytest.raises(ValueError, match="时间戳"):
+        store.record_settlement_events("BTCUSDT", [event(10**1000)])
+    store.close()
+    with pytest.raises(RuntimeError, match="已关闭"):
+        store.load_settlement_events(
+            "BTCUSDT", start_time_ms=1, end_time_ms=2
+        )
