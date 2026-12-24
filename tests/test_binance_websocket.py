@@ -1018,3 +1018,27 @@ def test_socket_loop_exit_without_close_callback_quarantines_cached_price(monkey
 
     assert client.market_data_cache.get_latest_price("BTCUSDT") is None
     assert "btcusdt" in client.gap_pending
+
+
+def test_queued_ticker_callback_is_fenced_if_disconnect_occurs_before_dispatch(monkeypatch):
+    price_callback = Mock()
+    client = BinanceFuturesWebSocket(
+        symbols=["BTCUSDT"],
+        on_price=price_callback,
+    )
+    allow_timestamp(monkeypatch)
+    client.last_timestamps["btcusdt"] = 1760000000000
+    client.market_monitor.record_price("btcusdt", 90000)
+
+    def disconnect_after_gap_notification(payload):
+        client.on_close(None, 1006, "disconnect before callback dispatch")
+
+    client.on_gap = disconnect_after_gap_notification
+    client.on_message(
+        None,
+        make_message("BTCUSDT", "90100", 1760000020000),
+    )
+
+    assert client.market_data_cache.get_latest_price("BTCUSDT") is None
+    assert "btcusdt" in client.gap_pending
+    price_callback.assert_not_called()
