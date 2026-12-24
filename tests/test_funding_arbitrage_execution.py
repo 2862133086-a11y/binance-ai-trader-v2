@@ -303,6 +303,29 @@ def order_update(machine, leg, status, filled, price, timestamp):
     )
 
 
+
+def test_first_filled_leg_waits_for_active_counterleg_instead_of_cancelling_it():
+    coordinator, trader = make_coordinator()
+    now = int(time.time() * 1000)
+    machine = make_order_state(now)
+    order_update(machine, "spot", "SUBMITTED", 0, None, now + 1)
+    order_update(machine, "perpetual", "SUBMITTED", 0, None, now + 2)
+    order_update(machine, "spot", "FILLED", 0.0008, 100_000, now + 3)
+
+    result = coordinator.execute_from_order_state(
+        make_candidate(),
+        machine,
+        timestamp_ms=now + 4,
+        spot_reference_price=100_000,
+        perpetual_reference_price=100_000,
+    )
+
+    assert result["status"] == "awaiting_counterleg_completion"
+    assert result["aggregate_order_status"] == "HEDGE_INCOMPLETE"
+    assert trader.position is None
+    assert trader.balance == 200
+
+
 def test_order_state_machine_fully_filled_legs_open_paper_hedge():
     coordinator, trader = make_coordinator()
     now = int(time.time() * 1000)
