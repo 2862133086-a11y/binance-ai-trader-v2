@@ -129,6 +129,47 @@ def analyze_altcoin_anomaly(
                 "short_executable": False,
             }
 
+    timestamp_presence = [
+        ("open_time" in candle, "close_time" in candle)
+        for candle in klines
+    ]
+    if any(any(fields) for fields in timestamp_presence):
+        if not all(all(fields) for fields in timestamp_presence):
+            return {
+                "status": "error",
+                "stage": "invalid_data",
+                "reason": "K线时间戳字段不完整",
+                "short_executable": False,
+            }
+
+        previous_open_time = None
+        previous_close_time = None
+        for index, candle in enumerate(klines):
+            open_time = candle["open_time"]
+            close_time = candle["close_time"]
+            if (
+                not _valid_number(open_time)
+                or not _valid_number(close_time)
+                or open_time < 0
+                or close_time <= open_time
+                or (
+                    previous_open_time is not None
+                    and open_time <= previous_open_time
+                )
+                or (
+                    previous_close_time is not None
+                    and open_time <= previous_close_time
+                )
+            ):
+                return {
+                    "status": "error",
+                    "stage": "invalid_data",
+                    "reason": f"第{index}根K线时间戳重复、倒退或区间重叠",
+                    "short_executable": False,
+                }
+            previous_open_time = open_time
+            previous_close_time = close_time
+
     recent = klines[-lookback:]
     reference_close = float(klines[-lookback - 1]["close"])
     if reference_close <= 0:
