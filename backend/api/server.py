@@ -9,6 +9,9 @@ import uvicorn
 from backend.security.redaction import install_secret_redaction
 
 from backend.api.app import create_app
+from backend.market_data.funding_arbitrage_history_store import (
+    FundingArbitrageHistoryStore,
+)
 from backend.trading.paper_runtime import (
     PaperRuntimeConfig, PaperTradingRuntime, runtime_exit_code,
 )
@@ -66,11 +69,18 @@ def main():
         for item in os.getenv("API_CORS_ORIGINS", "").split(",")
         if item.strip()
     ]
+    funding_history_store = FundingArbitrageHistoryStore(
+        os.getenv(
+            "FUNDING_RESEARCH_DB_PATH",
+            "/var/lib/binance-ai-trader/funding_arbitrage_history.sqlite3",
+        )
+    )
     application = create_app(
         service=runtime.service,
         runtime_status_provider=status_provider,
         api_key=api_key,
         admin_key=admin_key,
+        funding_history_store=funding_history_store,
         allowed_hosts=hosts,
         cors_origins=origins,
     )
@@ -103,6 +113,7 @@ def main():
         watchdog_stop.set()
         runtime.stop_event.set()
         runtime_thread.join(timeout=15)
+        funding_history_store.close()
         if runtime_thread.is_alive():
             raise SystemExit("PaperTradingRuntime未能在15秒内正常停止")
     if runtime_error:
