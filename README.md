@@ -522,7 +522,9 @@ export FUNDING_PAPER_ACCOUNT_KEY=funding-arbitrage-paper
 export FUNDING_RESEARCH_NOTIONAL_USDT=19.9
 export FUNDING_PAPER_MAX_NOTIONAL_PERCENT=0.10
 export FUNDING_PAPER_SETTLEMENT_MAX_EVENTS_PER_CYCLE=50
+export FUNDING_PAPER_POSITION_POLL_SECONDS=10
+export FUNDING_PAPER_REENTRY_COOLDOWN_SECONDS=3600
 python -m backend.strategy.funding_arbitrage_paper_runtime
 ```
 
-该入口只连接公开现货/永续盘口、公开已结算资金费事件与独立资金费模拟账本；没有交易所账户凭证或真实下单路径。持仓存在时，每轮先补记实际结算事件；若数据暂不可用则暂停新开仓并等待下一轮，若结算结果未知则停止运行、禁止自动重试。当前仍不会自动监控套利持仓风险或自动平仓，未完成完整生命周期前不得将其当作可持续运行的套利策略。
+该入口只连接公开现货/永续盘口、公开已结算资金费事件与独立资金费模拟账本；没有交易所账户凭证或真实下单路径。持仓存在时，每轮先补记实际结算事件；若数据暂不可用则暂停新开仓并等待下一轮，若结算结果未知则停止运行、禁止自动重试。持仓存在时，总控每10秒刷新公开双腿行情、补记实际资金费并执行风险检查；默认单次最大净亏损1 USDT、基差偏离阈值1%、最长持仓72小时，触发后仅执行双腿模拟平仓。平仓后默认观察冷却1小时，避免立即重新入场。保证金维持率采用明确标注的纸面假设，不等同于币安真实账户保证金规则；行情过期或平仓结果未知时暂停/停止并要求人工检查。该流程仍是模拟验证系统，不得当作真实交易或收益保证。
