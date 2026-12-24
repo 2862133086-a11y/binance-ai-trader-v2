@@ -233,6 +233,16 @@ class FundingArbitragePositionLifecycleRuntime:
                 risk=risk,
                 automatic_retry_allowed=False,
             )
+        if settlement.get("status") in {"reconciliation_required", "error"}:
+            return self._result(
+                "reconciliation_required",
+                "资金费结算需要人工核对；本轮已完成风险评估，停止后续自动调度",
+                symbol=symbol.strip().upper(),
+                settlement=settlement,
+                risk=risk,
+                account=updated_account,
+                automatic_retry_allowed=False,
+            )
         return self._result(
             "monitored",
             "已完成本轮资金费结算检查与持仓风险监控",
