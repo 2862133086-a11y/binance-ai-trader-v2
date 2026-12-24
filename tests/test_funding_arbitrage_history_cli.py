@@ -21,7 +21,7 @@ def test_history_cli_downloads_and_persists_events(tmp_path, monkeypatch, capsys
     database = tmp_path / "funding.sqlite3"
     monkeypatch.setattr(
         cli,
-        "get_historical_funding_settlement_events",
+        "get_historical_funding_settlement_events_paginated",
         lambda symbol, **kwargs: {
             "status": "success",
             "data": [sample_event(kwargs["end_time_ms"])],
@@ -32,6 +32,7 @@ def test_history_cli_downloads_and_persists_events(tmp_path, monkeypatch, capsys
         "--symbol", "btcusdt",
         "--start-time-ms", "1000",
         "--end-time-ms", "2000",
+        "--max-events", "50",
         "--database", str(database),
     ])
 
@@ -48,13 +49,14 @@ def test_history_cli_downloads_and_persists_events(tmp_path, monkeypatch, capsys
 def test_history_cli_reports_download_failure(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(
         cli,
-        "get_historical_funding_settlement_events",
+        "get_historical_funding_settlement_events_paginated",
         lambda *args, **kwargs: {"status": "error", "message": "offline"},
     )
     result = cli.main([
         "--symbol", "BTCUSDT",
         "--start-time-ms", "1000",
         "--end-time-ms", "2000",
+        "--max-events", "50",
         "--database", str(tmp_path / "funding.sqlite3"),
     ])
 
@@ -66,7 +68,7 @@ def test_history_cli_rejects_invalid_time_range_without_network(monkeypatch, cap
     def unexpected(*args, **kwargs):
         raise AssertionError("network must not be called")
 
-    monkeypatch.setattr(cli, "get_historical_funding_settlement_events", unexpected)
+    monkeypatch.setattr(cli, "get_historical_funding_settlement_events_paginated", unexpected)
     result = cli.main([
         "--symbol", "BTCUSDT",
         "--start-time-ms", "2000",
@@ -80,7 +82,7 @@ def test_history_cli_rejects_empty_time_range(monkeypatch, capsys):
     def unexpected(*args, **kwargs):
         raise AssertionError("network must not be called")
 
-    monkeypatch.setattr(cli, "get_historical_funding_settlement_events", unexpected)
+    monkeypatch.setattr(cli, "get_historical_funding_settlement_events_paginated", unexpected)
     result = cli.main([
         "--symbol", "BTCUSDT",
         "--start-time-ms", "2000",
@@ -88,4 +90,50 @@ def test_history_cli_rejects_empty_time_range(monkeypatch, capsys):
     ])
     assert result == 2
     assert "早于结束时间" in capsys.readouterr().err
+
+def test_history_cli_persists_partial_paginated_result_and_next_cursor(tmp_path, monkeypatch, capsys):
+    database = tmp_path / "funding.sqlite3"
+    monkeypatch.setattr(
+        cli,
+        "get_historical_funding_settlement_events_paginated",
+        lambda symbol, **kwargs: {
+            "status": "partial",
+            "data": [sample_event(2_000)],
+            "has_more": True,
+            "next_start_time_ms": 2_001,
+            "warning": "limit reached",
+        },
+    )
+    result = cli.main([
+        "--symbol", "BTCUSDT",
+        "--start-time-ms", "1000",
+        "--end-time-ms", "3000",
+        "--max-events", "50",
+        "--database", str(database),
+    ])
+
+    assert result == 0
+    output = json.loads(capsys.readouterr().out)
+    assert output["status"] == "partial"
+    assert output["has_more"] is True
+    assert output["next_start_time_ms"] == 2_001
+
+
+def test_history_cli_rejects_max_events_outside_bounds_without_network(capsys):
+    def unexpected(*args, **kwargs):
+        raise AssertionError("network must not be called")
+
+    monkeypatch = __import__("pytest").MonkeyPatch()
+    try:
+        monkeypatch.setattr(cli, "get_historical_funding_settlement_events_paginated", unexpected)
+        result = cli.main([
+            "--symbol", "BTCUSDT",
+            "--start-time-ms", "1000",
+            "--end-time-ms", "3000",
+            "--max-events", "49",
+        ])
+        assert result == 2
+        assert "50至200" in capsys.readouterr().err
+    finally:
+        monkeypatch.undo()
 
