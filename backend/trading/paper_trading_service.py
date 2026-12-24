@@ -1446,18 +1446,72 @@ class PaperTradingService:
         """只读核对活动订单、持久化intent与账户快照；不自动重放或修复。"""
         active_orders = self.order_state_store.list_orders(active_only=True, account_key=self.account_key)
         trader = self.trading_engine.paper_trader
-        persisted = self.order_state_store.load_account_snapshot(self.account_key)
+        snapshot_status = "missing"
+        snapshot_error = None
+        try:
+            persisted = self.order_state_store.load_account_snapshot(self.account_key)
+            if persisted is not None:
+                snapshot_status = "valid"
+        except ValueError as error:
+            # 快照解码/结构校验失败时不能退回可能过期的进程内状态。
+            persisted = None
+            snapshot_status = "corrupt"
+            snapshot_error = type(error).__name__
+        except Exception as error:
+            # 存储暂时不可读与内容损坏分开标记，但两者都不能回退到内存状态。
+            persisted = None
+            snapshot_status = "unavailable"
+            snapshot_error = type(error).__name__
+
         account_state = persisted["state"] if persisted is not None else None
         persisted_position = (
             account_state.get("position")
             if isinstance(account_state, dict)
             else None
         )
-        position = (
-            persisted_position
-            if persisted is not None
-            else trader.position
-        )
+        if snapshot_status == "valid":
+            position = persisted_position
+        elif snapshot_status == "missing":
+            position = trader.position
+        else:
+            position = None
+
+        position_status = "unknown" if snapshot_status in {"corrupt", "unavailable"} else ("flat" if position is None else "valid")
+        if isinstance(position, dict):
+            raw_quantity = position.get("quantity")
+            raw_close_filled = position.get("close_order_filled_quantity", 0)
+            try:
+                quantity_value = float(raw_quantity)
+                close_filled_value = float(raw_close_filled)
+                valid_position = (
+                    not isinstance(raw_quantity, bool)
+                    and not isinstance(raw_close_filled, bool)
+                    and math.isfinite(quantity_value)
+                    and quantity_value > 0
+                    and math.isfinite(close_filled_value)
+                    and close_filled_value >= 0
+                )
+            except (TypeError, ValueError, OverflowError):
+                valid_position = False
+            if not valid_position:
+                position = None
+                position_status = "corrupt"
+        elif position is not None:
+            try:
+                quantity_value = float(position.quantity)
+                close_filled_value = float(position.close_order_filled_quantity)
+                valid_position = (
+                    math.isfinite(quantity_value)
+                    and quantity_value > 0
+                    and math.isfinite(close_filled_value)
+                    and close_filled_value >= 0
+                )
+            except (AttributeError, TypeError, ValueError, OverflowError):
+                valid_position = False
+            if not valid_position:
+                position = None
+                position_status = "corrupt"
+
         items = []
 
         for order in active_orders:
@@ -1511,7 +1565,9 @@ class PaperTradingService:
                 ):
                     event_chain_status = "incomplete"
 
-            position_matches = False
+            position_matches = (
+                None if position_status in {"unknown", "corrupt"} else False
+            )
             position_identity_matches = None
             position_fill_quantity_matches = None
             if isinstance(position, dict):
@@ -1611,8 +1667,13 @@ class PaperTradingService:
             "account_snapshot_version": (
                 persisted["version"] if persisted is not None else None
             ),
+            "account_snapshot_status": snapshot_status,
+            "account_snapshot_error": snapshot_error,
+            "position_status": position_status,
             "unresolved_count": len(items),
-            "account_has_open_position": position is not None,
+            "account_has_open_position": (
+                None if snapshot_status in {"corrupt", "unavailable"} or position_status == "corrupt" else position is not None
+            ),
             "items": items,
             "warning": (
                 "报告按当前账户快照、订单和intent提供核对线索；"
