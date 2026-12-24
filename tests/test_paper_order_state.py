@@ -392,6 +392,9 @@ def test_account_and_order_fill_commit_atomically_and_is_idempotent(tmp_path):
     )
     assert replay["idempotent_replay"] is True
     assert replay["account_version"] == 2
+    assert replay["account_state"] == {
+        "balance": 199.95, "position": {"symbol": "BTCUSDT", "quantity": 0.5}
+    }
     assert store.load_account_snapshot("paper-main")["state"]["balance"] == 199.95
     assert [event["to_status"] for event in store.list_events("atomic-1")] == [
         "SUBMITTED", "FILLED"
@@ -598,6 +601,8 @@ def test_atomic_account_partial_fill_is_idempotent_and_rejects_conflicting_reuse
     )
     assert replay["idempotent_replay"] is True
     assert replay["order"] == first["order"]
+    assert replay["account_version"] == 2
+    assert replay["account_state"] == {"balance": 199.9}
     assert store.load_account_snapshot("partial-replay")["version"] == 2
     assert store.load_account_snapshot("partial-replay")["state"] == {"balance": 199.9}
     assert len(store.list_events("partial-replay-order")) == 2
