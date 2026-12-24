@@ -125,3 +125,8 @@ python -m backend.market_data.funding_arbitrage_history_cli \
 ```
 
 该命令只访问币安公开行情，不需要 API 密钥或账户权限；支持50至200个事件的有界分页。达到上限时会返回 `next_start_time_ms`，可从该游标继续下载；任何中途网络/数据错误都会丢弃本次未完成批次，不报告为完整成功。数据库文件应放在持久化数据卷中。
+
+
+### 套利双腿订单簿深度
+
+`get_funding_arbitrage_order_book(symbol, market_type="spot"|"perpetual", limit=100)` 分别读取币安现货或U本位永续公开深度，验证更新编号、买卖盘顺序、价格数量和交叉盘口。返回的 `timestamp_ms` 是本机收到响应的时间，不是交易所逐笔事件时间；必须配合双腿快照年龄限制使用。接口只读公开市场，不需要API密钥，也不代表订单簿一定能在实际下单时保持不变。
