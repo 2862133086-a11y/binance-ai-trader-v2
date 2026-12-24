@@ -113,6 +113,13 @@ class BinanceKlineProvider:
         if not isinstance(raw, list) or len(raw) < 7:
             return None
 
+        # bool是int的子类，必须在数值转换前拒绝，避免True被当作1.0价格。
+        if any(
+            isinstance(raw[index], bool)
+            for index in (0, 1, 2, 3, 4, 5, 6)
+        ):
+            return None
+
         try:
             kline = {
                 "open_time": int(raw[0]),
