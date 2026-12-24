@@ -10,7 +10,7 @@ import threading
 import time
 import uuid
 
-from backend.trading.paper_order_state import PaperOrderStateStore
+from backend.trading.paper_order_state import PaperOrderStateStore, PaperTradingPausedError
 from backend.market_data.data_validator import validate_market_data
 from backend.market_data.binance_websocket import BinanceFuturesWebSocket
 from backend.market_data.binance_futures import (
@@ -368,6 +368,15 @@ class PaperTradingService:
                 "reason": "execute 必须是布尔值",
             }
 
+        if execute:
+            account_control = self.order_state_store.get_account_control(self.account_key)
+            if account_control["paused"]:
+                return {
+                    "status": "rejected",
+                    "reason": account_control["reason"] or "模拟账户已暂停新开仓",
+                    "stage": "account_pause",
+                }
+
         if not isinstance(is_altcoin, bool):
             return {
                 "status": "rejected",
@@ -589,6 +598,13 @@ class PaperTradingService:
                 order_book=order_book,
                 order_registered_callback=register_paper_order,
             )
+        except PaperTradingPausedError as error:
+            return {
+                "status": "rejected",
+                "reason": str(error),
+                "stage": "account_pause",
+                "analysis": analysis,
+            }
         except RuntimeError as error:
             order_id = order_context.get("order_id")
             if order_id is None:
@@ -645,6 +661,43 @@ class PaperTradingService:
                     self.trading_engine.paper_trader.position is not None
                 ),
             }
+
+
+    def pause_new_entries(self, reason: str = "operator pause") -> dict:
+        """持久化暂停本账户新开仓；不自动撤销已有订单或平仓。"""
+        current = self.order_state_store.get_account_control(self.account_key)
+        control = self.order_state_store.set_account_trading_paused(
+            self.account_key, True, reason=reason,
+            expected_version=current["version"],
+            lease_owner_id=(
+                self.account_lease_owner_id
+                if self.require_account_lease and self._account_lease_acquired
+                else None
+            ),
+        )
+        active_open_order_ids = []
+        for order in self.order_state_store.list_orders(active_only=True, account_key=self.account_key):
+            intent = self.order_state_store.get_order_intent(self.account_key, order.order_id)
+            if intent is not None and intent.get("intent_type") == "OPEN":
+                active_open_order_ids.append(order.order_id)
+        return {
+            "status": "paused", "control": control,
+            "active_open_order_ids": active_open_order_ids,
+            "note": "暂停只阻止新开仓；已有开仓订单需人工核对/撤单，平仓仍可执行。",
+        }
+
+    def resume_new_entries(self) -> dict:
+        """显式恢复新开仓；控制版本CAS避免旧worker覆盖暂停状态。"""
+        current = self.order_state_store.get_account_control(self.account_key)
+        control = self.order_state_store.set_account_trading_paused(
+            self.account_key, False, expected_version=current["version"],
+            lease_owner_id=(
+                self.account_lease_owner_id
+                if self.require_account_lease and self._account_lease_acquired
+                else None
+            ),
+        )
+        return {"status": "active", "control": control}
 
     def register_partial_open_order(
         self, symbol, side, quantity, *, stop_loss=None, take_profit=None,
@@ -708,6 +761,8 @@ class PaperTradingService:
                 created_at=created_at,
                 lease_owner_id=(self.account_lease_owner_id if self.require_account_lease and self._account_lease_acquired else None),
             )
+        except PaperTradingPausedError as error:
+            return {"status": "rejected", "reason": str(error), "stage": "account_pause"}
         except Exception as error:
             return {
                 "status": "reconciliation_required",
