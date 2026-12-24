@@ -3377,3 +3377,25 @@ def test_execution_readiness_fails_closed_when_snapshot_unavailable(tmp_path, mo
 
     assert readiness["status"] == "reconciliation_required"
     assert "不可读取" in readiness["reason"]
+
+
+
+def test_execute_path_blocks_before_market_data_when_account_has_unresolved_order(tmp_path, monkeypatch):
+    service, trader, store = make_store_backed_service(tmp_path)
+    registered = service.register_partial_open_order(
+        "BTCUSDT", "long", 0.02, stop_loss=95,
+    )
+    calls = []
+
+    def forbidden_fetch(**kwargs):
+        calls.append(kwargs)
+        raise AssertionError("未决订单状态下不应继续拉取行情")
+
+    monkeypatch.setattr(service.kline_provider, "fetch_and_cache", forbidden_fetch)
+
+    result = service.evaluate_symbol("ETHUSDT", execute=True)
+
+    assert result["status"] == "reconciliation_required"
+    assert registered["order_id"] in result["active_order_ids"]
+    assert calls == []
+    assert trader.position is None
