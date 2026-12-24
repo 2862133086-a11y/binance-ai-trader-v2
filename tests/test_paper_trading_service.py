@@ -337,3 +337,64 @@ def test_service_fails_closed_on_malformed_kline_provider_result(monkeypatch):
 
     assert result["status"] == "error"
     assert result["stage"] == "klines"
+
+
+def test_websocket_anomaly_candidate_does_not_close_position(monkeypatch):
+    service, trader = make_service(monkeypatch)
+    trader.open_position(
+        symbol="BTCUSDT",
+        side="long",
+        quantity=0.1,
+        entry_price=100,
+        stop_loss=95,
+        take_profit=110,
+    )
+
+    result = service.handle_websocket_price({
+        "symbol": "btcusdt",
+        "price": 90,
+        "timestamp": int(time.time() * 1000),
+        "status": "anomaly",
+        "price_anomaly": True,
+    })
+
+    assert result["status"] == "rejected"
+    assert trader.position is not None
+    assert trader.history == []
+
+
+def test_websocket_normal_tick_triggers_take_profit(monkeypatch):
+    service, trader = make_service(monkeypatch)
+    trader.open_position(
+        symbol="BTCUSDT",
+        side="long",
+        quantity=0.1,
+        entry_price=100,
+        stop_loss=95,
+        take_profit=110,
+    )
+
+    result = service.handle_websocket_price({
+        "symbol": "btcusdt",
+        "price": 111,
+        "timestamp": int(time.time() * 1000),
+        "status": "success",
+        "price_anomaly": False,
+    })
+
+    assert result["status"] == "closed"
+    assert result["trade"]["reason"] == "take_profit"
+    assert trader.position is None
+
+
+def test_service_creates_websocket_with_price_callback(monkeypatch):
+    service, _ = make_service(monkeypatch)
+
+    client = service.create_websocket(
+        ["BTCUSDT"],
+        anomaly_threshold_pct=0.03,
+    )
+
+    assert client.symbols == ["btcusdt"]
+    assert client.on_price == service.handle_websocket_price
+    assert client.anomaly_threshold_pct == 0.03
