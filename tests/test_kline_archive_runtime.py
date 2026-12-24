@@ -75,3 +75,31 @@ def test_scheduler_config_rejects_invalid_symbols_and_markets():
             symbols=("BTCUSDT",), markets=("margin",), intervals=("5m",),
             start_time_ms=0,
         )
+
+
+def test_scheduler_continues_other_feeds_after_one_provider_failure(tmp_path):
+    class BrokenProvider:
+        def fetch_klines_range(self, *args, **kwargs):
+            raise OSError("temporary network outage")
+
+    config = KlineArchiveConfig(
+        symbols=("BTCUSDT",),
+        markets=("spot", "futures"),
+        intervals=("5m",),
+        start_time_ms=0,
+        database_path=str(tmp_path / "archive.sqlite3"),
+    )
+    scheduler = KlineArchiveScheduler(
+        config,
+        providers={
+            "spot": BrokenProvider(),
+            "futures": FakeProvider(rows()),
+        },
+        clock=lambda: 599_999,
+    )
+    result = scheduler.run_once()
+    assert result["status"] == "partial"
+    assert [item["status"] for item in result["reports"]] == [
+        "error", "success",
+    ]
+    assert result["reports"][1]["inserted"] == 2
