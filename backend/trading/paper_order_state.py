@@ -714,6 +714,60 @@ class PaperOrderStateStore:
                     )
                 ):
                     raise ValueError("备份订单与持久化intent不一致")
+            orders = connection.execute(
+                """SELECT order_id, status, quantity, filled_quantity,
+                          created_at, updated_at, version
+                   FROM paper_orders"""
+            ).fetchall()
+            for order in orders:
+                version = order["version"]
+                if isinstance(version, bool) or not isinstance(version, int) or version < 0:
+                    raise ValueError("订单版本无效")
+                events = connection.execute(
+                    """SELECT event_id, payload_hash, from_status, to_status, created_at
+                       FROM paper_order_events WHERE order_id=?
+                       ORDER BY created_at, rowid""",
+                    (order["order_id"],),
+                ).fetchall()
+                if len(events) != version:
+                    raise ValueError("订单版本与成交事件链数量不一致")
+                previous_status = "NEW"
+                previous_time = float(order["created_at"])
+                for event in events:
+                    event_hash = event["payload_hash"]
+                    if (
+                        not isinstance(event["event_id"], str)
+                        or not event["event_id"].strip()
+                        or not isinstance(event_hash, str)
+                        or len(event_hash) != 64
+                        or any(char not in "0123456789abcdef" for char in event_hash)
+                    ):
+                        raise ValueError("订单事件标识或哈希格式无效")
+                    if (
+                        event["from_status"] != previous_status
+                        or event["to_status"] not in _ALLOWED_TRANSITIONS.get(previous_status, set())
+                        or not math.isfinite(float(event["created_at"]))
+                        or float(event["created_at"]) < previous_time
+                    ):
+                        raise ValueError("订单事件状态链或时间顺序损坏")
+                    previous_status = event["to_status"]
+                    previous_time = float(event["created_at"])
+                if (
+                    previous_status != order["status"]
+                    or not math.isclose(
+                        previous_time, float(order["updated_at"]),
+                        rel_tol=0, abs_tol=1e-9,
+                    )
+                ):
+                    raise ValueError("订单当前状态与成交事件链不一致")
+                quantity = _number(order["quantity"], "backup order quantity")
+                filled = _number(
+                    order["filled_quantity"], "backup filled quantity",
+                    allow_zero=True,
+                )
+                if filled > quantity:
+                    raise ValueError("备份订单累计成交量超过订单数量")
+
             control_event_count = (
                 connection.execute("SELECT COUNT(*) FROM paper_account_control_events").fetchone()[0]
                 if "paper_account_control_events" in tables else 0
