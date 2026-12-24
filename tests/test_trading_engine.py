@@ -1262,3 +1262,21 @@ def test_apply_strategy_parameters_cannot_change_account_risk_controls():
         engine.apply_strategy_parameters({
             "trend_short_period": 40, "trend_long_period": 20,
         })
+
+
+def test_analysis_includes_non_executable_liquidity_sweep_context(monkeypatch):
+    patch_analysis(monkeypatch)
+    expected = {
+        "status": "success",
+        "signal": "bearish_sweep",
+        "lookahead_safe": True,
+        "executable_signal": False,
+    }
+    monkeypatch.setattr(
+        trading_engine_module,
+        "analyze_liquidity_sweep",
+        lambda klines: expected,
+    )
+    result = TradingEngine().analyze("BTCUSDT", make_klines())
+    assert result["status"] == "success"
+    assert result["liquidity_sweep"] == expected
