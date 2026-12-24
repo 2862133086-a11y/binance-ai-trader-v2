@@ -113,6 +113,80 @@ class AccountRiskManager:
                     "暂停当日新开仓"
                 )
 
+
+    def snapshot(self):
+        """返回可持久化的账户风险状态。"""
+        return {
+            "current_day": (
+                self.current_day.isoformat()
+                if self.current_day is not None
+                else None
+            ),
+            "day_start_balance": self.day_start_balance,
+            "daily_net_pnl": self.daily_net_pnl,
+            "consecutive_losses": self.consecutive_losses,
+            "daily_halted": self.daily_halted,
+            "halt_reason": self.halt_reason,
+        }
+
+    def restore(self, state):
+        """从持久化数据恢复风险状态；无效状态直接拒绝。"""
+        if not isinstance(state, dict):
+            raise ValueError("账户风险状态格式无效")
+
+        raw_day = state.get("current_day")
+        try:
+            current_day = (
+                datetime.fromisoformat(raw_day).date()
+                if isinstance(raw_day, str)
+                else None
+            )
+        except (TypeError, ValueError):
+            raise ValueError("账户风险日期无效") from None
+
+        if raw_day is not None and current_day is None:
+            raise ValueError("账户风险日期无效")
+
+        day_start_balance = state.get("day_start_balance")
+        if day_start_balance is not None:
+            if (
+                not _valid_number(day_start_balance)
+                or day_start_balance <= 0
+            ):
+                raise ValueError("当日初始余额无效")
+            day_start_balance = float(day_start_balance)
+
+        daily_net_pnl = state.get("daily_net_pnl")
+        if not _valid_number(daily_net_pnl):
+            raise ValueError("当日累计盈亏无效")
+        daily_net_pnl = float(daily_net_pnl)
+
+        consecutive_losses = state.get("consecutive_losses")
+        if (
+            isinstance(consecutive_losses, bool)
+            or not isinstance(consecutive_losses, int)
+            or consecutive_losses < 0
+        ):
+            raise ValueError("连续亏损次数无效")
+
+        daily_halted = state.get("daily_halted")
+        if not isinstance(daily_halted, bool):
+            raise ValueError("账户熔断状态无效")
+
+        halt_reason = state.get("halt_reason")
+        if halt_reason is not None and not isinstance(halt_reason, str):
+            raise ValueError("账户熔断原因无效")
+
+        if daily_halted and not halt_reason:
+            raise ValueError("账户熔断原因缺失")
+
+        self.current_day = current_day
+        self.day_start_balance = day_start_balance
+        self.daily_net_pnl = daily_net_pnl
+        self.consecutive_losses = consecutive_losses
+        self.daily_halted = daily_halted
+        self.halt_reason = halt_reason
+
     def can_open(self, account_balance, now=None):
         """检查账户是否允许开设新仓位。"""
 
