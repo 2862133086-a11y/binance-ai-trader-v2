@@ -648,16 +648,31 @@ class PaperOrderStateStore:
 
     @staticmethod
     def _copy_database_atomically(source_path: str | Path, destination_path: str | Path):
-        source = Path(source_path)
-        destination = Path(destination_path)
+        source = Path(source_path).expanduser()
+        destination = Path(destination_path).expanduser()
         if str(source_path) == ":memory:":
             raise ValueError("内存数据库不能执行持久化备份")
+
+        # Refuse symlinked source, destination, or parent components. Resolving
+        # paths alone is insufficient because a dangling destination symlink
+        # reports exists() == False and can redirect a later write.
+        for candidate, label in ((source, "源数据库"), (destination, "目标文件")):
+            if candidate.is_symlink():
+                raise ValueError(f"{label}不能是符号链接")
+            for parent in candidate.parents:
+                if parent.exists() and parent.is_symlink():
+                    raise ValueError(f"{label}路径不能经过符号链接目录")
+
         if not source.is_file():
             raise FileNotFoundError(f"源数据库不存在：{source}")
         if destination.exists():
             raise FileExistsError(f"目标文件已存在，拒绝覆盖：{destination}")
-        if source.resolve() == destination.resolve():
+        source_resolved = source.resolve(strict=True)
+        destination_resolved = destination.parent.resolve(strict=True) / destination.name
+        if source_resolved == destination_resolved:
             raise ValueError("源数据库与目标文件不能相同")
+        if destination.name in {"", ".", ".."}:
+            raise ValueError("目标文件名无效")
         destination.parent.mkdir(parents=True, exist_ok=True)
         fd, temporary_name = tempfile.mkstemp(
             prefix=f".{destination.name}.", suffix=".tmp", dir=str(destination.parent)
@@ -679,7 +694,13 @@ class PaperOrderStateStore:
             with open(temporary_name, "rb") as stream:
                 os.fsync(stream.fileno())
             PaperOrderStateStore.verify_backup(temporary_name)
-            os.replace(temporary_name, destination)
+            # Atomic no-clobber publication: unlike os.replace(), link()
+            # cannot overwrite a target created by a concurrent process.
+            try:
+                os.link(temporary_name, destination)
+            except FileExistsError:
+                raise FileExistsError(f"目标文件已存在，拒绝覆盖：{destination}")
+            os.unlink(temporary_name)
             try:
                 directory_fd = os.open(destination.parent, os.O_RDONLY)
                 try:
