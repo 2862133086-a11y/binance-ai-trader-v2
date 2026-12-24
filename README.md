@@ -539,7 +539,8 @@ python -m backend.strategy.funding_arbitrage_paper_runtime
 ```bash
 sudo useradd --system --home /var/lib/binance-funding-paper --shell /usr/sbin/nologin binance-funding-paper
 sudo install -d -m 0750 /etc/binance-ai-trader
-sudo install -m 0600 funding-paper.env /etc/binance-ai-trader/funding-paper.env
+sudo install -m 0600 .env.example /etc/binance-ai-trader/funding-paper.env
+sudoedit /etc/binance-ai-trader/funding-paper.env
 sudo install -m 0644 deploy/systemd/binance-funding-paper-runtime.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now binance-funding-paper-runtime.service
