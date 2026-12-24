@@ -90,6 +90,19 @@ class MarketDataCache:
             ):
                 raise ValueError("open_time 必须是非负整数")
 
+        close_time = item.get("close_time")
+
+        if close_time is not None:
+            if (
+                isinstance(close_time, bool)
+                or not isinstance(close_time, int)
+                or close_time < 0
+            ):
+                raise ValueError("close_time 必须是非负整数")
+
+            if open_time is not None and close_time < open_time:
+                raise ValueError("close_time 不能早于 open_time")
+
         return item
 
     def add_kline(self, symbol, kline):
