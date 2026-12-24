@@ -99,6 +99,10 @@ class FuturesOrderBookSynchronizer:
         self._buffer = [event] if event is not None else []
         return {"status": "gap", "message": reason, "synchronized": False}
 
+    def invalidate(self, reason):
+        with self._lock:
+            return self._invalidate(str(reason))
+
     def add_event(self, event):
         with self._lock:
             return self._add_event_locked(event)
