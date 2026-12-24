@@ -293,6 +293,16 @@ class FundingArbitragePaperTrader:
                 "funding_income_usdt": 0.0,
                 "borrow_cost_usdt": 0.0,
                 "spot_borrow_rate_per_hour": float(position_borrow_rate),
+                "borrow_rate_events": (
+                    [{
+                        "start_time_ms": timestamp_ms,
+                        "end_time_ms": timestamp_ms,
+                        "effective_rate_per_hour": float(position_borrow_rate),
+                        "borrow_cost_usdt": 0.0,
+                        "source": "candidate_or_paper_account_configuration",
+                    }]
+                    if spot_side == "short" else []
+                ),
                 "execution_adjustment_cost_usdt": 0.0,
                 "last_accounting_timestamp_ms": timestamp_ms,
                 "opened_at_ms": timestamp_ms,
@@ -316,7 +326,10 @@ class FundingArbitragePaperTrader:
                 "mode": "paper_only",
             }
 
-    def settle_funding(self, *, funding_rate, mark_price, timestamp_ms, spot_price=None):
+    def settle_funding(
+        self, *, funding_rate, mark_price, timestamp_ms, spot_price=None,
+        effective_spot_borrow_rate_per_hour=None,
+    ):
         """按实际结算费率记账；正负费率均按永续腿方向计算现金流。"""
         with self._lock:
             if self.position is None:
@@ -342,13 +355,23 @@ class FundingArbitragePaperTrader:
                 timestamp_ms - position["last_accounting_timestamp_ms"]
             ) / 3_600_000
             borrow_cost = 0.0
+            effective_borrow_rate = position["spot_borrow_rate_per_hour"]
             if position["spot_side"] == "short":
+                if effective_spot_borrow_rate_per_hour is not None:
+                    if (
+                        not _number(effective_spot_borrow_rate_per_hour)
+                        or not 0 <= effective_spot_borrow_rate_per_hour <= 1
+                    ):
+                        return self._reject("本结算区间现货借币有效小时利率无效")
+                    effective_borrow_rate = float(effective_spot_borrow_rate_per_hour)
                 borrow_cost = (
                     position["spot_quantity"]
                     * spot_price
-                    * position["spot_borrow_rate_per_hour"]
+                    * effective_borrow_rate
                     * elapsed_hours
                 )
+            elif effective_spot_borrow_rate_per_hour is not None:
+                return self._reject("现货多头策略不能提交现货借币利率")
             if not math.isfinite(cashflow) or not math.isfinite(borrow_cost):
                 return self._reject("资金费或借币成本计算溢出")
 
@@ -356,6 +379,20 @@ class FundingArbitragePaperTrader:
             position["funding_income_usdt"] += cashflow
             position["borrow_cost_usdt"] += borrow_cost
             position["funding_events"] += 1
+            if position["spot_side"] == "short":
+                previous_accounting_time = position["last_accounting_timestamp_ms"]
+                position["spot_borrow_rate_per_hour"] = effective_borrow_rate
+                position.setdefault("borrow_rate_events", []).append({
+                    "start_time_ms": previous_accounting_time,
+                    "end_time_ms": timestamp_ms,
+                    "effective_rate_per_hour": effective_borrow_rate,
+                    "borrow_cost_usdt": borrow_cost,
+                    "source": (
+                        "settlement_interval_input"
+                        if effective_spot_borrow_rate_per_hour is not None
+                        else "last_known_rate"
+                    ),
+                })
             position["last_accounting_timestamp_ms"] = timestamp_ms
             self.balance += cashflow - borrow_cost
             persistence_error = self._persist_mutation(before)
