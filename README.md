@@ -479,6 +479,7 @@ sudo journalctl -u binance-paper-runtime -f
 - `GET /healthz`：公开存活检查。
 - `GET /api/v1/runtime/status`、`/api/v1/market-data/health`、`/api/v1/paper/account`、`/api/v1/paper/orders`：需要 `Authorization: Bearer PAPER_API_KEY`。
 - `GET /api/v1/paper/review`：基于已平仓交易生成证据引用复盘、亏损聚类和待验证实验假设；不会自动修改策略。
+- `GET /api/v1/funding-arbitrage/opportunities`：只读查询历史资金费率研究候选与预测快照，不代表执行或开仓。
 - `POST /api/v1/paper/pause`、`POST /api/v1/paper/resume`：需要独立 `PAPER_ADMIN_KEY` 和 `X-Operator-ID`；暂停只阻止新开仓，不会自动撤销订单或平仓。
 
 API不提供真实下单接口，OpenAPI文档默认关闭。未配置密钥或未注入PaperTradingService时，受保护路由失败关闭。
