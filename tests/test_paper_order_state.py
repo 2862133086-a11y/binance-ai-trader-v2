@@ -618,6 +618,27 @@ def test_commit_account_cancel_rolls_back_on_stale_account_version(tmp_path):
     assert store.load_account_snapshot("paper-main")["state"]["balance"] == 200
 
 
+def test_account_lease_rejects_clock_rollback_and_old_owner_write(tmp_path):
+    store = make_store(tmp_path)
+    assert store.acquire_account_lease(
+        "clock-account", "worker-a", ttl_seconds=30, now=1000,
+    )
+    assert store.acquire_account_lease(
+        "clock-account", "worker-b", ttl_seconds=30, now=900,
+    ) is False
+    assert store.renew_account_lease(
+        "clock-account", "worker-a", ttl_seconds=30, now=900,
+    ) is False
+    with pytest.raises(RuntimeError, match="时钟回拨"):
+        store.save_account_snapshot(
+            "clock-account", {"balance": 200}, expected_version=0,
+            lease_owner_id="worker-a",
+        )
+    lease = store.get_account_lease("clock-account")
+    assert lease["owner_id"] == "worker-a"
+    assert lease["lease_until"] == 1030
+
+
 def test_account_lease_excludes_other_workers_and_allows_expired_takeover(tmp_path):
     store = make_store(tmp_path)
     assert store.acquire_account_lease("paper-main", "worker-a", ttl_seconds=5, now=10)
