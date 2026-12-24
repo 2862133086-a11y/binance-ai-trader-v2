@@ -3,6 +3,7 @@ import time
 from backend.strategy.funding_rate_arbitrage import evaluate_funding_arbitrage
 from backend.trading.funding_arbitrage_execution import FundingArbitrageExecutionCoordinator
 from backend.trading.funding_arbitrage_paper_trader import FundingArbitragePaperTrader
+from backend.trading.funding_arbitrage_order_state import FundingArbitrageOrderStateMachine
 
 
 def make_candidate(notional=80):
@@ -168,3 +169,93 @@ def test_unhedged_candidate_above_account_limit_is_rejected_without_debit():
     assert result["status"] == "rejected"
     assert trader.balance == 200
     assert trader.get_state()["execution_event_count"] == 0
+
+def make_order_state(now, *, spot_side="BUY", perpetual_side="SELL"):
+    return FundingArbitrageOrderStateMachine(
+        symbol="BTCUSDT",
+        spot_order_id="spot-paper-1",
+        perpetual_order_id="perp-paper-1",
+        spot_side=spot_side,
+        perpetual_side=perpetual_side,
+        spot_quantity=0.0008,
+        perpetual_quantity=0.0008,
+        created_at_ms=now,
+    )
+
+
+def order_update(machine, leg, status, filled, price, timestamp):
+    return machine.apply_update(
+        leg,
+        status=status,
+        filled_quantity=filled,
+        average_fill_price=price,
+        timestamp_ms=timestamp,
+    )
+
+
+def test_order_state_machine_fully_filled_legs_open_paper_hedge():
+    coordinator, trader = make_coordinator()
+    now = int(time.time() * 1000)
+    machine = make_order_state(now)
+    order_update(machine, "spot", "SUBMITTED", 0, None, now + 1)
+    order_update(machine, "perpetual", "SUBMITTED", 0, None, now + 2)
+    order_update(machine, "spot", "FILLED", 0.0008, 100_010, now + 3)
+    order_update(machine, "perpetual", "FILLED", 0.0008, 99_990, now + 4)
+
+    result = coordinator.execute_from_order_state(
+        make_candidate(),
+        machine,
+        timestamp_ms=now + 5,
+        spot_reference_price=100_000,
+        perpetual_reference_price=100_000,
+    )
+
+    assert result["status"] == "opened"
+    assert trader.position is not None
+
+
+def test_order_state_machine_unhedged_partial_fill_books_emergency_cost():
+    coordinator, trader = make_coordinator()
+    now = int(time.time() * 1000)
+    machine = make_order_state(now)
+    order_update(machine, "spot", "SUBMITTED", 0, None, now + 1)
+    order_update(machine, "perpetual", "SUBMITTED", 0, None, now + 2)
+    order_update(machine, "spot", "PARTIALLY_FILLED", 0.0004, 100_010, now + 3)
+    order_update(machine, "perpetual", "REJECTED", 0, None, now + 4)
+
+    result = coordinator.execute_from_order_state(
+        make_candidate(),
+        machine,
+        timestamp_ms=now + 5,
+        spot_reference_price=100_000,
+        perpetual_reference_price=100_000,
+    )
+
+    assert result["status"] == "emergency_unwind"
+    assert result["source"] == "order_state_machine"
+    assert result["position_opened"] is False
+    assert result["ledger_result"]["status"] == "recorded"
+    assert trader.position is None
+    assert trader.balance < 200
+
+
+def test_order_state_machine_waits_for_counter_leg_cancellation():
+    coordinator, trader = make_coordinator()
+    now = int(time.time() * 1000)
+    machine = make_order_state(now)
+    order_update(machine, "spot", "SUBMITTED", 0, None, now + 1)
+    order_update(machine, "perpetual", "SUBMITTED", 0, None, now + 2)
+    order_update(machine, "spot", "REJECTED", 0, None, now + 3)
+
+    result = coordinator.execute_from_order_state(
+        make_candidate(),
+        machine,
+        timestamp_ms=now + 4,
+        spot_reference_price=100_000,
+        perpetual_reference_price=100_000,
+    )
+
+    assert result["status"] == "cancel_other_leg_required"
+    assert trader.position is None
+    assert trader.balance == 200
+
