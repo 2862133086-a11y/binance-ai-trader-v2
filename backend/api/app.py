@@ -11,6 +11,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.middleware.cors import CORSMiddleware
+from backend.trading.ai_review_report import generate_ai_review_report
 
 
 class PauseRequest(BaseModel):
@@ -165,6 +166,26 @@ def create_app(
             "trading_paused": bool(control.get("paused", False)),
             "control_version": control.get("version"),
         }
+
+    @app.get("/api/v1/paper/review")
+    def paper_review(
+        _authenticated=Depends(require_read_access),
+        current_service=Depends(require_service),
+    ):
+        trader = getattr(
+            getattr(current_service, "trading_engine", None),
+            "paper_trader", None,
+        )
+        history = getattr(trader, "history", None)
+        if not isinstance(history, list):
+            raise HTTPException(status_code=503, detail="模拟交易历史不可用")
+        try:
+            return generate_ai_review_report(history)
+        except (ArithmeticError, KeyError, TypeError, ValueError):
+            raise HTTPException(
+                status_code=422,
+                detail="交易历史包含不完整或无效记录，无法生成复盘",
+            ) from None
 
     @app.get("/api/v1/paper/orders")
     def paper_orders(
