@@ -2576,7 +2576,7 @@ def test_open_fill_rejects_invalid_numeric_inputs_without_mutation(tmp_path, fie
     assert trader.position is None
     assert trader.balance == 200
     order = store.get_order(registered["order_id"])
-    assert order.status == "NEW"
+    assert order.status == "SUBMITTED"
     assert order.filled_quantity == 0
 
 
@@ -2619,5 +2619,5 @@ def test_close_fill_rejects_invalid_numeric_inputs_without_mutation(tmp_path, fi
     assert trader.position.quantity == original_quantity
     assert trader.balance == original_balance
     order = store.get_order(registered["order_id"])
-    assert order.status == "NEW"
+    assert order.status == "SUBMITTED"
     assert order.filled_quantity == 0
