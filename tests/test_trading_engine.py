@@ -121,6 +121,7 @@ def test_analyze_generates_long_with_dynamic_stop(monkeypatch):
     assert result["decision"] == "LONG"
     assert result["stop_loss"] == pytest.approx(93.5)
     assert result["take_profit"] == 105
+    assert result["risk_reward_ratio"] > 0
     assert result["short_approved"] is False
     assert trader.position is None
 
@@ -139,6 +140,7 @@ def test_analyze_short_runs_separate_short_guard(monkeypatch):
     assert result["decision"] == "SHORT"
     assert result["stop_loss"] == pytest.approx(106.5)
     assert result["take_profit"] == 95
+    assert result["risk_reward_ratio"] > 0
     assert result["short_approved"] is True
     assert trader.position is None
 
@@ -205,6 +207,8 @@ def test_execute_opens_only_simulated_position():
     )
 
     assert result["status"] == "executed"
+    assert result["risk_reward_ratio"] > 0
+    assert result["take_profit"] == trader.position.take_profit
     assert trader.position is not None
     assert trader.position.symbol == "BTCUSDT"
     assert trader.position.side == "long"
@@ -663,3 +667,28 @@ def test_execute_rejects_quote_far_from_order_book_mid():
 
     assert result["status"] == "rejected"
     assert "订单簿中间价" in result["reason"]
+
+
+def test_analyze_rejects_take_profit_on_wrong_side(monkeypatch):
+    patch_analysis(monkeypatch)
+    original_decision = trading_engine_module.make_decision
+
+    def invalid_target(*args, **kwargs):
+        result = original_decision(*args, **kwargs)
+        result["liquidity_target"] = 99
+        return result
+
+    monkeypatch.setattr(
+        trading_engine_module,
+        "make_decision",
+        invalid_target,
+    )
+    engine = TradingEngine()
+
+    result = engine.analyze(
+        "BTCUSDT",
+        make_klines(),
+    )
+
+    assert result["status"] == "hold"
+    assert "止盈目标" in result["reasons"][0]
