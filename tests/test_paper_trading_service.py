@@ -1009,6 +1009,22 @@ def make_store_backed_service(tmp_path):
     return service, trader, store
 
 
+def test_pause_and_resume_write_account_scoped_append_only_audit_events(tmp_path):
+    service, trader, store = make_store_backed_service(tmp_path)
+    service.pause_new_entries("audit pause")
+    service.resume_new_entries()
+
+    events = store.list_account_control_events("partial-service-test")
+    assert [event["version"] for event in events] == [2, 1]
+    assert events[0]["from_paused"] is True
+    assert events[0]["to_paused"] is False
+    assert events[0]["actor"] == "service"
+    assert events[1]["from_paused"] is False
+    assert events[1]["to_paused"] is True
+    assert events[1]["reason"] == "audit pause"
+    assert store.list_account_control_events("another-account") == []
+
+
 def test_persistent_entry_pause_blocks_new_open_but_allows_close(tmp_path):
     service, trader, store = make_store_backed_service(tmp_path)
     paused = service.pause_new_entries("risk operator pause")

@@ -668,7 +668,7 @@ class PaperTradingService:
         current = self.order_state_store.get_account_control(self.account_key)
         control = self.order_state_store.set_account_trading_paused(
             self.account_key, True, reason=reason,
-            expected_version=current["version"],
+            expected_version=current["version"], actor="service",
             lease_owner_id=(
                 self.account_lease_owner_id
                 if self.require_account_lease and self._account_lease_acquired
@@ -691,6 +691,7 @@ class PaperTradingService:
         current = self.order_state_store.get_account_control(self.account_key)
         control = self.order_state_store.set_account_trading_paused(
             self.account_key, False, expected_version=current["version"],
+            actor="service",
             lease_owner_id=(
                 self.account_lease_owner_id
                 if self.require_account_lease and self._account_lease_acquired

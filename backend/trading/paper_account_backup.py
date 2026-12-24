@@ -63,7 +63,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             control = store.get_account_control(args.account_key)
             control = store.set_account_trading_paused(
                 args.account_key, True, reason=args.reason,
-                expected_version=control["version"],
+                expected_version=control["version"], actor="cli",
             )
             active_open_order_ids = []
             for order in store.list_orders(active_only=True, account_key=args.account_key):
@@ -82,6 +82,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             control = store.get_account_control(args.account_key)
             control = store.set_account_trading_paused(
                 args.account_key, False, expected_version=control["version"],
+                actor="cli",
             )
             result = {"status": "active", "control": control}
         else:

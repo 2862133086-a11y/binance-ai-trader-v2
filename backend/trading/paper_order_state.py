@@ -13,6 +13,7 @@ import os
 import sqlite3
 import tempfile
 import time
+import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import Enum
@@ -166,6 +167,17 @@ class PaperOrderStateStore:
                     reason TEXT,
                     version INTEGER NOT NULL,
                     updated_at REAL NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS paper_account_control_events (
+                    event_id TEXT PRIMARY KEY,
+                    account_key TEXT NOT NULL,
+                    version INTEGER NOT NULL,
+                    from_paused INTEGER NOT NULL CHECK(from_paused IN (0, 1)),
+                    to_paused INTEGER NOT NULL CHECK(to_paused IN (0, 1)),
+                    reason TEXT,
+                    actor TEXT NOT NULL,
+                    created_at REAL NOT NULL,
+                    UNIQUE(account_key, version)
                 );
             """)
 
@@ -735,24 +747,37 @@ class PaperOrderStateStore:
                 "SELECT * FROM paper_account_controls WHERE account_key=?",
                 (key,),
             ).fetchone()
+            last_event = db.execute(
+                """SELECT event_id FROM paper_account_control_events
+                   WHERE account_key=? ORDER BY version DESC LIMIT 1""",
+                (key,),
+            ).fetchone()
         if row is None:
-            return {"account_key": key, "paused": False, "reason": None, "version": 0, "updated_at": None}
+            return {
+                "account_key": key, "paused": False, "reason": None,
+                "version": 0, "updated_at": None,
+                "last_event_id": last_event["event_id"] if last_event else None,
+            }
         return {
             "account_key": key, "paused": bool(row["paused"]),
             "reason": row["reason"], "version": row["version"],
             "updated_at": row["updated_at"],
+            "last_event_id": last_event["event_id"] if last_event else None,
         }
 
     def set_account_trading_paused(
         self, account_key: str, paused: bool, *, reason: str | None = None,
         expected_version: int, lease_owner_id: str | None = None,
-        now: float | None = None,
+        actor: str = "system", now: float | None = None,
     ) -> dict[str, Any]:
         key = self._account_key(account_key)
         if not isinstance(paused, bool):
             raise ValueError("paused必须是bool")
         if reason is not None and (not isinstance(reason, str) or len(reason) > 512):
             raise ValueError("暂停原因必须是512字符以内的文本")
+        if not isinstance(actor, str) or not actor.strip() or len(actor) > 64:
+            raise ValueError("控制操作actor必须是1至64字符")
+        event_reason = reason if reason is not None else ("resume" if not paused else None)
         if not paused:
             reason = None
         if isinstance(expected_version, bool) or not isinstance(expected_version, int) or expected_version < 0:
@@ -766,10 +791,11 @@ class PaperOrderStateStore:
                 if not paused:
                     self._assert_account_lease(db, key, lease_owner_id, timestamp)
                 row = db.execute(
-                    "SELECT version FROM paper_account_controls WHERE account_key=?",
+                    "SELECT version, paused FROM paper_account_controls WHERE account_key=?",
                     (key,),
                 ).fetchone()
                 actual = row["version"] if row else 0
+                previous_paused = bool(row["paused"]) if row else False
                 if actual != expected_version:
                     raise RuntimeError("账户暂停控制版本冲突")
                 next_version = actual + 1
@@ -789,11 +815,47 @@ class PaperOrderStateStore:
                     ).rowcount
                     if changed != 1:
                         raise RuntimeError("账户暂停控制CAS冲突")
+                db.execute(
+                    """INSERT INTO paper_account_control_events
+                       (event_id, account_key, version, from_paused, to_paused,
+                        reason, actor, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        uuid.uuid4().hex, key, next_version,
+                        int(previous_paused), int(paused), event_reason,
+                        actor.strip(), timestamp,
+                    ),
+                )
                 db.commit()
             except Exception:
                 db.rollback()
                 raise
         return self.get_account_control(key)
+
+
+    def list_account_control_events(
+        self, account_key: str, *, limit: int = 100
+    ) -> list[dict[str, Any]]:
+        key = self._account_key(account_key)
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
+            raise ValueError("控制审计查询limit必须在1至1000之间")
+        with self._connect() as db:
+            rows = db.execute(
+                """SELECT event_id, account_key, version, from_paused,
+                          to_paused, reason, actor, created_at
+                   FROM paper_account_control_events
+                   WHERE account_key=? ORDER BY version DESC LIMIT ?""",
+                (key, limit),
+            ).fetchall()
+        return [
+            {
+                "event_id": row["event_id"], "account_key": row["account_key"],
+                "version": row["version"], "from_paused": bool(row["from_paused"]),
+                "to_paused": bool(row["to_paused"]), "reason": row["reason"],
+                "actor": row["actor"], "created_at": row["created_at"],
+            }
+            for row in rows
+        ]
 
     def acquire_account_lease(
         self, account_key: str, owner_id: str, *,
