@@ -101,6 +101,48 @@ def test_short_disabled_by_default():
     assert result["total_trades"] == 0
 
 
+
+
+def test_extreme_short_gap_records_insolvency_and_stops_new_entries():
+    """极端向上跳空导致负债时保留破产结果，并禁止后续开仓。"""
+    engine = BacktestEngine(
+        initial_balance=200,
+        fee_rate=0,
+        slippage_rate=0,
+        allow_short=True,
+    )
+    prices = [
+        make_candle(100, 101, 99, 100),
+        make_candle(100, 102, 98, 99),
+        make_candle(1000, 1100, 990, 1050),
+        make_candle(1050, 1060, 1040, 1055),
+        make_candle(1055, 1065, 1045, 1060),
+    ]
+    strategy_calls = []
+
+    def strategy(history):
+        strategy_calls.append(len(history))
+        if len(history) == 1:
+            return {
+                "signal": "short",
+                "stop_loss": 105,
+                "short_approved": True,
+            }
+        if len(history) == 4:
+            return {
+                "signal": "long",
+                "stop_loss": 1000,
+            }
+        return "hold"
+
+    result = engine.run(prices, strategy)
+
+    assert result["total_trades"] == 1
+    assert result["trades"][0]["reason"] == "stop_loss"
+    assert result["final_balance"] < 0
+    assert result["bankrupt"] is True
+    assert strategy_calls == [1, 2]
+
 def test_backtest_resets_before_running():
     """测试重复运行时重置账户和交易记录。"""
 
