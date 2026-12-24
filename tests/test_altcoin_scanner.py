@@ -95,6 +95,23 @@ def make_scanner(monkeypatch, results=None):
     )
     return AltcoinAnomalyScanner(
         kline_provider=provider,
+        ticker_source=lambda: {
+            "status": "success",
+            "data": [
+                {
+                    "symbol": "DOGEUSDT",
+                    "quote_volume": 10_000_000,
+                    "price_change_percent": 10,
+                    "last_price": 0.2,
+                },
+                {
+                    "symbol": "BADUSDT",
+                    "quote_volume": 9_000_000,
+                    "price_change_percent": 5,
+                    "last_price": 0.1,
+                },
+            ],
+        },
         leverage_context_source=lambda symbol, **kwargs: {
             "status": "success",
             "symbol": symbol,
