@@ -39,7 +39,7 @@ def build_funding_arbitrage_backtest_signal_from_store(
     fee_rate,
     slippage_rate,
     funding_haircut=0.5,
-    max_forecast_age_ms=None,
+    max_forecast_age_ms=30_000,
     spot_borrow_confirmation=None,
     max_borrow_confirmation_age_ms=30_000,
 ):
@@ -94,6 +94,11 @@ def build_funding_arbitrage_backtest_signal_from_store(
         event_time += interval_ms
     if not expected_times:
         return {"status": "skipped", "reason": "持有期内没有资金费结算事件"}
+    if len(expected_times) > 1:
+        return {
+            "status": "skipped",
+            "reason": "当前仅支持下一次结算的单期预测，多次结算需逐次预测快照",
+        }
 
     settlements = history_store.load_settlement_events(
         symbol,
