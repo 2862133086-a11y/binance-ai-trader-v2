@@ -452,8 +452,10 @@ def test_funding_event_ids_are_scoped_to_each_new_position():
 
 def test_close_records_final_borrow_rate_interval_and_total_cost():
     trader = make_trader(spot_borrow_available=True, spot_borrow_rate_per_hour=0.00002)
+    opening_candidate = candidate(rate=-0.001)
+    opening_candidate["spot_borrow_rate_per_hour"] = 0.00002
     opened = trader.open_position(
-        candidate(rate=-0.001), timestamp_ms=1_000,
+        opening_candidate, timestamp_ms=1_000,
         spot_reference_price=100_000, perpetual_reference_price=100_000,
     )
     assert opened["status"] == "opened"
