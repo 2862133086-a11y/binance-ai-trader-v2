@@ -750,7 +750,16 @@ class PaperTradingService:
         trader = self.trading_engine.paper_trader
         if trader.state_store is not self.order_state_store:
             return {"status": "rejected", "reason": "账户与订单未共享同一SQLite存储"}
-        order = self.order_state_store.get_order_for_account(self.account_key, order_id)
+        try:
+            order = self.order_state_store.get_order_for_account(
+                self.account_key, order_id
+            )
+        except Exception as error:
+            return {
+                "status": "reconciliation_required",
+                "reason": f"开仓订单账本不可读取，禁止成交：{type(error).__name__}",
+                "order_id": order_id,
+            }
         if order is None:
             return self._account_scoped_order_missing_result(
                 order_id, purpose="开仓", missing_reason="开仓订单不存在",
@@ -1062,7 +1071,16 @@ class PaperTradingService:
         trader = self.trading_engine.paper_trader
         if trader.state_store is not self.order_state_store:
             return {"status": "rejected", "reason": "账户与订单未共享同一SQLite存储"}
-        order = self.order_state_store.get_order_for_account(self.account_key, order_id)
+        try:
+            order = self.order_state_store.get_order_for_account(
+                self.account_key, order_id
+            )
+        except Exception as error:
+            return {
+                "status": "reconciliation_required",
+                "reason": f"平仓订单账本不可读取，禁止成交：{type(error).__name__}",
+                "order_id": order_id,
+            }
         if order is None:
             return self._account_scoped_order_missing_result(
                 order_id, purpose="平仓", missing_reason="平仓订单不存在",
