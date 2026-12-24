@@ -235,3 +235,19 @@ def test_get_futures_order_book_handles_network_error():
 
     assert result["status"] == "error"
     assert "网络连接失败" in result["message"]
+
+
+
+def test_get_futures_price_rejects_boolean_price():
+    response_data = {
+        "symbol": "BTCUSDT",
+        "price": True,
+    }
+
+    with patch(
+        "backend.market_data.binance_futures.urlopen",
+        return_value=FakeResponse(response_data),
+    ):
+        result = get_futures_price("BTCUSDT")
+
+    assert result["status"] == "error"
