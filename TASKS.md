@@ -512,3 +512,6 @@
 
 - [x] 将真实OS进程强杀覆盖扩展到部分平仓：子进程在SQLite提交平仓成交、但尚未更新内存之前退出；重启恢复剩余持仓、已实现数量与订单累计成交量一致，重复成交事件只返回duplicate。
 - [x] 最新开/平仓真实进程崩溃测试CI #1448成功，1877 passed；Docker构建、pip-audit和CycloneDX SBOM生成/上传全部成功：https://github.com/2862133086-a11y/binance-ai-trader-v2/actions/runs/51619367478
+
+- [x] 再补齐部分平仓事务中途强杀：在账户快照和订单更新已执行、平仓事件尚未插入时杀死子进程；重启后确认原始持仓数量、已实现数量、余额、订单状态/版本及成交量全部保持事务前状态。
+- [x] 开仓/平仓事务中途强杀与提交后强杀的完整回归CI #1450成功，1878 passed；Docker构建、pip-audit及CycloneDX SBOM生成/上传通过：https://github.com/2862133086-a11y/binance-ai-trader-v2/actions/runs/51619627559
