@@ -43,6 +43,12 @@ def create_app(
         not isinstance(expected_admin_key, str) or len(expected_admin_key) < 24
     ):
         raise ValueError("PAPER_ADMIN_KEY必须至少24个字符")
+    if (
+        expected_api_key is not None
+        and expected_admin_key is not None
+        and hmac.compare_digest(expected_api_key, expected_admin_key)
+    ):
+        raise ValueError("PAPER_API_KEY与PAPER_ADMIN_KEY必须使用不同密钥")
 
     app = FastAPI(
         title="Binance AI Trader Paper API",
@@ -161,7 +167,7 @@ def create_app(
         try:
             return action(reason=request.reason, actor=operator_id)
         except Exception as error:
-            raise HTTPException(status_code=409, detail=str(error)) from None
+            raise HTTPException(status_code=409, detail="操作冲突或持久化失败") from None
 
     @app.post("/api/v1/paper/resume")
     def resume_entries(
