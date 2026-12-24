@@ -1349,3 +1349,47 @@ def test_backup_rejects_position_detached_from_open_order_ledger(tmp_path):
 
     with pytest.raises(ValueError, match="备份持仓与开仓订单/intent累计成交量不一致"):
         PaperOrderStateStore.verify_backup(backup)
+
+
+def test_backup_rejects_position_detached_from_close_order_fill_ledger(tmp_path):
+    source = tmp_path / "close-position-source.sqlite3"
+    backup = tmp_path / "close-position-backup.sqlite3"
+    store = PaperOrderStateStore(source)
+    store.save_account_snapshot(
+        "close-position-account", {"balance": 199, "position": None},
+        expected_version=0,
+    )
+    order = store.register_order_with_intent(
+        "position-close-order", "BTCUSDT", "SELL", 0.1,
+        account_key="close-position-account",
+        intent={
+            "intent_type": "CLOSE", "symbol": "BTCUSDT", "side": "long",
+            "quantity": 0.1, "reason": "manual",
+            "position_identity": "position-identity",
+        },
+        created_at=1,
+    )
+    store.apply_event(
+        order.order_id, event_id="position-close-submit", status="SUBMITTED",
+        expected_version=0, event_time=2, account_key="close-position-account",
+    )
+    store.backup_to(backup)
+    with sqlite3.connect(backup) as db:
+        db.execute(
+            """UPDATE paper_account_snapshots SET payload_json=?
+               WHERE account_key='close-position-account'""",
+            (json.dumps({
+                "balance": 199,
+                "position": {
+                    "symbol": "BTCUSDT", "side": "long",
+                    "quantity": 0.05, "realized_quantity": 0.05,
+                    "entry_order_id": None,
+                    "close_order_id": "position-close-order",
+                    "close_order_filled_quantity": 0.05,
+                },
+            }),),
+        )
+        db.commit()
+
+    with pytest.raises(ValueError, match="备份持仓与平仓订单/intent累计成交量不一致"):
+        PaperOrderStateStore.verify_backup(backup)
