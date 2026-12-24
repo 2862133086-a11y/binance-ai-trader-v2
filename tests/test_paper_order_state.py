@@ -116,7 +116,9 @@ def test_timeout_expires_and_preserves_partial_fill(tmp_path):
 def test_restart_recovers_state_and_recovery_is_fail_closed(tmp_path):
     path = tmp_path / "persist.sqlite3"
     store = PaperOrderStateStore(path)
-    store.register_order("o-6", "BTCUSDT", "BUY", 1, created_at=1)
+    register_account_open_order(
+        store, "o-6", "BTCUSDT", 1, "restart-account", created_at=1,
+    )
     store.apply_event("o-6", event_id="s", status="SUBMITTED", event_time=2)
     recovered = PaperOrderStateStore(path)
     state = recovered.get_recovery_status("o-6")
@@ -141,6 +143,23 @@ def test_recovery_never_auto_submits_new_order_without_valid_intent(tmp_path):
     assert valid["recovery_action"] == "safe_to_submit"
     assert valid["intent_valid"] is True
     assert valid["automatic_resubmit_allowed"] is True
+
+
+def test_recovery_rejects_order_intent_mismatch(tmp_path):
+    store = make_store(tmp_path)
+    register_account_open_order(
+        store, "mismatched-new", "BTCUSDT", 1, "recovery-account",
+        created_at=1,
+    )
+    with sqlite3.connect(store.database_path) as connection:
+        connection.execute(
+            "UPDATE paper_orders SET quantity=? WHERE order_id=?",
+            (2.0, "mismatched-new"),
+        )
+    status = store.get_recovery_status("mismatched-new")
+    assert status["recovery_action"] == "manual_review"
+    assert status["intent_valid"] is False
+    assert status["automatic_resubmit_allowed"] is False
 
 
 def test_recovery_rejects_tampered_intent_checksum(tmp_path):
