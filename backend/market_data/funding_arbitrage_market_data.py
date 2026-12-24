@@ -6,6 +6,7 @@ Binance premiumIndex 的 lastFundingRate 是最近一次已结算费率，
 """
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 import math
 import time
 from urllib.parse import urlencode
@@ -501,4 +502,88 @@ def get_funding_arbitrage_order_book(symbol, *, market_type, limit=100):
         "symbol": normalized_symbol,
         "market_type": market_type,
         "message": message,
+    }
+
+
+def get_funding_arbitrage_order_books(
+    symbol,
+    *,
+    limit=100,
+    max_receive_skew_ms=1500,
+):
+    """并行获取现货/永续深度；任一失败或接收时间偏差过大即整体失败。"""
+    if (
+        isinstance(max_receive_skew_ms, bool)
+        or not isinstance(max_receive_skew_ms, int)
+        or not 0 <= max_receive_skew_ms <= 10_000
+    ):
+        return {"status": "error", "message": "双腿盘口接收时间偏差上限无效"}
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        spot_future = executor.submit(
+            get_funding_arbitrage_order_book,
+            symbol,
+            market_type="spot",
+            limit=limit,
+        )
+        perpetual_future = executor.submit(
+            get_funding_arbitrage_order_book,
+            symbol,
+            market_type="perpetual",
+            limit=limit,
+        )
+        try:
+            spot = spot_future.result(timeout=REQUEST_TIMEOUT + 2)
+            perpetual = perpetual_future.result(timeout=REQUEST_TIMEOUT + 2)
+        except Exception as error:
+            return {
+                "status": "error",
+                "symbol": symbol.strip().upper() if isinstance(symbol, str) else None,
+                "message": f"双腿订单簿并行获取失败：{error}",
+            }
+    normalized_symbol = symbol.strip().upper() if isinstance(symbol, str) else None
+    if spot.get("status") != "success" or perpetual.get("status") != "success":
+        return {
+            "status": "error",
+            "symbol": normalized_symbol,
+            "message": "现货或永续订单簿获取失败，拒绝使用不完整双腿快照",
+            "spot": spot,
+            "perpetual": perpetual,
+        }
+    if spot.get("symbol") != normalized_symbol or perpetual.get("symbol") != normalized_symbol:
+        return {
+            "status": "error",
+            "symbol": normalized_symbol,
+            "message": "双腿订单簿交易对不一致",
+            "spot": spot,
+            "perpetual": perpetual,
+        }
+    spot_time = spot.get("timestamp_ms")
+    perpetual_time = perpetual.get("timestamp_ms")
+    if any(
+        isinstance(value, bool) or not isinstance(value, int) or value <= 0
+        for value in (spot_time, perpetual_time)
+    ):
+        return {
+            "status": "error",
+            "symbol": normalized_symbol,
+            "message": "双腿订单簿接收时间戳无效",
+        }
+    skew = abs(spot_time - perpetual_time)
+    if skew > max_receive_skew_ms:
+        return {
+            "status": "error",
+            "symbol": normalized_symbol,
+            "receive_skew_ms": skew,
+            "message": "现货与永续订单簿接收时间偏差超过上限",
+            "spot": spot,
+            "perpetual": perpetual,
+        }
+    return {
+        "status": "success",
+        "symbol": normalized_symbol,
+        "spot": spot,
+        "perpetual": perpetual,
+        "receive_skew_ms": skew,
+        "max_receive_skew_ms": max_receive_skew_ms,
+        "warning": "时间戳为本机接收时间；两条腿并行请求仍不保证撮合时订单簿不变。",
     }
