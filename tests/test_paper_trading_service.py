@@ -2037,13 +2037,13 @@ def test_close_order_binding_failure_keeps_submitted_order_for_reconciliation(tm
     )
     original_persist = trader._persist_state
 
-    def fail_binding(*args, **kwargs):
-        position = kwargs.get("position")
-        if position is not None and position.close_order_id is not None:
-            raise RuntimeError("simulated position/order binding failure")
-        return original_persist(*args, **kwargs)
+    def fail_after_atomic_binding(*args, **kwargs):
+        result = original_persist(*args, **kwargs)
+        if kwargs.get("paper_order_registration") is not None:
+            raise RuntimeError("simulated worker failure after atomic close registration")
+        return result
 
-    monkeypatch.setattr(trader, "_persist_state", fail_binding)
+    monkeypatch.setattr(trader, "_persist_state", fail_after_atomic_binding)
     result = service.update_price("BTCUSDT", 94, int(time.time() * 1000))
 
     assert result["status"] == "reconciliation_required"
@@ -2052,7 +2052,7 @@ def test_close_order_binding_failure_keeps_submitted_order_for_reconciliation(tm
     assert order.status == "SUBMITTED"
     assert trader.position is not None
     assert trader.position.close_order_id is None
-    assert store.load_account_snapshot("close-bind-failure")["state"]["position"]["close_order_id"] is None
+    assert store.load_account_snapshot("close-bind-failure")["state"]["position"]["close_order_id"] == result["order_id"]
     intent = store.get_order_intent("close-bind-failure", result["order_id"])
     assert intent["intent_type"] == "CLOSE"
     assert intent["payload"]["position_identity"] == trader.position.position_id
@@ -2062,7 +2062,7 @@ def test_close_order_binding_failure_keeps_submitted_order_for_reconciliation(tm
     item = report["items"][0]
     assert item["intent_status"] == "valid"
     assert item["position_identity_matches"] is True
-    assert item["account_position_matches_order"] is False
+    assert item["account_position_matches_order"] is True
     assert item["automatic_replay_allowed"] is False
 
 
