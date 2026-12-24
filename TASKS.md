@@ -583,3 +583,4 @@
 - [x] 新增 `backend/strategy/liquidity_sweep.py`：仅使用当前K线之前已确认的摆动高低点，识别上破后收回/下破后收回、影线比例和放量同时满足的流动性扫单形态。
 - [x] 输出bearish_sweep/bullish_sweep/ambiguous_sweep/none及摆动点确认位置、成交量倍数、影线比例；显式标记lookahead_safe=true、executable_signal=false。
 - [x] TradingEngine把扫单结果作为分析上下文，不把研究标签直接变成交易指令；仍需策略专项审核、独立样本标注和回测校准。
+- [x] 新增默认关闭的周期性K线归档运行器：按SQLite最后归档开盘时间增量续传，覆盖现货/永续、交易对与周期组合；每轮分页数有界、空数据不伪造、运行报告只保留最近一轮，支持显式停止。
