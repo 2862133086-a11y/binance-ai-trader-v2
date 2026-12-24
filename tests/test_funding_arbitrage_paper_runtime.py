@@ -6,6 +6,8 @@ import pytest
 from backend.trading.funding_arbitrage_execution import FundingArbitrageExecutionCoordinator
 from backend.trading.funding_arbitrage_paper_trader import FundingArbitragePaperTrader
 from backend.trading.funding_arbitrage_account_store import FundingArbitrageAccountStore
+from backend.market_data.funding_arbitrage_history_store import FundingArbitrageHistoryStore
+from backend.trading.funding_arbitrage_paper_settlement import FundingArbitragePaperSettlementScheduler
 from backend.strategy.funding_arbitrage_paper_runtime import (
     FundingArbitragePaperRuntime,
     FundingPaperExecutionConfig,
@@ -347,3 +349,72 @@ def test_paper_runtime_reads_settlement_batch_limit_from_env():
         "FUNDING_PAPER_SETTLEMENT_MAX_EVENTS_PER_CYCLE": "12",
     })
     assert config.max_settlement_events_per_cycle == 12
+
+def test_paper_runtime_integrates_idempotent_actual_funding_settlement(tmp_path):
+    account_store = FundingArbitrageAccountStore(
+        str(tmp_path / "integrated-paper-account.sqlite3")
+    )
+    history_store = FundingArbitrageHistoryStore(
+        str(tmp_path / "integrated-funding-history.sqlite3")
+    )
+    trader = FundingArbitragePaperTrader(
+        initial_balance=200,
+        fee_rate=0.0002,
+        slippage_rate=0.0001,
+        max_notional_percent=0.5,
+        state_store=account_store,
+        account_key="integrated-funding-paper",
+    )
+    opened = trader.open_position(
+        candidate(),
+        timestamp_ms=1_000,
+        spot_reference_price=100.0,
+        perpetual_reference_price=101.0,
+    )
+    assert opened["status"] == "opened"
+
+    funding_event = {
+        "timestamp_ms": 2_000,
+        "funding_rate": 0.0001,
+        "mark_price": 101.0,
+        "spot_price": 100.0,
+        "spot_price_timestamp_ms": 1_000,
+        "spot_price_source": "previous_closed_1m",
+    }
+    calls = []
+
+    def fetch_events(symbol, **kwargs):
+        calls.append(kwargs["start_time_ms"])
+        events = [funding_event] if kwargs["start_time_ms"] <= 2_000 else []
+        return {"status": "success", "data": events}
+
+    scheduler = FundingArbitragePaperSettlementScheduler(
+        trader,
+        history_store,
+        event_fetcher=fetch_events,
+        clock=lambda: 3_000,
+    )
+    research = FakeResearchRuntime([])
+    runtime = FundingArbitragePaperRuntime(
+        FundingPaperExecutionConfig(enabled=True),
+        research_runtime=research,
+        coordinator=FundingArbitrageExecutionCoordinator(trader),
+        settlement_scheduler=scheduler,
+    )
+
+    first = runtime.run_once()
+    balance_after_settlement = trader.balance
+    second = runtime.run_once()
+
+    assert first["status"] == "position_active"
+    assert first["settlement"]["status"] == "settled"
+    assert first["settlement"]["count"] == 1
+    assert first["account"]["position"]["last_accounting_timestamp_ms"] == 2_000
+    assert second["status"] == "position_active"
+    assert second["settlement"]["status"] == "no_new_events"
+    assert trader.balance == balance_after_settlement
+    assert calls == [1_001, 2_001]
+    assert research.calls == 0
+
+    history_store.close()
+    account_store.close()
