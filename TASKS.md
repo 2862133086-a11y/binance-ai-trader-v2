@@ -490,3 +490,7 @@
 - [x] 运行器代码测试CI #1429成功，1867 passed；Docker构建、pip-audit、CycloneDX SBOM生成/上传全部成功：https://github.com/2862133086-a11y/binance-ai-trader-v2/actions/runs/51617822087
 - [x] README与.env.example已补充启动方法和安全配置默认值。
 - [!] 运行器尚未在真实Linux服务器上进行网络长时间运行、进程强杀、断电、磁盘满和异地备份恢复演练；默认分析模式，不会自行启动。该入口不解决重启后未决订单，也不做真实交易所账户成交对账。长期模拟运行验收仍未完成。
+
+- [x] 长期运行内存边界补强：运行器只保留最近一轮扫描结果，并累计有限整数计数，不再将每轮完整行情/策略结果无限追加到进程内存。
+- [x] 运行器最终代码CI #1433成功，1867 passed；Docker构建、pip-audit、CycloneDX SBOM生成/上传全部成功：https://github.com/2862133086-a11y/binance-ai-trader-v2/actions/runs/51618121388
+- [x] 运行器部署文档及环境默认值CI #1431成功，1867 passed：https://github.com/2862133086-a11y/binance-ai-trader-v2/actions/runs/51618042786
