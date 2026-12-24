@@ -3399,3 +3399,22 @@ def test_execute_path_blocks_before_market_data_when_account_has_unresolved_orde
     assert registered["order_id"] in result["active_order_ids"]
     assert calls == []
     assert trader.position is None
+
+
+
+def test_execution_readiness_rejects_semantically_corrupt_account_snapshot(tmp_path, monkeypatch):
+    service, trader, store = make_store_backed_service(tmp_path)
+    original = store.load_account_snapshot(service.account_key)
+    tampered = {
+        **original,
+        "state": {**original["state"], "balance": -10.0, "bankrupt": False},
+    }
+    monkeypatch.setattr(
+        store, "load_account_snapshot", lambda _account_key: tampered,
+    )
+
+    readiness = service.get_execution_readiness()
+
+    assert readiness["status"] == "reconciliation_required"
+    assert "语义校验失败" in readiness["reason"]
+    assert trader.position is None
