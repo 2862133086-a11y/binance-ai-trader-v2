@@ -4,6 +4,7 @@
 不会连接真实账户或发送真实订单。
 """
 
+from backend.market_data.binance_websocket import BinanceFuturesWebSocket
 from backend.market_data.binance_futures import (
     get_futures_order_book,
     get_futures_price,
@@ -275,4 +276,36 @@ class PaperTradingService:
             symbol,
             price,
             timestamp,
+        )
+
+    def handle_websocket_price(self, data):
+        """处理WebSocket回调；异常候选不会直接触发模拟平仓。"""
+
+        if (
+            not isinstance(data, dict)
+            or data.get("status") != "success"
+            or data.get("price_anomaly") is True
+        ):
+            return {
+                "status": "rejected",
+                "reason": "WebSocket行情异常或格式无效",
+            }
+
+        return self.update_price(
+            data.get("symbol"),
+            data.get("price"),
+            data.get("timestamp"),
+        )
+
+    def create_websocket(
+        self,
+        symbols,
+        anomaly_threshold_pct=0.03,
+    ):
+        """创建WebSocket客户端；调用方可在独立线程中启动client.start。"""
+
+        return BinanceFuturesWebSocket(
+            symbols=symbols,
+            on_price=self.handle_websocket_price,
+            anomaly_threshold_pct=anomaly_threshold_pct,
         )
