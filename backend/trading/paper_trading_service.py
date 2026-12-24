@@ -445,8 +445,11 @@ class PaperTradingService:
                 ),
             }
 
-    def register_partial_open_order(self, symbol, side, quantity):
-        """注册待增量成交的模拟开仓订单；只创建纸面订单，不发送交易所请求。"""
+    def register_partial_open_order(
+        self, symbol, side, quantity, *, stop_loss=None, take_profit=None,
+        is_altcoin=False, short_approved=False,
+    ):
+        """注册并持久化开仓intent；所有成交回报均以此intent为唯一参数来源。"""
         trader = self.trading_engine.paper_trader
         if trader.state_store is not self.order_state_store:
             return {"status": "rejected", "reason": "部分成交要求账户与订单共享同一SQLite存储"}
@@ -459,6 +462,14 @@ class PaperTradingService:
             return {"status": "rejected", "reason": "开仓方向必须是long或short"}
         if side == "short" and not trader.allow_short:
             return {"status": "rejected", "reason": "普通模拟账户默认禁止做空"}
+        if side == "short" and short_approved is not True:
+            return {"status": "rejected", "reason": "做空开仓必须显式通过专项审核"}
+        if not isinstance(is_altcoin, bool) or not isinstance(short_approved, bool):
+            return {"status": "rejected", "reason": "风险审核标记必须是布尔值"}
+        if isinstance(stop_loss, bool) or not isinstance(stop_loss, (int, float)) or not math.isfinite(float(stop_loss)) or stop_loss <= 0:
+            return {"status": "rejected", "reason": "注册开仓订单必须持久化有效止损"}
+        if take_profit is not None and (isinstance(take_profit, bool) or not isinstance(take_profit, (int, float)) or not math.isfinite(float(take_profit)) or take_profit <= 0):
+            return {"status": "rejected", "reason": "止盈价格必须是有限正数"}
         if (
             isinstance(quantity, bool)
             or not isinstance(quantity, (int, float))
@@ -479,12 +490,17 @@ class PaperTradingService:
         order_id = uuid.uuid4().hex
         created_at = time.time()
         try:
-            order = self.order_state_store.register_order(
-                order_id=order_id,
-                symbol=symbol,
+            intent = {
+                "intent_type": "OPEN", "symbol": symbol, "side": side,
+                "quantity": float(quantity), "stop_loss": float(stop_loss),
+                "take_profit": None if take_profit is None else float(take_profit),
+                "is_altcoin": is_altcoin, "short_approved": short_approved,
+            }
+            order = self.order_state_store.register_order_with_intent(
+                order_id=order_id, symbol=symbol,
                 side="BUY" if side == "long" else "SELL",
-                quantity=float(quantity),
-                created_at=created_at,
+                quantity=float(quantity), account_key=self.account_key,
+                intent=intent, created_at=created_at,
             )
             submitted = self.order_state_store.apply_event(
                 order_id,
@@ -509,8 +525,8 @@ class PaperTradingService:
 
     def apply_open_fill(
         self, order_id, fill_quantity, fill_price, *,
-        expected_order_version, event_id, stop_loss,
-        is_altcoin=False, short_approved=False, take_profit=None,
+        expected_order_version, event_id, stop_loss=None,
+        is_altcoin=None, short_approved=None, take_profit=None,
         event_time=None,
     ):
         """将一笔模拟撮合增量成交原子记入订单和普通模拟账户。"""
@@ -520,6 +536,24 @@ class PaperTradingService:
         order = self.order_state_store.get_order(order_id)
         if order is None:
             return {"status": "rejected", "reason": "开仓订单不存在"}
+        try:
+            record = self.order_state_store.get_order_intent(self.account_key, order_id)
+        except ValueError as error:
+            return {"status": "reconciliation_required", "reason": f"开仓intent损坏，禁止成交：{error}", "order_id": order_id}
+        if record is None or record["intent_type"] != "OPEN":
+            return {"status": "reconciliation_required", "reason": "开仓订单缺少当前账户的持久化intent，禁止成交", "order_id": order_id}
+        intent = record["payload"]
+        if intent.get("symbol") != order.symbol or not math.isclose(intent.get("quantity", 0), order.quantity, rel_tol=1e-9, abs_tol=1e-12):
+            return {"status": "reconciliation_required", "reason": "开仓intent与订单不匹配，禁止成交", "order_id": order_id}
+        for supplied, persisted, label in (
+            (stop_loss, intent["stop_loss"], "stop_loss"),
+            (take_profit, intent["take_profit"], "take_profit"),
+            (is_altcoin, intent["is_altcoin"], "is_altcoin"),
+            (short_approved, intent["short_approved"], "short_approved"),
+        ):
+            if supplied is not None and supplied != persisted:
+                return {"status": "rejected", "reason": f"成交回报参数不得覆盖已持久化{label}", "order_id": order_id}
+
         if order.status not in {"SUBMITTED", "PARTIALLY_FILLED", "CANCEL_PENDING"}:
             return {
                 "status": "rejected",
@@ -533,10 +567,10 @@ class PaperTradingService:
                 fill_price,
                 expected_order_version=expected_order_version,
                 event_id=event_id,
-                stop_loss=stop_loss,
-                is_altcoin=is_altcoin,
-                short_approved=short_approved,
-                take_profit=take_profit,
+                stop_loss=intent["stop_loss"],
+                is_altcoin=intent["is_altcoin"],
+                short_approved=intent["short_approved"],
+                take_profit=intent["take_profit"],
                 event_time=event_time,
             )
         except RuntimeError as error:

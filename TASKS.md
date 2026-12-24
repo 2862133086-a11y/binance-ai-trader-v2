@@ -383,3 +383,10 @@
 - [x] 新增按账户读取与列出 intent 的只读API；读取时重新校验checksum、schema和关键字段。
 - [x] OPEN intent 强制持久化止损、止盈、山寨币标记和做空审核；CLOSE intent 强制持久化平仓原因和position identity。
 - [~] 当前完成存储层原语和测试；PaperTradingService尚未切换到intent注册/回报流程，旧订单恢复仍需人工核对，不能自动重放。
+
+
+## 2026-12-24 普通模拟开仓服务接入持久化intent
+- [x] 部分开仓注册必须同时持久化止损、止盈、山寨币标记和做空审核参数；订单与intent同事务创建。
+- [x] 每笔部分开仓成交从当前账户的持久化intent读取参数，不允许回报调用方覆盖；缺失、损坏或账户不匹配时fail closed。
+- [x] 做空intent必须显式专项审核，且仍受PaperTrader.allow_short独立限制。
+- [~] 平仓intent、position UUID、活动订单恢复检查和撤单确认/迟到成交解绑仍待后续接入。

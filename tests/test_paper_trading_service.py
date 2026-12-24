@@ -978,7 +978,7 @@ def make_store_backed_service(tmp_path):
 
 def test_service_registers_and_applies_partial_open_fills_atomically(tmp_path):
     service, trader, store = make_store_backed_service(tmp_path)
-    registered = service.register_partial_open_order("BTCUSDT", "long", 0.02)
+    registered = service.register_partial_open_order("BTCUSDT", "long", 0.02, stop_loss=95)
     assert registered["status"] == "submitted"
 
     first = service.apply_open_fill(
@@ -1007,7 +1007,7 @@ def test_service_registers_and_applies_partial_open_fills_atomically(tmp_path):
 
 def test_service_partial_open_cancel_keeps_filled_position_and_rejects_late_fill(tmp_path):
     service, trader, store = make_store_backed_service(tmp_path)
-    registered = service.register_partial_open_order("BTCUSDT", "long", 0.02)
+    registered = service.register_partial_open_order("BTCUSDT", "long", 0.02, stop_loss=95)
     first = service.apply_open_fill(
         registered["order_id"], 0.01, 100,
         expected_order_version=registered["version"],
@@ -1041,7 +1041,7 @@ def test_service_partial_open_cancel_keeps_filled_position_and_rejects_late_fill
 
 def test_service_partial_open_duplicate_fill_is_reported_without_double_accounting(tmp_path):
     service, trader, store = make_store_backed_service(tmp_path)
-    registered = service.register_partial_open_order("BTCUSDT", "long", 0.02)
+    registered = service.register_partial_open_order("BTCUSDT", "long", 0.02, stop_loss=95)
     first = service.apply_open_fill(
         registered["order_id"], 0.01, 100,
         expected_order_version=registered["version"],
@@ -1123,3 +1123,49 @@ def test_service_partial_close_duplicate_event_does_not_double_realize(tmp_path)
     assert (trader.balance, trader.position.quantity, trader.position.realized_gross_pnl) == before
 
 
+
+
+def test_partial_open_fill_uses_durable_intent_and_rejects_parameter_override(tmp_path):
+    service, trader, store = make_store_backed_service(tmp_path)
+    registered = service.register_partial_open_order(
+        "BTCUSDT", "long", 0.02, stop_loss=95, take_profit=110,
+        is_altcoin=False,
+    )
+    assert registered["status"] == "submitted"
+    intent = store.get_order_intent("partial-service-test", registered["order_id"])
+    assert intent["payload"]["stop_loss"] == 95
+    assert intent["payload"]["take_profit"] == 110
+
+    rejected = service.apply_open_fill(
+        registered["order_id"], 0.01, 100,
+        expected_order_version=registered["version"],
+        event_id="intent-override-rejected", stop_loss=90,
+    )
+    assert rejected["status"] == "rejected"
+    assert trader.position is None
+
+    applied = service.apply_open_fill(
+        registered["order_id"], 0.01, 100,
+        expected_order_version=registered["version"],
+        event_id="intent-persisted-fill",
+    )
+    assert applied["status"] == "partially_filled"
+    assert trader.position.stop_loss == 95
+    assert trader.position.take_profit == 110
+
+
+def test_partial_open_fill_missing_intent_fails_closed(tmp_path):
+    service, trader, store = make_store_backed_service(tmp_path)
+    order = store.register_order("legacy-no-intent", "BTCUSDT", "BUY", 0.01)
+    submitted = store.apply_event(
+        order.order_id, event_id="legacy-no-intent-submit",
+        status="SUBMITTED", expected_version=order.version,
+    )
+    result = service.apply_open_fill(
+        order.order_id, 0.01, 100,
+        expected_order_version=submitted.version,
+        event_id="legacy-no-intent-fill", stop_loss=95,
+    )
+    assert result["status"] == "reconciliation_required"
+    assert trader.position is None
+    assert store.get_order(order.order_id).status == "SUBMITTED"
