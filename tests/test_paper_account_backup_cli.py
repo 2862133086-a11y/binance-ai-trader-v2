@@ -266,6 +266,69 @@ def test_backup_verification_rejects_order_intent_binding_mismatch(tmp_path):
         PaperOrderStateStore.verify_backup(backup)
 
 
+def test_backup_verification_rejects_broken_order_event_chain(tmp_path):
+    import sqlite3
+    import pytest
+
+    database = tmp_path / "event-source.sqlite3"
+    store = PaperOrderStateStore(database)
+    store.register_order_with_intent(
+        "event-chain-order", "BTCUSDT", "BUY", 1,
+        account_key="event-chain-account",
+        intent={
+            "intent_type": "OPEN", "symbol": "BTCUSDT", "side": "long",
+            "quantity": 1, "stop_loss": 90, "take_profit": None,
+            "is_altcoin": False, "short_approved": False,
+        },
+        created_at=1,
+    )
+    store.apply_event(
+        "event-chain-order", event_id="event-chain-fill",
+        status="FILLED", filled_quantity=1, average_fill_price=100,
+        event_time=2,
+    )
+    backup = tmp_path / "event-backup.sqlite3"
+    store.backup_to(backup)
+
+    with sqlite3.connect(backup) as connection:
+        connection.execute(
+            "UPDATE paper_order_events SET from_status=? WHERE event_id=?",
+            ("NEW", "event-chain-fill"),
+        )
+
+    with pytest.raises(ValueError, match="订单事件状态链"):
+        PaperOrderStateStore.verify_backup(backup)
+
+
+def test_backup_verification_rejects_order_version_event_count_drift(tmp_path):
+    import sqlite3
+    import pytest
+
+    database = tmp_path / "event-count-source.sqlite3"
+    store = PaperOrderStateStore(database)
+    store.register_order_with_intent(
+        "event-count-order", "BTCUSDT", "BUY", 1,
+        account_key="event-count-account",
+        intent={
+            "intent_type": "OPEN", "symbol": "BTCUSDT", "side": "long",
+            "quantity": 1, "stop_loss": 90, "take_profit": None,
+            "is_altcoin": False, "short_approved": False,
+        },
+        created_at=1,
+    )
+    backup = tmp_path / "event-count-backup.sqlite3"
+    store.backup_to(backup)
+
+    with sqlite3.connect(backup) as connection:
+        connection.execute(
+            "DELETE FROM paper_order_events WHERE order_id=?",
+            ("event-count-order",),
+        )
+
+    with pytest.raises(ValueError, match="订单版本与成交事件链数量不一致"):
+        PaperOrderStateStore.verify_backup(backup)
+
+
 def test_backup_verification_rejects_non_finite_snapshot_json(tmp_path):
     import sqlite3
     import pytest
