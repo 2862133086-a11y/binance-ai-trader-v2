@@ -2548,42 +2548,26 @@ def test_direct_paper_trader_close_fill_replay_restores_stale_worker_snapshot(tm
         initial_balance=200, fee_rate=0, slippage_rate=0,
         state_store=store, account_key="direct-close-replay",
     )
+    service = PaperTradingService(
+        trading_engine=TradingEngine(paper_trader=primary),
+        order_state_store=store,
+        account_key="direct-close-replay",
+    )
     primary.open_position("BTCUSDT", "long", 0.1, 100, 90)
-    order_id = "direct-close-replay-order"
-    intent = {
-        "intent_type": "CLOSE", "symbol": "BTCUSDT", "side": "long",
-        "quantity": 0.1, "reason": "manual",
-        "position_identity": primary.position.position_id,
-    }
-    store.register_order_with_intent(
-        order_id=order_id, symbol="BTCUSDT", side="SELL", quantity=0.1,
-        account_key="direct-close-replay", intent=intent, created_at=time.time(),
-    )
-    store.apply_event(
-        account_key="direct-close-replay", order_id=order_id,
-        event_id="direct-close-replay-submitted", status="SUBMITTED",
-        event_time=time.time(), expected_version=0,
-    )
-    bound = Position(**{
-        **primary.position.__dict__,
-        "close_order_id": order_id,
-        "close_order_filled_quantity": 0,
-    })
-    primary._persist_state(position=bound)
-    primary.position = bound
-    order = store.get_order(order_id)
+    registered = service.register_partial_close_order(0.1)
+    assert registered["status"] == "submitted"
 
     first = primary.apply_partial_close_fill(
-        order_id, 0.04, 110,
-        expected_order_version=order.version,
+        registered["order_id"], 0.04, 110,
+        expected_order_version=registered["version"],
         event_id="direct-close-replay-fill",
     )
     assert first["status"] == "partially_closed"
     assert stale.position is None
 
     replay = stale.apply_partial_close_fill(
-        order_id, 0.04, 110,
-        expected_order_version=order.version,
+        registered["order_id"], 0.04, 110,
+        expected_order_version=registered["version"],
         event_id="direct-close-replay-fill",
     )
 
