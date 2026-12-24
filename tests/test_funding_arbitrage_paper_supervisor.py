@@ -128,3 +128,49 @@ def test_supervisor_fails_closed_on_invalid_account_snapshot():
     assert result["status"] == "reconciliation_required"
     assert entry.calls == 0
     assert lifecycle.calls == 0
+
+
+def test_supervisor_persists_entry_cooldown_across_restart():
+    trader = FundingArbitragePaperTrader(initial_balance=200)
+    trader.history.append({
+        "closed_at_ms": 1_000,
+        "close_reason": "risk_threshold_exit",
+    })
+    supervisor, entry, lifecycle = make_supervisor(trader)
+    supervisor.clock = lambda: 2_000
+
+    result = supervisor.run_once()
+
+    assert result["status"] == "cooldown"
+    assert result["attempted"] is False
+    assert result["remaining_ms"] == 299_000
+    assert entry.calls == 0
+    assert lifecycle.calls == 0
+
+
+def test_supervisor_resumes_entry_after_cooldown_expires():
+    trader = FundingArbitragePaperTrader(initial_balance=200)
+    trader.history.append({
+        "closed_at_ms": 1_000,
+        "close_reason": "risk_threshold_exit",
+    })
+    supervisor, entry, lifecycle = make_supervisor(trader)
+    supervisor.clock = lambda: 301_000
+
+    result = supervisor.run_once()
+
+    assert result["route"] == "entry"
+    assert entry.calls == 1
+    assert lifecycle.calls == 0
+
+
+def test_supervisor_fails_closed_on_malformed_latest_close_history():
+    trader = FundingArbitragePaperTrader(initial_balance=200)
+    trader.history.append({"close_reason": "unknown"})
+    supervisor, entry, lifecycle = make_supervisor(trader)
+
+    result = supervisor.run_once()
+
+    assert result["status"] == "reconciliation_required"
+    assert entry.calls == 0
+    assert lifecycle.calls == 0
