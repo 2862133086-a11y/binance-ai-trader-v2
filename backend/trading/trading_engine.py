@@ -431,33 +431,117 @@ class TradingEngine:
         side = decision.lower()
 
         try:
-            sized = calculate_position_size(
-                account_balance=self.paper_trader.balance,
-                entry_price=entry_price,
-                stop_loss=stop_loss,
-                is_altcoin=is_altcoin,
-                direction=side,
-                fee_rate=self.paper_trader.fee_rate,
-                slippage_rate=self.paper_trader.slippage_rate,
-            )
+            # 先按当前报价估算仓位，再根据订单簿吃单均价迭代校准；
+            # 最终仓位和模拟成交价使用同一参考价，避免低估成交风险。
+            reference_entry_price = entry_price
+            sized = None
+            order_book_audit = None
+            converged = False
 
-            if sized["quantity"] <= 0:
+            for _ in range(5):
+                sized = calculate_position_size(
+                    account_balance=self.paper_trader.balance,
+                    entry_price=reference_entry_price,
+                    stop_loss=stop_loss,
+                    is_altcoin=is_altcoin,
+                    direction=side,
+                    fee_rate=self.paper_trader.fee_rate,
+                    slippage_rate=self.paper_trader.slippage_rate,
+                )
+
+                if sized["quantity"] <= 0:
+                    return {
+                        "status": "rejected",
+                        "reason": "风险限制下无法计算出有效仓位",
+                    }
+
+                order_book_audit = analyze_order_book(
+                    order_book,
+                    side=side,
+                    quantity=sized["quantity"],
+                    is_altcoin=is_altcoin,
+                )
+
+                if not order_book_audit["allowed"]:
+                    return {
+                        "status": "rejected",
+                        "reason": "订单簿风险审核未通过",
+                        "order_book_audit": order_book_audit,
+                    }
+
+                quote_deviation = (
+                    abs(entry_price - order_book_audit["mid_price"])
+                    / order_book_audit["mid_price"]
+                )
+                max_quote_deviation = (
+                    0.003 if is_altcoin else 0.005
+                )
+
+                if quote_deviation > max_quote_deviation:
+                    return {
+                        "status": "rejected",
+                        "reason": "最新报价与订单簿中间价偏离过大",
+                        "order_book_audit": order_book_audit,
+                    }
+
+                next_reference_price = (
+                    order_book_audit["estimated_fill_price"]
+                )
+
+                if math.isclose(
+                    next_reference_price,
+                    reference_entry_price,
+                    rel_tol=1e-9,
+                    abs_tol=1e-8,
+                ):
+                    reference_entry_price = next_reference_price
+                    sized = calculate_position_size(
+                        account_balance=self.paper_trader.balance,
+                        entry_price=reference_entry_price,
+                        stop_loss=stop_loss,
+                        is_altcoin=is_altcoin,
+                        direction=side,
+                        fee_rate=self.paper_trader.fee_rate,
+                        slippage_rate=self.paper_trader.slippage_rate,
+                    )
+
+                    order_book_audit = analyze_order_book(
+                        order_book,
+                        side=side,
+                        quantity=sized["quantity"],
+                        is_altcoin=is_altcoin,
+                    )
+
+                    if (
+                        sized["quantity"] > 0
+                        and order_book_audit["allowed"]
+                        and math.isclose(
+                            order_book_audit["estimated_fill_price"],
+                            reference_entry_price,
+                            rel_tol=1e-9,
+                            abs_tol=1e-8,
+                        )
+                    ):
+                        converged = True
+                        break
+
+                    if not order_book_audit["allowed"]:
+                        return {
+                            "status": "rejected",
+                            "reason": "最终仓位订单簿审核未通过",
+                            "order_book_audit": order_book_audit,
+                        }
+
+                    reference_entry_price = (
+                        order_book_audit["estimated_fill_price"]
+                    )
+                else:
+                    reference_entry_price = next_reference_price
+
+            if not converged:
                 return {
                     "status": "rejected",
-                    "reason": "风险限制下无法计算出有效仓位",
-                }
-
-            order_book_audit = analyze_order_book(
-                order_book,
-                side=side,
-                quantity=sized["quantity"],
-                is_altcoin=is_altcoin,
-            )
-
-            if not order_book_audit["allowed"]:
-                return {
-                    "status": "rejected",
-                    "reason": "订单簿风险审核未通过",
+                    "reason": "订单簿成交价格与仓位计算未能收敛",
                     "order_book_audit": order_book_audit,
                 }
 
@@ -465,7 +549,7 @@ class TradingEngine:
                 symbol=symbol,
                 side=side,
                 quantity=sized["quantity"],
-                entry_price=entry_price,
+                entry_price=reference_entry_price,
                 stop_loss=stop_loss,
                 is_altcoin=is_altcoin,
                 short_approved=short_approved,
