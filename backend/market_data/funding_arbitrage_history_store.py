@@ -350,6 +350,36 @@ class FundingArbitrageHistoryStore:
             "source": row["source"],
         }
 
+    def latest_settlement_event(self, symbol):
+        """读取指定交易对最近一条实际结算事件，供增量归档续传使用。"""
+        if not _symbol(symbol):
+            raise ValueError("交易对名称无效")
+        normalized_symbol = symbol.strip().upper()
+        with self._lock:
+            self._require_open()
+            row = self._connection.execute(
+                """
+                SELECT timestamp_ms, funding_rate, mark_price, spot_price,
+                       spot_price_timestamp_ms, spot_price_source
+                FROM funding_settlements
+                WHERE symbol=?
+                ORDER BY timestamp_ms DESC
+                LIMIT 1
+                """,
+                (normalized_symbol,),
+            ).fetchone()
+        if row is None:
+            return None
+        return {
+            "symbol": normalized_symbol,
+            "timestamp_ms": row["timestamp_ms"],
+            "funding_rate": row["funding_rate"],
+            "mark_price": row["mark_price"],
+            "spot_price": row["spot_price"],
+            "spot_price_timestamp_ms": row["spot_price_timestamp_ms"],
+            "spot_price_source": row["spot_price_source"],
+        }
+
     def load_settlement_events(self, symbol, *, start_time_ms, end_time_ms):
         if not _symbol(symbol):
             raise ValueError("交易对名称无效")
