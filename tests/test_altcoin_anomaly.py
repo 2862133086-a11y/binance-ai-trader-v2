@@ -217,3 +217,43 @@ def test_detects_early_move_before_full_pump_threshold():
     assert result["stage"] == "early_watch"
     assert result["early_move_detected"] is True
     assert result["pump_detected"] is False
+
+
+
+def add_timestamps(candles):
+    duration = 300_000
+    for index, candle in enumerate(candles):
+        candle["open_time"] = index * duration
+        candle["close_time"] = (index + 1) * duration - 1
+    return candles
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    ["duplicate", "out_of_order", "overlap", "boolean"],
+)
+def test_anomaly_analysis_rejects_invalid_kline_chronology(mutation):
+    candles = add_timestamps(make_klines())
+    if mutation == "duplicate":
+        candles[-1]["open_time"] = candles[-2]["open_time"]
+    elif mutation == "out_of_order":
+        candles[-1]["open_time"] = candles[-2]["open_time"] - 300_000
+    elif mutation == "overlap":
+        candles[-1]["open_time"] = candles[-2]["close_time"]
+    else:
+        candles[-1]["open_time"] = True
+
+    result = analyze_altcoin_anomaly(candles)
+
+    assert result["status"] == "error"
+    assert result["stage"] == "invalid_data"
+
+
+def test_anomaly_analysis_rejects_partial_timestamp_fields():
+    candles = add_timestamps(make_klines())
+    candles[-1].pop("close_time")
+
+    result = analyze_altcoin_anomaly(candles)
+
+    assert result["status"] == "error"
+    assert "时间戳字段不完整" in result["reason"]
