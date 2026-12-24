@@ -117,7 +117,8 @@ def test_lifecycle_runtime_pauses_when_margin_context_is_missing():
 
     result = runtime.run_once()
 
-    assert result["status"] == "pause_and_refresh"
+    assert result["status"] == "reconciliation_required"
+    assert result["automatic_retry_allowed"] is False
     assert trader.position is not None
 
 
@@ -181,3 +182,48 @@ def test_lifecycle_runtime_reads_clock_after_market_quotes():
 
     assert result["status"] == "monitored"
     assert calls == ["market", "clock"]
+
+def test_lifecycle_runtime_halts_on_invalid_settlement_result():
+    trader = FundingArbitragePaperTrader(initial_balance=200)
+    trader.position = position()
+    runtime, scheduler = make_runtime(trader)
+    scheduler.run_once = lambda: None
+
+    result = runtime.run_once()
+
+    assert result["status"] == "monitored"
+    assert result["settlement"]["status"] == "reconciliation_required"
+    assert trader.position is not None
+
+
+def test_lifecycle_runtime_halts_when_settlement_reports_no_position_but_position_remains():
+    trader = FundingArbitragePaperTrader(initial_balance=200)
+    trader.position = position()
+    runtime, scheduler = make_runtime(
+        trader, settlement={"status": "no_position"}
+    )
+
+    result = runtime.run_once()
+
+    assert result["status"] == "reconciliation_required"
+    assert "仍存在持仓" in result["reason"]
+    assert trader.position is not None
+
+
+def test_lifecycle_runtime_can_still_monitor_risk_when_settlement_data_is_unavailable():
+    trader = FundingArbitragePaperTrader(initial_balance=200)
+    trader.position = position()
+    runtime, _ = make_runtime(
+        trader,
+        settlement={
+            "status": "data_unavailable",
+            "reason": "public endpoint timeout",
+        },
+    )
+
+    result = runtime.run_once()
+
+    assert result["status"] == "monitored"
+    assert result["settlement"]["status"] == "data_unavailable"
+    assert result["risk"]["decision"] == "HOLD"
+    assert trader.position is not None

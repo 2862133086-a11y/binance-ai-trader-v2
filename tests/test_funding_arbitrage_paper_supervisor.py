@@ -128,3 +128,166 @@ def test_supervisor_fails_closed_on_invalid_account_snapshot():
     assert result["status"] == "reconciliation_required"
     assert entry.calls == 0
     assert lifecycle.calls == 0
+    assert supervisor.stop_event.is_set()
+    assert entry.stopped is True
+    assert lifecycle.stopped is True
+
+def test_supervisor_enforces_persistent_reentry_cooldown_after_close():
+    trader = FundingArbitragePaperTrader(initial_balance=200)
+    trader.history.append({
+        "closed_at_ms": 1_000,
+        "close_reason": "risk_guard_exit",
+    })
+    trader.closed_trades = 1
+    entry = FakeRuntime(trader)
+    lifecycle = FakeRuntime(trader)
+    supervisor = FundingArbitragePaperSupervisor(
+        trader,
+        entry,
+        lifecycle,
+        poll_interval_seconds=300,
+        reentry_cooldown_seconds=3600,
+        clock=lambda: 2_000,
+    )
+
+    result = supervisor.run_once()
+
+    assert result["status"] == "cooldown"
+    assert result["cooldown_remaining_ms"] == 3_599_000
+    assert entry.calls == 0
+    assert lifecycle.calls == 0
+
+
+def test_supervisor_allows_entry_after_reentry_cooldown_expires():
+    trader = FundingArbitragePaperTrader(initial_balance=200)
+    trader.history.append({"closed_at_ms": 1_000, "close_reason": "risk_guard_exit"})
+    trader.closed_trades = 1
+    entry = FakeRuntime(trader)
+    lifecycle = FakeRuntime(trader)
+    supervisor = FundingArbitragePaperSupervisor(
+        trader,
+        entry,
+        lifecycle,
+        reentry_cooldown_seconds=3600,
+        clock=lambda: 3_601_000,
+    )
+
+    result = supervisor.run_once()
+
+    assert result["route"] == "entry"
+    assert entry.calls == 1
+    assert lifecycle.calls == 0
+
+
+def test_supervisor_halts_on_invalid_close_record_instead_of_reentering():
+    trader = FundingArbitragePaperTrader(initial_balance=200)
+    trader.history.append({"close_reason": "risk_guard_exit"})
+    trader.closed_trades = 1
+    supervisor, entry, lifecycle = make_supervisor(trader)
+
+    result = supervisor.run_once()
+
+    assert result["status"] == "reconciliation_required"
+    assert result["automatic_retry_allowed"] is False
+    assert supervisor.stop_event.is_set()
+    assert entry.calls == 0
+    assert lifecycle.calls == 0
+
+
+def test_supervisor_halts_after_lifecycle_exit_failure():
+    trader = FundingArbitragePaperTrader(initial_balance=200)
+    trader.position = {"symbol": "BTCUSDT"}
+    supervisor, entry, lifecycle = make_supervisor(
+        trader,
+        lifecycle_result={
+            "status": "monitored",
+            "risk": {"status": "exit_failed", "decision": "EXIT_REQUIRED"},
+        },
+    )
+
+    result = supervisor.run_once()
+
+    assert result["status"] == "reconciliation_required"
+    assert result["automatic_retry_allowed"] is False
+    assert supervisor.stop_event.is_set()
+    assert entry.calls == 0
+    assert lifecycle.calls == 1
+    assert entry.stopped is True
+    assert lifecycle.stopped is True
+
+
+def test_supervisor_halts_after_settlement_reconciliation_required():
+    trader = FundingArbitragePaperTrader(initial_balance=200)
+    trader.position = {"symbol": "BTCUSDT"}
+    supervisor, entry, lifecycle = make_supervisor(
+        trader,
+        lifecycle_result={
+            "status": "monitored",
+            "settlement": {"status": "reconciliation_required"},
+        },
+    )
+
+    result = supervisor.run_once()
+
+    assert result["status"] == "reconciliation_required"
+    assert supervisor.stop_event.is_set()
+    assert entry.calls == 0
+    assert lifecycle.calls == 1
+
+
+def test_supervisor_validates_position_poll_and_reentry_cooldown_bounds():
+    trader = FundingArbitragePaperTrader(initial_balance=200)
+    entry = FakeRuntime(trader)
+    lifecycle = FakeRuntime(trader)
+    try:
+        FundingArbitragePaperSupervisor(
+            trader, entry, lifecycle, position_poll_interval_seconds=0
+        )
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("must reject zero position poll interval")
+    try:
+        FundingArbitragePaperSupervisor(
+            trader, entry, lifecycle, reentry_cooldown_seconds=86_401
+        )
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("must reject excessive reentry cooldown")
+
+def test_supervisor_stops_both_children_after_runtime_exception():
+    trader = FundingArbitragePaperTrader(initial_balance=200)
+
+    class RaisingRuntime(FakeRuntime):
+        def run_once(self):
+            self.calls += 1
+            raise OSError("unknown child runtime outcome")
+
+    entry = RaisingRuntime(trader)
+    lifecycle = FakeRuntime(trader)
+    supervisor = FundingArbitragePaperSupervisor(trader, entry, lifecycle)
+
+    result = supervisor.run_once()
+
+    assert result["status"] == "reconciliation_required"
+    assert supervisor.stop_event.is_set()
+    assert entry.stopped is True
+    assert lifecycle.stopped is True
+    assert lifecycle.calls == 0
+
+def test_supervisor_halts_on_unresolved_partial_fill_unwind():
+    trader = FundingArbitragePaperTrader(initial_balance=200)
+    entry = FakeRuntime(
+        trader,
+        result={"status": "emergency_unwind_accounting_failed"},
+    )
+    lifecycle = FakeRuntime(trader)
+    supervisor = FundingArbitragePaperSupervisor(trader, entry, lifecycle)
+
+    result = supervisor.run_once()
+
+    assert result["status"] == "reconciliation_required"
+    assert supervisor.stop_event.is_set()
+    assert entry.calls == 1
+    assert lifecycle.calls == 0

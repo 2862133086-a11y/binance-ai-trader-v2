@@ -82,6 +82,27 @@ class FundingArbitragePositionLifecycleRuntime:
                 "reason": f"结算调度异常：{type(error).__name__}",
                 "automatic_retry_allowed": False,
             }
+        if not isinstance(settlement, dict):
+            settlement = {
+                "status": "reconciliation_required",
+                "reason": "结算调度返回格式无效",
+                "automatic_retry_allowed": False,
+            }
+        elif settlement.get("status") not in {
+            "settled",
+            "no_new_events",
+            "waiting",
+            "data_unavailable",
+            "no_position",
+            "error",
+            "reconciliation_required",
+        }:
+            settlement = {
+                "status": "reconciliation_required",
+                "reason": "结算调度返回未知状态",
+                "automatic_retry_allowed": False,
+                "raw_result": settlement,
+            }
 
         # 结算完成后重新读取账户，避免把旧的会计游标或已关闭持仓用于监控。
         try:
@@ -111,6 +132,13 @@ class FundingArbitragePositionLifecycleRuntime:
                 "reconciliation_required",
                 "结算后持仓身份发生变化，停止本轮风险评估",
                 settlement=settlement,
+            )
+        if settlement.get("status") == "no_position":
+            return self._result(
+                "reconciliation_required",
+                "结算调度报告无持仓，但账户仍存在持仓",
+                settlement=settlement,
+                automatic_retry_allowed=False,
             )
 
         try:
@@ -162,16 +190,18 @@ class FundingArbitragePositionLifecycleRuntime:
             margin_context = self.margin_provider(position, account, snapshot)
         except Exception as error:
             return self._result(
-                "pause_and_refresh",
+                "reconciliation_required",
                 f"保证金上下文不可用：{type(error).__name__}",
                 settlement=settlement,
+                automatic_retry_allowed=False,
             )
         required = {"margin_equity_usdt", "maintenance_margin_usdt"}
         if not isinstance(margin_context, dict) or not required.issubset(margin_context):
             return self._result(
-                "pause_and_refresh",
+                "reconciliation_required",
                 "保证金上下文缺少权益或维持保证金数据",
                 settlement=settlement,
+                automatic_retry_allowed=False,
             )
         allowed = required | {
             "max_basis_deviation_rate",
@@ -186,9 +216,10 @@ class FundingArbitragePositionLifecycleRuntime:
         }
         if not set(margin_context).issubset(allowed):
             return self._result(
-                "pause_and_refresh",
+                "reconciliation_required",
                 "保证金上下文包含未知字段，拒绝隐式忽略风险参数",
                 settlement=settlement,
+                automatic_retry_allowed=False,
             )
         if not all(
             self._finite(value)
@@ -196,9 +227,10 @@ class FundingArbitragePositionLifecycleRuntime:
             if key in {"margin_equity_usdt", "maintenance_margin_usdt"}
         ) or margin_context["margin_equity_usdt"] < 0 or margin_context["maintenance_margin_usdt"] <= 0:
             return self._result(
-                "pause_and_refresh",
+                "reconciliation_required",
                 "保证金权益或维持保证金数值无效",
                 settlement=settlement,
+                automatic_retry_allowed=False,
             )
 
         try:

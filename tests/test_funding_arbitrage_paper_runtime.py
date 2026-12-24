@@ -518,3 +518,81 @@ def test_paper_runtime_rejects_settlement_scheduler_bound_to_another_account(tmp
         )
 
     store.close()
+
+def test_paper_margin_provider_uses_marked_equity_and_conservative_maintenance():
+    from backend.strategy.funding_arbitrage_paper_runtime import _paper_margin_provider
+
+    position = {
+        "spot_side": "long",
+        "perpetual_side": "short",
+        "spot_quantity": 0.1,
+        "perpetual_quantity": 0.1,
+        "spot_entry_price": 100.0,
+        "perpetual_entry_price": 101.0,
+    }
+    account = {"balance": 200.0}
+    snapshot = {"spot_price": 99.0, "perpetual_mark_price": 102.0}
+
+    margin = _paper_margin_provider(position, account, snapshot)
+
+    assert margin["margin_equity_usdt"] == pytest.approx(199.8)
+    assert margin["maintenance_margin_usdt"] == pytest.approx(0.102)
+    assert margin["max_loss_usdt"] == 1.0
+    assert margin["max_basis_deviation_rate"] == 0.01
+    assert margin["spot_borrow_available"] is False
+
+
+def test_paper_margin_provider_fails_closed_on_invalid_position_fields():
+    from backend.strategy.funding_arbitrage_paper_runtime import _paper_margin_provider
+
+    result = _paper_margin_provider(
+        {"spot_side": "unknown"},
+        {"balance": 200.0},
+        {"spot_price": 100.0, "perpetual_mark_price": 101.0},
+    )
+
+    assert result == {}
+
+def test_funding_paper_runtime_reads_position_poll_and_reentry_cooldown():
+    config = FundingPaperExecutionConfig.from_env({
+        "FUNDING_PAPER_EXECUTION_ENABLED": "true",
+        "FUNDING_PAPER_POSITION_POLL_SECONDS": "7",
+        "FUNDING_PAPER_REENTRY_COOLDOWN_SECONDS": "900",
+    })
+    assert config.position_poll_interval_seconds == 7
+    assert config.reentry_cooldown_seconds == 900
+
+
+def test_funding_paper_runtime_rejects_invalid_position_poll_and_cooldown():
+    with pytest.raises(ValueError):
+        FundingPaperExecutionConfig(
+            enabled=True, position_poll_interval_seconds=0
+        )
+    with pytest.raises(ValueError):
+        FundingPaperExecutionConfig(
+            enabled=True, reentry_cooldown_seconds=86_401
+        )
+
+def test_paper_runtime_skips_candidate_above_dynamic_equity_based_leg_cap(tmp_path):
+    runtime, trader, research, store = make_runtime(
+        tmp_path,
+        [{
+            "status": "success",
+            "execution_enabled": False,
+            "symbol": "BTCUSDT",
+            "decision": "SIMULATED_CANDIDATE",
+            "candidate": candidate(),
+        }],
+    )
+    trader.balance = 190.0
+    runtime.coordinator.execute_from_public_order_books = lambda *args, **kwargs: (
+        pytest.fail("over-cap candidate must not reach the execution coordinator")
+    )
+
+    result = runtime.run_once()
+
+    assert result["status"] == "no_candidate"
+    assert result["attempted"] is False
+    assert result["max_leg_notional_usdt"] < 19.9
+    assert trader.position is None
+    store.close()
