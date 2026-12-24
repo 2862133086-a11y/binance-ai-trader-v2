@@ -308,6 +308,7 @@ class TradingEngine:
         analysis,
         entry_price,
         entry_timestamp,
+        entry_symbol,
     ):
         """将已批准的分析建议送入模拟交易账户。
 
@@ -348,6 +349,15 @@ class TradingEngine:
             return {
                 "status": "rejected",
                 "reason": "分析结果缺少有效交易参数",
+            }
+
+        if (
+            not isinstance(entry_symbol, str)
+            or entry_symbol.strip().upper() != symbol
+        ):
+            return {
+                "status": "rejected",
+                "reason": "最新行情交易对与分析交易对不一致",
             }
 
         if decision == "SHORT":
@@ -446,9 +456,39 @@ class TradingEngine:
             "is_altcoin": position.is_altcoin,
         }
 
-    def update_price(self, symbol, market_price):
-        """将最新价格交给模拟账户监控止损。"""
-        return self.paper_trader.update_price(
+    def update_price(self, symbol, market_price, timestamp):
+        """只接受新鲜行情，并将价格交给模拟账户监控止损。"""
+
+        if not isinstance(symbol, str) or not symbol.strip():
+            return {
+                "status": "rejected",
+                "reason": "交易对名称无效",
+            }
+
+        if not validate_market_data(
+            {
+                "price": market_price,
+                "timestamp": timestamp,
+            },
+            max_delay=self.max_market_data_delay,
+        ):
+            return {
+                "status": "rejected",
+                "reason": "最新行情无效、过期或时间戳位于未来",
+            }
+
+        trade = self.paper_trader.update_price(
             symbol,
             market_price,
         )
+
+        if trade is not None:
+            return {
+                "status": "closed",
+                "trade": trade,
+            }
+
+        return {
+            "status": "updated",
+            "trade": None,
+        }
