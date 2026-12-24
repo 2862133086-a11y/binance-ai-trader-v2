@@ -322,3 +322,18 @@ def test_service_requires_stricter_altcoin_anomaly_threshold():
             max_price_jump_pct=0.05,
             max_altcoin_price_jump_pct=0.06,
         )
+
+
+def test_service_fails_closed_on_malformed_kline_provider_result(monkeypatch):
+    provider = BinanceKlineProvider()
+    monkeypatch.setattr(
+        provider,
+        "fetch_and_cache",
+        lambda **kwargs: None,
+    )
+    service = PaperTradingService(kline_provider=provider)
+
+    result = service.evaluate_symbol("BTCUSDT")
+
+    assert result["status"] == "error"
+    assert result["stage"] == "klines"
