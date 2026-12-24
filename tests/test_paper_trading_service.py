@@ -3034,7 +3034,10 @@ def test_account_lease_environment_boolean_parser(monkeypatch, raw, expected):
     assert _parse_bool_env("PAPER_REQUIRE_ACCOUNT_LEASE") is expected
 
 
-def test_service_uses_synchronized_websocket_depth_for_paper_execution(monkeypatch):
+def test_service_uses_synchronized_websocket_depth_for_paper_execution(monkeypatch, tmp_path):
+    monkeypatch.setenv("PAPER_ORDER_DB_PATH", str(tmp_path / "ws-depth-paper.sqlite3"))
+    monkeypatch.setenv("PAPER_ACCOUNT_KEY", "ws-depth-paper")
+    monkeypatch.setenv("PAPER_REQUIRE_ACCOUNT_LEASE", "false")
     service, trader = make_service(monkeypatch)
     calls = []
 
@@ -3060,7 +3063,10 @@ def test_service_uses_synchronized_websocket_depth_for_paper_execution(monkeypat
     {"status": "success", "synchronized": True, "age_ms": 5001},
     {"status": "success", "synchronized": True},
 ])
-def test_service_rejects_unsynchronized_or_stale_websocket_depth(monkeypatch, book):
+def test_service_rejects_unsynchronized_or_stale_websocket_depth(monkeypatch, book, tmp_path):
+    monkeypatch.setenv("PAPER_ORDER_DB_PATH", str(tmp_path / "ws-depth-reject.sqlite3"))
+    monkeypatch.setenv("PAPER_ACCOUNT_KEY", "ws-depth-reject")
+    monkeypatch.setenv("PAPER_REQUIRE_ACCOUNT_LEASE", "false")
     service, trader = make_service(monkeypatch)
 
     class DepthSource:
@@ -3076,7 +3082,10 @@ def test_service_rejects_unsynchronized_or_stale_websocket_depth(monkeypatch, bo
     assert service.order_state_store.list_orders() == []
 
 
-def test_service_rejects_invalid_depth_websocket_configuration(monkeypatch):
+def test_service_rejects_invalid_depth_websocket_configuration(monkeypatch, tmp_path):
+    monkeypatch.setenv("PAPER_ORDER_DB_PATH", str(tmp_path / "ws-depth-invalid.sqlite3"))
+    monkeypatch.setenv("PAPER_ACCOUNT_KEY", "ws-depth-invalid")
+    monkeypatch.setenv("PAPER_REQUIRE_ACCOUNT_LEASE", "false")
     service, _ = make_service(monkeypatch)
     with pytest.raises(ValueError, match="depth_websocket"):
         service.depth_websocket = object()
