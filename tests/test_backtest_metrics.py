@@ -990,3 +990,72 @@ def test_tuple_equity_curve_is_rejected():
     """资金曲线不是列表时，应拒绝计算。"""
     with pytest.raises(ValueError):
         calculate_max_drawdown((200, 180, 160))
+
+
+def test_fee_components_must_match_total_fees():
+    """开仓和平仓手续费之和必须等于总手续费。"""
+    result = make_result([
+        {
+            **make_trade(8, 208, gross_pnl=10, fees=2),
+            "entry_fee": 0.5,
+            "exit_fee": 0.5,
+        },
+    ])
+
+    with pytest.raises(ValueError):
+        calculate_backtest_metrics(result)
+
+
+def test_fee_breakdown_requires_both_components():
+    """手续费明细必须同时提供开仓和平仓手续费。"""
+    result = make_result([
+        {
+            **make_trade(9, 209, gross_pnl=10, fees=1),
+            "entry_fee": 1,
+        },
+    ])
+
+    with pytest.raises(ValueError):
+        calculate_backtest_metrics(result)
+
+
+def test_negative_fee_component_is_rejected():
+    """单项手续费不能为负数。"""
+    result = make_result([
+        {
+            **make_trade(10, 210, gross_pnl=10, fees=0),
+            "entry_fee": -1,
+            "exit_fee": 1,
+        },
+    ])
+
+    with pytest.raises(ValueError):
+        calculate_backtest_metrics(result)
+
+
+def test_valid_fee_breakdown_is_accepted():
+    """正确的手续费明细应正常通过统计。"""
+    result = make_result([
+        {
+            **make_trade(8, 208, gross_pnl=10, fees=2),
+            "entry_fee": 0.75,
+            "exit_fee": 1.25,
+        },
+    ])
+
+    metrics = calculate_backtest_metrics(result)
+
+    assert metrics["total_fees"] == 2
+    assert metrics["net_profit"] == 8
+
+
+def test_legacy_trade_without_fee_components_remains_supported():
+    """旧版仅提供总手续费的交易记录保持兼容。"""
+    result = make_result([
+        make_trade(8, 208, gross_pnl=10, fees=2),
+    ])
+
+    metrics = calculate_backtest_metrics(result)
+
+    assert metrics["total_fees"] == 2
+    assert metrics["net_profit"] == 8
