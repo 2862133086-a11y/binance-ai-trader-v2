@@ -1454,7 +1454,15 @@ def test_partial_close_fill_allocates_entry_costs_and_records_trade_only_at_fina
     )
     trader.open_position("BTCUSDT", "long", 0.1, 100, 99.9)
     initial_balance = trader.balance
-    order = store.register_order("close-partial", "BTCUSDT", "SELL", 0.1)
+    order = store.register_order_with_intent(
+        "close-partial", "BTCUSDT", "SELL", 0.1,
+        account_key="partial-close",
+        intent={
+            "intent_type": "CLOSE", "symbol": "BTCUSDT", "side": "long",
+            "quantity": 0.1, "reason": "manual",
+            "position_identity": trader.position.position_id,
+        },
+    )
     submitted = store.apply_event(
         order.order_id, event_id="close-partial-submit", status="SUBMITTED",
         expected_version=order.version,
@@ -1509,7 +1517,15 @@ def test_partial_close_database_failure_keeps_position_and_balance_unchanged(tmp
         state_store=store, account_key="partial-close-failure",
     )
     trader.open_position("BTCUSDT", "long", 0.1, 100, 90)
-    order = store.register_order("close-fail", "BTCUSDT", "SELL", 0.1)
+    order = store.register_order_with_intent(
+        "close-fail", "BTCUSDT", "SELL", 0.1,
+        account_key="partial-close-failure",
+        intent={
+            "intent_type": "CLOSE", "symbol": "BTCUSDT", "side": "long",
+            "quantity": 0.1, "reason": "manual",
+            "position_identity": trader.position.position_id,
+        },
+    )
     submitted = store.apply_event(
         order.order_id, event_id="close-fail-submit", status="SUBMITTED",
         expected_version=order.version,
@@ -1536,7 +1552,15 @@ def test_partial_close_rejects_wrong_order_direction_and_overlapping_position(tm
         state_store=store, account_key="partial-close-invalid",
     )
     trader.open_position("BTCUSDT", "long", 0.1, 100, 90)
-    order = store.register_order("wrong-close", "BTCUSDT", "BUY", 0.1)
+    order = store.register_order_with_intent(
+        "wrong-close", "BTCUSDT", "BUY", 0.1,
+        account_key="partial-close-invalid",
+        intent={
+            "intent_type": "CLOSE", "symbol": "BTCUSDT", "side": "short",
+            "quantity": 0.1, "reason": "manual",
+            "position_identity": trader.position.position_id,
+        },
+    )
     submitted = store.apply_event(
         order.order_id, event_id="wrong-close-submit", status="SUBMITTED",
         expected_version=order.version,

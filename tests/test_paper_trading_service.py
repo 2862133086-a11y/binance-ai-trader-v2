@@ -2581,6 +2581,74 @@ def test_duplicate_close_fill_refreshes_stale_worker_account_snapshot(tmp_path):
     assert stale_trader._state_version == replay["account_version"]
 
 
+def test_direct_partial_open_fill_cannot_read_or_modify_another_account_order(tmp_path):
+    store = PaperOrderStateStore(tmp_path / "direct-cross-account-open.sqlite3")
+    account_a = PaperTrader(
+        initial_balance=200, fee_rate=0, slippage_rate=0,
+        state_store=store, account_key="account-a",
+    )
+    account_b = PaperTrader(
+        initial_balance=200, fee_rate=0, slippage_rate=0,
+        state_store=store, account_key="account-b",
+    )
+    service_a = PaperTradingService(
+        trading_engine=TradingEngine(paper_trader=account_a),
+        order_state_store=store, account_key="account-a",
+    )
+    registered = service_a.register_partial_open_order(
+        "BTCUSDT", "long", 0.02, stop_loss=90,
+    )
+    before_a = store.load_account_snapshot("account-a")
+    before_b = store.load_account_snapshot("account-b")
+
+    with pytest.raises(KeyError, match="订单不存在"):
+        account_b.apply_partial_open_fill(
+            registered["order_id"], 0.01, 100,
+            expected_order_version=registered["version"],
+            event_id="cross-account-open-attempt",
+            stop_loss=90,
+        )
+
+    assert store.get_order_for_account("account-a", registered["order_id"]).status == "SUBMITTED"
+    assert store.load_account_snapshot("account-a") == before_a
+    assert store.load_account_snapshot("account-b") == before_b
+    assert account_a.position is None
+    assert account_b.position is None
+
+
+def test_direct_partial_close_fill_cannot_read_or_modify_another_account_order(tmp_path):
+    store = PaperOrderStateStore(tmp_path / "direct-cross-account-close.sqlite3")
+    account_a = PaperTrader(
+        initial_balance=200, fee_rate=0, slippage_rate=0,
+        state_store=store, account_key="account-a",
+    )
+    account_b = PaperTrader(
+        initial_balance=200, fee_rate=0, slippage_rate=0,
+        state_store=store, account_key="account-b",
+    )
+    service_a = PaperTradingService(
+        trading_engine=TradingEngine(paper_trader=account_a),
+        order_state_store=store, account_key="account-a",
+    )
+    account_a.open_position("BTCUSDT", "long", 0.1, 100, 90)
+    registered = service_a.register_partial_close_order(0.1)
+    before_a = store.load_account_snapshot("account-a")
+    before_b = store.load_account_snapshot("account-b")
+
+    with pytest.raises(KeyError, match="订单不存在"):
+        account_b.apply_partial_close_fill(
+            registered["order_id"], 0.04, 110,
+            expected_order_version=registered["version"],
+            event_id="cross-account-close-attempt",
+        )
+
+    assert store.get_order_for_account("account-a", registered["order_id"]).status == "SUBMITTED"
+    assert store.load_account_snapshot("account-a") == before_a
+    assert store.load_account_snapshot("account-b") == before_b
+    assert account_a.position.quantity == pytest.approx(0.1)
+    assert account_b.position is None
+
+
 def test_direct_paper_trader_open_fill_replay_restores_stale_worker_snapshot(tmp_path):
     store = PaperOrderStateStore(tmp_path / "direct-open-replay.sqlite3")
     primary = PaperTrader(

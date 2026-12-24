@@ -863,7 +863,7 @@ class PaperTrader:
         ):
             raise ValueError("成交事件时间无效")
 
-        order = self.state_store.get_order(order_id)
+        order = self.state_store.get_order_for_account(self.account_key, order_id)
         if order is None:
             raise KeyError(f"订单不存在：{order_id}")
         if order.status not in {"SUBMITTED", "PARTIALLY_FILLED", "CANCEL_PENDING"}:
@@ -1039,7 +1039,7 @@ class PaperTrader:
         ):
             raise ValueError("成交事件时间无效")
 
-        order = self.state_store.get_order(order_id)
+        order = self.state_store.get_order_for_account(self.account_key, order_id)
         if order is None:
             raise KeyError(f"平仓订单不存在：{order_id}")
         quantity = float(fill_quantity)
