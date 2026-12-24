@@ -56,6 +56,7 @@ def get_futures_price(symbol="BTCUSDT"):
         return {
             "symbol": returned_symbol,
             "price": price,
+            "timestamp": int(time.time() * 1000),
             "status": "success",
         }
 
