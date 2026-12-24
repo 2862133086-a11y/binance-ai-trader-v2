@@ -258,4 +258,4 @@ def test_concurrent_distinct_partial_fills_with_same_versions_fail_closed(tmp_pa
     assert sorted([
         first_trader.position.quantity if first_trader.position else 0,
         second_trader.position.quantity if second_trader.position else 0,
-    ]) in ([0, pytest.approx(0.05)], [pytest.approx(0.05), 0])
+    ]) == pytest.approx([0, 0.05])
