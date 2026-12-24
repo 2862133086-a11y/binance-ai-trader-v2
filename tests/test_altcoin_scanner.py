@@ -1,9 +1,13 @@
-import time
+import json
+import sys
 
 import pytest
 
 from backend.market_data.kline_provider import BinanceKlineProvider
-from backend.strategy.altcoin_scanner import AltcoinAnomalyScanner
+from backend.strategy.altcoin_scanner import (
+    AltcoinAnomalyScanner,
+    main,
+)
 
 
 def make_pump_klines():
@@ -383,3 +387,34 @@ def test_scan_market_rejects_invalid_scan_limits(kwargs):
 
     assert result["status"] == "error"
     assert result["scanned"] == 0
+
+
+
+def test_scanner_cli_prints_json_without_trading(monkeypatch, capsys):
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "altcoin_scanner",
+            "--max-symbols",
+            "5",
+            "--min-quote-volume",
+            "1000000",
+        ],
+    )
+    monkeypatch.setattr(
+        AltcoinAnomalyScanner,
+        "scan_market",
+        lambda self, **kwargs: {
+            "status": "success",
+            "scanned": 0,
+            "alerts": [],
+            "short_executable": False,
+        },
+    )
+
+    main()
+
+    output = json.loads(capsys.readouterr().out)
+    assert output["status"] == "success"
+    assert output["short_executable"] is False
