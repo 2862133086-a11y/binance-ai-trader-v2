@@ -410,6 +410,20 @@ class PaperOrderStateStore:
             row = db.execute("SELECT * FROM paper_orders WHERE order_id = ?", (order_id,)).fetchone()
         return self._from_row(row) if row else None
 
+    def get_order_for_account(self, account_key: str, order_id: str) -> PaperOrder | None:
+        """仅返回具有有效账户归属的订单；legacy孤儿订单对账户调用方不可见。"""
+        key = self._account_key(account_key)
+        if not isinstance(order_id, str) or not order_id.strip():
+            raise ValueError("order_id无效")
+        with self._connect() as db:
+            row = db.execute(
+                """SELECT o.* FROM paper_orders o
+                   JOIN paper_order_intents i ON i.order_id=o.order_id
+                   WHERE o.order_id=? AND i.account_key=?""",
+                (order_id.strip(), key),
+            ).fetchone()
+        return self._from_row(row) if row else None
+
     def list_orders(
         self, *, active_only: bool = False, limit: int = 500,
         account_key: str | None = None,
