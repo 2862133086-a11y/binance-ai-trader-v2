@@ -153,10 +153,10 @@ def calculate_isolated_liquidation(
             deduction = tier["maintenance_amount"]
             if side == "long":
                 denominator = float(quantity) * (1 - mmr - liquidation_fee_rate)
-                numerator = notional - current_equity - deduction
+                numerator = notional - float(isolated_margin) - deduction
             else:
                 denominator = float(quantity) * (1 + mmr + liquidation_fee_rate)
-                numerator = notional + current_equity + deduction
+                numerator = notional + float(isolated_margin) + deduction
             if denominator <= 0:
                 return _reject("强平价公式分母无效")
             candidate = numerator / denominator
