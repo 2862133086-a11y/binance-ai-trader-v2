@@ -44,7 +44,10 @@ def get_ticker(symbol="BTCUSDT"):
             raise ValueError("行情接口返回的数据格式错误")
 
         returned_symbol = data.get("symbol")
-        price = float(data.get("price"))
+        raw_price = data.get("price")
+        if isinstance(raw_price, bool):
+            raise ValueError("返回的价格无效")
+        price = float(raw_price)
 
         if returned_symbol != symbol:
             raise ValueError("返回的币种与请求币种不一致")
