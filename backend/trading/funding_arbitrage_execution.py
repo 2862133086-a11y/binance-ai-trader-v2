@@ -409,6 +409,9 @@ class FundingArbitrageExecutionCoordinator:
         max_book_age_ms=1500,
         max_slippage_bps=25.0,
         max_levels=100,
+        arrival_latency_ms=0,
+        latency_slippage_bps_per_100ms=0.0,
+        pre_arrival_depth_consumption_fraction=0.0,
     ):
         """拉取并行现货/永续公开盘口后，只执行纸面深度撮合。"""
         from backend.market_data.funding_arbitrage_market_data import (
@@ -476,6 +479,9 @@ class FundingArbitrageExecutionCoordinator:
             max_age_ms=max_book_age_ms,
             max_slippage_bps=max_slippage_bps,
             max_levels=max_levels,
+            arrival_latency_ms=arrival_latency_ms,
+            latency_slippage_bps_per_100ms=latency_slippage_bps_per_100ms,
+            pre_arrival_depth_consumption_fraction=pre_arrival_depth_consumption_fraction,
         )
         perpetual_fill = simulate_market_order(
             perpetual_order_book,
@@ -485,6 +491,9 @@ class FundingArbitrageExecutionCoordinator:
             max_age_ms=max_book_age_ms,
             max_slippage_bps=max_slippage_bps,
             max_levels=max_levels,
+            arrival_latency_ms=arrival_latency_ms,
+            latency_slippage_bps_per_100ms=latency_slippage_bps_per_100ms,
+            pre_arrival_depth_consumption_fraction=pre_arrival_depth_consumption_fraction,
         )
         if spot_fill.get("status") == "rejected" or perpetual_fill.get("status") == "rejected":
             return {
@@ -516,7 +525,7 @@ class FundingArbitrageExecutionCoordinator:
             **result,
             "spot_fill": spot_fill,
             "perpetual_fill": perpetual_fill,
-            "execution_source": "static_order_book_depth_simulation",
+            "execution_source": "latency_aware_order_book_stress_simulation",
         }
 
     def execute_from_order_state(
