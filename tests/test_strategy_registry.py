@@ -195,3 +195,27 @@ def test_registry_requires_exact_signed_human_approval(tmp_path):
             expected_active_version=1, reason="reviewed",
             approval_signature=signature,
         )
+
+
+def test_registry_rejects_duplicate_or_reused_approver_secrets(tmp_path):
+    secret = "operator-approval-secret-" + "x" * 32
+    with pytest.raises(ValueError, match="重复审批人"):
+        StrategyRegistry(
+            tmp_path / "duplicate.sqlite3",
+            approver_keys='{"operator":"' + secret + '","operator":"' + secret + '"}',
+        )
+    with pytest.raises(ValueError, match="不能复用"):
+        StrategyRegistry(
+            tmp_path / "reused.sqlite3",
+            approver_keys={"operator-a": secret, "operator-b": secret},
+        )
+
+
+def test_registry_without_approver_credentials_fails_closed(tmp_path):
+    registry = StrategyRegistry(tmp_path / "no-approver.sqlite3")
+    registry.register_candidate("trend", {"trend_short_period": 10}, created_by="research")
+    with pytest.raises(ValueError, match="必须提供"):
+        registry.promote(
+            "trend", 1, approved_by="operator",
+            expected_active_version=None, reason="reviewed",
+        )
