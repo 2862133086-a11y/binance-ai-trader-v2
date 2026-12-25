@@ -127,3 +127,27 @@ def test_sensitivity_rejects_insufficient_signals_and_invalid_windows():
             test_signal_count=1,
             step_signal_count=0,
         )
+
+
+def test_sensitivity_rejects_duplicate_values_and_invalid_haircut_bounds():
+    with pytest.raises(ValueError, match="不能重复"):
+        run_funding_arbitrage_walk_forward_sensitivity(
+            [signal(i) for i in range(3)],
+            parameter_grid={"funding_haircut": [0.5, 0.5]},
+            train_signal_count=1,
+            test_signal_count=1,
+        )
+    with pytest.raises(ValueError, match="超出允许范围"):
+        run_funding_arbitrage_walk_forward_sensitivity(
+            [signal(i) for i in range(3)],
+            parameter_grid={"funding_haircut": [0.0]},
+            train_signal_count=1,
+            test_signal_count=1,
+        )
+    with pytest.raises(ValueError, match="超出允许范围"):
+        run_funding_arbitrage_walk_forward_sensitivity(
+            [signal(i) for i in range(3)],
+            parameter_grid={"basis_risk_buffer_rate": [0.03]},
+            train_signal_count=1,
+            test_signal_count=1,
+        )
