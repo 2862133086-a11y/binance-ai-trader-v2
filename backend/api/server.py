@@ -154,7 +154,8 @@ def main():
         )
     except Exception:
         try:
-            runtime.shutdown_before_start()
+            if not runtime.shutdown_before_start():
+                raise RuntimeError("API构建失败后模拟运行器资源未能安全释放")
         finally:
             funding_history_store.close()
         raise
@@ -194,7 +195,9 @@ def main():
         watchdog_stop.set()
         runtime.stop_event.set()
         if runtime_thread.ident is None:
-            runtime.shutdown_before_start()
+            if not runtime.shutdown_before_start():
+                funding_history_store.close()
+                raise SystemExit("API启动失败后模拟运行器资源未能安全释放")
         else:
             runtime_thread.join(timeout=15)
         funding_history_store.close()
