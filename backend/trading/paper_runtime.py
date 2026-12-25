@@ -266,7 +266,7 @@ class PaperTradingRuntime:
             self.ticker_websocket = ticker_websocket or self.service.create_websocket(
                 list(config.symbols)
             )
-    
+
         except Exception:
             try:
                 self.depth_websocket.stop()
