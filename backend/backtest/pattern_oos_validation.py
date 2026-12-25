@@ -113,7 +113,7 @@ def _metrics(rows, positive_r_threshold):
             "candidate_with_labeled_future_direction_count": directional_candidates,
             "confusion": {"tp": directional_tp, "fp": directional_fp, "fn": directional_fn},
         },
-        "candidate_positive_net_r_rate": _rate(sum(value > 0 for value in returns), len(returns)),
+        "candidate_positive_net_r_rate": _rate(sum(value > positive_r_threshold for value in returns), len(returns)),
         "pnl_r_distribution": _distribution(returns),
         "market_regimes": {
             regime: _distribution(values)
