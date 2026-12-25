@@ -89,7 +89,7 @@ class AggTradeArchiveStore:
                 hashlib.sha256(payload.encode("utf-8")).hexdigest(),
             ))
 
-        inserted = duplicates = gaps = 0
+        inserted = duplicates = gaps = gaps_resolved = 0
         gap_ranges = []
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -120,12 +120,25 @@ class AggTradeArchiveStore:
                     (symbol, trade_id, timestamp_ms, payload, digest, source, now, gap_before),
                 )
                 inserted += 1
+                following = db.execute(
+                    """SELECT trade_id FROM archived_agg_trades
+                       WHERE symbol=? AND trade_id>? ORDER BY trade_id LIMIT 1""",
+                    (symbol, trade_id),
+                ).fetchone()
+                if following is not None and following["trade_id"] == trade_id + 1:
+                    resolved = db.execute(
+                        """UPDATE archived_agg_trades SET gap_before=0
+                           WHERE symbol=? AND trade_id=? AND gap_before=1""",
+                        (symbol, following["trade_id"]),
+                    )
+                    gaps_resolved += resolved.rowcount
                 if previous is None or trade_id > previous:
                     previous = trade_id
             db.commit()
         return {
             "status": "success", "symbol": symbol, "inserted": inserted,
             "duplicates": duplicates, "id_gap_count": gaps,
+            "gaps_resolved": gaps_resolved,
             "id_gap_ranges": gap_ranges,
             "id_sequence_contiguous": gaps == 0,
             "first_trade_id": batch[0]["trade_id"],
