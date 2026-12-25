@@ -5,7 +5,8 @@ from backend.trading.trend_pyramid_state import TrendPyramidStateStore
 
 def _audit(**changes):
     value = {"audit_id": "audit-1", "version": 3, "status": "success",
-             "passed": True, "max_total_risk": 10.0,
+             "passed": True, "created_at_ms": 1_800_000_000_000,
+             "max_total_risk": 10.0,
              "projected_total_risk": 9.0, "risk_budget_hash": "risk-hash"}
     value.update(changes)
     return value
