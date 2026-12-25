@@ -202,3 +202,145 @@ def evaluate_pattern_walk_forward(
         "execution_enabled": False,
         "standalone_entry_enabled": False,
     }
+
+
+def _atr_from_klines(klines, period):
+    ranges = []
+    for index, candle in enumerate(klines):
+        high, low = float(candle["high"]), float(candle["low"])
+        previous = float(klines[index - 1]["close"]) if index else float(candle["close"])
+        ranges.append(max(high - low, abs(high - previous), abs(low - previous)))
+    return sum(ranges[-period:]) / period
+
+
+def _market_regime(klines, *, atr_period=14, trend_bars=20):
+    """Past-only coarse regime label; no future observations are consulted."""
+    window = klines[-max(atr_period + 1, trend_bars + 1):]
+    atr = _atr_from_klines(window, min(atr_period, len(window)))
+    close = float(window[-1]["close"])
+    prior = float(window[-min(trend_bars + 1, len(window))]["close"])
+    displacement = close - prior
+    if displacement > atr * 1.5:
+        return "trend_up"
+    if displacement < -atr * 1.5:
+        return "trend_down"
+    return "range"
+
+
+def build_pattern_evaluation_rows(
+    klines, *, pattern, detector, detector_kwargs=None,
+    lookahead_bars=12, atr_period=14, max_history_bars=200,
+    large_move_atr=1.0, target_r=1.5, fallback_stop_atr=1.0,
+):
+    """Replay a detector on every timestamp and create independent future labels.
+
+    actual_positive means the future window expands at least large_move_atr
+    from the decision close in either direction. This detector-independent
+    label measures large-move event coverage; directional correctness and
+    trade outcomes are reported separately in R. Entry is next-candle open.
+    A valid detector invalidation level is used as stop; otherwise an ATR
+    proxy is used. If stop and target are both touched in one candle, stop
+    is assumed first. Future candles are never passed to the detector.
+    """
+    if pattern not in SUPPORTED_PATTERNS:
+        raise ValueError("unsupported pattern")
+    if not callable(detector):
+        raise ValueError("detector must be callable")
+    if not isinstance(klines, list) or len(klines) < 50:
+        raise ValueError("at least 50 historical candles are required")
+    for name, value, minimum in (
+        ("lookahead_bars", lookahead_bars, 1),
+        ("atr_period", atr_period, 2),
+        ("max_history_bars", max_history_bars, 20),
+    ):
+        if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+            raise ValueError(f"{name} is invalid")
+    for name, value in (
+        ("large_move_atr", large_move_atr),
+        ("target_r", target_r),
+        ("fallback_stop_atr", fallback_stop_atr),
+    ):
+        if _finite(value, name) <= 0:
+            raise ValueError(f"{name} must be positive")
+    timestamps = []
+    for index, candle in enumerate(klines):
+        if not isinstance(candle, dict) or not {
+            "open_time", "close_time", "open", "high", "low", "close", "volume"
+        }.issubset(candle):
+            raise ValueError(f"candle {index} is malformed")
+        if not all(math.isfinite(float(candle[key])) for key in ("open", "high", "low", "close", "volume")):
+            raise ValueError(f"candle {index} contains non-finite values")
+        if candle["close_time"] < candle["open_time"]:
+            raise ValueError(f"candle {index} has invalid timestamps")
+        if timestamps and candle["open_time"] <= timestamps[-1]:
+            raise ValueError("candles must be strictly chronological")
+        timestamps.append(candle["open_time"])
+    rows = []
+    first = max(atr_period + 2, 40)
+    last = len(klines) - lookahead_bars - 1
+    for index in range(first, last + 1):
+        history = klines[max(0, index - max_history_bars + 1):index + 1]
+        current = history[-1]
+        atr = _atr_from_klines(history, min(atr_period, len(history)))
+        if atr <= 0:
+            continue
+        try:
+            result = detector(history, **(detector_kwargs or {}))
+        except (ValueError, TypeError, KeyError, ArithmeticError):
+            continue
+        if not isinstance(result, dict) or result.get("lookahead_safe") is not True:
+            raise ValueError("detector must return lookahead_safe research metadata")
+        candidate = result.get("status") == "confirmed" and result.get("pattern") == pattern
+        future = klines[index + 1:index + lookahead_bars + 1]
+        close = float(current["close"])
+        future_high = max(float(item["high"]) for item in future)
+        future_low = min(float(item["low"]) for item in future)
+        actual_positive = (
+            future_high - close >= atr * large_move_atr
+            or close - future_low >= atr * large_move_atr
+        )
+        realized_r = None
+        false_breakout = False
+        if candidate:
+            direction = str(result.get("direction", result.get("signal", ""))).lower()
+            if any(token in direction for token in ("bull", "up", "long")):
+                sign = 1.0
+            elif any(token in direction for token in ("bear", "down", "short")):
+                sign = -1.0
+            else:
+                raise ValueError("confirmed candidate lacks a recognized direction")
+            entry = float(future[0]["open"])
+            raw_stop = result.get("invalidation_level", result.get("invalidation_reference"))
+            try:
+                stop = float(raw_stop)
+            except (TypeError, ValueError, OverflowError):
+                stop = entry - sign * atr * fallback_stop_atr
+            if not math.isfinite(stop) or (entry - stop) * sign <= 0:
+                stop = entry - sign * atr * fallback_stop_atr
+            risk = abs(entry - stop)
+            target = entry + sign * risk * target_r
+            exit_price = float(future[-1]["close"])
+            realized_r = (exit_price - entry) * sign / risk
+            for candle in future:
+                high, low = float(candle["high"]), float(candle["low"])
+                stop_hit = low <= stop if sign > 0 else high >= stop
+                target_hit = high >= target if sign > 0 else low <= target
+                if stop_hit:
+                    realized_r = -1.0
+                    false_breakout = True
+                    break
+                if target_hit:
+                    realized_r = target_r
+                    break
+            realized_r = _finite(realized_r, "realized_r")
+        rows.append({
+            "timestamp_ms": int(current["close_time"]),
+            "candidate": candidate,
+            "actual_positive": bool(actual_positive),
+            "false_breakout": false_breakout,
+            "realized_r": realized_r,
+            "regime": _market_regime(history, atr_period=atr_period),
+        })
+    if not rows:
+        raise ValueError("no eligible replay rows were generated")
+    return rows
