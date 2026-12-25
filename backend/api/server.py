@@ -9,6 +9,7 @@ import uvicorn
 from backend.security.redaction import install_secret_redaction
 
 from backend.api.app import create_app, normalize_key_ring
+from backend.api.rate_limit import InMemoryTokenBucketRateLimiter
 from backend.market_data.funding_arbitrage_history_store import (
     FundingArbitrageHistoryStore,
 )
@@ -36,6 +37,24 @@ def main():
         raise SystemExit("启动API前必须配置PAPER_API_KEYS/PAPER_ADMIN_KEYS，或旧版单密钥变量")
     if any(left == right for left in api_keys for right in admin_keys):
         raise SystemExit("只读API密钥与管理员密钥必须不同")
+
+    try:
+        rate_limit_requests = int(
+            os.getenv("PAPER_API_RATE_LIMIT_REQUESTS", "120")
+        )
+        rate_limit_window = float(
+            os.getenv("PAPER_API_RATE_LIMIT_WINDOW_SECONDS", "60")
+        )
+        rate_limit_max_clients = int(
+            os.getenv("PAPER_API_RATE_LIMIT_MAX_CLIENTS", "10000")
+        )
+        InMemoryTokenBucketRateLimiter(
+            requests_per_window=rate_limit_requests,
+            window_seconds=rate_limit_window,
+            max_clients=rate_limit_max_clients,
+        )
+    except (TypeError, ValueError) as error:
+        raise SystemExit(f"API限流配置无效：{error}") from None
 
     config = PaperRuntimeConfig.from_env()
     runtime = PaperTradingRuntime(config)
@@ -91,9 +110,9 @@ def main():
         funding_history_store=funding_history_store,
         allowed_hosts=hosts,
         cors_origins=origins,
-        rate_limit_requests_per_window=int(os.getenv("PAPER_API_RATE_LIMIT_REQUESTS", "120")),
-        rate_limit_window_seconds=float(os.getenv("PAPER_API_RATE_LIMIT_WINDOW_SECONDS", "60")),
-        rate_limit_max_clients=int(os.getenv("PAPER_API_RATE_LIMIT_MAX_CLIENTS", "10000")),
+        rate_limit_requests_per_window=rate_limit_requests,
+        rate_limit_window_seconds=rate_limit_window,
+        rate_limit_max_clients=rate_limit_max_clients,
     )
 
     server = uvicorn.Server(uvicorn.Config(
