@@ -289,3 +289,20 @@ def test_queue_integrity_detects_tampered_candidate_and_audit_payload(tmp_path):
         item.startswith("job_identity:")
         for item in result["errors"]
     )
+
+
+def test_human_can_reject_proposed_research_job_with_audited_reason(tmp_path):
+    queue = StrategyResearchQueue(str(tmp_path / "queue.sqlite3"))
+    job_id = enqueue(queue)
+
+    result = queue.reject(
+        job_id,
+        rejected_by="research-reviewer",
+        reason="证据样本不足，不进入回测",
+        rejected_at=101,
+    )
+
+    assert result["status"] == "rejected"
+    assert result["failure_reason"] == "证据样本不足，不进入回测"
+    assert queue.list_jobs(status="rejected")[0]["job_id"] == job_id
+    assert queue.verify_integrity()["valid"] is True
