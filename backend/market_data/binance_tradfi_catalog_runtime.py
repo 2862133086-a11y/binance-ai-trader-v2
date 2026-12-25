@@ -1,0 +1,46 @@
+"""Read-only public Binance TradFi contract directory refresh.
+
+This runtime uses the complete, unauthenticated USD-M exchangeInfo endpoint.
+It never requests user data, signs requests or submits orders.
+"""
+from __future__ import annotations
+
+import time
+from urllib.request import urlopen
+
+from backend.market_data.binance_tradfi_equity_catalog import build_catalog_snapshot
+from backend.market_data.binance_tradfi_equity_catalog_store import TradFiCatalogStore
+from backend.market_data.http_client import request_json
+
+
+BASE_URL = "https://fapi.binance.com"
+EXCHANGE_INFO_PATH = "/fapi/v1/exchangeInfo"
+REQUEST_TIMEOUT_SECONDS = 10
+
+
+def refresh_tradfi_catalog(
+    store: TradFiCatalogStore, *, opener=urlopen, clock_ms=None,
+) -> dict:
+    if not isinstance(store, TradFiCatalogStore):
+        raise ValueError("store must be TradFiCatalogStore")
+    now = int(time.time() * 1000) if clock_ms is None else clock_ms()
+    if isinstance(now, bool) or not isinstance(now, int) or now <= 0:
+        raise ValueError("clock_ms must return a positive integer")
+    url = BASE_URL + EXCHANGE_INFO_PATH
+    payload = request_json(
+        url, timeout=REQUEST_TIMEOUT_SECONDS, opener=opener, budget=None,
+    )
+    if not isinstance(payload, dict) or not isinstance(payload.get("symbols"), list):
+        raise ValueError("Binance exchangeInfo returned an incomplete or invalid payload")
+    snapshot = build_catalog_snapshot(payload, observed_at_ms=now)
+    result = store.append_snapshot(snapshot, observed_at_ms=now, complete=True)
+    return {
+        **result,
+        "source_endpoint": EXCHANGE_INFO_PATH,
+        "authenticated": False,
+        "full_directory_request": True,
+        "candidate_count": snapshot["count"],
+        "classification_values_verified": snapshot["classification_values_verified"],
+        "automatic_trading_allowed": False,
+        "paper_only": True,
+    }
