@@ -17,7 +17,7 @@ END:VCALENDAR
 """
     events = parse_ics_events(feed, source_id="bea", fetched_at_ms=1)
     assert len(events) == 1
-    assert events[0]["event_time_ms"] == 1_801_231_800_000
+    assert events[0]["event_time_ms"] == 1_801_229_400_000
     assert events[0]["severity"] == "high"
 
 
@@ -36,7 +36,7 @@ END:VCALENDAR
 def test_parse_fed_calendar_converts_eastern_time_with_dst():
     payload = {"events": [{
         "title": "FOMC Meeting", "month": "2027-03", "days": "17",
-        "time": "2:00 p.m.",
+        "time": "2:00 p.m.", "type": "Stat",
     }]}
     events = parse_federal_reserve_calendar(payload, fetched_at_ms=1)
     assert len(events) == 1
@@ -65,3 +65,17 @@ END:VCALENDAR
     assert result["status"] == "incomplete"
     assert result["snapshot_complete"] is False
     assert result["entry_filter_eligible"] is False
+
+
+def test_fed_calendar_expands_every_day_in_stat_release_series():
+    payload = {"events": [{
+        "title": "H.8 - Assets and Liabilities of Commercial Banks",
+        "month": "2027-01", "days": "8, 15, 22", "time": "4:15 p.m.",
+        "type": "Stat",
+    }, {
+        "title": "Governor speech", "month": "2027-01", "days": "9",
+        "time": "10:00 a.m.", "type": "Speeches",
+    }]}
+    events = parse_federal_reserve_calendar(payload, fetched_at_ms=1)
+    assert len(events) == 3
+    assert len({event["event_time_ms"] for event in events}) == 3
