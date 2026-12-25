@@ -64,6 +64,8 @@ def validate_agg_trade_batch(events, *, expected_symbol=None):
         if trade_id in seen:
             if seen[trade_id] != item:
                 raise ValueError("相同成交ID对应不同内容")
+            if previous_id is not None and trade_id != previous_id:
+                raise ValueError("相同成交ID重复出现在非相邻位置")
             continue
         if previous_id is not None and trade_id < previous_id:
             raise ValueError("聚合成交ID倒退，拒绝回放")
