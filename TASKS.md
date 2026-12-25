@@ -554,3 +554,10 @@
 - 将原 `backend/trading/UNIFIED_PORTFOLIO.md` 和 `backend/risk/ASSET_CLASS_LEVERAGE_POLICY.md` 的有效架构/风险要求归并到本文件，统一更正为两类 Binance 资产、一个 200 USDT 账户、USDT 结算和个股永续范围。
 - 删除两份重复政策文件；`backend/trading/README.md` 改为引用本文件作为唯一安全/账户规则来源，保留模块接口说明。
 - 旧 `us_equity`/USD FX 风险研究代码尚未适配 `us_equity_perp`，不视为已接入或已验收；相关模拟开仓保持关闭。
+
+### 2026-12-25 — 统一文档与本轮账本 CI 验证
+- 项目总说明、资产范围、统一账户/杠杆规则、服务权限隔离、发布/回滚、告警运维、行情/事件过滤、仓位变更规则和任务/开发日志已集中在本文件。
+- 根 README 只保留总文件入口；原 `CHANGELOG.md`、`UNIFIED_PORTFOLIO.md`、`ASSET_CLASS_LEVERAGE_POLICY.md` 及重复的运维/安全说明文件已合并后删除；`backend/trading/README.md` 与 `backend/risk/README.md` 仅保留模块级说明和本文件入口。
+- 统一账本平仓/单腿紧急退出相关代码与测试：Actions run `51784974372`（提交 `ad1888f`）测试、Docker、PWA、Git 全历史密钥扫描全部 success；前置审计加固 run `51784862548` 也全部 success。
+- 文档归并后的最新提交 `b474245` 对应 Actions run `51785305786` queued，等待结果。
+- 套利协调器、结算调度器和统一持仓/风险模型尚未全面接入；生产套利仍保持 fail closed，不得将账本层测试通过视为套利运行链已完成。
