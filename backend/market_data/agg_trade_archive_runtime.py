@@ -12,6 +12,8 @@ from backend.market_data.binance_agg_trade_websocket import BinanceAggTradeArchi
 
 
 def main(environ=None):
+    from backend.security.redaction import install_secret_redaction
+    install_secret_redaction()
     values = os.environ if environ is None else environ
     enabled = values.get("AGG_TRADE_ARCHIVE_ENABLED", "").strip().lower()
     if enabled not in {"1", "true", "yes", "on"}:
