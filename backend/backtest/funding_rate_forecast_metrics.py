@@ -6,7 +6,10 @@
 import math
 import sqlite3
 
-from backend.market_data.archive_activity_guard import activity_lease
+from backend.market_data.archive_activity_guard import (
+    DEFAULT_ACTIVITY_LOCK_DATABASE,
+    activity_lease,
+)
 from collections import defaultdict
 
 
@@ -239,7 +242,7 @@ def evaluate_stored_funding_forecast_accuracy(
     *,
     start_time_ms,
     end_time_ms,
-    activity_lock_database="data/archive_activity.sqlite3",
+    activity_lock_database=DEFAULT_ACTIVITY_LOCK_DATABASE,
 ):
     """在读取预测与实际结算记录期间登记跨进程研究租约。"""
     with activity_lease(
