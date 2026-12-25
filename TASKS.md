@@ -910,3 +910,11 @@
 - 金字塔风险不再信任调用方上报的高账户净值：从统一现金账本余额、所有已登记仓位的最新标记价/方向/数量/FX推导权益；调用方权益只可作为更低的保守上限。可用购买力扣除未映射的其他订单预留，已映射仓位保证金由组合风险计算统一计入。
 - refresh_position_mark 可同步刷新非USDT报价币种FX，更新仓位版本，快照必须覆盖所有开放仓位且每个mark/FX不超过5秒。
 - 仍未完成最终接入：当前PaperTrader持久化趋势加仓仍显式阻断；PaperOrderStateStore已有可选原子联动接口和专项测试，但策略信号到加仓订单、订单状态恢复、成交事件到该接口的生产调用链尚未整体接通。audit_paper_references因此继续返回atomic_strategy_position_integration_missing，开仓readiness保持关闭；不得启用金字塔功能。
+
+### 2026-12-25 — Gcore首尔低成本服务器部署前检查
+- 新增 docs/GCORE_SEOUL_DEPLOYMENT_PREFLIGHT.md，核对Gcore Seoul Hosting VPS套餐、仓库Docker/systemd/Nginx部署资产、Paper-only环境变量、4GB资源约束、AI模型接入缺口和购买前网络验收清单。
+- Gcore Seoul页面显示KVM-HIGHCPU-SSD-1-KX为4 vCPU/4GB/100GB SSD/100Mbps/1TB流量，当前页面促销€7.50/月、页面常规月价€14.99；价格页面数据截至2026-12-24，最终以订单页为准。该产品属于Gcore Hosting KVM VPS，不应与Gcore Cloud VM价格混淆。
+- 仓库已有systemd Paper API/Runtime及Nginx部署模板；根目录Docker Compose目前仅运行altcoin monitor，Dockerfile只复制backend，不是完整生产编排。
+- 当前AI复盘为确定性证据报告，未发现OpenAI/DeepSeek等LLM API配置；自主AI研究服务、模型权限隔离和候选代码沙箱仍需开发。
+- 统一账本全策略原子接入、旧schema迁移、并发/断线故障注入尚未验收；首期只允许行情观察/影子模式，禁止开启自动模拟开仓。
+- 本轮未购买服务器、未部署、未启动交易；大陆网络到首尔的延迟/丢包及Binance公共REST/WebSocket连续性仍须用实际网络测试。
