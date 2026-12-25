@@ -7,8 +7,8 @@ This is a risk-policy requirement for the paper-trading system, not permission t
 ## Relative risk preference
 
 - US equities may have a moderately more permissive leverage/risk appetite than crypto, but only within explicit, separately configured asset-class limits.
-- Crypto remains conservative. Altcoins receive the strictest notional and loss-risk limits; directional crypto shorts remain disabled until the complete derivatives margin, maintenance-margin, liquidation and gap-loss model is accepted.
-- The equity preference must not increase the unified account's maximum tolerable loss or override account-level risk controls.
+- Crypto remains conservative. Altcoin notional exposure is capped at 65% of unified account equity (a 60–70% design band, with 65% as the current hard ceiling), not a target allocation; stop-risk sizing may force a materially smaller position. Altcoins receive strict loss-risk limits; crypto leverage remains disabled. directional crypto shorts remain disabled until the complete derivatives margin, maintenance-margin, liquidation and gap-loss model is accepted.
+- US equities and altcoins are mutually exclusive: the portfolio risk gate rejects any state that contains both an open US-equity position and an open altcoin position. The equity preference must not increase the unified account's maximum tolerable loss or override account-level risk controls.
 
 ## Non-negotiable sizing rule
 
@@ -43,4 +43,4 @@ The risk engine should reduce equity leverage as volatility, spreads, market imp
 
 ## Initial code foundation
 
-`backend/risk/unified_portfolio_risk.py` adds a pure cross-asset risk gate. It aggregates crypto and US-equity gross exposure and stop-plus-gap stress loss in a common reporting-currency basis, checks per-asset-class and total limits, requires fresh FX marks, checks shared available buying power, keeps crypto leverage disabled, and allows an equity leverage candidate only when margin-model, gap-stress, liquidity and margin-coverage flags are all explicitly true. It does not source FX marks, calculate broker-specific margin, or submit orders. It is not yet wired into the live paper runtime; equity order execution remains disabled.
+`backend/risk/unified_portfolio_risk.py` adds a pure cross-asset risk gate. It aggregates crypto and US-equity gross exposure and stop-plus-gap stress loss in a common reporting-currency basis, checks per-asset-class and total limits, requires fresh FX marks, checks shared available buying power, keeps crypto leverage disabled, and allows an equity leverage candidate up to 3x only when margin-model, gap-stress, liquidity and margin-coverage flags are all explicitly true; requests above 3x are blocked with a human-notification flag. It also enforces mutual exclusion between US equities and altcoins. It does not source FX marks, calculate broker-specific margin, or submit orders. It is not yet wired into the live paper runtime; equity order execution remains disabled.
