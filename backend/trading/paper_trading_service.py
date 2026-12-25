@@ -721,10 +721,6 @@ class PaperTradingService:
             }
 
         execution_blocked = None
-        if execute:
-            readiness = self.get_execution_readiness()
-            if readiness.get("status") != "ready":
-                return readiness
 
         if not isinstance(symbol, str) or not symbol.strip():
             return {
@@ -742,8 +738,12 @@ class PaperTradingService:
                     "reason": account_control["reason"] or "模拟账户已暂停新开仓",
                 }
                 # 暂停只阻止新开仓，不停止市场观察和策略分析。
-                # 后续执行分支由execute=False绕过；订单登记层仍保留原子暂停校验。
+                # 暂停时不依赖执行就绪状态；订单登记层仍保留原子暂停校验。
                 execute = False
+            else:
+                readiness = self.get_execution_readiness()
+                if readiness.get("status") != "ready":
+                    return readiness
 
         if not isinstance(is_altcoin, bool):
             return {
@@ -834,21 +834,35 @@ class PaperTradingService:
                 timeframe_klines=timeframe_klines,
             )
         except Exception as error:
-            return {
+            result = {
                 "status": "hold",
                 "symbol": symbol,
                 "decision": "HOLD",
                 "reasons": [f"策略分析异常，已停止交易：{error}"],
                 "stage": "analysis",
             }
+            if execution_blocked is not None:
+                result.update({
+                    "execution_blocked": True,
+                    "execution_block_reason": execution_blocked["reason"],
+                    "execution_block_stage": execution_blocked["stage"],
+                })
+            return result
 
         if not isinstance(analysis, dict):
-            return {
+            result = {
                 "status": "hold",
                 "symbol": symbol,
                 "decision": "HOLD",
                 "reasons": ["策略分析接口返回格式无效"],
             }
+            if execution_blocked is not None:
+                result.update({
+                    "execution_blocked": True,
+                    "execution_block_reason": execution_blocked["reason"],
+                    "execution_block_stage": execution_blocked["stage"],
+                })
+            return result
 
         if analysis.get("status") != "success":
             if execution_blocked is not None:
