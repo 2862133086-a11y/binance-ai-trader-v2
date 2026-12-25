@@ -4,7 +4,6 @@
 快照缺失、过期或格式无效时 fail closed；只阻止新开仓，不影响已有仓位的止损/平仓。
 """
 
-import math
 import re
 import threading
 import time
@@ -118,11 +117,11 @@ class MarketEventRiskFilter:
             raise ValueError("event_id 格式无效")
 
         event_type = event.get("event_type")
-        if event_type not in _ALLOWED_EVENT_TYPES:
+        if not isinstance(event_type, str) or event_type not in _ALLOWED_EVENT_TYPES:
             raise ValueError("event_type 不受支持")
 
         severity = event.get("severity")
-        if severity not in _ALLOWED_SEVERITIES:
+        if not isinstance(severity, str) or severity not in _ALLOWED_SEVERITIES:
             raise ValueError("severity 不受支持")
 
         title = _clean_text(event.get("title"), "title", 200)
