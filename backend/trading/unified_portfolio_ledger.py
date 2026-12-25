@@ -895,7 +895,6 @@ class UnifiedPaperPortfolioLedger:
                 observed = observed_fills[item["reservation_id"]]
                 reservation = reservations_by_id.get(item["reservation_id"])
                 if reservation is None:
-                if reservation is None:
                     issues.append({
                         "code": "arbitrage_pair_reservation_missing",
                         "reference": item["pair_id"],
@@ -904,6 +903,8 @@ class UnifiedPaperPortfolioLedger:
                 try:
                     spot = Decimal(item["spot_filled"])
                     perpetual = Decimal(item["perpetual_filled"])
+                    if not spot.is_finite() or not perpetual.is_finite() or spot < 0 or perpetual < 0:
+                        raise InvalidOperation
                     if spot != observed["spot"] or perpetual != observed["perpetual"]:
                         issues.append({
                             "code": "arbitrage_pair_fill_totals_mismatch",
@@ -913,8 +914,6 @@ class UnifiedPaperPortfolioLedger:
                             "stored_perpetual": str(perpetual),
                             "observed_perpetual": str(observed["perpetual"]),
                         })
-                    if not spot.is_finite() or not perpetual.is_finite() or spot < 0 or perpetual < 0:
-                        raise InvalidOperation
                     if item["status"] == "balanced" and spot == 0 and perpetual == 0:
                         issues.append({
                             "code": "balanced_pair_without_fills",
