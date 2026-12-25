@@ -1635,7 +1635,7 @@ class PaperOrderStateStore:
 
                 unified_result = self._apply_unified_pyramid_fill_in_transaction(
                     db, order_id=order_id, event_id=event_id,
-                    fill_quantity=increment, fill_price=price, event_time=timestamp,
+                    fill_quantity=fill_qty, fill_price=fill_price, event_time=timestamp,
                     unified_pyramid_ledger=unified_pyramid_ledger,
                     unified_pyramid_fill=unified_pyramid_fill,
                 )
@@ -1828,7 +1828,7 @@ class PaperOrderStateStore:
 
                 unified_result = self._apply_unified_pyramid_fill_in_transaction(
                     db, order_id=order_id, event_id=event_id,
-                    fill_quantity=fill_qty, fill_price=fill_price, event_time=timestamp,
+                    fill_quantity=increment, fill_price=price, event_time=timestamp,
                     unified_pyramid_ledger=unified_pyramid_ledger,
                     unified_pyramid_fill=unified_pyramid_fill,
                 )
