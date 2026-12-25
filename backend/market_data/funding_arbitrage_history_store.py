@@ -541,6 +541,40 @@ class FundingArbitrageHistoryStore:
         ]
 
 
+
+    def prune_before(self, cutoff_time_ms):
+        """清理两年前的行情研究事件/预测快照，不删除交易账本或审批审计。"""
+        if not _timestamp(cutoff_time_ms):
+            raise ValueError("cutoff_time_ms必须是正的毫秒时间戳")
+        with self._lock:
+            self._require_open()
+            connection = self._connection
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                settlements = connection.execute(
+                    "DELETE FROM funding_settlements WHERE timestamp_ms < ?",
+                    (cutoff_time_ms,),
+                ).rowcount
+                forecasts = connection.execute(
+                    "DELETE FROM funding_forecasts WHERE forecast_timestamp_ms < ?",
+                    (cutoff_time_ms,),
+                ).rowcount
+                opportunities = connection.execute(
+                    "DELETE FROM funding_opportunity_snapshots WHERE evaluated_at_ms < ?",
+                    (cutoff_time_ms,),
+                ).rowcount
+                connection.execute("COMMIT")
+            except Exception:
+                if connection.in_transaction:
+                    connection.execute("ROLLBACK")
+                raise
+        return {
+            "cutoff_time_ms": cutoff_time_ms,
+            "deleted_settlements": settlements,
+            "deleted_forecasts": forecasts,
+            "deleted_opportunity_snapshots": opportunities,
+        }
+
     def load_all_opportunity_snapshots(
         self, *, start_time_ms, end_time_ms, limit=500,
     ):
