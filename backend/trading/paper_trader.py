@@ -1902,6 +1902,9 @@ class PaperTrader:
         new_bankrupt = new_balance < 0
 
         result = {
+            "position_id": p.position_id,
+            "entry_order_id": p.entry_order_id,
+            "close_order_id": paper_order_id or p.close_order_id,
             "symbol": p.symbol,
             "side": p.side,
             "quantity": p.quantity,
