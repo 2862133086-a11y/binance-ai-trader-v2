@@ -15,6 +15,7 @@ from contextlib import contextmanager
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
+from backend.security.sqlite_filesystem import assert_local_sqlite_filesystem
 
 
 _CURRENCY = re.compile(r"^[A-Z]{3,10}$")
@@ -78,6 +79,7 @@ class UnifiedPaperPortfolioLedger:
         self.database_path = str(database_path)
         if self.database_path != ":memory:":
             Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
+        assert_local_sqlite_filesystem(self.database_path)
         self.account_id = account_id.strip()
         self._clock_ms = clock_ms or (lambda: int(time.time() * 1000))
         self._initialize()
