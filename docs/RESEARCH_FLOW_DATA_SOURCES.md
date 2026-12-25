@@ -16,11 +16,11 @@
 ## 官方文档
 
 - Binance USD-M 强平流：<https://developers.binance.info/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/ws-streams/market>
-- Etherscan API V2：<https://etherscan.io/api>
-- TronScan API 网络与认证：<https://docs.tronscan.org/en/api/common-network-auth>
-- mempool.space REST API：<https://mempool.space/docs/api/rest>
-- Whale Alert API：<https://developer.whale-alert.io/api-account/documentation>
-- Glassnode API：<https://docs.glassnode.com/basic-api/api>
+- Etherscan API V2：<https://etherscan.io/api>（免费档官方说明为每次最多1000条记录、每秒3次请求；超额需按返回码退避）
+- TronScan API 网络与认证：<https://docs.tronscan.org/en/api/common-network-auth>（Mainnet要求API Key，429必须按Retry-After退避）
+- mempool.space REST API：<https://mempool.space/docs/api/rest>（确认交易历史分页返回25条；mempool地址记录最多50条；公开服务有429限流）
+- Whale Alert API：<https://developer.whale-alert.io/api-account/documentation>（Enterprise API仅提供90天交易历史；完整历史和批量Parquet/JSONL导出需Enterprise Big，且全历史覆盖并非14条链全部具备）
+- Glassnode API：<https://docs.glassnode.com/basic-api/api>（API仅向Professional订阅用户另购API add-on开放）
 
 ## 数据规范与风控边界
 
