@@ -10,6 +10,8 @@ def test_source_catalog_exposes_coverage_and_api_key_caveats():
     catalog = source_catalog()
     assert catalog["binance_futures_force_order"]["coverage"].startswith("best_effort")
     assert catalog["etherscan_v2"]["api_key_required"] is True
+    assert catalog["tronscan"]["domain"] == "apilist.tronscanapi.com"
+    assert catalog["whale_alert"]["domain"] == "leviathan.whale-alert.io"
     assert catalog["whale_alert"]["trust"] == "commercial_attribution_aggregator"
 
 
@@ -49,7 +51,7 @@ def test_wallet_labels_require_fresh_provider_attribution_and_are_not_facts():
         provider_id="whale_alert", address="0x" + "1" * 40,
         label="Example Exchange", category="exchange", confidence=0.8,
         label_as_of_ms=1_800_000_000_000, observed_at_ms=1_800_000_000_100,
-        source_url="https://api.whale-alert.io/v1/status",
+        source_url="https://leviathan.whale-alert.io/v1/status",
     )
     assert record["attribution_is_fact"] is False
     assert record["requires_cross_source_confirmation"] is True
@@ -58,7 +60,7 @@ def test_wallet_labels_require_fresh_provider_attribution_and_are_not_facts():
             provider_id="whale_alert", address="0x" + "1" * 40,
             label="Old Exchange", category="exchange", confidence=0.8,
             label_as_of_ms=1_700_000_000_000, observed_at_ms=1_800_000_000_000,
-            source_url="https://api.whale-alert.io/v1/status",
+            source_url="https://leviathan.whale-alert.io/v1/status",
         )
 
 
