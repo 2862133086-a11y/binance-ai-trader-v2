@@ -474,7 +474,7 @@ sudo journalctl -u binance-paper-runtime -f
 
 ### FastAPI控制面（可选）
 
-配置至少24字符的随机 `PAPER_API_KEY` 和 `PAPER_ADMIN_KEY`，并启用 `PAPER_RUNTIME_ENABLED=true` 后，可用 `python -m backend.api.server` 在同一进程中启动PaperTradingRuntime和FastAPI。默认只监听 `127.0.0.1:8000`，建议仅通过本机反向代理和TLS对外；CORS默认关闭，TrustedHost按 `API_ALLOWED_HOSTS` 限制。API使用单worker，不能同时启动 `binance-paper-runtime.service` 与 `binance-paper-api.service`，因为它们会争用同一模拟账户租约。
+配置至少24字符的随机 `PAPER_API_KEYS` 和 `PAPER_ADMIN_KEYS`（每项可用逗号分隔最多5把轮换密钥；旧版 `PAPER_API_KEY`/`PAPER_ADMIN_KEY` 仍兼容），并启用 `PAPER_RUNTIME_ENABLED=true` 后，可用 `python -m backend.api.server` 在同一进程中启动PaperTradingRuntime和FastAPI。轮换时保留新旧密钥并行有效，验证新密钥后再撤销旧密钥；每次更新环境变量后都需受控重启。默认只监听 `127.0.0.1:8000`，建议仅通过本机反向代理和TLS对外；CORS默认关闭，TrustedHost按 `API_ALLOWED_HOSTS` 限制。API使用单worker，不能同时启动 `binance-paper-runtime.service` 与 `binance-paper-api.service`，因为它们会争用同一模拟账户租约。
 
 - `GET /healthz`：公开存活检查。
 - `GET /api/v1/runtime/status`、`/api/v1/market-data/health`、`/api/v1/paper/account`、`/api/v1/paper/orders`：需要 `Authorization: Bearer PAPER_API_KEYS` 中任一有效密钥。
