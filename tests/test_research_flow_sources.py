@@ -34,6 +34,25 @@ def test_chain_transfer_is_provisional_until_confirmations_and_never_infers_inte
     assert record["transfer_index"] == 2
     assert record["address_intent_inferred"] is False
     assert record["trading_authorized"] is False
+    finalized_payload = {
+        "tx_hash": "0x" + "c" * 64, "chain": "ethereum",
+        "asset_symbol": "USDT", "from_address": "0x" + "1" * 40,
+        "to_address": "0x" + "2" * 40, "amount": "125000000",
+        "token_decimals": 6, "amount_is_base_units": True, "block_height": 100,
+        "block_hash": "0x" + "d" * 64, "block_time_ms": 1_800_000_000_000,
+        "confirmations": 12,
+    }
+    finalized = normalize_chain_transfer(
+        "etherscan_v2", finalized_payload,
+        source_url="https://api.etherscan.io/v2/api", observed_at_ms=1_800_000_000_100,
+    )
+    assert finalized["finality_status"] == "finalized"
+    with pytest.raises(TypeError):
+        normalize_chain_transfer(
+            "etherscan_v2", finalized_payload,
+            source_url="https://api.etherscan.io/v2/api",
+            observed_at_ms=1_800_000_000_100, minimum_confirmations=1,
+        )
 
 
 def test_chain_transfer_rejects_bad_provenance_and_invalid_amount():
