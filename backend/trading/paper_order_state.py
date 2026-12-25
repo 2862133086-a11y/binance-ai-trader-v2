@@ -150,6 +150,7 @@ class PaperOrderStateStore:
 
     @contextmanager
     def _connect(self):
+        assert_local_sqlite_filesystem(self.database_path)
         connection = sqlite3.connect(
             self.database_path, timeout=10, isolation_level=None
         )
