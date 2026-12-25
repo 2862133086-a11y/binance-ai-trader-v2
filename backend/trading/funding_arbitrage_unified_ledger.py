@@ -137,6 +137,20 @@ class FundingArbitrageUnifiedLedger:
             self._identifier(pair_id, "pair_id"),
         )
 
+    def close_pair(
+        self, *, event_id: str, pair_id: str,
+        spot_closed_notional, perpetual_closed_notional,
+        cash_flows: list[dict],
+    ):
+        """Atomically close both recorded legs and settle all signed cash flows."""
+        return self.ledger.close_arbitrage_pair(
+            self._identifier(event_id, "event_id"),
+            pair_id=self._identifier(pair_id, "pair_id"),
+            spot_closed_notional=spot_closed_notional,
+            perpetual_closed_notional=perpetual_closed_notional,
+            cash_flows=cash_flows,
+        )
+
     def cancel_pair(self, *, event_id: str, pair_id: str, reason: str):
         """Cancel an incomplete pair and release only unfilled shared cash."""
         return self.ledger.cancel_arbitrage_pair(
