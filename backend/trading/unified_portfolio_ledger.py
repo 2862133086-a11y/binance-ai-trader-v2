@@ -319,8 +319,8 @@ class UnifiedPaperPortfolioLedger:
                 (row["reservation_id"],),
             ).fetchall()
             closure = db.execute(
-                "SELECT event_id,spot_closed_notional,perpetual_closed_notional,"
-                "cash_flows_json,created_at_ms FROM portfolio_arbitrage_closures WHERE pair_id=?",
+                "SELECT event_id,spot_closed_quantity,perpetual_closed_quantity,"
+                "cash_flows_json,created_at_ms FROM portfolio_arbitrage_closures_v2 WHERE pair_id=?",
                 (pair_id.strip(),),
             ).fetchone()
             closure_data = dict(closure) if closure is not None else None
@@ -1358,11 +1358,18 @@ class UnifiedPaperPortfolioLedger:
                 "FROM portfolio_arbitrage_pairs ORDER BY pair_id"
             ).fetchall()
             closure_rows = db.execute(
-                "SELECT c.pair_id,c.event_id,c.spot_closed_notional,c.perpetual_closed_notional,"
-                "c.cash_flows_json,e.event_type,e.payload_json FROM portfolio_arbitrage_closures c "
+                "SELECT c.pair_id,c.event_id,c.spot_closed_quantity,c.perpetual_closed_quantity,"
+                "c.cash_flows_json,e.event_type,e.payload_json FROM portfolio_arbitrage_closures_v2 c "
                 "LEFT JOIN portfolio_events e ON e.event_id=c.event_id ORDER BY c.pair_id"
             ).fetchall()
             closures_by_pair = {row["pair_id"]: dict(row) for row in closure_rows}
+            leg_detail_rows = db.execute(
+                "SELECT fill_id,pair_id,leg,quantity,average_price,notional,event_id "
+                "FROM portfolio_arbitrage_leg_fill_details ORDER BY pair_id,created_at_ms,fill_id"
+            ).fetchall()
+            leg_details_by_pair = defaultdict(list)
+            for detail in leg_detail_rows:
+                leg_details_by_pair[detail["pair_id"]].append(dict(detail))
             fill_rows = db.execute(
                 "SELECT f.fill_id,f.event_id,f.reservation_id,e.event_type,e.payload_json "
                 "FROM portfolio_fills f LEFT JOIN portfolio_events e ON e.event_id=f.event_id "
@@ -1598,10 +1605,32 @@ class UnifiedPaperPortfolioLedger:
                             })
                         else:
                             try:
-                                closed_spot = Decimal(closure["spot_closed_notional"])
-                                closed_perp = Decimal(closure["perpetual_closed_notional"])
+                                closed_spot = Decimal(closure["spot_closed_quantity"])
+                                closed_perp = Decimal(closure["perpetual_closed_quantity"])
                                 close_payload = json.loads(closure["payload_json"])
                                 stored_flows = json.loads(closure.get("cash_flows_json", "[]"))
+                                details = leg_details_by_pair.get(item["pair_id"], [])
+                                detail_quantities = {"spot": Decimal("0"), "perpetual": Decimal("0")}
+                                for detail in details:
+                                    quantity = Decimal(detail["quantity"])
+                                    price = Decimal(detail["average_price"])
+                                    notional = Decimal(detail["notional"])
+                                    if (
+                                        detail["leg"] not in detail_quantities
+                                        or not quantity.is_finite() or quantity <= 0
+                                        or not price.is_finite() or price <= 0
+                                        or not notional.is_finite() or notional <= 0
+                                        or abs(quantity * price - notional) > max(
+                                            Decimal("0.00000001"), notional * Decimal("0.00000001")
+                                        )
+                                    ):
+                                        raise InvalidOperation
+                                    detail_quantities[detail["leg"]] += quantity
+                                expected_fill_count = sum(
+                                    1 for fill in fill_rows
+                                    if fill["reservation_id"] == item["reservation_id"]
+                                )
+                                quantity_tolerance = Decimal("0.00000001")
                                 if (
                                     not closed_spot.is_finite()
                                     or not closed_perp.is_finite()
@@ -1610,20 +1639,20 @@ class UnifiedPaperPortfolioLedger:
                                     or (closed_spot == 0 and closed_perp == 0)
                                     or not isinstance(close_payload, dict)
                                     or close_payload.get("pair_id") != item["pair_id"]
-                                    or Decimal(close_payload.get("spot_closed_notional")) != closed_spot
-                                    or Decimal(close_payload.get("perpetual_closed_notional")) != closed_perp
+                                    or Decimal(close_payload.get("spot_closed_quantity")) != closed_spot
+                                    or Decimal(close_payload.get("perpetual_closed_quantity")) != closed_perp
                                     or close_payload.get("cash_flows") != stored_flows
+                                    or len(details) != expected_fill_count
                                 ):
                                     raise InvalidOperation
-                                tolerance = Decimal(item["max_leg_mismatch"])
                                 if (
-                                    (spot == 0 and closed_spot != 0)
-                                    or (perpetual == 0 and closed_perp != 0)
-                                    or (spot > 0 and (
-                                        closed_spot <= 0 or abs(closed_spot - spot) / spot > tolerance
+                                    (detail_quantities["spot"] == 0 and closed_spot != 0)
+                                    or (detail_quantities["perpetual"] == 0 and closed_perp != 0)
+                                    or (detail_quantities["spot"] > 0 and (
+                                        closed_spot <= 0 or abs(closed_spot - detail_quantities["spot"]) / detail_quantities["spot"] > quantity_tolerance
                                     ))
-                                    or (perpetual > 0 and (
-                                        closed_perp <= 0 or abs(closed_perp - perpetual) / perpetual > tolerance
+                                    or (detail_quantities["perpetual"] > 0 and (
+                                        closed_perp <= 0 or abs(closed_perp - detail_quantities["perpetual"]) / detail_quantities["perpetual"] > quantity_tolerance
                                     ))
                                 ):
                                     issues.append({
