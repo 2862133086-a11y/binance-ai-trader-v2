@@ -295,3 +295,6 @@ python -m backend.market_data.agg_trade_archive_runtime
 
 
 实时成交库与K线库分开保存，默认路径分别为 `data/agg_trade_history.sqlite3` 和 `data/market_history.sqlite3`，避免高频逐笔写入与K线归档互相争用同一个SQLite文件。aggTrade写入默认保留512 MiB磁盘余量；空间不足时停止写入并告警，不静默丢弃或伪报成功。
+
+
+Linux长期运行可使用 `deploy/systemd/binance-agg-trade-archive.service`，它与现有K线归档服务分开运行，使用专用服务用户、独立持久化目录、只读系统路径和最小网络地址族。安装前必须在环境文件中明确设置 `AGG_TRADE_ARCHIVE_ENABLED=true` 与交易对列表；服务模板不会替用户自动启用。安装后可通过 `systemctl status binance-agg-trade-archive` 和 `journalctl -u binance-agg-trade-archive` 检查连接、延迟和缺口告警。
