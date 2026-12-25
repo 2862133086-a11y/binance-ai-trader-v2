@@ -116,3 +116,56 @@ def test_integrity_audit_reconciles_pair_counters_against_immutable_fill_events(
     assert mismatch["observed_spot"] == "10"
     assert mismatch["stored_perpetual"] == "10"
     assert mismatch["observed_perpetual"] == "10"
+
+
+
+def test_integrity_audit_detects_fill_event_linked_to_wrong_pair(tmp_path):
+    ledger = UnifiedPaperPortfolioLedger(tmp_path / "portfolio.sqlite3")
+    for suffix in ("a", "b"):
+        ledger.reserve_cash(
+            f"reserve-{suffix}", reservation_id=f"reservation-{suffix}",
+            asset_class="crypto", currency="USDT", amount="50",
+        )
+        ledger.create_arbitrage_pair(
+            f"pair-create-{suffix}", pair_id=f"pair-{suffix}",
+            reservation_id=f"reservation-{suffix}", symbol="BTCUSDT",
+        )
+    ledger.record_arbitrage_leg_fill(
+        "fill-event-a", pair_id="pair-a", leg="spot",
+        fill_id="fill-a", notional="10", cash_consumption="10",
+    )
+    with ledger._transaction() as db:
+        db.execute(
+            "UPDATE portfolio_fills SET reservation_id='reservation-b' WHERE fill_id='fill-a'"
+        )
+
+    report = ledger.audit_integrity()
+
+    assert report["status"] == "reconciliation_required"
+    assert {
+        "code": "fill_event_payload_invalid",
+        "reference": "fill-a",
+    } in report["issues"]
+
+
+def test_integrity_audit_detects_multiple_pairs_reusing_one_reservation(tmp_path):
+    ledger = UnifiedPaperPortfolioLedger(tmp_path / "portfolio.sqlite3")
+    ledger.reserve_cash(
+        "reserve-shared", reservation_id="reservation-shared",
+        asset_class="crypto", currency="USDT", amount="100",
+    )
+    for suffix in ("a", "b"):
+        ledger.create_arbitrage_pair(
+            f"pair-create-{suffix}", pair_id=f"pair-{suffix}",
+            reservation_id="reservation-shared", symbol="BTCUSDT",
+        )
+
+    report = ledger.audit_integrity()
+
+    assert report["status"] == "reconciliation_required"
+    assert {
+        "code": "arbitrage_reservation_reused",
+        "reference": "reservation-shared",
+        "pair_ids": ["pair-a", "pair-b"],
+    } in report["issues"]
+    assert report["new_entries_allowed"] is False
