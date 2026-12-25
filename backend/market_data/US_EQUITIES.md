@@ -29,9 +29,12 @@ validation before automated paper execution.
 
 ## Data contract and safety
 
-REST bars, latest trades/quotes, and WebSocket trade/quote/minute-bar events
-are normalized with the exchange timestamp, local receive timestamp, feed
-source, and `asset_class=us_equity`. Invalid, stale, crossed, out-of-order,
+REST bars and latest trades/quotes are normalized with the exchange timestamp,
+local receive timestamp, feed source, and `asset_class=us_equity`. A reconnecting
+WebSocket client class is implemented for trade/quote/minute-bar events, but it
+is not yet started/managed by the FastAPI production service. The current dashboard
+uses REST quote snapshots on its existing polling cycle; do not describe this as
+an active WebSocket push feed. Invalid, stale, crossed, out-of-order,
 or incomplete data must be rejected before strategy use. A paginated bar
 response is rejected rather than silently treated as complete.
 
