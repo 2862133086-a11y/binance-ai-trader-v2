@@ -216,6 +216,7 @@ class UnifiedPortfolioPyramidLedger:
         mark = _number(mark_price, "mark_price", positive=True)
         proposed_stop = _number(proposed_stop_price, "proposed_stop_price", positive=True)
         fee = _number(fee_quote, "fee_quote", nonnegative=True)
+        fee_decimal = Decimal(str(fee))
         accrued = _number(accrued_costs_quote, "accrued_costs_quote", nonnegative=True)
         margin_increment = _number(margin_increment_base, "margin_increment_base", positive=True)
         equity = _number(account_equity_base, "account_equity_base", positive=True)
@@ -266,6 +267,10 @@ class UnifiedPortfolioPyramidLedger:
             add_notional = qty * fill_price
             if add_notional > row["current_notional"] * self.max_add_fraction + 1e-9:
                 return {"status": "blocked", "reason": "add_size_exceeds_small_add_limit", **blocked}
+            cash_balance, cash_reserved = self.ledger._cash_row(db, "USDT")
+            available = cash_balance - cash_reserved
+            if fee_decimal > available:
+                return {"status": "blocked", "reason": "insufficient_available_cash_for_fee", **blocked}
             directional_move = mark - row["average_entry_price"] if risk["side"] == "long" else row["average_entry_price"] - mark
             if directional_move * row["quantity"] - fee - accrued <= 0:
                 return {"status": "blocked", "reason": "position_must_have_positive_net_unrealized_pnl", **blocked}
@@ -284,15 +289,11 @@ class UnifiedPortfolioPyramidLedger:
             new_risk["notional_base"] = float(risk["notional_base"]) + add_notional
             new_risk["margin_required_base"] = float(risk["margin_required_base"]) + margin_increment
             new_risk["stop_risk_base"] = stop_risk
-            cash_balance, cash_reserved = self.ledger._cash_row(db, "USDT")
-            available = cash_balance - cash_reserved
-            if fee > available:
-                return {"status": "blocked", "reason": "insufficient_available_cash_for_fee", **blocked}
             risk_rows = db.execute("""SELECT position_id,risk_payload_json FROM portfolio_risk_positions
                 WHERE status='open' AND position_id<>?""", (position_id,)).fetchall()
             all_positions = [json.loads(item["risk_payload_json"]) for item in risk_rows] + [new_risk]
             risk_result = self.risk_manager.evaluate(
-                all_positions, equity, available_buying_power_base=float(available - fee),
+                all_positions, equity, available_buying_power_base=float(available - fee_decimal),
             )
             if not risk_result["allowed"]:
                 return {"status": "blocked", "reason": "unified_portfolio_risk_blocked",
@@ -329,7 +330,7 @@ class UnifiedPortfolioPyramidLedger:
             db.execute("""UPDATE portfolio_trend_pyramid_state SET add_count=add_count+1,
                 current_notional=current_notional+? WHERE position_id=?""",
                 (add_notional, position_id))
-            self.ledger._write_cash(db, "USDT", cash_balance - fee, cash_reserved)
+            self.ledger._write_cash(db, "USDT", cash_balance - fee_decimal, cash_reserved)
             success_payload = {"risk_result": risk_result, "risk_snapshot_hash": risk_hash}
         return {"status": "success", "idempotent": False,
                 "position": self.get_position(position_id), **success_payload,
