@@ -117,15 +117,24 @@ def evaluate_tradfi_market_snapshot(
         allowed_sessions = set(allowed_entry_sessions)
         if not allowed_sessions <= US_EQUITY_SESSIONS:
             raise ValueError("allowed_entry_sessions contains an unknown session")
-        if contract_status != "TRADING":
-            raise ValueError("Binance perpetual contract itself is not in TRADING status")
-        if (
-            index_mode != "ORDERBOOK_EWMA"
-            or index_mode_source != "binance_official_stock_perpetual_product_guide"
-        ):
-            raise ValueError("verified Binance equity Orderbook EWMA index mode is required")
         if not isinstance(mark, dict) or not isinstance(book, dict) or not isinstance(session, dict):
             raise ValueError("market inputs must be objects")
+        session_type = session.get("S", session.get("session"))
+        if session.get("e") not in (None, "EquityUpdate"):
+            raise ValueError("session event is not the U.S. equity session")
+        if session_type not in US_EQUITY_SESSIONS:
+            raise ValueError("unknown US equity session type")
+        expected_index_mode = (
+            "REGULAR_MEDIAN_MARK" if session_type == "REGULAR"
+            else "OFF_HOURS_ORDERBOOK_EWMA"
+        )
+        if (
+            index_mode != expected_index_mode
+            or index_mode_source != "binance_official_tradfi_pricing_faq"
+        ):
+            raise ValueError("pricing mode does not match the official underlying equity session rule")
+        if contract_status != "TRADING":
+            raise ValueError("Binance perpetual contract itself is not in TRADING status")
         if mark.get("source") != "binance_usdm_premium_index":
             raise ValueError("mark source is not the official USD-M premium index")
         if book.get("source") != "binance_usdm_book_ticker":
@@ -168,11 +177,6 @@ def evaluate_tradfi_market_snapshot(
             raise ValueError("mark/index deviation exceeds the configured guard")
         if spread > max_spread:
             raise ValueError("bid/ask spread exceeds the configured guard")
-        session_type = session.get("S", session.get("session"))
-        if session.get("e") not in (None, "EquityUpdate"):
-            raise ValueError("session event is not the U.S. equity session")
-        if session_type not in US_EQUITY_SESSIONS:
-            raise ValueError("unknown US equity session type")
         entry_allowed = session_type in allowed_sessions
         return {
             "status": "success",
@@ -194,12 +198,17 @@ def evaluate_tradfi_market_snapshot(
             "contract_status": contract_status,
             "index_mode": index_mode,
             "index_mode_source": index_mode_source,
+            "price_model": (
+                "regular_median_mark" if session_type == "REGULAR"
+                else "off_hours_orderbook_ewma"
+            ),
             "additional_gap_risk_required": session_type != "REGULAR",
             "non_trading_index_rule": (
-                "Consume only Binance premiumIndex indexPrice/markPrice. For equity-based "
-                "TradFi Perps the official Orderbook EWMA specification derives index from "
-                "Impact Mid Price and smooths it; do not substitute stale last trades or "
-                "recalculate the exchange index from ordinary top-of-book quotes."
+                "During regular equity hours, consume Binance markPrice/indexPrice using "
+                "the official median-price model. During pre-market, after-hours, overnight "
+                "or underlying NO_TRADING sessions, consume Binance indexPrice using the "
+                "official Impact Mid Price + EWMA mode; never substitute stale last trades "
+                "or reconstruct the index from ordinary top-of-book quotes."
             ),
             "breaches": [] if entry_allowed else ["entry_not_allowed_in_current_session"],
             "automatic_trading_allowed": False,
