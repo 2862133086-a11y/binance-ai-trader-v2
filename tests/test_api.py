@@ -839,3 +839,41 @@ def test_research_approval_fails_closed_without_named_operator_credentials():
         "/api/v1/research/jobs", headers=auth(OPERATOR_KEY),
     )
     assert response.status_code == 503
+
+
+
+def test_admin_api_exposes_read_only_unified_ledger_reconciliation(tmp_path):
+    from backend.trading.paper_order_state import PaperOrderStateStore
+    from backend.trading.unified_portfolio_ledger import UnifiedPaperPortfolioLedger
+
+    ledger = UnifiedPaperPortfolioLedger(tmp_path / "portfolio.sqlite3")
+    orders = PaperOrderStateStore(tmp_path / "paper-orders.sqlite3")
+    orders.save_account_snapshot(
+        "paper-main", {"balance": 200.0, "position": None, "history": []},
+        expected_version=0,
+    )
+    client = TestClient(create_app(
+        admin_key=ADMIN_KEY,
+        unified_portfolio_ledger=ledger,
+        paper_order_state_store=orders,
+    ))
+
+    assert client.get("/api/v1/paper/ledger/reconciliation").status_code == 401
+    response = client.get(
+        "/api/v1/paper/ledger/reconciliation", headers=auth(ADMIN_KEY),
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "healthy"
+    assert body["new_entries_allowed"] is True
+    assert body["read_only"] is True
+    assert body["paper_only"] is True
+
+
+def test_admin_api_fails_closed_when_reconciliation_dependencies_are_missing():
+    client = TestClient(create_app(admin_key=ADMIN_KEY))
+    response = client.get(
+        "/api/v1/paper/ledger/reconciliation", headers=auth(ADMIN_KEY),
+    )
+    assert response.status_code == 503
