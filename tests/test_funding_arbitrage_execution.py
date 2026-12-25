@@ -1064,3 +1064,80 @@ def test_order_book_single_leg_repair_requires_strictly_newer_snapshots():
     assert result["status"] == "rejected"
     assert "有序" in result["reason"]
     assert trader.position is None
+
+
+
+class _RecoveryGateAdapter:
+    def __init__(self, pairs=None, *, readiness=None, fail=False):
+        self.pairs = pairs or []
+        self.readiness = readiness or {
+            "status": "ready",
+            "new_entries_allowed": True,
+        }
+        self.fail = fail
+
+    def get_execution_readiness(self):
+        if self.fail:
+            raise OSError("ledger unavailable")
+        return self.readiness
+
+    def list_open_pairs(self, *, limit=100):
+        if self.fail:
+            raise OSError("ledger unavailable")
+        assert limit == 100
+        return self.pairs
+
+
+def test_unified_ledger_recovery_gate_blocks_new_entry_when_pair_is_unfinished():
+    trader = FundingArbitragePaperTrader(initial_balance=200)
+    adapter = _RecoveryGateAdapter(pairs=[{
+        "pair_id": "pair-after-restart",
+        "symbol": "BTCUSDT",
+        "status": "opening",
+    }])
+    coordinator = FundingArbitrageExecutionCoordinator(
+        trader, unified_ledger_adapter=adapter
+    )
+
+    result = execute(coordinator, 1.0, 1.0)
+
+    assert result["status"] == "reconciliation_required"
+    assert result["unfinished_pair_count"] == 1
+    assert result["new_entries_allowed"] is False
+    assert result["automatic_retry_allowed"] is False
+    assert trader.position is None
+    assert trader.balance == 200
+
+
+def test_unified_ledger_recovery_gate_fails_closed_on_audit_or_store_error():
+    trader = FundingArbitragePaperTrader(initial_balance=200)
+    adapter = _RecoveryGateAdapter(fail=True)
+    coordinator = FundingArbitrageExecutionCoordinator(
+        trader, unified_ledger_adapter=adapter
+    )
+
+    result = execute(coordinator, 1.0, 1.0)
+
+    assert result["status"] == "reconciliation_required"
+    assert result["new_entries_allowed"] is False
+    assert result["automatic_retry_allowed"] is False
+    assert trader.position is None
+    assert trader.balance == 200
+
+
+def test_unified_ledger_recovery_gate_blocks_when_integrity_audit_is_unhealthy():
+    trader = FundingArbitragePaperTrader(initial_balance=200)
+    adapter = _RecoveryGateAdapter(readiness={
+        "status": "reconciliation_required",
+        "new_entries_allowed": False,
+        "issues": [{"code": "cash_mismatch"}],
+    })
+    coordinator = FundingArbitrageExecutionCoordinator(
+        trader, unified_ledger_adapter=adapter
+    )
+
+    result = execute(coordinator, 1.0, 1.0)
+
+    assert result["status"] == "reconciliation_required"
+    assert trader.position is None
+    assert trader.balance == 200
