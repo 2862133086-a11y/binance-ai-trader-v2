@@ -54,7 +54,6 @@ def test_groups_scenarios_by_supplied_market_regime():
 @pytest.mark.parametrize("bad", [
     None, [], {}, [sample(regime="")], [sample(queue="-1")],
     [sample(events=[event(1), event(3)])],
-    [sample(events=[event(1), event(2, maker=False)])],
 ])
 def test_rejects_invalid_or_incomplete_research_samples(bad):
     with pytest.raises(ValueError):
@@ -72,3 +71,19 @@ def test_rejects_invalid_queue_multiplier_scenarios(multipliers):
 def test_rejects_excessive_sample_count():
     with pytest.raises(ValueError):
         build_agg_trade_execution_research_report([sample()] * 1001)
+
+
+
+def test_non_matching_aggressor_side_does_not_create_a_fill():
+    report = build_agg_trade_execution_research_report([
+        sample(events=[event(1, maker=False), event(2, maker=False)])
+    ], queue_ahead_multipliers=[0])
+    assert report["samples"][0]["scenarios"][0]["status"] == "no_fill"
+    assert report["samples"][0]["scenarios"][0]["fill_ratio"] == 0.0
+
+
+def test_rejects_extreme_queue_multiplier():
+    with pytest.raises(ValueError):
+        build_agg_trade_execution_research_report(
+            [sample()], queue_ahead_multipliers=[1e300]
+        )
