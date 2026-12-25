@@ -130,3 +130,26 @@ def test_incomplete_macro_refresh_clears_previous_risk_snapshot():
     )
     assert result["status"] == "blocked"
     assert risk_filter.status()["updated_at_ms"] is None
+
+
+def test_fomc_calendar_uses_second_day_statement_time_and_skips_strategy_meeting():
+    from datetime import datetime, timezone
+    from backend.market_data.official_macro_calendar import parse_fomc_calendar_html
+
+    html = """
+    <h2>2027 FOMC Meetings</h2>
+    <p>January</p><p>26-27</p>
+    <p>October</p><p>26-27</p><p>Monetary Policy Strategy Meeting</p>
+    <p>November</p><p>16-17*</p>
+    <p>Note: meeting dates are tentative.</p>
+    """
+    start_ms = int(datetime(2027, 1, 1, tzinfo=timezone.utc).timestamp() * 1000)
+    end_ms = int(datetime(2027, 12, 31, tzinfo=timezone.utc).timestamp() * 1000)
+    events = parse_fomc_calendar_html(
+        html, start_ms=start_ms, end_ms=end_ms, published_at_ms=start_ms
+    )
+    assert len(events) == 2
+    assert {event["source_event_id"] for event in events} == {
+        "fomc:2027:01:27", "fomc:2027:11:17"
+    }
+    assert all(event["severity"] == "critical" for event in events)
