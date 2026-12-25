@@ -204,6 +204,29 @@ class MarketDataMonitor:
                 "alerts": alerts,
             }
 
+
+
+    def dispatch_alerts(self, dispatcher, now_ms=None):
+        """显式分发当前快照中的陈旧行情告警；不会在只读snapshot/API查询时发送。"""
+        dispatch = getattr(dispatcher, "dispatch", None)
+        if not callable(dispatch):
+            raise ValueError("dispatcher必须提供dispatch方法")
+        snapshot = self.snapshot(now_ms=now_ms)
+        results = []
+        for alert in snapshot["alerts"]:
+            symbol = alert["symbol"]
+            results.append(dispatch({
+                "category": alert["type"],
+                "severity": "warning",
+                "symbol": symbol,
+                "message": f"{symbol}行情数据已陈旧",
+                "details": {
+                    "age_ms": alert["age_ms"],
+                    "max_delay_seconds": snapshot["max_delay_seconds"],
+                },
+            }))
+        return results
+
     def reset_metrics(self):
         """重置计数器，不清除行情时间戳和最新价格。"""
         with self._lock:
