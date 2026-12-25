@@ -3,9 +3,11 @@
 该队列只编排研究任务，不修改策略版本、不晋级、不部署、不触发交易。
 """
 import hashlib
+import hmac
 import json
 import math
 import re
+import secrets
 import sqlite3
 import time
 import uuid
@@ -91,6 +93,7 @@ class StrategyResearchQueue:
                     approval_json TEXT,
                     worker_id TEXT,
                     lease_expires_at REAL,
+                    lease_token_sha256 TEXT,
                     attempts INTEGER NOT NULL DEFAULT 0,
                     result_json TEXT,
                     failure_reason TEXT,
@@ -113,6 +116,16 @@ class StrategyResearchQueue:
                 CREATE INDEX IF NOT EXISTS idx_strategy_research_events_job
                     ON strategy_research_events(job_id, created_at);
             """)
+            columns = {
+                row["name"] for row in db.execute(
+                    "PRAGMA table_info(strategy_research_jobs)"
+                ).fetchall()
+            }
+            if "lease_token_sha256" not in columns:
+                db.execute(
+                    "ALTER TABLE strategy_research_jobs "
+                    "ADD COLUMN lease_token_sha256 TEXT"
+                )
 
     @contextmanager
     def _connect(self):
@@ -245,8 +258,10 @@ class StrategyResearchQueue:
     def _decode_job(self, row):
         if row is None:
             return None
+        decoded = dict(row)
+        decoded.pop("lease_token_sha256", None)
         return {
-            **dict(row),
+            **decoded,
             "report": json.loads(row["report_json"]),
             "candidate": json.loads(row["candidate_json"]),
             "approval": (
@@ -418,12 +433,17 @@ class StrategyResearchQueue:
             old_status = row["status"]
             new_attempts = row["attempts"] + 1
             lease_until = now + lease_seconds
+            lease_token = secrets.token_urlsafe(32)
+            lease_digest = hashlib.sha256(lease_token.encode("utf-8")).hexdigest()
             updated = db.execute(
                 """UPDATE strategy_research_jobs
                    SET status='running', worker_id=?, lease_expires_at=?,
-                       attempts=?, version=version+1
+                       lease_token_sha256=?, attempts=?, version=version+1
                    WHERE job_id=? AND version=?""",
-                (worker, lease_until, new_attempts, row["job_id"], row["version"]),
+                (
+                    worker, lease_until, lease_digest, new_attempts,
+                    row["job_id"], row["version"],
+                ),
             )
             if updated.rowcount != 1:
                 raise ValueError("研究作业并发认领冲突")
@@ -435,9 +455,23 @@ class StrategyResearchQueue:
                 now,
             )
             db.commit()
-        return self.get_job(row["job_id"])
+        claimed = self.get_job(row["job_id"])
+        claimed["lease_token"] = lease_token
+        return claimed
 
-    def complete(self, job_id, *, worker_id, result, completed_at=None):
+    @staticmethod
+    def _verify_lease_token(token, stored_digest):
+        if not isinstance(token, str) or not 32 <= len(token) <= 256:
+            raise ValueError("当前worker没有该研究作业的有效租约")
+        digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        if not isinstance(stored_digest, str) or not hmac.compare_digest(
+            digest, stored_digest,
+        ):
+            raise ValueError("当前worker没有该研究作业的有效租约")
+
+    def complete(
+        self, job_id, *, worker_id, lease_token, result, completed_at=None,
+    ):
         job_id = _validate_job_id(job_id)
         worker = _actor(worker_id, "worker_id")
         if not isinstance(result, dict):
@@ -448,7 +482,7 @@ class StrategyResearchQueue:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
                 """SELECT status, worker_id, lease_expires_at,
-                          approval_json, version
+                          lease_token_sha256, approval_json, version
                    FROM strategy_research_jobs WHERE job_id=?""",
                 (job_id,),
             ).fetchone()
@@ -461,6 +495,7 @@ class StrategyResearchQueue:
                 or row["lease_expires_at"] <= now
             ):
                 raise ValueError("当前worker没有该研究作业的有效租约")
+            self._verify_lease_token(lease_token, row["lease_token_sha256"])
             approval = json.loads(row["approval_json"])
             if (
                 result.get("strategy_id") != approval["strategy_id"]
@@ -506,7 +541,9 @@ class StrategyResearchQueue:
             db.commit()
         return self.get_job(job_id)
 
-    def fail(self, job_id, *, worker_id, reason, failed_at=None):
+    def fail(
+        self, job_id, *, worker_id, lease_token, reason, failed_at=None,
+    ):
         job_id = _validate_job_id(job_id)
         worker = _actor(worker_id, "worker_id")
         reason = _actor(reason, "reason")
@@ -514,7 +551,8 @@ class StrategyResearchQueue:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
-                """SELECT status, worker_id, lease_expires_at, version
+                """SELECT status, worker_id, lease_expires_at,
+                          lease_token_sha256, version
                    FROM strategy_research_jobs WHERE job_id=?""",
                 (job_id,),
             ).fetchone()
@@ -527,10 +565,12 @@ class StrategyResearchQueue:
                 or row["lease_expires_at"] <= now
             ):
                 raise ValueError("当前worker没有该研究作业的有效租约")
+            self._verify_lease_token(lease_token, row["lease_token_sha256"])
             db.execute(
                 """UPDATE strategy_research_jobs
                    SET status='failed', failure_reason=?, worker_id=NULL,
-                       lease_expires_at=NULL, version=version+1
+                       lease_expires_at=NULL, lease_token_sha256=NULL,
+                       version=version+1
                    WHERE job_id=? AND status='running' AND worker_id=? AND version=?""",
                 (reason, job_id, worker, row["version"]),
             )
