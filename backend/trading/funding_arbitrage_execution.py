@@ -29,7 +29,10 @@ def _positive(value):
 
 
 class FundingArbitrageExecutionCoordinator:
-    def __init__(self, paper_trader, *, max_leg_mismatch_percent=0.01):
+    def __init__(
+        self, paper_trader, *, max_leg_mismatch_percent=0.01,
+        unified_ledger_adapter=None,
+    ):
         if not isinstance(max_leg_mismatch_percent, (int, float)) or isinstance(max_leg_mismatch_percent, bool):
             raise ValueError("双腿偏差阈值必须为有限数字")
         if not _finite_number(max_leg_mismatch_percent) or not 0 <= max_leg_mismatch_percent <= 0.05:
@@ -37,6 +40,11 @@ class FundingArbitrageExecutionCoordinator:
         if not callable(getattr(paper_trader, "open_position", None)):
             raise ValueError("必须提供套利模拟交易器")
         self.paper_trader = paper_trader
+        if unified_ledger_adapter is not None and not callable(
+            getattr(unified_ledger_adapter, "list_open_pairs", None)
+        ):
+            raise ValueError("统一账本适配器必须提供list_open_pairs")
+        self.unified_ledger_adapter = unified_ledger_adapter
         self.max_leg_mismatch_percent = float(max_leg_mismatch_percent)
         self.events = []
         self._lock = threading.RLock()
@@ -88,6 +96,47 @@ class FundingArbitrageExecutionCoordinator:
                 return self._reject("两腿成交比例必须是0到1之间的有限数字")
             if not isinstance(candidate, dict) or candidate.get("decision") != "SIMULATED_CANDIDATE" or candidate.get("status") != "eligible":
                 return self._reject("候选机会未通过模拟准入")
+            if self.unified_ledger_adapter is not None:
+                try:
+                    readiness = self.unified_ledger_adapter.get_execution_readiness()
+                    if (
+                        not isinstance(readiness, dict)
+                        or readiness.get("new_entries_allowed") is not True
+                    ):
+                        return {
+                            "status": "reconciliation_required",
+                            "reason": "统一模拟账本未通过完整性审计，禁止套利开仓",
+                            "ledger_readiness": readiness,
+                            "mode": "paper_only",
+                        }
+                    unfinished = self.unified_ledger_adapter.list_open_pairs(limit=100)
+                    if not isinstance(unfinished, list):
+                        raise ValueError("active pair recovery result is invalid")
+                    if unfinished:
+                        return {
+                            "status": "reconciliation_required",
+                            "reason": "统一账本存在未终结双腿组合，必须先恢复或人工对账",
+                            "unfinished_pair_count": len(unfinished),
+                            "unfinished_pairs": [
+                                {
+                                    "pair_id": item.get("pair_id"),
+                                    "symbol": item.get("symbol"),
+                                    "status": item.get("status"),
+                                }
+                                for item in unfinished if isinstance(item, dict)
+                            ],
+                            "new_entries_allowed": False,
+                            "automatic_retry_allowed": False,
+                            "mode": "paper_only",
+                        }
+                except Exception as error:
+                    return {
+                        "status": "reconciliation_required",
+                        "reason": f"统一账本恢复检查失败：{type(error).__name__}",
+                        "new_entries_allowed": False,
+                        "automatic_retry_allowed": False,
+                        "mode": "paper_only",
+                    }
             if self.paper_trader.get_state().get("has_open_position"):
                 return self._reject("模拟账户已有未平仓套利仓位")
             spot_notional = candidate.get("spot_notional_usdt")
