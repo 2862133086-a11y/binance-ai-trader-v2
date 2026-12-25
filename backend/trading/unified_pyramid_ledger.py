@@ -315,6 +315,11 @@ class UnifiedPortfolioPyramidLedger:
                 cumulative_notional = intent["cumulative_notional"]
                 cumulative_quantity = intent["cumulative_quantity"]
             risk = json.loads(row["risk_payload_json"])
+            if risk["quote_currency"] != "USDT":
+                fx_time = risk.get("fx_timestamp_ms")
+                if (isinstance(fx_time, bool) or not isinstance(fx_time, int)
+                        or fx_time > now or now - fx_time > 5_000 or not risk["fx_rate_fresh"]):
+                    return {"status": "blocked", "reason": "stale_or_missing_fx_for_pyramid_add", **blocked}
             add_notional = qty * fill_price
             add_notional_base = add_notional * float(risk["quote_to_base_rate"])
             if cumulative_notional + add_notional_base > intent_base_notional * self.max_add_fraction + 1e-9:
@@ -402,7 +407,7 @@ class UnifiedPortfolioPyramidLedger:
                  new_qty, new_avg, mark, proposed_stop, now, position_id, expected_version))
             db.execute("""UPDATE portfolio_trend_pyramid_state SET
                 add_count=add_count+?,current_notional=current_notional+? WHERE position_id=?""",
-                (1 if intent is None else 0, add_notional, position_id))
+                (1 if intent is None else 0, add_notional_base, position_id))
             self.ledger._write_cash(db, fee_currency, cash_balance - fee_decimal, cash_reserved)
             success_payload = {"risk_result": risk_result, "risk_snapshot_hash": risk_hash}
         return {"status": "success", "idempotent": False,
