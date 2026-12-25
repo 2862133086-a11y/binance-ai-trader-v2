@@ -186,7 +186,8 @@ def test_sensitivity_binds_signals_to_frozen_candidate_universe():
         require_candidate_universe=True,
     )
     assert result["candidate_universe"]["status"] == "validated"
-    assert result["candidate_universe"]["validation"]["survivorship_bias_corrected"] is False
+    assert result["candidate_universe"]["survivorship_bias_corrected"] is False
+    assert result["candidate_universe"]["snapshot"]["survivorship_bias_corrected"] is False
     assert result["candidate_universe"]["signal_symbols"] == ["BTCUSDT"]
     assert result["candidate_universe"]["snapshot"]["candidate_ids"] == sorted(candidate_ids)
 
