@@ -4,12 +4,11 @@ Wants=network-online.target binance-funding-research.service
 After=network-online.target binance-funding-research.service
 
 [Service]
-SupplementaryGroups=binance-archive-coordination
 Environment=ARCHIVE_ACTIVITY_LOCK_DATABASE=/var/lib/binance-archive-coordination/archive_activity.sqlite3
 Type=simple
 User=binance-trader
 Group=binance-trader
-SupplementaryGroups=binance-funding-research
+SupplementaryGroups=binance-funding-research binance-archive-coordination
 WorkingDirectory=/opt/binance-ai-trader-v2
 EnvironmentFile=/etc/binance-ai-trader/paper-runtime.env
 UnsetEnvironment=PAPER_STRATEGY_APPROVER_KEYS
