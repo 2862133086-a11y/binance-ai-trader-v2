@@ -37,6 +37,8 @@ class UnifiedPortfolioRiskLimits:
     max_equity_stop_risk_fraction: float = 0.005
     max_altcoin_exposure_fraction: float = 0.05
     max_altcoin_stop_risk_fraction: float = 0.0025
+    # Equities may use modest leverage only after all independent safety gates pass.
+    max_equity_leverage: float = 2.0
 
     def __post_init__(self):
         if isinstance(self.max_positions, bool) or not isinstance(self.max_positions, int) or not 1 <= self.max_positions <= 100:
@@ -50,6 +52,7 @@ class UnifiedPortfolioRiskLimits:
             "max_equity_stop_risk_fraction",
             "max_altcoin_exposure_fraction",
             "max_altcoin_stop_risk_fraction",
+            "max_equity_leverage",
         ):
             value = _number(getattr(self, field), field, positive=True)
             if value > 1:
@@ -170,6 +173,8 @@ class UnifiedPortfolioRiskManager:
             if item["leverage"] > 1:
                 if item["asset_class"] == "crypto":
                     breaches.append(f"crypto_leverage_disabled:{label}")
+                elif item["leverage"] > limits.max_equity_leverage:
+                    breaches.append(f"equity_leverage_limit:{label}")
                 elif not all((
                     item["margin_model_ready"], item["gap_stress_tested"],
                     item["liquidity_ok"], item["margin_coverage_ok"],
@@ -203,6 +208,7 @@ class UnifiedPortfolioRiskManager:
                 "max_total_stop_risk_fraction": limits.max_total_stop_risk_fraction,
                 "max_crypto_stop_risk_fraction": limits.max_crypto_stop_risk_fraction,
                 "max_equity_stop_risk_fraction": limits.max_equity_stop_risk_fraction,
+                "max_equity_leverage": limits.max_equity_leverage,
             },
             "order_submitted": False,
             "paper_only": True,
