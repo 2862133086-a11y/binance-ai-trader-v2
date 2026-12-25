@@ -203,6 +203,6 @@ python -m backend.strategy.registry_cli rollback --strategy-id trend --version 1
 
 `backend.trading.ai_review_report.generate_ai_review_report`输出的候选实验现在包含finding_id、基线样本量/平均R/净盈亏和原始trade evidence_refs。`backend.strategy.research_queue.StrategyResearchQueue`可将候选导入SQLite研究队列：报告哈希和候选内容生成幂等job_id；队列校验证据引用确实存在于报告中，并拒绝任何`auto_apply=true`或允许自动修改策略的报告。
 
-作业初始状态为`proposed`，只有具名人工审批者才能批准进入回测。审批时必须引用已存在且哈希有效的StrategyRegistry策略版本，以及已保存且哈希校验通过的同步数据集版本；同时明确选择spot或perpetual价格序列。Worker通过有期限租约领取作业，过期租约可被其他worker重新领取；失败作业只能由具名人员重新排队。所有状态变化写入带payload哈希的审计事件。
+作业初始状态为`proposed`，只有具名人工审批者才能批准进入回测。审批时必须同时引用已存在且哈希有效的基线策略版本和候选策略版本，以及已保存且哈希校验通过的同步数据集版本。当前通用回测引擎只允许选择spot价格序列；perpetual数据必须等待专用保证金/资金费回测模型，不会套用现货模型。Worker通过有期限租约领取作业，过期租约可被其他worker重新领取；失败作业只能由具名人员重新排队。所有状态变化写入带payload哈希的审计事件。
 
 完成回测时，结果必须匹配审批的策略ID/版本/配置哈希、数据集哈希和行情市场，并显式声明`automatic_strategy_update=false`、`deployment_authorized=false`。该队列提供可审计的研究工作流基础，但当前不内置通用策略构建器或自动回测worker；回测执行仍由受控调用方完成。它不会修改策略注册表、晋级策略或连接交易账户。
