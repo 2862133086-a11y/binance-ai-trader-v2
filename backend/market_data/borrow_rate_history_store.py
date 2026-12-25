@@ -114,6 +114,8 @@ class BorrowRateHistoryStore:
             available = snapshot.get("available")
             available_notional = snapshot.get("available_notional_usdt")
             source = snapshot.get("source")
+            if snapshot.get("symbol", symbol) != symbol:
+                raise ValueError(f"第{index + 1}条借币快照交易对不匹配")
             if not _timestamp(timestamp) or timestamp <= previous_timestamp:
                 raise ValueError(f"第{index + 1}条借币快照时间戳无效或未严格排序")
             if not _finite(rate) or not 0 <= rate <= 0.05:
