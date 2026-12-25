@@ -53,6 +53,11 @@ def test_onchain_transfer_requires_chain_and_block_provenance():
     assert result["kind"] == "onchain_transfer"
     assert result["finality_sufficient"] is True
     assert result["trading_authorized"] is False
+    unconfirmed = dict(row, confirmations=0, minimum_confirmations=0)
+    unconfirmed_result = normalize_research_observation(
+        "etherscan_transaction", unconfirmed, now_ms=NOW
+    )
+    assert unconfirmed_result["finality_sufficient"] is False
     with pytest.raises(ValueError):
         normalize_research_observation(
             "etherscan_transaction", {k: v for k, v in row.items() if k != "block_hash"},
