@@ -298,3 +298,18 @@ python -m backend.market_data.agg_trade_archive_runtime
 
 
 Linux长期运行可使用 `deploy/systemd/binance-agg-trade-archive.service`，它与现有K线归档服务分开运行，使用专用服务用户、独立持久化目录、只读系统路径和最小网络地址族。安装前必须在环境文件中明确设置 `AGG_TRADE_ARCHIVE_ENABLED=true` 与交易对列表；服务模板不会替用户自动启用。安装后可通过 `systemctl status binance-agg-trade-archive` 和 `journalctl -u binance-agg-trade-archive` 检查连接、延迟和缺口告警。
+
+
+### Binance Vision 多年历史 aggTrades
+
+`binance_vision_agg_trade_archive.py` 支持导入 USD-M Futures 月度 `aggTrades` 文件。该数据包含聚合成交ID、价格、数量、底层成交ID范围、时间戳和买方Maker标记；导入器校验成交ID单调递增、事件时间不倒退，允许并记录公开文件中出现的ID跳号。ZIP在内存中读取，CSV按最多10000条一批写入独立SQLite数据库；每批事务提交，重复导入幂等，意外中断后可重跑，已成功批次不会重复计数。单文件限制压缩大小512 MiB、解压大小4 GiB、记录数2000万，防止异常文件耗尽资源。
+
+批量归档示例：
+
+```bash
+python -m backend.market_data.binance_vision_agg_trade_archive_cli \
+  --symbol BTCUSDT --start-month 2022-01 --end-month 2025-12 \
+  --database data/agg_trade_history.sqlite3 --batch-size 5000
+```
+
+Binance公开历史数据文件可能存在未发布月份或已知缺失/ID跳号；404月份单独报告，ID跳号保留为覆盖不确定性，不能擅自补成连续记录。此数据适合长期成交研究和队列敏感性回放，但aggTrades仍不是完整订单簿增量、撤单记录或本策略自身订单回报。
