@@ -30,7 +30,7 @@ def _number(value, field, *, positive=False, nonnegative=False):
 class UnifiedPortfolioRiskLimits:
     max_positions: int = 1
     max_total_gross_exposure_fraction: float = 3.0
-    max_crypto_gross_exposure_fraction: float = 0.70
+    max_crypto_gross_exposure_fraction: float = 3.0
     max_equity_gross_exposure_fraction: float = 3.0
     max_total_stop_risk_fraction: float = 0.005
     max_crypto_stop_risk_fraction: float = 0.005
@@ -57,6 +57,7 @@ class UnifiedPortfolioRiskLimits:
             value = _number(getattr(self, field), field, positive=True)
             ceiling = 3.0 if field in {
                 "max_total_gross_exposure_fraction",
+                "max_crypto_gross_exposure_fraction",
                 "max_equity_gross_exposure_fraction",
             } else 1.0
             if value > ceiling:
