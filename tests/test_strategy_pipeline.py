@@ -83,6 +83,11 @@ def test_registered_strategy_pipeline_uses_same_data_and_records_hashes(tmp_path
         for item in result["deflated_sharpe_ratio"].values()
     )
     assert all(
+        item["status"] == "success"
+        and item["deployment_authorized"] is False
+        for item in result["holm_multiple_testing"].values()
+    )
+    assert all(
         item["family_wise_error_control"] is True
         for item in result["holm_multiple_testing"].values()
     )
