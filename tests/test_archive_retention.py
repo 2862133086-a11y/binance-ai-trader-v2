@@ -177,6 +177,8 @@ def test_public_archive_and_funding_research_services_are_isolated_from_paper_ac
     assert "SupplementaryGroups=binance-funding-research" in api
     assert "FUNDING_RESEARCH_DB_PATH=/var/lib/binance-funding-research/funding_arbitrage_history.sqlite3" in api
     assert "ReadWritePaths=/var/lib/binance-ai-trader /var/lib/binance-funding-research" in api
+    assert "Wants=network-online.target binance-funding-research.service" in api
+    assert "After=network-online.target binance-funding-research.service" in api
 
     archive_env = Path("deploy/data-archive.env.example").read_text()
     research_env = Path("deploy/funding-research.env.example").read_text()
@@ -184,3 +186,13 @@ def test_public_archive_and_funding_research_services_are_isolated_from_paper_ac
         assert "BINANCE_API_KEY" not in environment
         assert "BINANCE_API_SECRET" not in environment
         assert "PAPER_ADMIN_KEYS" not in environment
+
+
+def test_borrow_retention_runs_without_network_access_and_uses_borrow_scope():
+    from pathlib import Path
+
+    service = Path("deploy/systemd/binance-borrow-history-retention.service").read_text()
+    assert "User=binance-trader" in service
+    assert "--only borrow" in service
+    assert "RestrictAddressFamilies=AF_UNIX" in service
+    assert "ReadWritePaths=/var/lib/binance-ai-trader" in service
