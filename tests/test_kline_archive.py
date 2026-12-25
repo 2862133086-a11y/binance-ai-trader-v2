@@ -164,8 +164,12 @@ def test_find_gaps_can_be_scoped_to_recent_validation_window(tmp_path):
     later[1]["open_time"] = 1_200_000
     later[1]["close_time"] = 1_499_999
     store.append_klines(
-        "spot", "BTCUSDT", "5m", [rows[0], rows[1], *later],
+        "spot", "BTCUSDT", "5m", rows,
         archived_at=1_000_000,
+    )
+    store.append_klines(
+        "spot", "BTCUSDT", "5m", later,
+        archived_at=1_000_001,
     )
     assert store.find_gaps(
         "spot", "BTCUSDT", "5m",
