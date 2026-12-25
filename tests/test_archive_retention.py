@@ -200,3 +200,77 @@ def test_borrow_retention_runs_without_network_access_and_uses_borrow_scope():
     assert "--only borrow" in service
     assert "RestrictAddressFamilies=AF_UNIX" in service
     assert "ReadWritePaths=/var/lib/binance-ai-trader" in service
+
+
+def test_retention_cli_preflights_all_selected_databases_before_deleting(monkeypatch, capsys):
+    from backend.market_data import archive_retention_cli
+
+    events = []
+
+    class FakeStore:
+        def __init__(self, name):
+            self.name = name
+
+        def verify_integrity(self):
+            events.append(("verify", self.name))
+            return {"valid": True, "row_count": 1}
+
+        def prune_before(self, cutoff):
+            events.append(("prune", self.name))
+            return {"deleted": 1, "cutoff_time_ms": cutoff}
+
+    monkeypatch.setattr(
+        archive_retention_cli, "KlineArchiveStore",
+        lambda path: FakeStore("klines"),
+    )
+    monkeypatch.setattr(
+        archive_retention_cli, "AggTradeArchiveStore",
+        lambda path: FakeStore("agg_trades"),
+    )
+
+    assert archive_retention_cli.main([
+        "--only", "public-market", "--now-ms", "1700000000000",
+    ]) == 0
+    assert events == [
+        ("verify", "klines"),
+        ("verify", "agg_trades"),
+        ("prune", "klines"),
+        ("prune", "agg_trades"),
+    ]
+    assert '"status": "success"' in capsys.readouterr().out
+
+
+def test_retention_cli_blocks_every_delete_if_any_database_integrity_fails(monkeypatch, capsys):
+    from backend.market_data import archive_retention_cli
+
+    events = []
+
+    class FakeStore:
+        def __init__(self, name, valid):
+            self.name = name
+            self.valid = valid
+
+        def verify_integrity(self):
+            events.append(("verify", self.name))
+            return {"valid": self.valid, "row_count": 1}
+
+        def prune_before(self, cutoff):
+            events.append(("prune", self.name))
+            return {"deleted": 1}
+
+    monkeypatch.setattr(
+        archive_retention_cli, "KlineArchiveStore",
+        lambda path: FakeStore("klines", True),
+    )
+    monkeypatch.setattr(
+        archive_retention_cli, "AggTradeArchiveStore",
+        lambda path: FakeStore("agg_trades", False),
+    )
+
+    assert archive_retention_cli.main([
+        "--only", "public-market", "--now-ms", "1700000000000",
+    ]) == 2
+    assert events == [("verify", "klines"), ("verify", "agg_trades")]
+    output = capsys.readouterr().out
+    assert '"status": "blocked"' in output
+    assert "已阻止全部清理" in output
