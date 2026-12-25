@@ -135,6 +135,8 @@ export default function App() {
   const [runtime, setRuntime] = useState(null);
   const [account, setAccount] = useState(null);
   const [health, setHealth] = useState(null);
+  const [equityQuotes, setEquityQuotes] = useState([]);
+  const [equityError, setEquityError] = useState("");
   const [orders, setOrders] = useState([]);
   const [review, setReview] = useState(null);
   const [reviewError, setReviewError] = useState("");
@@ -148,7 +150,7 @@ export default function App() {
 
   const loadDashboard = useCallback(async (token, signal) => {
     const headers = signal ? { signal } : {};
-    const [runtimeData, accountData, healthData, orderData, reviewResult, fundingResult] = await Promise.all([
+    const [runtimeData, accountData, healthData, orderData, reviewResult, fundingResult, equityResult] = await Promise.all([
       request("/api/v1/runtime/status", token, headers),
       request("/api/v1/paper/account", token, headers),
       request("/api/v1/market-data/health", token, headers),
@@ -157,6 +159,9 @@ export default function App() {
         .then((data) => ({ data }))
         .catch((error) => ({ error })),
       request("/api/v1/funding-arbitrage/opportunities?lookback_days=30&limit=50", token, headers)
+        .then((data) => ({ data }))
+        .catch((error) => ({ error })),
+      request("/api/v1/equities/quotes", token, headers)
         .then((data) => ({ data }))
         .catch((error) => ({ error })),
     ]);
@@ -168,6 +173,8 @@ export default function App() {
     setReviewError(reviewResult.error?.message || "");
     setFundingOpportunities(fundingResult.data?.opportunities || []);
     setFundingError(fundingResult.error?.message || "");
+    setEquityQuotes(equityResult.data?.quotes || []);
+    setEquityError(equityResult.error?.message || "");
     setConnected(true);
     setError("");
   }, []);
@@ -347,6 +354,8 @@ export default function App() {
     setRuntime(null);
     setAccount(null);
     setHealth(null);
+    setEquityQuotes([]);
+    setEquityError("");
     setOrders([]);
     setReview(null);
     setReviewError("");
@@ -420,6 +429,33 @@ export default function App() {
               <em>{health?.accepted_count ?? 0} 条有效更新 · {health?.rejected_count ?? 0} 条拒绝</em>
             </div>
           </div>
+
+          <Panel title="美股市场观察（只读行情）" className="review-panel">
+            {equityQuotes.length ? (
+              <>
+                <div className="table-wrap">
+                  <table>
+                    <thead><tr><th>代码</th><th>中间价</th><th>买价</th><th>卖价</th><th>数据源</th><th>行情时间</th></tr></thead>
+                    <tbody>
+                      {equityQuotes.map((item) => (
+                        <tr key={item.symbol}>
+                          <td>{item.symbol}</td>
+                          <td>{formatNumber(item.price, 3)}</td>
+                          <td>{formatNumber(item.bid, 3)}</td>
+                          <td>{formatNumber(item.ask, 3)}</td>
+                          <td><StatusPill value={item.status === "success" ? item.source : item.status} /></td>
+                          <td>{formatTimestamp(item.timestamp)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <p className="hint">仅作跨市场观察，不参与当前加密货币模拟账户，不代表美股已启用模拟下单。</p>
+              </>
+            ) : (
+              <p className="empty">{equityError || "尚未配置美股行情源。服务端配置Alpaca Market Data API密钥后显示报价；不会调用券商下单接口。"}</p>
+            )}
+          </Panel>
 
           <Panel title="最近策略扫描" className="review-panel">
             {scanResults.length ? (
