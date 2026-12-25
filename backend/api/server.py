@@ -172,7 +172,7 @@ def main():
         alpaca_secret = os.getenv("ALPACA_SECRET_KEY", "").strip()
         equity_provider = None
         if bool(alpaca_key) != bool(alpaca_secret):
-            raise SystemExit("美股行情必须同时配置ALPACA_API_KEY和ALPACA_SECRET_KEY")
+            raise ValueError("美股行情必须同时配置ALPACA_API_KEY和ALPACA_SECRET_KEY")
         if alpaca_key and alpaca_secret:
             equity_provider = AlpacaStockDataProvider(
                 alpaca_key,
