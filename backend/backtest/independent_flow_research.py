@@ -78,3 +78,65 @@ def evaluate_feature_forward_returns(rows, *, feature, horizon_ms,
             "Compare against unconditional and volatility-matched baselines.",
         ],
     }
+
+
+def aggregate_aggtrade_order_flow(events, *, bucket_ms=60_000):
+    """Aggregate validated aggTrade events into aggressor-flow buckets.
+
+    buyer_is_maker=True means the buyer was passive, so the seller initiated.
+    This is trade-flow imbalance, not full order-book order flow.
+    """
+    if not isinstance(events, list) or not events or len(events) > 500_000:
+        raise ValueError("events must be a non-empty bounded list")
+    if isinstance(bucket_ms, bool) or not isinstance(bucket_ms, int) or bucket_ms < 1_000:
+        raise ValueError("bucket_ms must be at least 1000")
+    buckets, previous, symbol = {}, None, None
+    for event in events:
+        required = {"symbol", "trade_id", "timestamp_ms", "price", "quantity", "buyer_is_maker"}
+        if not isinstance(event, dict) or not required.issubset(event):
+            raise ValueError("malformed aggTrade event")
+        current_symbol = event["symbol"]
+        if not isinstance(current_symbol, str) or not current_symbol.isalnum():
+            raise ValueError("invalid aggTrade symbol")
+        symbol = current_symbol.upper() if symbol is None else symbol
+        if symbol != current_symbol.upper():
+            raise ValueError("mixed symbols are not allowed")
+        ts, trade_id = event["timestamp_ms"], event["trade_id"]
+        if (isinstance(ts, bool) or not isinstance(ts, int) or ts < 0
+                or isinstance(trade_id, bool) or not isinstance(trade_id, int)
+                or trade_id < 0 or (previous is not None and
+                (ts < previous[0] or trade_id <= previous[1]))):
+            raise ValueError("aggTrade rows must be chronological with increasing IDs")
+        if not isinstance(event["buyer_is_maker"], bool):
+            raise ValueError("buyer_is_maker must be boolean")
+        try:
+            price, quantity = float(event["price"]), float(event["quantity"])
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError("invalid aggTrade price or quantity") from None
+        if not math.isfinite(price) or not math.isfinite(quantity) or price <= 0 or quantity <= 0:
+            raise ValueError("invalid aggTrade price or quantity")
+        notional, key = price * quantity, ts // bucket_ms * bucket_ms
+        row = buckets.setdefault(key, {
+            "bucket_start_ms": key, "symbol": symbol, "trade_count": 0,
+            "aggressive_buy_notional": 0.0, "aggressive_sell_notional": 0.0,
+            "aggressive_buy_quantity": 0.0, "aggressive_sell_quantity": 0.0,
+        })
+        side = "sell" if event["buyer_is_maker"] else "buy"
+        row[f"aggressive_{side}_notional"] += notional
+        row[f"aggressive_{side}_quantity"] += quantity
+        row["trade_count"] += 1
+        previous = (ts, trade_id)
+    result = []
+    for key in sorted(buckets):
+        row = buckets[key]
+        total = row["aggressive_buy_notional"] + row["aggressive_sell_notional"]
+        row["total_notional"] = total
+        row["signed_notional_imbalance"] = (
+            (row["aggressive_buy_notional"] - row["aggressive_sell_notional"]) / total
+            if total else None
+        )
+        row["source"] = "binance_public_aggTrade"
+        row["coverage"] = "aggregated_trades_only_not_full_order_book"
+        row["execution_enabled"] = False
+        result.append(row)
+    return result
