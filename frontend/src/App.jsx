@@ -477,7 +477,7 @@ export default function App() {
                   <div><span>加密实现波动</span><strong>{formatNumber(crossMarketContext.crypto_realized_volatility, 4)}</strong></div>
                   <div><span>美股实现波动</span><strong>{formatNumber(crossMarketContext.equity_realized_volatility, 4)}</strong></div>
                 </div>
-                <p className="hint">状态：{crossMarketContext.status} · 市场状态：{crossMarketContext.regime || "样本不足"} · 周期：{crossMarketContext.interval} · 美股数据源：{crossMarketContext.equity_feed || "—"}</p>
+                <p className="hint">状态：{translateStatus(crossMarketContext.status)} · 市场状态：{translateStatus(crossMarketContext.regime || "insufficient_data")} · 周期：{crossMarketContext.interval} · 美股数据源：{crossMarketContext.equity_feed || "—"}</p>
                 <p className="hint">只使用双方完全对齐的已收盘K线；不补值、不推断资金流向，也不直接触发交易。</p>
               </>
             ) : (
