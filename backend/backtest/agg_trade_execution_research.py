@@ -97,6 +97,8 @@ def build_agg_trade_execution_research_report(
                 "remaining_quantity": replay["remaining_quantity"],
                 "fill_ratio": replay["fill_ratio"],
                 "matched_trade_events": replay["matched_trade_events"],
+                "id_gap_count": replay["id_gap_count"],
+                "id_sequence_contiguous": replay["id_sequence_contiguous"],
             }
             scenario_results.append(scenario)
             grouped[regime].append(scenario)
@@ -122,6 +124,7 @@ def build_agg_trade_execution_research_report(
             "full_fill_count": sum(item["status"] == "filled" for item in scenarios),
             "partial_fill_count": sum(item["status"] == "partial" for item in scenarios),
             "no_fill_count": sum(item["status"] == "no_fill" for item in scenarios),
+            "samples_with_id_gaps": sum(item["id_gap_count"] > 0 for item in scenarios),
         })
 
     return {
