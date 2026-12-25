@@ -128,3 +128,34 @@ footer { margin-top: 26px; text-align: center; color: #61758e; font-size: 10px; 
 
 .symbol-meta { display: grid; gap: 3px; min-width: 0; }
 .symbol-meta small { color: #70849d; font-size: 9px; overflow-wrap: anywhere; }
+
+
+.research-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 14px; }
+.research-toolbar .hint { margin: 0; }
+.research-job-list { display: grid; gap: 12px; }
+.research-job { min-width: 0; padding: 15px; border: 1px solid var(--border); border-radius: 12px; background: #0e1929; }
+.research-job-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.research-job-heading strong { font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+.research-job-heading .mono { color: #7f94ae; overflow-wrap: anywhere; text-align: right; }
+.research-job > p { overflow-wrap: anywhere; line-height: 1.6; }
+.research-approval-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 14px 0; }
+.research-approval-fields label { min-width: 0; }
+.research-approval-fields .field-wide { grid-column: 1 / -1; }
+.research-approval-fields select, .research-approval-fields textarea {
+  width: 100%; margin-top: 8px; border: 1px solid var(--border);
+  background: #0b1525; color: #edf4ff; border-radius: 9px;
+  padding: 11px 12px; font: inherit; font-size: 12px;
+}
+.research-approval-fields textarea { resize: vertical; min-height: 64px; }
+.research-approval-fields select:focus, .research-approval-fields textarea:focus {
+  outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px #58d6b21a;
+}
+.validation-list { color: #9eb0c7; font-size: 11px; line-height: 1.6; padding-left: 20px; }
+@media (max-width: 620px) {
+  .research-toolbar { align-items: stretch; flex-direction: column; }
+  .research-toolbar button { width: 100%; }
+  .research-approval-fields { grid-template-columns: 1fr; }
+  .research-approval-fields .field-wide { grid-column: auto; }
+  .research-job-heading { flex-direction: column; }
+  .research-job-heading .mono { text-align: left; }
+}
