@@ -60,6 +60,7 @@ class UnifiedPortfolioPyramidLedger:
                     average_entry_price REAL NOT NULL CHECK(average_entry_price > 0),
                     mark_price REAL NOT NULL CHECK(mark_price > 0),
                     stop_price REAL NOT NULL CHECK(stop_price > 0),
+                    mark_time_ms INTEGER NOT NULL DEFAULT 0,
                     status TEXT NOT NULL CHECK(status IN ('open','closed')),
                     version INTEGER NOT NULL DEFAULT 0,
                     updated_at_ms INTEGER NOT NULL
@@ -82,6 +83,23 @@ class UnifiedPortfolioPyramidLedger:
                     position_id TEXT PRIMARY KEY REFERENCES portfolio_risk_positions(position_id),
                     reservation_id TEXT NOT NULL UNIQUE REFERENCES portfolio_reservations(reservation_id)
                 );
+                CREATE TABLE IF NOT EXISTS portfolio_risk_mark_updates (
+                    event_id TEXT PRIMARY KEY,
+                    position_id TEXT NOT NULL,
+                    payload_hash TEXT NOT NULL,
+                    mark_price REAL NOT NULL,
+                    mark_time_ms INTEGER NOT NULL,
+                    resulting_version INTEGER NOT NULL,
+                    created_at_ms INTEGER NOT NULL
+                );
+                CREATE TRIGGER IF NOT EXISTS portfolio_risk_mark_updates_no_update
+                BEFORE UPDATE ON portfolio_risk_mark_updates BEGIN
+                    SELECT RAISE(ABORT, 'risk mark updates are immutable');
+                END;
+                CREATE TRIGGER IF NOT EXISTS portfolio_risk_mark_updates_no_delete
+                BEFORE DELETE ON portfolio_risk_mark_updates BEGIN
+                    SELECT RAISE(ABORT, 'risk mark updates are immutable');
+                END;
                 CREATE TABLE IF NOT EXISTS portfolio_trend_pyramid_state (
                     position_id TEXT PRIMARY KEY REFERENCES portfolio_risk_positions(position_id),
                     add_count INTEGER NOT NULL DEFAULT 0 CHECK(add_count BETWEEN 0 AND 2),
@@ -134,6 +152,11 @@ class UnifiedPortfolioPyramidLedger:
                     SELECT RAISE(ABORT, 'pyramid fills are immutable');
                 END;
             """)
+            position_columns = {row["name"] for row in db.execute(
+                "PRAGMA table_info(portfolio_risk_positions)"
+            ).fetchall()}
+            if "mark_time_ms" not in position_columns:
+                db.execute("ALTER TABLE portfolio_risk_positions ADD COLUMN mark_time_ms INTEGER NOT NULL DEFAULT 0")
             fill_columns = {row["name"] for row in db.execute(
                 "PRAGMA table_info(portfolio_trend_pyramid_fills)"
             ).fetchall()}
@@ -201,9 +224,9 @@ class UnifiedPortfolioPyramidLedger:
                 raise ValueError("position requires a matching open unified-ledger margin reservation")
             db.execute("""INSERT INTO portfolio_risk_positions
                 (position_id,risk_payload_json,quantity,average_entry_price,mark_price,
-                 stop_price,status,version,updated_at_ms)
-                VALUES(?,?,?,?,?,?,'open',0,?)""",
-                (position_id.strip(), payload, qty, entry, mark, stop, now))
+                 stop_price,mark_time_ms,status,version,updated_at_ms)
+                VALUES(?,?,?,?,?,?,?,'open',0,?)""",
+                (position_id.strip(), payload, qty, entry, mark, stop, mark_time, now))
             db.execute("""INSERT INTO portfolio_risk_position_reservations
                 (position_id,reservation_id) VALUES(?,?)""",
                 (position_id.strip(), reservation_id.strip()))
@@ -232,11 +255,14 @@ class UnifiedPortfolioPyramidLedger:
         encoded = json.dumps(normalized, sort_keys=True, separators=(",", ":"))
         digest = hashlib.sha256(encoded.encode()).hexdigest()
         with self.ledger._transaction() as db:
-            rows = db.execute("""SELECT position_id,version FROM portfolio_risk_positions
+            rows = db.execute("""SELECT position_id,version,mark_time_ms FROM portfolio_risk_positions
                 WHERE status='open' ORDER BY position_id""").fetchall()
             actual = {item["position_id"]: item["version"] for item in rows}
             if actual != normalized:
                 raise ValueError("portfolio position snapshot does not match unified registry")
+            if any(item["mark_time_ms"] <= 0 or item["mark_time_ms"] > now
+                   or now - item["mark_time_ms"] > 5_000 for item in rows):
+                raise ValueError("portfolio snapshot contains stale or missing position marks")
             db.execute("""INSERT INTO portfolio_risk_snapshot_attestations
                 (snapshot_id,positions_hash,positions_json,created_at_ms) VALUES(?,?,?,?)""",
                 (snapshot_id.strip(), digest, encoded, now))
@@ -485,10 +511,10 @@ class UnifiedPortfolioPyramidLedger:
                 (fill_id, event_id, position_id, intent_id, digest, qty, fill_price, fee,
                  expected_version + 1, now))
             db.execute("""UPDATE portfolio_risk_positions SET risk_payload_json=?,
-                quantity=?,average_entry_price=?,mark_price=?,stop_price=?,version=version+1,
+                quantity=?,average_entry_price=?,mark_price=?,mark_time_ms=?,stop_price=?,version=version+1,
                 updated_at_ms=? WHERE position_id=? AND version=?""",
                 (json.dumps(new_risk, sort_keys=True, separators=(",", ":")),
-                 new_qty, new_avg, mark, proposed_stop, now, position_id, expected_version))
+                 new_qty, new_avg, mark, mark_time_ms, proposed_stop, now, position_id, expected_version))
             db.execute("""UPDATE portfolio_trend_pyramid_state SET
                 add_count=add_count+?,current_notional=current_notional+? WHERE position_id=?""",
                 (1 if intent is None else 0, add_notional_base, position_id))
