@@ -25,11 +25,12 @@ def test_chain_transfer_is_provisional_until_confirmations_and_never_infers_inte
          "block_hash": "0x" + "b" * 64, "transfer_index": 2,
          "block_time_ms": 1_800_000_000_000, "confirmations": 3,
          "direction": "transfer"},
-        source_url="https://api.etherscan.io/v2/api", observed_at_ms=1_800_000_000_100,
+        source_url="https://api.etherscan.io/v2/api?apikey=DO_NOT_STORE", observed_at_ms=1_800_000_000_100,
     )
     assert record["finality_status"] == "provisional"
     assert record["amount"] == "125"
     assert record["raw_amount"] == "125000000"
+    assert record["source_url"] == "https://api.etherscan.io/v2/api"
     assert record["block_hash"] == "0x" + "b" * 64
     assert record["transfer_index"] == 2
     assert record["address_intent_inferred"] is False
@@ -63,6 +64,10 @@ def test_chain_transfer_rejects_bad_provenance_and_invalid_amount():
     with pytest.raises(ValueError):
         normalize_chain_transfer("etherscan_v2", payload,
             source_url="https://evil.example/tx", observed_at_ms=200)
+    with pytest.raises(ValueError):
+        normalize_chain_transfer("etherscan_v2", payload,
+            source_url="https://user:secret@api.etherscan.io/v2/api",
+            observed_at_ms=200)
     payload["tx_hash"] = "0x" + "a" * 64
     with pytest.raises(ValueError):
         normalize_chain_transfer("etherscan_v2", payload,
