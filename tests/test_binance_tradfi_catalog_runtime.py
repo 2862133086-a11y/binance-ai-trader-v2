@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 from backend.market_data.binance_tradfi_catalog_runtime import refresh_tradfi_catalog
 from backend.market_data.binance_tradfi_equity_catalog_store import TradFiCatalogStore
@@ -71,3 +72,18 @@ def test_refresh_rejects_invalid_or_partial_exchange_info_payload(tmp_path):
     else:
         raise AssertionError("invalid response must be rejected")
     assert store.latest_snapshot() is None
+
+
+def test_catalog_refresh_systemd_service_is_public_read_only_and_hardened():
+    root = Path(__file__).resolve().parents[1]
+    service = (root / "deploy/systemd/binance-tradfi-catalog-refresh.service").read_text()
+    timer = (root / "deploy/systemd/binance-tradfi-catalog-refresh.timer").read_text()
+    assert "binance-market-archive" in service
+    assert "fapi/v1/exchangeInfo" in service or "binance_tradfi_catalog_runtime" in service
+    assert "NoNewPrivileges=true" in service
+    assert "ProtectSystem=strict" in service
+    assert "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6" in service
+    assert "OnUnitActiveSec=15min" in timer
+    assert "Persistent=true" in timer
+    assert "TRADE" not in service
+    assert "API_KEY" not in service
