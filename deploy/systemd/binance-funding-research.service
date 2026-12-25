@@ -10,6 +10,7 @@ Group=binance-funding-research
 WorkingDirectory=/opt/binance-ai-trader-v2
 EnvironmentFile=/etc/binance-ai-trader/funding-research.env
 Environment=FUNDING_RESEARCH_DB_PATH=/var/lib/binance-funding-research/funding_arbitrage_history.sqlite3
+Environment=FUNDING_RESEARCH_SHARED_GROUP_ACCESS=true
 Environment=PYTHONUNBUFFERED=1
 Environment=PYTHONDONTWRITEBYTECODE=1
 StateDirectory=binance-funding-research
