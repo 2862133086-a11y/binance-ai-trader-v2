@@ -72,6 +72,18 @@ class SQLiteAlertAuditLog:
                 created_at REAL NOT NULL
             )""")
             db.execute("CREATE INDEX IF NOT EXISTS idx_alert_audit_retries_event ON alert_audit_retries(event_id, id DESC)")
+            db.execute("""CREATE TABLE IF NOT EXISTS alert_audit_retry_queue (
+                event_id INTEGER PRIMARY KEY REFERENCES alert_audit_events(id) ON DELETE CASCADE,
+                attempts INTEGER NOT NULL DEFAULT 0 CHECK(attempts >= 0),
+                max_attempts INTEGER NOT NULL CHECK(max_attempts BETWEEN 1 AND 20),
+                next_attempt_at REAL NOT NULL,
+                status TEXT NOT NULL CHECK(status IN ('pending','processing','delivered','exhausted')),
+                lease_until REAL,
+                last_error TEXT,
+                created_at REAL NOT NULL,
+                updated_at REAL NOT NULL
+            )""")
+            db.execute("CREATE INDEX IF NOT EXISTS idx_alert_retry_due ON alert_audit_retry_queue(status, next_attempt_at, lease_until)")
 
     def __call__(self, event: dict) -> dict:
         if not isinstance(event, dict):
@@ -210,6 +222,135 @@ class SQLiteAlertAuditLog:
             "delivery_status": result["status"],
             "actor": actor,
         }
+
+
+    def schedule_retry(self, event_id: int, *, max_attempts: int = 5,
+                       initial_delay_seconds: float = 30.0) -> dict:
+        """Schedule bounded automatic retries for one failed notification."""
+        if isinstance(event_id, bool) or not isinstance(event_id, int) or event_id < 1:
+            raise AlertAuditError("event_id必须是正整数")
+        if isinstance(max_attempts, bool) or not isinstance(max_attempts, int) or not 1 <= max_attempts <= 20:
+            raise AlertAuditError("max_attempts必须在1到20之间")
+        if (isinstance(initial_delay_seconds, bool)
+                or not isinstance(initial_delay_seconds, (int, float))
+                or not math.isfinite(float(initial_delay_seconds))
+                or not 1 <= float(initial_delay_seconds) <= 86_400):
+            raise AlertAuditError("initial_delay_seconds必须在1到86400之间")
+        if self._notifier is None:
+            raise AlertAuditError("未配置notifier，不能安排自动重试")
+        now = float(self._clock())
+        if not math.isfinite(now) or now < 0:
+            raise AlertAuditError("clock返回值无效")
+        with self._lock, self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            event = db.execute(
+                "SELECT delivery_status FROM alert_audit_events WHERE id=?",
+                (event_id,),
+            ).fetchone()
+            if event is None:
+                raise AlertAuditError("审计事件不存在或已超出保留范围")
+            if event["delivery_status"] != "failed":
+                raise AlertAuditError("仅允许安排failed状态的告警")
+            existing = db.execute(
+                "SELECT status, attempts, max_attempts FROM alert_audit_retry_queue WHERE event_id=?",
+                (event_id,),
+            ).fetchone()
+            if existing is not None:
+                db.execute("COMMIT")
+                return {"status": existing["status"], "event_id": event_id,
+                        "attempts": existing["attempts"], "max_attempts": existing["max_attempts"],
+                        "already_scheduled": True}
+            db.execute(
+                """INSERT INTO alert_audit_retry_queue
+                (event_id, attempts, max_attempts, next_attempt_at, status,
+                 lease_until, last_error, created_at, updated_at)
+                VALUES (?, 0, ?, ?, 'pending', NULL, NULL, ?, ?)""",
+                (event_id, max_attempts, now + float(initial_delay_seconds), now, now),
+            )
+        return {"status": "pending", "event_id": event_id, "attempts": 0,
+                "max_attempts": max_attempts, "next_attempt_at": now + float(initial_delay_seconds)}
+
+    def claim_due_retries(self, *, limit: int = 10, lease_seconds: float = 60.0) -> list[dict]:
+        """Atomically claim due retries; expired processing leases can be reclaimed."""
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
+            raise AlertAuditError("limit必须在1到100之间")
+        if (isinstance(lease_seconds, bool) or not isinstance(lease_seconds, (int, float))
+                or not math.isfinite(float(lease_seconds)) or not 1 <= float(lease_seconds) <= 3600):
+            raise AlertAuditError("lease_seconds必须在1到3600之间")
+        now = float(self._clock())
+        if not math.isfinite(now) or now < 0:
+            raise AlertAuditError("clock返回值无效")
+        claimed = []
+        with self._lock, self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            rows = db.execute(
+                """SELECT event_id, attempts, max_attempts FROM alert_audit_retry_queue
+                WHERE (status='pending' AND next_attempt_at<=?)
+                   OR (status='processing' AND lease_until<=?)
+                ORDER BY next_attempt_at, event_id LIMIT ?""",
+                (now, now, limit),
+            ).fetchall()
+            for row in rows:
+                db.execute(
+                    """UPDATE alert_audit_retry_queue
+                    SET status='processing', lease_until=?, updated_at=?
+                    WHERE event_id=?""",
+                    (now + float(lease_seconds), now, row["event_id"]),
+                )
+                claimed.append({"event_id": row["event_id"], "attempts": row["attempts"],
+                                "max_attempts": row["max_attempts"],
+                                "lease_until": now + float(lease_seconds)})
+        return claimed
+
+    def finish_retry_attempt(self, event_id: int, *, delivered: bool,
+                             error: str | None = None,
+                             base_delay_seconds: float = 30.0,
+                             maximum_delay_seconds: float = 3600.0) -> dict:
+        """Finish a claimed attempt and apply bounded exponential backoff."""
+        if isinstance(event_id, bool) or not isinstance(event_id, int) or event_id < 1:
+            raise AlertAuditError("event_id必须是正整数")
+        if not isinstance(delivered, bool):
+            raise AlertAuditError("delivered必须是布尔值")
+        if (isinstance(base_delay_seconds, bool) or not isinstance(base_delay_seconds, (int, float))
+                or not math.isfinite(float(base_delay_seconds)) or not 1 <= float(base_delay_seconds) <= 3600
+                or isinstance(maximum_delay_seconds, bool) or not isinstance(maximum_delay_seconds, (int, float))
+                or not math.isfinite(float(maximum_delay_seconds))
+                or not float(base_delay_seconds) <= float(maximum_delay_seconds) <= 86_400):
+            raise AlertAuditError("重试退避参数无效")
+        if error is not None and (not isinstance(error, str) or len(error) > 512):
+            raise AlertAuditError("error不能超过512字符")
+        now = float(self._clock())
+        if not math.isfinite(now) or now < 0:
+            raise AlertAuditError("clock返回值无效")
+        with self._lock, self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT attempts, max_attempts, status FROM alert_audit_retry_queue WHERE event_id=?",
+                (event_id,),
+            ).fetchone()
+            if row is None or row["status"] != "processing":
+                raise AlertAuditError("重试任务不存在或未被当前worker领取")
+            if delivered:
+                db.execute(
+                    """UPDATE alert_audit_retry_queue SET status='delivered',
+                    lease_until=NULL, last_error=NULL, updated_at=? WHERE event_id=?""",
+                    (now, event_id),
+                )
+                return {"status": "delivered", "event_id": event_id, "attempts": row["attempts"]}
+            attempts = row["attempts"] + 1
+            exhausted = attempts >= row["max_attempts"]
+            delay = min(float(base_delay_seconds) * (2 ** max(0, attempts - 1)),
+                        float(maximum_delay_seconds))
+            db.execute(
+                """UPDATE alert_audit_retry_queue SET attempts=?,
+                status=?, next_attempt_at=?, lease_until=NULL, last_error=?, updated_at=?
+                WHERE event_id=?""",
+                (attempts, "exhausted" if exhausted else "pending",
+                 now + delay, (error or "notification delivery failed")[:512], now, event_id),
+            )
+        return {"status": "exhausted" if exhausted else "pending",
+                "event_id": event_id, "attempts": attempts,
+                "next_attempt_at": None if exhausted else now + delay}
 
     def list_retry_operations(self, event_id: int, *, limit: int = 100) -> list[dict]:
         if isinstance(event_id, bool) or not isinstance(event_id, int) or event_id < 1:
