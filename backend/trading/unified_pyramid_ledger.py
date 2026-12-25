@@ -269,7 +269,7 @@ class UnifiedPortfolioPyramidLedger:
             if row is None or row["status"] != "open":
                 raise ValueError("open unified risk position not found")
             if row["version"] != expected_version:
-                raise ValueError("stale unified position version")
+                return {"status": "blocked", "reason": "stale_unified_position_version", **blocked}
             snapshot = db.execute("""SELECT positions_hash,positions_json,created_at_ms
                 FROM portfolio_risk_snapshot_attestations WHERE snapshot_id=?""",
                 (portfolio_snapshot_id,)).fetchone()
