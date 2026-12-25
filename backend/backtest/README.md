@@ -179,14 +179,14 @@
 
 `market_regime.py` 使用已收盘OHLC数据，以短/长均线差识别上涨、下跌或震荡趋势，以ATR比例相对历史滚动中位数识别高、正常或低波动。每根K线的波动率基准只读取该K线之前的ATR比例，预热不足的区间标记为 `warmup`，不会用未来数据补齐。
 
-`BacktestEngine` 现在为成交记录保留 `entry_index`。`summarize_trades_by_regime` 按开仓K线所属环境统计交易数、胜率、净盈亏、费用和盈利因子，避免用平仓时的市场环境错误归因。该分析只用于诊断，不自动关闭策略、改变仓位或选择部署对象。
+`BacktestEngine` 现在为成交记录保留 `entry_index`。`summarize_trades_by_regime` 可按指定归因索引统计交易数、胜率、净盈亏、费用和盈利因子。Walk-forward流水线将成交索引映射回完整数据集，并使用产生信号的上一根已收盘K线（signal candle）归因，而不是使用成交K线收盘后才知道的价格，避免开仓后数据泄漏。该分析只用于诊断，不自动关闭策略、改变仓位或选择部署对象。
 
 趋势阈值、ATR周期和波动率倍数是研究参数，不是普适市场定律；不同币种、周期和市场阶段必须进行敏感性测试。`warmup` 交易单独归类，不应与已识别环境的绩效混为一谈。
 
 
 注册策略版本样本外实验
 
-`backend.backtest.strategy_pipeline.run_registered_strategy_experiments`读取StrategyRegistry中的多个不可变版本，对同一份已验证K线数据使用完全相同的Walk-forward时间切分和回测引擎配置执行比较。数据集元信息与K线内容规范化后计算SHA-256，每个版本的折数、交易数、收益、回撤、胜率、费用和比较汇总绑定到该数据集哈希并写回注册表。流水线现在同时运行lookahead-safe市场环境分类，并将每折局部entry_index映射回完整数据集，只按样本外开仓K线的市场环境汇总交易数、胜率、净盈亏、费用和盈利因子。结果写入每个版本的实验指标并在CLI返回；`--regime-config-json`可配置fast_period、slow_period、atr_period、volatility_lookback、trend_threshold和volatility_multiplier。若Walk-forward测试窗口重叠，归因统计的是折内交易观察值，同一时间段可能在不同折重复出现，不能当作去重后的独立交易数。流程要求至少多个样本外折，结果只登记实验，不自动选赢家、不晋级、不部署。
+`backend.backtest.strategy_pipeline.run_registered_strategy_experiments`读取StrategyRegistry中的多个不可变版本，对同一份已验证K线数据使用完全相同的Walk-forward时间切分和回测引擎配置执行比较。数据集元信息与K线内容规范化后计算SHA-256，每个版本的折数、交易数、收益、回撤、胜率、费用和比较汇总绑定到该数据集哈希并写回注册表。流水线现在同时运行lookahead-safe市场环境分类，并将每折局部entry_index映射回完整数据集，使用信号生成的上一根已收盘K线进行样本外环境归因，汇总交易数、胜率、净盈亏、费用和盈利因子。结果写入每个版本的实验指标并在CLI返回；`--regime-config-json`可配置fast_period、slow_period、atr_period、volatility_lookback、trend_threshold和volatility_multiplier。若Walk-forward测试窗口重叠，归因统计的是折内交易观察值，同一时间段可能在不同折重复出现，不能当作去重后的独立交易数。流程要求至少多个样本外折，结果只登记实验，不自动选赢家、不晋级、不部署。
 
 CLI：
 
