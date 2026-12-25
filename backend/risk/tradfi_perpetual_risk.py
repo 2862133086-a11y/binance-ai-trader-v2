@@ -70,7 +70,7 @@ def evaluate_tradfi_position_risk(
         slippage_reserve = stressed_exit_notional * slip
         funding_cash_flow = (
             -1.0 if side == "long" else 1.0
-        ) * notional_entry * funding * funding_periods
+        ) * current_notional * funding * funding_periods
         funding_debit_reserve = max(0.0, -funding_cash_flow)
         unrealized = (mark - entry) * qty if side == "long" else (entry - mark) * qty
         gap_loss = current_notional * gap
@@ -92,18 +92,18 @@ def evaluate_tradfi_position_risk(
         effective_margin_for_liquidation = (
             margin - entry_fee - funding_debit_reserve - exit_fee_reserve - slippage_reserve
         )
-        liquidation = calculate_isolated_liquidation(
-            side=side, quantity=qty, entry_price=entry, mark_price=mark,
-            isolated_margin=effective_margin_for_liquidation,
-            tiers=margin_tiers, liquidation_fee_rate=liq_fee,
-            tier_source=margin_tier_source, as_of_ms=inputs_as_of_ms,
-        )
-        if liquidation.get("status") != "success":
-            return {
-                "status": "rejected", "allowed": False,
-                "reason": liquidation.get("reason", "liquidation_model_rejected"),
-                "automatic_trading_allowed": False, "paper_only": True,
+        if effective_margin_for_liquidation <= 0:
+            liquidation = {
+                "status": "rejected",
+                "reason": "fees_and_funding_consume_margin_before_liquidation_buffer",
             }
+        else:
+            liquidation = calculate_isolated_liquidation(
+                side=side, quantity=qty, entry_price=entry, mark_price=mark,
+                isolated_margin=effective_margin_for_liquidation,
+                tiers=margin_tiers, liquidation_fee_rate=liq_fee,
+                tier_source=margin_tier_source, as_of_ms=inputs_as_of_ms,
+            )
         if not all(math.isfinite(value) for value in (
             notional_entry, current_notional, entry_fee, exit_fee_reserve,
             slippage_reserve, funding_cash_flow, stressed_equity, maintenance_margin,
@@ -115,6 +115,8 @@ def evaluate_tradfi_position_risk(
             breaches.append("stressed_equity_below_maintenance_margin")
         if effective_margin_for_liquidation <= 0:
             breaches.append("fees_and_funding_consume_margin")
+        if liquidation.get("status") != "success":
+            breaches.append("liquidation_model_unavailable_or_rejected")
         return {
             "status": "success", "allowed": False,
             "symbol": symbol, "side": side,
