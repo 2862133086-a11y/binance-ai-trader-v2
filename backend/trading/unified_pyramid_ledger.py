@@ -237,7 +237,8 @@ class UnifiedPortfolioPyramidLedger:
         return self.get_position(position_id)
 
     def refresh_position_mark(self, *, position_id, event_id, mark_price,
-                              mark_time_ms, expected_version, now_ms=None):
+                              mark_time_ms, expected_version, quote_to_base_rate=None,
+                              fx_timestamp_ms=None, now_ms=None):
         """Persist a fresh mark with CAS so portfolio snapshots cannot reuse stale prices."""
         if not isinstance(position_id, str) or not position_id.strip() or len(position_id) > 128:
             raise ValueError("position_id invalid")
@@ -287,7 +288,24 @@ class UnifiedPortfolioPyramidLedger:
             ):
                 return {"status": "blocked", "reason": "protective_stop_breached",
                         "paper_only": True, "trading_authorized": False}
-            rate = float(risk["quote_to_base_rate"])
+            if risk["quote_currency"] == "USDT":
+                if quote_to_base_rate is not None and not math.isclose(
+                    _number(quote_to_base_rate, "quote_to_base_rate", positive=True),
+                    1.0, rel_tol=0, abs_tol=1e-9,
+                ):
+                    raise ValueError("USDT quote_to_base_rate must equal 1")
+                rate = 1.0
+                risk["quote_to_base_rate"] = 1.0
+            else:
+                rate = _number(quote_to_base_rate, "quote_to_base_rate", positive=True)
+                if (isinstance(fx_timestamp_ms, bool) or not isinstance(fx_timestamp_ms, int)
+                        or fx_timestamp_ms <= 0 or fx_timestamp_ms > now
+                        or now - fx_timestamp_ms > 5_000):
+                    return {"status": "blocked", "reason": "stale_or_missing_fx_mark",
+                            "paper_only": True, "trading_authorized": False}
+                risk["quote_to_base_rate"] = rate
+                risk["fx_timestamp_ms"] = fx_timestamp_ms
+                risk["fx_rate_fresh"] = True
             risk["notional_base"] = max(
                 float(risk["notional_base"]), row["quantity"] * mark * rate,
             )
