@@ -331,9 +331,11 @@ def create_app(
     @app.get("/api/v1/research/jobs")
     def list_research_jobs(
         status: str | None = None,
-        limit: int = 100,
+        limit: int = 20,
         _operator=Depends(require_named_admin_operator),
     ):
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 20:
+            raise HTTPException(status_code=400, detail="研究作业列表limit必须在1到20之间")
         if research_queue is None:
             raise HTTPException(status_code=503, detail="研究作业队列未连接")
         try:
