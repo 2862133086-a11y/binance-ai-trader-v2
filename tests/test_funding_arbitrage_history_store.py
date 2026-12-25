@@ -332,3 +332,29 @@ def test_latest_settlement_event_rejects_invalid_symbol(tmp_path):
             store.latest_settlement_event("")
     finally:
         store.close()
+
+
+def test_shared_group_access_grants_group_write_to_sqlite_wal_files(tmp_path):
+    import os
+    import stat
+
+    path = tmp_path / "shared.sqlite3"
+    store = FundingArbitrageHistoryStore(
+        path,
+        shared_group_access=True,
+    )
+    store.record_settlement_events("BTCUSDT", [{
+        "timestamp_ms": 10_000,
+        "funding_rate": 0.001,
+        "mark_price": 100,
+        "spot_price": 100,
+        "spot_price_timestamp_ms": 9_000,
+        "spot_price_source": "test",
+    }])
+
+    for filename in (str(path), str(path) + "-wal", str(path) + "-shm"):
+        if os.path.exists(filename):
+            mode = stat.S_IMODE(os.stat(filename).st_mode)
+            assert mode & 0o060 == 0o060
+
+    store.close()
