@@ -15,6 +15,8 @@ def _risk(**overrides):
         "entry_price": 100,
         "mark_price": 100,
         "isolated_margin": 40,
+        "leverage": 2,
+        "project_max_leverage": 3,
         "margin_tiers": [{
             "max_notional": None,
             "initial_margin_rate": 0.1,
@@ -275,3 +277,22 @@ def test_risk_model_rejects_missing_stale_or_over_cap_funding_info():
     }
     assert _risk(funding_info=stale)["status"] == "rejected"
     assert _risk(funding_rate=0.03)["status"] == "rejected"
+
+
+def test_project_leverage_cap_is_lower_than_exchange_maximum():
+    result = _risk()
+    assert result["exchange_max_leverage"] == 10
+    assert result["project_max_leverage"] == 3
+    assert result["leverage"] == 2
+    assert result["status"] == "success"
+
+
+def test_requested_leverage_above_project_or_exchange_tier_is_rejected():
+    assert _risk(leverage=4)["status"] == "rejected"
+    tighter_tier = [{
+        "max_notional": None,
+        "initial_margin_rate": 0.5,
+        "maintenance_margin_rate": 0.05,
+        "maintenance_amount": 0,
+    }]
+    assert _risk(leverage=3, margin_tiers=tighter_tier)["status"] == "rejected"
