@@ -213,6 +213,7 @@ def test_approval_requires_existing_strategy_version_and_dataset(tmp_path):
             price_market="spot",
             strategy_registry=registry,
             dataset_store=dataset_store,
+            approval_note="测试审批",
         )
     with pytest.raises(ValueError, match="数据集版本不存在"):
         queue.approve_for_backtest(
@@ -224,6 +225,7 @@ def test_approval_requires_existing_strategy_version_and_dataset(tmp_path):
             price_market="spot",
             strategy_registry=registry,
             dataset_store=dataset_store,
+            approval_note="测试审批",
         )
     assert queue.get_job(job_id)["status"] == "proposed"
 
