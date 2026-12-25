@@ -90,7 +90,7 @@ def main(argv=None):
                 if "agg_trades" in stores:
                     report["agg_trades"] = stores["agg_trades"].prune_before(cutoff)
                 if "research_flows" in stores:
-                    report["research_flows"] = stores["research_flows"].prune_before(cutoff)
+                    report["research_flows"] = stores["research_flows"].prune_before(cutoff, guard_held=True)
                 if "borrow_rate_history" in stores:
                     report["borrow_rate_history"] = stores["borrow_rate_history"].prune_before(cutoff)
                 if "funding_history" in stores:
