@@ -539,6 +539,95 @@ class PaperTradingService:
 
         return [dispatch(event) for event in events]
 
+    def dispatch_order_execution_alerts(
+        self, dispatcher, *, now=None, max_pending_seconds=60, limit=5000,
+    ):
+        """显式分发模拟订单终态失败和长时间未完成告警；只读、不重试订单。"""
+        dispatch = getattr(dispatcher, "dispatch", None)
+        if not callable(dispatch):
+            raise ValueError("dispatcher必须提供dispatch方法")
+        if (
+            isinstance(max_pending_seconds, bool)
+            or not isinstance(max_pending_seconds, (int, float))
+            or not math.isfinite(float(max_pending_seconds))
+            or not 1 <= float(max_pending_seconds) <= 86400
+        ):
+            raise ValueError("max_pending_seconds必须在1到86400秒之间")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 5000:
+            raise ValueError("limit必须在1到5000之间")
+        current_time = time.time() if now is None else now
+        if (
+            isinstance(current_time, bool)
+            or not isinstance(current_time, (int, float))
+            or not math.isfinite(float(current_time))
+            or current_time < 0
+        ):
+            raise ValueError("now必须是有限非负时间戳")
+
+        orders = self.order_state_store.list_orders(
+            active_only=False,
+            limit=limit,
+            account_key=self.account_key,
+        )
+        events = []
+        pending_statuses = {"NEW", "SUBMITTED", "PARTIALLY_FILLED", "CANCEL_PENDING"}
+        for order in orders:
+            intent = self.order_state_store.get_order_intent(
+                self.account_key, order.order_id,
+            )
+            if intent is None:
+                # legacy孤儿订单不归属当前账户，不能跨账户告警。
+                continue
+
+            if order.status in {"REJECTED", "EXPIRED"}:
+                category = (
+                    "paper_order_rejected"
+                    if order.status == "REJECTED"
+                    else "paper_order_expired"
+                )
+                reason = order.rejection_reason or "未提供原因"
+                events.append({
+                    "category": category,
+                    "severity": "critical",
+                    "symbol": order.symbol,
+                    "message": f"模拟订单{order.order_id}进入{order.status}终态",
+                    "details": {
+                        "account_key": self.account_key,
+                        "order_id": order.order_id,
+                        "status": order.status,
+                        "side": order.side,
+                        "quantity": order.quantity,
+                        "filled_quantity": order.filled_quantity,
+                        "rejection_reason": reason[:256],
+                    },
+                })
+                continue
+
+            if order.status not in pending_statuses:
+                continue
+            age_seconds = float(current_time) - float(order.updated_at)
+            if age_seconds < float(max_pending_seconds):
+                continue
+            events.append({
+                "category": "paper_order_stale",
+                "severity": (
+                    "critical" if order.status == "CANCEL_PENDING" else "warning"
+                ),
+                "symbol": order.symbol,
+                "message": f"模拟订单{order.order_id}长时间未完成",
+                "details": {
+                    "account_key": self.account_key,
+                    "order_id": order.order_id,
+                    "status": order.status,
+                    "age_seconds": round(age_seconds, 3),
+                    "max_pending_seconds": float(max_pending_seconds),
+                    "filled_quantity": order.filled_quantity,
+                    "remaining_quantity": order.remaining_quantity,
+                },
+            })
+
+        return [dispatch(event) for event in events]
+
     def close(self):
         """先封闭服务生命周期，再停止持仓保护和租约心跳；不修改账户或订单。"""
         with self._position_guard_lock:
