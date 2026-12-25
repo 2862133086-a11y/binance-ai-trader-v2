@@ -637,3 +637,25 @@ def test_alert_operator_key_mapping_has_a_hard_size_limit():
             f"operator-{index}": f"{index:032d}"
             for index in range(101)
         })
+
+
+
+def test_normalize_operator_keys_parses_json_and_rejects_invalid_mapping():
+    from backend.api.app import normalize_operator_keys
+
+    assert normalize_operator_keys(
+        '{"risk-a":"x-xxxxxxxxxxxxxxxxxxxxxxxx",'
+        '"risk-b":"y-yyyyyyyyyyyyyyyyyyyyyyyy"}'
+    ) == {
+        "risk-a": "x-xxxxxxxxxxxxxxxxxxxxxxxx",
+        "risk-b": "y-yyyyyyyyyyyyyyyyyyyyyyyy",
+    }
+    assert normalize_operator_keys(None) is None
+    with pytest.raises(ValueError, match="JSON对象"):
+        normalize_operator_keys("{bad json")
+    with pytest.raises(ValueError, match="无效操作员ID"):
+        normalize_operator_keys({"invalid id": "x" * 32})
+    with pytest.raises(ValueError, match="至少24个字符"):
+        normalize_operator_keys({"risk-a": "short"})
+    with pytest.raises(ValueError, match="不同密钥"):
+        normalize_operator_keys({"risk-a": "x" * 32, "risk-b": "x" * 32})
