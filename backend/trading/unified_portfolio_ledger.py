@@ -227,6 +227,22 @@ class UnifiedPaperPortfolioLedger:
                 "SELECT account_id FROM portfolio_identity WHERE singleton=1"
             ).fetchone()
             if identity is None:
+                # A missing identity is only a fresh-account condition when every
+                # financial table is empty. Never attach legacy/orphaned cash or
+                # event history to a newly minted 200 USDT account implicitly.
+                existing_financial_rows = db.execute("""
+                    SELECT
+                        (SELECT COUNT(*) FROM portfolio_cash) +
+                        (SELECT COUNT(*) FROM portfolio_reservations) +
+                        (SELECT COUNT(*) FROM portfolio_events) +
+                        (SELECT COUNT(*) FROM portfolio_fills) +
+                        (SELECT COUNT(*) FROM portfolio_arbitrage_pairs)
+                """).fetchone()[0]
+                if existing_financial_rows:
+                    raise ValueError(
+                        "portfolio database contains financial history without "
+                        "an account identity; explicit migration and reconciliation required"
+                    )
                 db.execute(
                     "INSERT INTO portfolio_identity(singleton,account_id,created_at_ms) VALUES(1,?,?)",
                     (self.account_id, self._now()),
