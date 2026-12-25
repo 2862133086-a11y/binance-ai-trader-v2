@@ -57,3 +57,15 @@ def test_market_stress_guard_fails_closed_on_invalid_or_insufficient_data():
 def test_market_stress_guard_rejects_invalid_configuration(kwargs):
     with pytest.raises(ValueError):
         MarketStressGuard(**kwargs)
+
+
+def test_market_stress_guard_rejects_accumulation_overflow():
+    rows = _klines(8)
+    for index in range(1, len(rows)):
+        rows[index]["open"] = 1.0
+        rows[index]["close"] = 1.0
+        rows[index]["low"] = 0.5
+        rows[index]["high"] = 3e307
+    result = MarketStressGuard().evaluate(rows)
+    assert result["status"] == "error"
+    assert result["allowed"] is False
