@@ -4,6 +4,7 @@ import sqlite3
 
 import pytest
 
+from backend.market_data.archive_activity_guard import retention_guard
 from backend.market_data.borrow_rate_history_store import BorrowRateHistoryStore
 
 
@@ -108,3 +109,38 @@ def test_rejects_borrow_snapshot_for_another_symbol(tmp_path):
         store.record_snapshots("BTCUSDT", [
             snapshot(1_700_000_000_000, symbol="ETHUSDT"),
         ])
+
+
+def test_borrow_history_reads_and_writes_block_during_retention(tmp_path):
+    lock_path = tmp_path / "activity.sqlite3"
+    store = BorrowRateHistoryStore(
+        str(tmp_path / "borrow.sqlite3"),
+        activity_lock_database=str(lock_path),
+    )
+    store.record_snapshots("BTCUSDT", [snapshot(1_700_000_000_000)])
+
+    with retention_guard(str(lock_path), task_id="test-retention"):
+        operations = [
+            lambda: store.record_snapshots(
+                "BTCUSDT", [snapshot(1_700_000_060_000)]
+            ),
+            lambda: store.load_snapshots(
+                "BTCUSDT",
+                start_time_ms=1_700_000_000_000,
+                end_time_ms=1_700_000_060_000,
+            ),
+            lambda: store.latest_as_of(
+                "BTCUSDT",
+                as_of_timestamp_ms=1_700_000_000_001,
+                max_age_ms=1000,
+            ),
+            lambda: store.coverage("BTCUSDT"),
+            lambda: store.verify_integrity(),
+        ]
+        for operation in operations:
+            with pytest.raises(RuntimeError, match="正在清理"):
+                operation()
+
+        # Retention owns the exclusive guard and must be able to preflight
+        # integrity without attempting to acquire a conflicting activity lease.
+        assert store.verify_integrity(activity_guard=False)["valid"] is True
