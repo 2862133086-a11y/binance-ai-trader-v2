@@ -245,6 +245,7 @@ def build_pattern_evaluation_rows(
     klines, *, pattern, detector, detector_kwargs=None,
     lookahead_bars=12, atr_period=14, max_history_bars=200,
     large_move_atr=1.0, target_r=1.5, fallback_stop_atr=1.0,
+    round_trip_cost_bps=0.0, funding_cost_r=0.0,
 ):
     """Replay a detector on every timestamp and create independent future labels.
 
@@ -273,8 +274,14 @@ def build_pattern_evaluation_rows(
         ("large_move_atr", large_move_atr),
         ("target_r", target_r),
         ("fallback_stop_atr", fallback_stop_atr),
+        ("round_trip_cost_bps", round_trip_cost_bps),
+        ("funding_cost_r", funding_cost_r),
     ):
-        if _finite(value, name) <= 0:
+        normalized_value = _finite(value, name)
+        if name in {"round_trip_cost_bps", "funding_cost_r"}:
+            if normalized_value < 0:
+                raise ValueError(f"{name} must be non-negative")
+        elif normalized_value <= 0:
             raise ValueError(f"{name} must be positive")
     timestamps = []
     for index, candle in enumerate(klines):
@@ -346,7 +353,8 @@ def build_pattern_evaluation_rows(
                 if target_hit:
                     realized_r = target_r
                     break
-            realized_r = _finite(realized_r, "realized_r")
+            cost_r = (entry * round_trip_cost_bps / 10_000) / risk
+            realized_r = _finite(realized_r - cost_r - funding_cost_r, "realized_r")
         rows.append({
             "timestamp_ms": int(current["close_time"]),
             "candidate": candidate,
