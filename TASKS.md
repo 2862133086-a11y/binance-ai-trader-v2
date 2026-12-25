@@ -325,7 +325,7 @@
 - [~] 账户地区资格只依据 Binance 账户验证信息和适用条款；不使用 VPN 或其他方式规避限制。实际账户证据未提供，资格保持未知/关闭。
 
 ### P1 — 策略与执行研究
-- [ ] 图表形态、通道和流动性扫荡的样本外验证与误报分析。
+- [~] 图表形态、通道和流动性扫荡的样本外验证与误报分析：扩展 `SUPPORTED_PATTERNS`，将向上/向下通道突破及看涨/看跌流动性扫荡接入 `pattern_oos_cli.py`，通过过去K线检测器逐根回放，统一使用未来标签、方向指标、假突破率、净R分布和市场状态分层；新增适配器回归测试。仍需真实两年K线归档逐标的运行并审阅报告，固定成本代理、样本量、置信区间和多重检验未完成前不能验收。
 - [~] aggTrade/订单簿路径联合回放、成交偏差校准和单腿风险演练：新增 `backend/backtest/joint_agg_trade_orderbook_replay.py` 联合回放；新增 `backend/backtest/fill_slippage_calibration.py`，仅使用到达中间价与模拟成交回报配对样本，按时间前70%训练、后30%验证；新增 `backend/backtest/single_leg_failure_drill.py`，对两种套利方向、任一腿失败、残留敞口、逆向冲击、费用/滑点缓冲、损失缓冲和行情陈旧进行静态压力演练，明确不自动补腿或下单。均为研究/演练工具，不授权交易。仍未完成真实 paper-fill 样本积累、跨状态/跨年份校准、故障注入到统一账本的端到端恢复演练及跨数据库原子性验证。
 - [~] 市场事件可信来源、链上/大额成交/强平数据（仅研究用途）：现有官方事件来源白名单、Binance aggTrade/forceOrder研究采集与独立流量评估；新增 `backend/market_data/research_observation_normalizer.py`，统一大额成交、强平、Etherscan链上交易记录的来源域名、事件/观测时间、金额、置信度、交易哈希/区块高度/确认数校验，并明确 research_only、entry_signal=false、trading_authorized=false。新增专项测试并固定链上最低12确认阈值，防止输入数据自行降低最终性门槛。仍需持续采集覆盖、源端历史修订/重组检测、链上地址标签可审计来源与样本外验证；当前仅为规范化层，不等同于生产数据接入或可靠链上信号。
 - [~] 资金费预测多模型比较、漂移告警和多年份分层验证：现有 `funding_forecast_drift.py` 提供按唯一结算事件的时间顺序漂移筛查；新增 `backend/backtest/funding_forecast_model_comparison.py`，对 last-observation、rolling mean、rolling median、EWMA 四种基线做 expanding walk-forward 比较，并按UTC年份及输入市场状态分层。新增专项测试。仍需真实多年份结算数据、跨币种/市场状态样本量审计、统计置信区间与基准稳健性验证；模型排名不自动选模、不触发交易。
@@ -772,3 +772,11 @@
 - 限制：这只是严格规范化器；尚未构成链上供应商接入、区块重组处理、地址标签审计、完整历史覆盖或自动研究信号。
 ### 2026-12-25 资金费率多模型CI复核
 - 资金费率多模型实现、测试和任务记录的 runs `51797168945`、`51797172936`、`51797186962` 均已完成 success（包含 test、React PWA、Docker build 和 Git历史密钥扫描）。
+
+
+### 2026-12-25 通道与流动性扫荡OOS接入
+- 扩展 `backend/backtest/pattern_oos_validation.py` 支持 `channel_upside_breakout`、`channel_downside_breakout`、`bullish_liquidity_sweep`、`bearish_liquidity_sweep` 四类研究候选。
+- 扩展 `backend/backtest/pattern_oos_cli.py`：将价格通道和流动性扫荡检测器包装为因果研究候选，接入现有逐根重放、时间顺序 walk-forward、embargo、方向/事件分离指标、假突破率和净R评估。
+- 新增 `tests/test_pattern_oos_channel_sweep.py` 覆盖四类候选注册和无信号适配路径。
+- 提交：`39f4e31`（OOS候选类型）、`ac7784a`（CLI适配）、`546ca2a`（因果标志）、`c07846d`（测试）。
+- 重要限制：该代码接通评估管线，不代表已获得实测误报率；必须在完整两年归档上逐币种运行，并审查各折样本量、成本、置信区间及多重检验。图表形态始终只作为辅助研究证据，不得独立决定交易。
