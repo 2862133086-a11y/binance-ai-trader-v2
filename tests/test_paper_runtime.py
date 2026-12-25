@@ -4,6 +4,7 @@ import time
 import pytest
 
 from backend.trading import paper_runtime as runtime_module
+from backend.market_data.latency_metrics import LatencyMetrics
 from backend.trading.paper_runtime import (
     PaperRuntimeConfig,
     PaperTradingRuntime,
@@ -123,6 +124,26 @@ class FakeWebSocket:
     def stop(self):
         self.stopped.set()
         return {"status": "stopping"}
+
+
+def test_runtime_shares_market_latency_metrics_with_ticker_and_depth_and_exposes_snapshot():
+    depth = FakeWebSocket()
+    ticker = FakeWebSocket()
+    metrics = LatencyMetrics()
+    runtime = PaperTradingRuntime(
+        PaperRuntimeConfig(symbols=("BTCUSDT",)),
+        service=FakeService(depth),
+        depth_websocket=depth,
+        ticker_websocket=ticker,
+        latency_metrics=metrics,
+    )
+
+    assert depth.latency_metrics is metrics
+    assert ticker.latency_metrics is metrics
+    metrics.record_market_data("BTCUSDT", 1_000, received_time_ms=1_025)
+    snapshot = runtime.status_snapshot()
+    assert snapshot["latency"]["market_data_event_to_receive"]["BTCUSDT"]["p50_ms"] == 25
+    assert snapshot["latency"]["trading_authorized"] is False
 
 
 def test_runtime_status_snapshot_exposes_latest_scan_without_mutating_internal_results():
