@@ -47,7 +47,7 @@ def _decimal_text(
 
 def _require_um(payload: dict) -> None:
     symbol_type = payload.get("st")
-    if isinstance(symbol_type, bool) or symbol_type != 1:
+    if isinstance(symbol_type, bool) or not isinstance(symbol_type, int) or symbol_type != 1:
         raise ValueError("event is not verified as a USD-M (UM) contract")
 
 
@@ -64,7 +64,7 @@ def build_tradfi_stream_plan(symbols: list[str]) -> dict:
     if not isinstance(symbols, list) or not symbols:
         raise ValueError("symbols must be a nonempty list")
     normalized = sorted({_symbol(item) for item in symbols})
-    market_streams = ["tradingsession"]
+    market_streams = ["tradingSession"]
     public_streams = []
     for symbol in normalized:
         lower = symbol.lower()
@@ -115,8 +115,7 @@ def normalize_book_ticker_event(payload: dict, *, allowed_symbols: set[str]) -> 
     symbol = _symbol(payload.get("s"))
     if symbol not in allowed_symbols:
         raise ValueError("symbol is not in the verified subscription allowlist")
-    if payload.get("st") != 1:
-        raise ValueError("event is not verified as a USD-M (UM) contract")
+    _require_um(payload)
     update_id = payload.get("u")
     if isinstance(update_id, bool) or not isinstance(update_id, int) or update_id <= 0:
         raise ValueError("book update id is invalid")
