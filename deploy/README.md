@@ -20,6 +20,7 @@
    - `PAPER_API_KEYS=`与`PAPER_ADMIN_KEYS=`：两个不同角色的密钥环，逗号分隔，每环最多5把，每把至少24字符；旧版`PAPER_API_KEY`/`PAPER_ADMIN_KEY`仍可作为回退
    - `API_ALLOWED_HOSTS=localhost,127.0.0.1`
    - `API_HOST=127.0.0.1`
+   - 可选：`PAPER_API_RATE_LIMIT_REQUESTS=120`、`PAPER_API_RATE_LIMIT_WINDOW_SECONDS=60`、`PAPER_API_RATE_LIMIT_MAX_CLIENTS=10000`，用于进程内客户端IP令牌桶限流
 4. 确保环境文件权限为`0600`，目录权限为`0700`，文件归属`root:binance-trader`。
 5. 若此前启用了后台runtime unit，先停用它，再启用API unit：
 
@@ -30,7 +31,7 @@ sudo systemctl enable --now binance-paper-api.service
 sudo systemctl status binance-paper-api.service
 ```
 
-6. 默认API只监听本机回环地址。需要远程访问时，应先配置TLS反向代理、严格Host白名单和网络访问控制；不要直接把8000端口暴露到公网。CORS默认关闭。
+6. 默认API只监听本机回环地址。需要远程访问时，应先配置TLS反向代理、严格Host白名单和网络访问控制；不要直接把8000端口暴露到公网。CORS默认关闭。API另有进程内IP令牌桶限流（默认120次/60秒、最多跟踪10000个客户端）；它不跨worker/主机共享，不能替代Nginx/网关限流。
 
 ## API权限
 
