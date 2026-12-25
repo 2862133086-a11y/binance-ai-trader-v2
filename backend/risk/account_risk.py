@@ -57,6 +57,7 @@ class AccountRiskManager:
         self.day_start_balance = None
         self.daily_net_pnl = 0.0
         self.consecutive_losses = 0
+        self.last_approved_trade_risk = None
         self.daily_halted = False
         self.halt_reason = None
         self.equity_tracking_enabled = False
@@ -156,6 +157,7 @@ class AccountRiskManager:
             "day_start_balance": self.day_start_balance,
             "daily_net_pnl": self.daily_net_pnl,
             "consecutive_losses": self.consecutive_losses,
+            "last_approved_trade_risk": self.last_approved_trade_risk,
             "daily_halted": self.daily_halted,
             "halt_reason": self.halt_reason,
             "equity_tracking_enabled": self.equity_tracking_enabled,
@@ -204,6 +206,12 @@ class AccountRiskManager:
         ):
             raise ValueError("连续亏损次数无效")
 
+        last_approved_trade_risk = state.get("last_approved_trade_risk")
+        if last_approved_trade_risk is not None:
+            if not _valid_number(last_approved_trade_risk) or last_approved_trade_risk <= 0:
+                raise ValueError("上笔已批准交易风险无效")
+            last_approved_trade_risk = float(last_approved_trade_risk)
+
         daily_halted = state.get("daily_halted")
         if not isinstance(daily_halted, bool):
             raise ValueError("账户熔断状态无效")
@@ -244,6 +252,7 @@ class AccountRiskManager:
         self.day_start_balance = day_start_balance
         self.daily_net_pnl = daily_net_pnl
         self.consecutive_losses = consecutive_losses
+        self.last_approved_trade_risk = last_approved_trade_risk
         self.daily_halted = daily_halted
         self.halt_reason = halt_reason
         self.equity_tracking_enabled = equity_tracking_enabled
