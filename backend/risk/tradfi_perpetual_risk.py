@@ -45,7 +45,7 @@ def normalize_funding_info(payload, *, symbol: str, observed_at_ms: int) -> dict
         if (
             floor >= 0 or floor < -0.02 or cap > 0.02
             or isinstance(interval, bool) or not isinstance(interval, int)
-            or interval != 8
+            or interval not in {4, 8}
         ):
             raise ValueError("fundingInfo cap, floor or interval is invalid")
         return {
@@ -248,7 +248,7 @@ def evaluate_tradfi_position_risk(
             funding_floor >= 0 or funding_floor < -0.02 or funding_cap > 0.02
             or isinstance(funding_interval_hours, bool)
             or not isinstance(funding_interval_hours, int)
-            or funding_interval_hours != 8
+            or funding_interval_hours not in {4, 8}
         ):
             raise ValueError("verified fundingInfo fields are invalid")
         if not funding_floor <= funding <= funding_cap:
