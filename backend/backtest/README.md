@@ -200,3 +200,15 @@ python -m backend.backtest.strategy_pipeline_cli \\
 ```
 
 K线JSON必须来自已验证的历史归档；metadata至少包含market、symbol、interval。实验结束后仍需人工审查回撤、折间稳定性、费用和市场环境覆盖，再由具名审批人单独晋级。
+
+
+## 资金费率套利确定性压力场景
+
+`backend.backtest.funding_arbitrage_stress.run_funding_arbitrage_stress_backtest`在标准事件驱动回测之外，支持组合压力场景：
+
+- `basis_shock_bps`：按费率方向对退出永续标记价施加不利基差突变。
+- `slippage_multiplier`：放大入场/退出滑点，超过回测支持上限时拒绝运行。
+- `max_executable_notional_usdt`：模拟流动性容量下降，按可执行金额缩量；低于`minimum_fill_notional_usdt`则拒绝该信号。
+- `leg_failure_cases`：指定某一信号的失败腿、已成交未对冲腿不利价格冲击和未对冲金额，估算单腿紧急退出损失并纳入净值/回撤曲线。
+
+示例场景可将上述参数组合使用。每个场景按时间顺序逐笔运行，前一笔损益会影响后一笔可用余额；结果同时返回基准回测、场景参数、缩量/拒绝记录、单腿失败损失和净值曲线。单腿失败模型明确标记`recovery_simulated=false`：它按显式价格冲击、单腿往返手续费和滑点估算损失，不模拟真实逐档队列、部分成交回报、自动修复重试或交易所延迟。因此它是风险敏感性筛查，不是微观结构回测或实盘收益证明。
