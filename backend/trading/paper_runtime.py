@@ -241,30 +241,44 @@ class PaperTradingRuntime:
                 confirmation_intervals=config.confirmation_intervals,
             )
         self.service = service
-        self.active_strategy = None
-        if config.strategy_id is not None:
-            registry = StrategyRegistry(config.strategy_registry_path)
-            active = registry.get_active(config.strategy_id)
-            if active is None:
-                raise RuntimeError("指定策略没有已人工激活的版本，运行器拒绝启动")
-            engine = getattr(self.service, "trading_engine", None)
-            apply_parameters = getattr(engine, "apply_strategy_parameters", None)
-            if not callable(apply_parameters):
-                raise RuntimeError("模拟交易引擎不支持受控策略参数加载")
-            applied = apply_parameters(active["config"])
-            if applied.get("status") != "applied":
-                raise RuntimeError("已批准策略参数加载失败")
-            self.active_strategy = {
-                "strategy_id": config.strategy_id,
-                "version": active["version"],
-                "config_sha256": active["config_sha256"],
-            }
-        if getattr(self.service, "depth_websocket", self.depth_websocket) is not self.depth_websocket:
-            raise ValueError("PaperTradingService必须使用运行器持有的实时深度WebSocket")
-        self.depth_websocket.on_gap = self.service.handle_market_data_gap
-        self.ticker_websocket = ticker_websocket or self.service.create_websocket(
-            list(config.symbols)
-        )
+        try:
+            self.active_strategy = None
+            if config.strategy_id is not None:
+                registry = StrategyRegistry(config.strategy_registry_path)
+                active = registry.get_active(config.strategy_id)
+                if active is None:
+                    raise RuntimeError("指定策略没有已人工激活的版本，运行器拒绝启动")
+                engine = getattr(self.service, "trading_engine", None)
+                apply_parameters = getattr(engine, "apply_strategy_parameters", None)
+                if not callable(apply_parameters):
+                    raise RuntimeError("模拟交易引擎不支持受控策略参数加载")
+                applied = apply_parameters(active["config"])
+                if applied.get("status") != "applied":
+                    raise RuntimeError("已批准策略参数加载失败")
+                self.active_strategy = {
+                    "strategy_id": config.strategy_id,
+                    "version": active["version"],
+                    "config_sha256": active["config_sha256"],
+                }
+            if getattr(self.service, "depth_websocket", self.depth_websocket) is not self.depth_websocket:
+                raise ValueError("PaperTradingService必须使用运行器持有的实时深度WebSocket")
+            self.depth_websocket.on_gap = self.service.handle_market_data_gap
+            self.ticker_websocket = ticker_websocket or self.service.create_websocket(
+                list(config.symbols)
+            )
+    
+        except Exception:
+            try:
+                self.depth_websocket.stop()
+            except Exception:
+                self.logger.exception("运行器初始化失败后停止depth WebSocket失败")
+            close_service = getattr(self.service, "close", None)
+            if callable(close_service):
+                try:
+                    close_service()
+                except Exception:
+                    self.logger.exception("运行器初始化失败后释放模拟账户资源失败")
+            raise
         self._threads: list[threading.Thread] = []
         self._background_error: str | None = None
         self._status_lock = threading.RLock()
