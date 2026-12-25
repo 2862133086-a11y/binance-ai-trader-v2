@@ -347,6 +347,21 @@ class PaperOrderStateStore:
                 intent["project_max_leverage"], intent["exchange_max_leverage"]
             ):
                 raise ValueError("请求杠杆超过人工策略上限或Binance合约档位")
+            if intent["project_max_leverage"] > 3:
+                approval = intent.get("operator_leverage_approval")
+                if (
+                    not isinstance(approval, dict)
+                    or approval.get("source") != "named_admin_operator"
+                    or not isinstance(approval.get("operator_id"), str)
+                    or not approval["operator_id"].strip()
+                    or not isinstance(approval.get("approval_id"), str)
+                    or not approval["approval_id"].strip()
+                    or isinstance(approval.get("approved_at_ms"), bool)
+                    or not isinstance(approval.get("approved_at_ms"), int)
+                    or approval["approved_at_ms"] <= 0
+                    or approval.get("approved_max_leverage") != intent["project_max_leverage"]
+                ):
+                    raise ValueError("超过3倍杠杆必须绑定具名管理员审批记录")
             for name, gate in (("market_gate", intent.get("market_gate")),
                                ("risk_gate", intent.get("risk_gate"))):
                 if (
