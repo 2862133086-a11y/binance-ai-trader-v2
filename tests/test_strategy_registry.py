@@ -9,7 +9,7 @@ from backend.strategy.registry import StrategyRegistry
 
 
 def test_registry_creates_immutable_candidates_and_promotes_with_audit(tmp_path):
-    registry = StrategyRegistry(tmp_path / "registry.sqlite3")
+    registry = StrategyRegistry(tmp_path / "registry.sqlite3", require_approval_auth=False)
     first = registry.register_candidate(
         "trend_following", {"trend_short_period": 20, "atr_multiplier": 1.5},
         created_by="researcher", notes="baseline",
@@ -141,3 +141,43 @@ def test_registry_allows_strategy_signal_parameters_but_not_account_risk_control
         created_by="research-worker",
     )
     assert result["status"] == "candidate"
+
+
+
+def test_registry_requires_exact_signed_human_approval(tmp_path):
+    secret = "operator-approval-secret-" + "x" * 32
+    registry = StrategyRegistry(
+        tmp_path / "signed.sqlite3",
+        approver_keys={"operator": secret},
+    )
+    candidate = registry.register_candidate(
+        "trend", {"trend_short_period": 10}, created_by="research-worker",
+    )
+    with pytest.raises(ValueError, match="必须提供"):
+        registry.promote(
+            "trend", candidate["version"], approved_by="operator",
+            expected_active_version=None, reason="reviewed",
+        )
+    signature = registry.create_approval_signature(
+        "promote", "trend", candidate["version"],
+        approved_by="operator", expected_active_version=None,
+        reason="reviewed",
+    )
+    with pytest.raises(ValueError, match="签名无效"):
+        registry.promote(
+            "trend", candidate["version"], approved_by="operator",
+            expected_active_version=None, reason="different reason",
+            approval_signature=signature,
+        )
+    promoted = registry.promote(
+        "trend", candidate["version"], approved_by="operator",
+        expected_active_version=None, reason="reviewed",
+        approval_signature=signature,
+    )
+    assert promoted["active_version"] == 1
+    with pytest.raises(ValueError, match="有效签名"):
+        registry.promote(
+            "trend", candidate["version"], approved_by="unknown-operator",
+            expected_active_version=1, reason="reviewed",
+            approval_signature=signature,
+        )
