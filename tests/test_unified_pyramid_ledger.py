@@ -1,4 +1,9 @@
 from concurrent.futures import ThreadPoolExecutor
+import os
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
 
 import pytest
 
@@ -311,3 +316,75 @@ def test_mark_refresh_cannot_reuse_a_cash_or_fill_event_id(tmp_path):
             position_id="btc-position", event_id="pyr-event-1",
             mark_price=111, mark_time_ms=clock, expected_version=1, now_ms=clock,
         )
+
+
+
+def test_process_crash_inside_pyramid_fill_transaction_rolls_back_everything(tmp_path):
+    ledger, pyramid = _setup(tmp_path, enabled=True)
+    database = Path(ledger.database_path)
+    with sqlite3.connect(database) as db:
+        db.execute("""
+            CREATE TRIGGER kill_during_pyramid_fill
+            BEFORE INSERT ON portfolio_trend_pyramid_fills
+            BEGIN
+                SELECT kill_process_now();
+            END
+        """)
+    child = r"""
+import os
+import sys
+from contextlib import contextmanager
+from backend.risk.unified_portfolio_risk import UnifiedPortfolioRiskManager
+from backend.trading.unified_portfolio_ledger import UnifiedPaperPortfolioLedger
+from backend.trading.unified_pyramid_ledger import UnifiedPortfolioPyramidLedger
+
+ledger = UnifiedPaperPortfolioLedger(
+    sys.argv[1], clock_ms=lambda: 1_800_000_000_000,
+)
+original_connect = ledger._connect
+@contextmanager
+def connect_with_kill():
+    with original_connect() as db:
+        db.create_function("kill_process_now", 0, lambda: os._exit(79))
+        yield db
+ledger._connect = connect_with_kill
+pyramid = UnifiedPortfolioPyramidLedger(
+    ledger, feature_enabled=True, risk_manager=UnifiedPortfolioRiskManager(),
+    clock_ms=lambda: 1_800_000_000_000,
+)
+pyramid.apply_add_fill(
+    position_id="btc-position", intent_id="intent-1",
+    intent_complete=True, event_id="pyr-event-1", fill_id="pyr-fill-1",
+    quantity=0.1, price=110, mark_price=110,
+    mark_time_ms=1_800_000_000_000, proposed_stop_price=100.5,
+    fee_quote=0.01, accrued_costs_quote=0.01,
+    margin_increment_base=11, account_equity_base=200,
+    expected_version=0, portfolio_snapshot_id="snap-1",
+    now_ms=1_800_000_000_000,
+)
+"""
+    environment = os.environ.copy()
+    environment["TRADING_MODE"] = "paper"
+    environment["LIVE_TRADING_ENABLED"] = "false"
+    result = subprocess.run(
+        [sys.executable, "-c", child, str(database)],
+        cwd=Path(__file__).resolve().parents[1],
+        env=environment, capture_output=True, text=True, timeout=20, check=False,
+    )
+    assert result.returncode == 79, result.stderr
+
+    with sqlite3.connect(database) as db:
+        db.execute("DROP TRIGGER kill_during_pyramid_fill")
+    reopened_ledger = UnifiedPaperPortfolioLedger(
+        database, clock_ms=lambda: 1_800_000_000_000,
+    )
+    reopened = UnifiedPortfolioPyramidLedger(
+        reopened_ledger, feature_enabled=True,
+        risk_manager=UnifiedPortfolioRiskManager(),
+        clock_ms=lambda: 1_800_000_000_000,
+    )
+    assert reopened.get_position("btc-position")["version"] == 0
+    assert reopened_ledger.snapshot()["cash"]["USDT"]["balance"] == "200"
+    assert float(reopened_ledger.snapshot()["cash"]["USDT"]["reserved"]) == pytest.approx(100)
+    assert reopened.apply_add_fill(**_fill())["status"] == "success"
+    assert reopened.get_position("btc-position")["version"] == 1
