@@ -1,4 +1,5 @@
 import json
+import time
 
 import pytest
 
@@ -86,7 +87,7 @@ def test_force_order_callback_failure_does_not_kill_collector(tmp_path):
     stream = BinanceForceOrderResearchStream(
         ["BTCUSDT"], store=store, on_event=broken_callback
     )
-    stream._on_message(None, json.dumps(_payload()))
+    stream._on_message(None, json.dumps(_payload(int(time.time() * 1000))))
     assert stream.stats["inserted"] == 1
     assert stream.stats["callback_errors"] == 1
 
