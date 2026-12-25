@@ -20,6 +20,20 @@ def candles(count=50):
     return result
 
 
+
+
+def one_long_strategy(_config):
+    state = {"sent": False}
+
+    def strategy(_history):
+        if not state["sent"]:
+            state["sent"] = True
+            return {"signal": "long"}
+        return "hold"
+
+    return strategy
+
+
 def test_registered_strategy_pipeline_uses_same_data_and_records_hashes(tmp_path):
     registry = StrategyRegistry(str(tmp_path / "strategy.sqlite3"))
     first = registry.register_candidate(
@@ -37,11 +51,11 @@ def test_registered_strategy_pipeline_uses_same_data_and_records_hashes(tmp_path
         registry=registry,
         strategy_id="trend",
         versions=[1, 2],
-        prices=candles(),
+        prices=candles(200),
         dataset_metadata={
             "market": "spot", "symbol": "BTCUSDT", "interval": "5m",
         },
-        strategy_builder=lambda config: (lambda history: "hold"),
+        strategy_builder=one_long_strategy,
         created_by="backtest-worker",
         warmup_candles=10,
         test_candles=10,
@@ -53,6 +67,17 @@ def test_registered_strategy_pipeline_uses_same_data_and_records_hashes(tmp_path
     assert result["dataset_sha256"]
     assert result["selected_strategy"] is None
     assert result["deployment_authorized"] is False
+    assert result["market_regime_summary"]["lookahead_safe"] is True
+    assert result["market_regime_summary"]["classified_candles"] > 0
+    assert set(result["market_regime_attribution"]) == {"version_1", "version_2"}
+    assert all(
+        item["attribution"] == "signal_candle_regime"
+        for item in result["market_regime_attribution"].values()
+    )
+    assert all(
+        item["trade_count"] > 0
+        for item in result["market_regime_attribution"].values()
+    )
     assert len(result["registry_records"]) == 2
     experiments = registry.list_experiments("trend")
     assert len(experiments) == 2
@@ -89,4 +114,81 @@ def test_registered_strategy_pipeline_rejects_bad_dataset_and_versions(tmp_path)
             warmup_candles=2,
             test_candles=2,
             minimum_folds=2,
+        )
+
+
+def test_collect_fold_trades_maps_local_entry_indices_to_full_dataset():
+    from backend.backtest.strategy_pipeline import _collect_global_fold_trades
+
+    result = _collect_global_fold_trades({
+        "folds": [
+            {
+                "fold": 1,
+                "warmup_start": 10,
+                "test_start": 20,
+                "test_end": 30,
+                "result": {
+                    "trades": [
+                        {"entry_index": 12, "net_pnl": 5, "fees": 1},
+                    ],
+                },
+            },
+            {
+                "fold": 2,
+                "warmup_start": 30,
+                "test_start": 40,
+                "test_end": 50,
+                "result": {
+                    "trades": [
+                        {"entry_index": 12, "net_pnl": -2, "fees": 0.5},
+                    ],
+                },
+            },
+        ],
+    })
+
+    assert [item["entry_index"] for item in result] == [22, 42]
+    assert [item["execution_entry_index"] for item in result] == [22, 42]
+    assert [item["regime_index"] for item in result] == [21, 41]
+    assert [item["walk_forward_fold"] for item in result] == [1, 2]
+
+
+def test_collect_fold_trades_rejects_invalid_local_entry_index():
+    import pytest
+    from backend.backtest.strategy_pipeline import _collect_global_fold_trades
+
+    with pytest.raises(ValueError, match="entry_index"):
+        _collect_global_fold_trades({
+            "folds": [{
+                "fold": 1,
+                "warmup_start": 10,
+                "test_start": 15,
+                "test_end": 20,
+                "result": {"trades": [{"entry_index": 10}]},
+            }],
+        })
+
+
+def test_registered_strategy_pipeline_rejects_unknown_regime_config(tmp_path):
+    import pytest
+
+    registry = StrategyRegistry(str(tmp_path / "strategy.sqlite3"))
+    registry.register_candidate("trend", {}, created_by="researcher")
+    registry.register_candidate("trend", {"x": 1}, created_by="researcher")
+
+    with pytest.raises(ValueError, match="未知参数"):
+        run_registered_strategy_experiments(
+            registry=registry,
+            strategy_id="trend",
+            versions=[1, 2],
+            prices=candles(200),
+            dataset_metadata={
+                "market": "spot", "symbol": "BTCUSDT", "interval": "5m",
+            },
+            strategy_builder=lambda config: lambda history: "hold",
+            created_by="worker",
+            warmup_candles=10,
+            test_candles=10,
+            minimum_folds=3,
+            regime_config={"unknown": 1},
         )

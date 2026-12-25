@@ -135,3 +135,31 @@ def test_trade_attribution_rejects_invalid_records(trade):
             {"trades": [trade]},
             {"regimes": [{"regime": "warmup"}, {"regime": "bullish_normal"}]},
         )
+
+
+def test_summarizes_trades_by_prior_closed_signal_candle():
+    result = summarize_trades_by_regime(
+        {
+            "trades": [{
+                "entry_index": 5,
+                "regime_index": 4,
+                "net_pnl": 2.0,
+                "fees": 0.1,
+            }],
+        },
+        {
+            "regimes": [
+                {"index": 0, "regime": "warmup"},
+                {"index": 1, "regime": "warmup"},
+                {"index": 2, "regime": "warmup"},
+                {"index": 3, "regime": "warmup"},
+                {"index": 4, "regime": "bullish_normal"},
+                {"index": 5, "regime": "bearish_high"},
+            ],
+        },
+        index_field="regime_index",
+    )
+
+    assert result["attribution"] == "signal_candle_regime"
+    assert result["groups"][0]["regime"] == "bullish_normal"
+    assert result["groups"][0]["net_profit"] == 2.0
