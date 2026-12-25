@@ -864,7 +864,7 @@
 
 ### 2026-12-25 Linux服务账户与数据目录隔离
 - [x] K线与aggTrade公开归档改用binance-market-archive专用Unix账户和独立数据目录，不再与模拟账户共享binance-trader可写状态目录。
-- [x] 资金费率研究服务改用binance-funding-research专用账户/目录；Paper API通过SupplementaryGroups访问研究数据库，研究服务不能直接访问模拟账户目录。
+- [x] 资金费率研究服务改用binance-funding-research专用账户/目录；Paper API通过SupplementaryGroups访问研究数据库，研究服务不能直接访问模拟账户目录；SQLite主库/WAL/SHM以共享模式强制私有0660组读写。
 - [x] 公开行情与资金费率研究环境文件独立，模板不含私有API、账户或管理员凭证。
 - [x] 两年清理拆分为市场行情、借币历史和资金费历史三个权限隔离的每日systemd timer。
 - [~] 新Unix账户创建、现有SQLite库备份迁移、文件组权限设置和真实服务器启用仍需部署方执行；仓库模板与CI静态测试不等于生产部署。
