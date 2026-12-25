@@ -414,6 +414,10 @@ def test_atomic_full_close_books_both_legs_cash_flows_and_releases_reserve(tmp_p
             db.execute(
                 "DELETE FROM portfolio_arbitrage_closures_v2 WHERE pair_id='close-pair'"
             )
+        with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+            db.execute(
+                "UPDATE portfolio_arbitrage_leg_fill_details SET quantity='1' WHERE fill_id='close-spot-fill'"
+            )
 
     replay = bridge.close_pair(
         event_id="close-pair-event-final",
@@ -535,3 +539,42 @@ def test_single_filled_leg_can_be_atomically_unwound_after_peer_leg_failure(tmp_
     assert bridge.snapshot()["cash"]["USDT"]["balance"] == "159.5"
     assert bridge.snapshot()["cash"]["USDT"]["reserved"] == "0"
     assert bridge.ledger.audit_integrity()["status"] == "healthy"
+
+
+def test_close_fails_closed_when_entry_fill_lacks_quantity_price_evidence(tmp_path):
+    bridge = make_bridge(tmp_path)
+    bridge.reserve_pair_entry(
+        reservation_event_id="legacy-close-reserve",
+        pair_event_id="legacy-close-pair-event",
+        reservation_id="legacy-close-reservation",
+        pair_id="legacy-close-pair",
+        symbol="BTCUSDT",
+        amount="100",
+    )
+    bridge.record_leg_fill(
+        event_id="legacy-close-spot-entry",
+        pair_id="legacy-close-pair",
+        leg="spot",
+        fill_id="legacy-close-spot-fill",
+        notional="50",
+        cash_consumption="40",
+    )
+    bridge.record_leg_fill(
+        event_id="legacy-close-perp-entry",
+        pair_id="legacy-close-pair",
+        leg="perpetual",
+        fill_id="legacy-close-perp-fill",
+        notional="50",
+        cash_consumption="40",
+    )
+    before = bridge.snapshot()
+    with pytest.raises(ValueError, match="quantity and price details"):
+        bridge.close_pair(
+            event_id="legacy-close-attempt",
+            pair_id="legacy-close-pair",
+            spot_closed_quantity="0.5",
+            perpetual_closed_quantity="0.5",
+            cash_flows=[],
+        )
+    assert bridge.snapshot() == before
+    assert bridge.get_pair_state(pair_id="legacy-close-pair")["status"] == "balanced"
