@@ -24,11 +24,12 @@ from backend.market_data.http_client import request_json
 def extract_live_stock_contracts(*, opener=urlopen, clock_ms=None) -> dict:
     started = time.monotonic()
     captured_at_ms = int(time.time() * 1000) if clock_ms is None else clock_ms()
+    if isinstance(captured_at_ms, bool) or not isinstance(captured_at_ms, int) or captured_at_ms <= 0:
+        raise ValueError("clock_ms must return a positive integer")
     payload = request_json(
         BASE_URL + EXCHANGE_INFO_PATH,
         timeout=REQUEST_TIMEOUT_SECONDS,
         opener=opener,
-        budget=None,
     )
     _validate_full_exchange_info(payload)
     contracts = discover_usdt_individual_stock_perpetuals(payload)
