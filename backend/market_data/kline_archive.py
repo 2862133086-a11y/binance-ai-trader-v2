@@ -306,7 +306,8 @@ class KlineArchiveStore:
                 return int(nxt.timestamp() * 1000)
         else:
             step = KlineIntegrityChecker(interval).interval_ms
-            next_open = lambda value: value + step
+            def next_open(value):
+                return value + step
 
         gaps = []
         for previous, current in zip(timestamps, timestamps[1:]):
