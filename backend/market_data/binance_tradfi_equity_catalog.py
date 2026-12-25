@@ -218,3 +218,29 @@ def build_catalog_snapshot(payload: dict[str, Any], *, observed_at_ms: int) -> d
             "until a sanitized live exchangeInfo response is captured. No contract is enabled."
         ),
     }
+
+
+def discover_usdt_individual_stock_perpetuals(payload: dict[str, Any]) -> tuple[EquityPerpetual, ...]:
+    """Extract Binance USDⓈ-M USDT-settled individual-equity perpetual candidates.
+
+    This is deliberately narrower than the TradFi catalog: it excludes USDC,
+    ETFs/funds, indices, commodities, FX and non-perpetual products. Public
+    exchangeInfo metadata is treated as candidate evidence, not proof that a
+    product is currently accessible to a particular account or region.
+    """
+    candidates = discover_listed_equity_perpetuals(payload)
+    result = []
+    for contract in candidates:
+        if contract.contract_type not in {"TRADIFI_PERPETUAL", "PERPETUAL"}:
+            continue
+        if (
+            not contract.symbol.endswith("USDT")
+            or contract.quote_asset != "USDT"
+            or contract.margin_asset != "USDT"
+            or contract.settlement_asset != "USDT"
+        ):
+            continue
+        if not contract.underlying_subtype:
+            continue
+        result.append(contract)
+    return tuple(sorted(result, key=lambda item: item.symbol))
