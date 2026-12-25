@@ -673,10 +673,25 @@ class UnifiedPortfolioPyramidLedger:
                 all_positions.append(other)
             all_positions.append(new_risk)
             all_positions.sort(key=lambda item: (item["asset_class"], item["symbol"], item["side"]))
+            try:
+                account_values = self._portfolio_account_values(
+                    db, now=now, target_position_id=position_id,
+                    target_mark=mark, target_fee_quote=float(fee_decimal),
+                    target_rate=float(risk["quote_to_base_rate"]),
+                )
+            except ValueError as error:
+                return {"status": "blocked", "reason": str(error), **blocked}
+            effective_equity = min(equity, account_values["equity_base"])
+            if effective_equity <= 0:
+                return {"status": "blocked", "reason": "nonpositive_unified_portfolio_equity", **blocked}
             risk_result = self.risk_manager.evaluate(
-                all_positions, equity,
-                available_buying_power_base=float((cash_balance - fee_decimal) * Decimal(str(risk["quote_to_base_rate"]))),
+                all_positions, effective_equity,
+                available_buying_power_base=account_values["buying_power_base"],
             )
+            risk_result["account_values"] = {
+                **account_values, "effective_equity_base": effective_equity,
+                "caller_equity_cap_base": equity,
+            }
             if not risk_result["allowed"]:
                 return {"status": "blocked", "reason": "unified_portfolio_risk_blocked",
                         "risk_result": risk_result, **blocked}
@@ -736,7 +751,10 @@ class UnifiedPortfolioPyramidLedger:
                 db, fee_currency, cash_balance - fee_decimal,
                 cash_reserved + margin_quote,
             )
-            success_payload = {"risk_result": risk_result, "risk_snapshot_hash": risk_hash}
+            success_payload = {
+                "risk_result": risk_result, "risk_snapshot_hash": risk_hash,
+                "portfolio_account_values": account_values,
+            }
             position_row = db.execute(
                 """SELECT p.*,s.add_count,s.base_notional,s.current_notional
                    FROM portfolio_risk_positions p
