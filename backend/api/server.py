@@ -43,19 +43,32 @@ def main():
         operator_keys = normalize_operator_keys(
             os.getenv("PAPER_ALERT_OPERATOR_KEYS")
         )
-        if operator_keys is not None:
+        admin_operator_keys = normalize_operator_keys(
+            os.getenv("PAPER_ADMIN_OPERATOR_KEYS")
+        )
+        all_operator_maps = [
+            item for item in (operator_keys, admin_operator_keys)
+            if item is not None
+        ]
+        for mapping in all_operator_maps:
             if any(
                 operator_secret == read_key
-                for operator_secret in operator_keys.values()
+                for operator_secret in mapping.values()
                 for read_key in api_keys
             ) or any(
                 operator_secret == admin_key
-                for operator_secret in operator_keys.values()
+                for operator_secret in mapping.values()
                 for admin_key in admin_keys
             ):
-                raise ValueError("告警操作员密钥必须与只读/管理员密钥不同")
+                raise ValueError("操作员密钥必须与只读/共享管理员密钥不同")
+        if operator_keys and admin_operator_keys and any(
+            alert_secret == admin_secret
+            for alert_secret in operator_keys.values()
+            for admin_secret in admin_operator_keys.values()
+        ):
+            raise ValueError("告警与管理员操作员必须使用不同密钥")
     except ValueError as error:
-        raise SystemExit(f"告警操作员密钥配置无效：{error}") from None
+        raise SystemExit(f"操作员密钥配置无效：{error}") from None
 
     try:
         rate_limit_requests = int(
@@ -91,7 +104,6 @@ def main():
         name="paper-runtime",
         daemon=False,
     )
-    runtime_thread.start()
 
     def status_provider():
         if runtime_error:
@@ -127,6 +139,7 @@ def main():
         api_keys=api_keys,
         admin_keys=admin_keys,
         operator_keys=operator_keys,
+        admin_operator_keys=admin_operator_keys,
         funding_history_store=funding_history_store,
         allowed_hosts=hosts,
         cors_origins=origins,
@@ -156,13 +169,18 @@ def main():
         name="paper-runtime-watchdog",
         daemon=True,
     )
-    watchdog.start()
     try:
+        # Build and validate the complete API/server configuration before
+        # starting the trading runtime thread; startup failures must not leave
+        # a background paper executor running without its control plane.
+        runtime_thread.start()
+        watchdog.start()
         server.run()
     finally:
         watchdog_stop.set()
         runtime.stop_event.set()
-        runtime_thread.join(timeout=15)
+        if runtime_thread.ident is not None:
+            runtime_thread.join(timeout=15)
         funding_history_store.close()
         if runtime_thread.is_alive():
             raise SystemExit("PaperTradingRuntime未能在15秒内正常停止")
