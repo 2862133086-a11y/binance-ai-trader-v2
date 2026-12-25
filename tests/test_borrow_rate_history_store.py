@@ -31,8 +31,8 @@ def test_borrow_rate_store_is_idempotent_and_supports_as_of_queries(tmp_path):
         ),
     ]
 
-    first = store.record_snapshots("BTCUSDT", snapshots, recorded_at=1_700_000_1000)
-    second = store.record_snapshots("BTCUSDT", snapshots, recorded_at=1_700_000_1001)
+    first = store.record_snapshots("BTCUSDT", snapshots, recorded_at=1_700_000_000.0)
+    second = store.record_snapshots("BTCUSDT", snapshots, recorded_at=1_700_000_001.0)
 
     assert first["inserted"] == 2
     assert second["inserted"] == 0
