@@ -187,6 +187,7 @@ class UnifiedPortfolioPyramidLedger:
             "account_equity_base": equity, "expected_version": expected_version,
         }
         digest = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        success_payload = None
         with self.ledger._transaction() as db:
             duplicate = db.execute("""SELECT payload_hash FROM portfolio_trend_pyramid_fills
                 WHERE event_id=? OR fill_id=?""", (event_id, fill_id)).fetchone()
@@ -269,8 +270,8 @@ class UnifiedPortfolioPyramidLedger:
                 current_notional=current_notional+? WHERE position_id=?""",
                 (add_notional, position_id))
             self.ledger._write_cash(db, "USDT", cash_balance - fee, cash_reserved)
-            return {"status": "success", "idempotent": False,
-                    "position": self.get_position(position_id),
-                    "risk_result": risk_result, "risk_snapshot_hash": risk_hash,
-                    "order_submission_enabled": False, "trading_authorized": False,
-                    "paper_only": True}
+            success_payload = {"risk_result": risk_result, "risk_snapshot_hash": risk_hash}
+        return {"status": "success", "idempotent": False,
+                "position": self.get_position(position_id), **success_payload,
+                "order_submission_enabled": False, "trading_authorized": False,
+                "paper_only": True}
