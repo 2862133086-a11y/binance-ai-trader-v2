@@ -1143,6 +1143,207 @@ class PaperTrader:
         }
 
     @_synchronized
+    def apply_partial_pyramid_add_fill(
+        self, order_id, fill_quantity, fill_price, *,
+        expected_order_version, event_id, unified_pyramid_ledger,
+        unified_pyramid_fill, event_time=None,
+    ):
+        """Commit a pyramid-add paper fill with its unified risk fill in one SQLite transaction."""
+        if self.state_store is None or not callable(
+            getattr(self.state_store, "commit_account_partial_fill", None)
+        ):
+            raise RuntimeError("pyramid add requires the shared SQLite paper state store")
+        if self.position is None:
+            raise ValueError("pyramid add requires an existing open paper position")
+        if not isinstance(order_id, str) or not order_id.strip():
+            raise ValueError("order_id invalid")
+        if not isinstance(event_id, str) or not event_id.strip():
+            raise ValueError("event_id invalid")
+        if not _valid_number(fill_quantity) or fill_quantity <= 0:
+            raise ValueError("fill_quantity must be finite and positive")
+        if not _valid_number(fill_price) or fill_price <= 0:
+            raise ValueError("fill_price must be finite and positive")
+        if isinstance(expected_order_version, bool) or not isinstance(expected_order_version, int) or expected_order_version < 0:
+            raise ValueError("expected_order_version invalid")
+        if not isinstance(unified_pyramid_fill, dict):
+            raise ValueError("unified_pyramid_fill must be a mapping")
+        if event_time is None:
+            timestamp = time.time()
+        elif not _valid_number(event_time) or event_time < 0:
+            raise ValueError("event_time invalid")
+        else:
+            timestamp = float(event_time)
+
+        order = self.state_store.get_order_for_account(self.account_key, order_id)
+        if order is None:
+            raise KeyError("pyramid add order missing or not owned by account")
+        if order.status not in {"SUBMITTED", "PARTIALLY_FILLED", "CANCEL_PENDING"}:
+            raise ValueError("pyramid add order status does not accept fills")
+        intent_record = self.state_store.get_order_intent(self.account_key, order_id)
+        if intent_record is None or intent_record["intent_type"] != "OPEN":
+            raise ValueError("pyramid add requires an immutable OPEN intent")
+        intent = intent_record["payload"]
+        current = self.position
+        if intent.get("pyramid_add") is not True:
+            raise ValueError("order intent is not explicitly marked pyramid_add")
+        if (
+            intent.get("position_identity") != current.position_id
+            or intent.get("pyramid_intent_id") != unified_pyramid_fill.get("intent_id")
+            or intent.get("symbol") != current.symbol
+            or intent.get("side") != current.side
+            or order.symbol != current.symbol
+            or order.side != ("BUY" if current.side == "long" else "SELL")
+        ):
+            raise ValueError("pyramid add order is not bound to the current position and intent")
+        if current.side == "short" and (
+            not self.allow_short or intent.get("short_approved") is not True
+        ):
+            raise ValueError("short pyramid add is not approved")
+        if (
+            isinstance(expected_order_version, bool)
+            or order.version != expected_order_version
+        ):
+            raise RuntimeError("paper pyramid order version is stale")
+
+        quantity = float(fill_quantity)
+        reference_price = float(fill_price)
+        execution_price = reference_price * (
+            1 + self.slippage_rate if order.side == "BUY"
+            else 1 - self.slippage_rate
+        )
+        stop = float(intent.get("stop_loss", 0))
+        if not _valid_number(stop) or stop <= 0:
+            raise ValueError("pyramid add intent stop_loss invalid")
+        if current.side == "long":
+            if stop <= current.stop_loss or stop >= execution_price:
+                raise ValueError("long pyramid stop must tighten above prior stop and below fill")
+            stop_execution_price = stop * (1 - self.slippage_rate)
+        else:
+            if stop >= current.stop_loss or stop <= execution_price:
+                raise ValueError("short pyramid stop must tighten below prior stop and above fill")
+            stop_execution_price = stop * (1 + self.slippage_rate)
+
+        if order.filled_quantity + quantity > order.quantity + 1e-12:
+            raise ValueError("pyramid add fill exceeds order remaining quantity")
+        old_notional = current.entry_price * current.quantity
+        added_notional = execution_price * quantity
+        new_quantity = current.quantity + quantity
+        average_entry = (old_notional + added_notional) / new_quantity
+        average_reference = (
+            current.entry_reference_price * current.quantity
+            + reference_price * quantity
+        ) / new_quantity
+        fill_fee = execution_price * quantity * self.fee_rate
+        fill_slippage = abs(execution_price - reference_price) * quantity
+        new_entry_fee = current.entry_fee + fill_fee
+        new_entry_slippage = current.entry_slippage + fill_slippage
+        new_balance = self.balance - fill_fee
+        if not _valid_number(new_balance) or new_balance < 0:
+            raise ValueError("paper account lacks cash for pyramid fill fee")
+
+        position_risk = unified_pyramid_ledger.get_position(current.position_id)
+        if position_risk is None:
+            raise ValueError("pyramid position is not registered in unified risk ledger")
+        risk_payload = position_risk["risk_position"]
+        if risk_payload.get("quote_currency") != "USDT":
+            raise ValueError("PaperTrader pyramid bridge currently requires USDT-quoted positions")
+        fx_rate = risk_payload.get("quote_to_base_rate")
+        if not _valid_number(fx_rate) or fx_rate <= 0:
+            raise ValueError("unified pyramid position has invalid base-currency FX rate")
+        if (
+            position_risk.get("symbol") != current.symbol
+            or position_risk.get("side") != current.side
+            or not math.isclose(position_risk.get("quantity", -1), current.quantity, rel_tol=1e-9, abs_tol=1e-12)
+            or not math.isclose(position_risk.get("average_entry_price", -1), current.entry_price, rel_tol=1e-9, abs_tol=1e-12)
+            or not math.isclose(position_risk.get("stop_price", -1), current.stop_loss, rel_tol=1e-9, abs_tol=1e-12)
+        ):
+            raise RuntimeError("paper position and unified risk position diverged; reconcile before pyramid add")
+
+        fill_args = {
+            "position_id": current.position_id,
+            "intent_id": intent["pyramid_intent_id"],
+            "intent_complete": math.isclose(
+                order.filled_quantity + quantity, order.quantity,
+                rel_tol=1e-9, abs_tol=1e-12,
+            ),
+            "event_id": event_id,
+            "fill_id": event_id,
+            "quantity": quantity,
+            "price": execution_price,
+            "mark_price": unified_pyramid_fill.get("mark_price"),
+            "mark_time_ms": unified_pyramid_fill.get("mark_time_ms"),
+            "proposed_stop_price": stop,
+            "fee_quote": fill_fee,
+            "accrued_costs_quote": (
+                current.entry_fee + current.entry_slippage
+                + new_entry_fee + new_entry_slippage
+                - current.entry_fee - current.entry_slippage
+            ),
+            "margin_increment_base": added_notional * float(fx_rate),
+            "account_equity_base": unified_pyramid_fill.get("account_equity_base"),
+            "expected_version": unified_pyramid_fill.get("expected_version"),
+            "portfolio_snapshot_id": unified_pyramid_fill.get("portfolio_snapshot_id"),
+        }
+        if "now_ms" in unified_pyramid_fill:
+            fill_args["now_ms"] = unified_pyramid_fill["now_ms"]
+        new_position = Position(**{
+            **asdict(current),
+            "quantity": new_quantity,
+            "entry_price": average_entry,
+            "stop_loss": stop,
+            "entry_fee": new_entry_fee,
+            "entry_reference_price": average_reference,
+            "entry_slippage": new_entry_slippage,
+        })
+        risk_amount = (
+            abs(average_entry - stop_execution_price) * new_quantity
+            + new_entry_fee
+            + stop_execution_price * new_quantity * self.fee_rate
+        )
+        approved_risk = self.account_risk_manager.last_approved_trade_risk
+        if approved_risk is None or risk_amount > approved_risk + 1e-9:
+            raise ValueError("paper account pyramid stop risk exceeds its previously approved risk")
+        previous_risk_state = self.account_risk_manager.snapshot()
+        try:
+            self.account_risk_manager.last_approved_trade_risk = risk_amount
+            self.account_risk_manager.record_equity(
+                self._estimate_liquidation_equity(
+                    new_balance, new_position, reference_price,
+                ),
+                has_open_position=True,
+            )
+            result = self._persist_state(
+                balance=new_balance,
+                position=new_position,
+                paper_order_id=order_id,
+                paper_order_version=expected_order_version,
+                paper_order_event_id=event_id,
+                paper_order_partial_fill_quantity=quantity,
+                paper_order_partial_fill_price=execution_price,
+                paper_order_event_time=timestamp,
+                unified_pyramid_ledger=unified_pyramid_ledger,
+                unified_pyramid_fill=fill_args,
+            )
+        except (ValueError, RuntimeError):
+            self.account_risk_manager.restore(previous_risk_state)
+            raise
+        if result and result.get("idempotent_replay"):
+            return {
+                "status": "duplicate", "order": result["order"],
+                "position": self.position, "balance": self.balance,
+            }
+        self.balance = new_balance
+        self.position = new_position
+        return {
+            "status": "partially_filled" if result["order"].status != "FILLED" else "filled",
+            "order": result["order"], "position": new_position,
+            "balance": new_balance, "fill_quantity": quantity,
+            "fill_price": execution_price, "fee": fill_fee,
+            "slippage": fill_slippage,
+            "unified_pyramid": result.get("unified_pyramid"),
+        }
+
+    @_synchronized
     def apply_partial_close_fill(
         self, order_id, fill_quantity, fill_price, *,
         expected_order_version, event_id, reason="manual", event_time=None,
