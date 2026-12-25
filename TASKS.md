@@ -642,3 +642,11 @@
 - 交易时段守卫已更正为区分 24/7 永续合约与底层股票交易时段；NO_TRADING 不代表永续合约停牌。默认策略仍仅允许 REGULAR，新时段需显式配置并通过 ORDERBOOK_EWMA 来源校验及额外跳空压力模型。
 - CI run 51791402512 自动化测试失败仅因旧测试仍要求 PERPETUAL 合约类型必须被拒绝；同轮 2770 项测试通过，覆盖率 82.46%，Docker、PWA、密钥扫描成功。已修正过时断言并补充标准 PERPETUAL 候选测试，等待新 CI 复验。
 - 新提交：d5b7503、336f1a6、5ace2dd、152e5a7、fd4c51c、cd99ee5、8e76162、4d82083、d4a118c、2428adb。
+
+
+### 2026-12-25 — TradFi 杠杆与费用来源再加固
+- 股票永续风险模型现显式检查项目杠杆上限 3x 与公开合约档位允许杠杆两者的较小值；Binance 官方股票永续页面说明交易所最高可达 10x，但项目模拟策略不直接采用交易所上限。
+- 风险模型只接受公共 contractInfo WS 保守归一化后的 margin tiers；费用只接受公开 Binance TradFi 费率表或明确标记的保守模拟假设；资金费只接受公开 fundingRate 历史。签名 USER_DATA 账户档位/用户佣金接口不调用。
+- margin tier 与 fee 输入必须有来源时间戳；超过 30 天拒绝，fundingInfo 超过 24 小时拒绝；Regular/Special 资金费、8 小时 interval 和 ±2% cap/floor 均逐合约校验。
+- 新提交：cb483c3（杠杆限制）、235ba0f（杠杆测试）、dc559ed（来源时间戳/公开数据限制）、f9acae4（来源测试）。
+- 前一轮 CI run 51791799401（提交 3f3e626）测试、Docker、PWA、Git 历史密钥扫描全部 success；本轮杠杆/来源更新待新 CI 验收。
