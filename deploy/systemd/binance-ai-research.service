@@ -1,0 +1,30 @@
+[Unit]
+Description=Binance AI Trader - Budgeted AI Research Worker (research only)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=binance-ai-research
+Group=binance-ai-research
+WorkingDirectory=/opt/binance-ai-trader-v2
+EnvironmentFile=/etc/binance-ai-trader/ai-research.env
+Environment=AI_RESEARCH_DB_PATH=/var/lib/binance-ai-research/research.sqlite3
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+StateDirectory=binance-ai-research
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/opt/binance-ai-trader-v2/.venv/bin/python -m backend.ai.worker_cli
+TimeoutStartSec=180
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=/var/lib/binance-ai-research
