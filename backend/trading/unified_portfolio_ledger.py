@@ -904,22 +904,22 @@ class UnifiedPaperPortfolioLedger:
         event_id: str,
         *,
         pair_id: str,
-        spot_closed_notional: str | int | Decimal,
-        perpetual_closed_notional: str | int | Decimal,
+        spot_closed_quantity: str | int | Decimal,
+        perpetual_closed_quantity: str | int | Decimal,
         cash_flows: list[dict],
     ) -> dict:
-        """Atomically close both simulated legs, book net cash flows and release unused reserve.
+        """Atomically close every recorded fill by quantity and book all cash flows.
 
-        Each cash flow requires event_id, amount, flow_type and reference_id.
-        This is a full-close operation; partial unwinds remain open and require
-        reconciliation rather than being silently treated as closed.
+        Entry fills must include immutable quantity and average-price details.
+        Partial exits are rejected; an emergency exit of a single filled leg is
+        supported when the peer leg has zero recorded quantity.
         """
         event_id = _event_id(event_id)
         if not isinstance(pair_id, str) or not pair_id.strip() or len(pair_id) > 128:
             raise ValueError("pair_id is invalid")
         pair_id = pair_id.strip()
-        spot_closed = _decimal(spot_closed_notional, "spot_closed_notional", nonnegative=True)
-        perp_closed = _decimal(perpetual_closed_notional, "perpetual_closed_notional", nonnegative=True)
+        spot_closed = _decimal(spot_closed_quantity, "spot_closed_quantity", nonnegative=True)
+        perp_closed = _decimal(perpetual_closed_quantity, "perpetual_closed_quantity", nonnegative=True)
         if spot_closed == 0 and perp_closed == 0:
             raise ValueError("at least one executed leg must be unwound")
         if not isinstance(cash_flows, list) or len(cash_flows) > 20:
@@ -951,42 +951,86 @@ class UnifiedPaperPortfolioLedger:
             })
         payload = {
             "pair_id": pair_id,
-            "spot_closed_notional": str(spot_closed),
-            "perpetual_closed_notional": str(perp_closed),
+            "spot_closed_quantity": str(spot_closed),
+            "perpetual_closed_quantity": str(perp_closed),
             "cash_flows": normalized_flows,
         }
         with self._transaction() as db:
             if self._existing_event_matches(db, event_id, payload):
                 existing = db.execute(
-                    "SELECT pair_id FROM portfolio_arbitrage_closures WHERE pair_id=? AND event_id=?",
+                    "SELECT pair_id FROM portfolio_arbitrage_closures_v2 WHERE pair_id=? AND event_id=?",
                     (pair_id, event_id),
                 ).fetchone()
                 if existing is not None:
                     return {"status": "duplicate", "pair_id": pair_id, "paper_only": True}
                 raise ValueError("close event exists without durable closure record")
             pair = db.execute(
-                "SELECT reservation_id,max_leg_mismatch,spot_filled,perpetual_filled,status "
+                "SELECT reservation_id,spot_filled,perpetual_filled,status "
                 "FROM portfolio_arbitrage_pairs WHERE pair_id=?",
                 (pair_id,),
             ).fetchone()
             if pair is None or pair["status"] not in {"opening", "balanced", "imbalanced"}:
                 raise ValueError("arbitrage pair is missing or already terminal")
-            spot_filled = Decimal(pair["spot_filled"])
-            perp_filled = Decimal(pair["perpetual_filled"])
-            if spot_filled <= 0 and spot_closed != 0:
-                raise ValueError("cannot close a spot leg without recorded exposure")
-            if perp_filled <= 0 and perp_closed != 0:
-                raise ValueError("cannot close a perpetual leg without recorded exposure")
-            tolerance = Decimal(pair["max_leg_mismatch"])
+            fill_rows = db.execute(
+                "SELECT d.fill_id,d.leg,d.quantity,d.average_price,d.notional,d.event_id,"
+                "f.event_id AS ledger_event_id,e.event_type,e.payload_json "
+                "FROM portfolio_arbitrage_leg_fill_details d "
+                "LEFT JOIN portfolio_fills f ON f.fill_id=d.fill_id "
+                "LEFT JOIN portfolio_events e ON e.event_id=d.event_id "
+                "WHERE d.pair_id=? ORDER BY d.created_at_ms,d.fill_id",
+                (pair_id,),
+            ).fetchall()
+            total_fill_count = db.execute(
+                "SELECT COUNT(*) FROM portfolio_fills WHERE reservation_id=?",
+                (pair["reservation_id"],),
+            ).fetchone()[0]
+            if len(fill_rows) != total_fill_count:
+                raise ValueError("every entry fill must have immutable quantity and price details before close")
+            quantities = {"spot": Decimal("0"), "perpetual": Decimal("0")}
+            notionals = {"spot": Decimal("0"), "perpetual": Decimal("0")}
+            for fill in fill_rows:
+                try:
+                    quantity = Decimal(fill["quantity"])
+                    price = Decimal(fill["average_price"])
+                    notional = Decimal(fill["notional"])
+                    fill_payload = json.loads(fill["payload_json"])
+                    if (
+                        fill["event_type"] != "arbitrage_leg_fill"
+                        or fill["ledger_event_id"] != fill["event_id"]
+                        or not quantity.is_finite() or quantity <= 0
+                        or not price.is_finite() or price <= 0
+                        or not notional.is_finite() or notional <= 0
+                        or abs(quantity * price - notional) > max(
+                            Decimal("0.00000001"), notional * Decimal("0.00000001")
+                        )
+                        or fill_payload.get("pair_id") != pair_id
+                        or fill_payload.get("leg") != fill["leg"]
+                        or Decimal(fill_payload.get("quantity")) != quantity
+                        or Decimal(fill_payload.get("average_price")) != price
+                        or Decimal(fill_payload.get("notional")) != notional
+                    ):
+                        raise ValueError("entry fill detail mismatch")
+                    quantities[fill["leg"]] += quantity
+                    notionals[fill["leg"]] += notional
+                except (TypeError, ValueError, InvalidOperation, json.JSONDecodeError):
+                    raise ValueError("entry fill quantity/price evidence is invalid") from None
             if (
-                (spot_filled > 0 and (
-                    spot_closed <= 0 or abs(spot_closed - spot_filled) / spot_filled > tolerance
-                ))
-                or (perp_filled > 0 and (
-                    perp_closed <= 0 or abs(perp_closed - perp_filled) / perp_filled > tolerance
-                ))
+                notionals["spot"] != Decimal(pair["spot_filled"])
+                or notionals["perpetual"] != Decimal(pair["perpetual_filled"])
             ):
-                raise ValueError("close notionals do not fully cover all recorded exposure")
+                raise ValueError("entry fill details do not reconcile to paired-leg notionals")
+            quantity_tolerance = Decimal("0.00000001")
+            for leg, closed_quantity in (
+                ("spot", spot_closed), ("perpetual", perp_closed),
+            ):
+                entry_quantity = quantities[leg]
+                if entry_quantity == 0 and closed_quantity != 0:
+                    raise ValueError(f"cannot close {leg} without recorded exposure")
+                if entry_quantity > 0 and (
+                    closed_quantity <= 0
+                    or abs(closed_quantity - entry_quantity) / entry_quantity > quantity_tolerance
+                ):
+                    raise ValueError(f"{leg} close quantity does not fully cover recorded exposure")
             reservation = db.execute(
                 "SELECT currency,remaining,status FROM portfolio_reservations WHERE reservation_id=?",
                 (pair["reservation_id"],),
@@ -1030,7 +1074,7 @@ class UnifiedPaperPortfolioLedger:
             if not self._claim_event(db, event_id, "arbitrage_pair_closed", payload):
                 raise ValueError("close event could not be claimed")
             db.execute(
-                "INSERT INTO portfolio_arbitrage_closures(pair_id,event_id,spot_closed_notional,perpetual_closed_notional,cash_flows_json,created_at_ms) VALUES(?,?,?,?,?,?)",
+                "INSERT INTO portfolio_arbitrage_closures_v2(pair_id,event_id,spot_closed_quantity,perpetual_closed_quantity,cash_flows_json,created_at_ms) VALUES(?,?,?,?,?,?)",
                 (pair_id, event_id, str(spot_closed), str(perp_closed), json.dumps(normalized_flows, sort_keys=True, separators=(",", ":")), self._now()),
             )
             self._write_cash(db, reservation["currency"], running_balance, reserved)
