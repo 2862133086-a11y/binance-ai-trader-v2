@@ -318,6 +318,12 @@ class UnifiedPaperPortfolioLedger:
                 "WHERE reservation_id=? ORDER BY created_at_ms,fill_id",
                 (row["reservation_id"],),
             ).fetchall()
+            fill_details = db.execute(
+                "SELECT fill_id,leg,quantity,average_price,notional,event_id,created_at_ms "
+                "FROM portfolio_arbitrage_leg_fill_details WHERE pair_id=? "
+                "ORDER BY created_at_ms,fill_id",
+                (pair_id.strip(),),
+            ).fetchall()
             closure = db.execute(
                 "SELECT event_id,spot_closed_quantity,perpetual_closed_quantity,"
                 "cash_flows_json,created_at_ms FROM portfolio_arbitrage_closures_v2 WHERE pair_id=?",
@@ -333,6 +339,7 @@ class UnifiedPaperPortfolioLedger:
                 **dict(row),
                 "reservation": dict(reservation) if reservation is not None else None,
                 "fills": [dict(fill) for fill in fills],
+                "fill_details": [dict(fill) for fill in fill_details],
                 "closure": closure_data,
                 "paper_only": True,
             }
