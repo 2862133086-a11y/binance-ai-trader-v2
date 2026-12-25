@@ -9,6 +9,7 @@ def test_paper_runtime_and_api_units_require_account_lease():
     ):
         content = Path(filename).read_text(encoding="utf-8")
         assert "Environment=PAPER_REQUIRE_ACCOUNT_LEASE=true" in content
+        assert "Environment=PAPER_REQUIRE_LOCAL_SQLITE_FILESYSTEM=true" in content
         assert "StateDirectoryMode=0700" in content
         assert "NoNewPrivileges=true" in content
         assert "ProtectSystem=strict" in content
