@@ -367,3 +367,49 @@ def test_partial_open_fill_read_only_filesystem_fails_closed(tmp_path):
     finally:
         tmp_path.chmod(0o700)
         database.chmod(0o600)
+
+
+def test_partial_open_after_loss_checks_full_order_risk_and_persists_cap(tmp_path):
+    store, trader = make_trader(tmp_path)
+    trader.account_risk_manager.can_open(trader.balance)
+    trader.account_risk_manager.consecutive_losses = 1
+    trader.account_risk_manager.last_approved_trade_risk = 2.0
+    submit_order(store, quantity=0.2)
+
+    first = fill(trader, qty=0.05, price=100, version=1, event_id="risk-fill-1")
+    assert first["status"] == "partially_filled"
+    approved_cap = trader.account_risk_manager.last_approved_trade_risk
+    assert approved_cap is not None
+    assert approved_cap < 2.0
+
+    second = fill(trader, qty=0.05, price=100, version=2, event_id="risk-fill-2")
+    assert second["status"] == "partially_filled"
+    assert trader.account_risk_manager.last_approved_trade_risk == pytest.approx(approved_cap)
+
+
+def test_partial_open_after_loss_rejects_full_order_risk_escalation(tmp_path):
+    store, trader = make_trader(tmp_path)
+    trader.account_risk_manager.can_open(trader.balance)
+    trader.account_risk_manager.consecutive_losses = 1
+    trader.account_risk_manager.last_approved_trade_risk = 0.2
+    submit_order(store, quantity=0.2)
+
+    with pytest.raises(ValueError, match="post_loss_risk_escalation_forbidden"):
+        fill(trader, qty=0.05, price=100, version=1, event_id="risk-reject")
+    assert trader.position is None
+    assert store.get_order("open-partial").filled_quantity == 0
+    assert trader.account_risk_manager.last_approved_trade_risk == pytest.approx(0.2)
+
+
+def test_partial_open_fill_cannot_exceed_persisted_approved_order_risk(tmp_path):
+    store, trader = make_trader(tmp_path)
+    submit_order(store, quantity=0.2)
+    fill(trader, qty=0.05, price=100, version=1, event_id="cap-fill-1")
+    approved_cap = trader.account_risk_manager.last_approved_trade_risk
+    with pytest.raises(ValueError, match="超过已批准订单风险预算"):
+        fill(
+            trader, qty=0.05, price=130, version=2,
+            event_id="cap-fill-2",
+        )
+    assert trader.position.quantity == pytest.approx(0.05)
+    assert trader.account_risk_manager.last_approved_trade_risk == pytest.approx(approved_cap)
