@@ -12,6 +12,7 @@ import sys
 from backend.market_data.binance_futures import (
     get_futures_24h_tickers,
     get_futures_leverage_context,
+    get_futures_contract_metadata,
 )
 from backend.market_data.kline_provider import BinanceKlineProvider
 from backend.strategy.altcoin_anomaly import analyze_altcoin_anomaly
@@ -41,6 +42,7 @@ class AltcoinAnomalyScanner:
         alert_score_threshold=60.0,
         ticker_source=None,
         leverage_context_source=None,
+        contract_metadata_source=None,
     ):
         if kline_provider is None:
             kline_provider = BinanceKlineProvider()
@@ -67,11 +69,14 @@ class AltcoinAnomalyScanner:
             leverage_context_source = get_futures_leverage_context
         if not callable(leverage_context_source):
             raise ValueError("leverage_context_source必须可调用")
+        if contract_metadata_source is not None and not callable(contract_metadata_source):
+            raise ValueError("contract_metadata_source必须可调用")
 
         self.kline_provider = kline_provider
         self.alert_score_threshold = float(alert_score_threshold)
         self.ticker_source = ticker_source
         self.leverage_context_source = leverage_context_source
+        self.contract_metadata_source = contract_metadata_source
 
     @staticmethod
     def _validate_symbol(symbol):
@@ -164,6 +169,7 @@ class AltcoinAnomalyScanner:
         limit=100,
         max_symbols=50,
         min_quote_volume=5_000_000,
+        min_listing_age_days=30,
         **analyzer_options,
     ):
         """从币安24小时统计筛选高流动性USDT山寨币，再顺序扫描。
@@ -199,6 +205,66 @@ class AltcoinAnomalyScanner:
                 "alerts": [],
                 "reason": "min_quote_volume必须是有限非负数字",
             }
+
+        if (
+            isinstance(min_listing_age_days, bool)
+            or not isinstance(min_listing_age_days, (int, float))
+            or not math.isfinite(float(min_listing_age_days))
+            or not 0 <= float(min_listing_age_days) <= 3650
+        ):
+            return {
+                "status": "error", "scanned": 0, "results": [], "alerts": [],
+                "reason": "min_listing_age_days必须在0到3650之间",
+            }
+
+        contract_by_symbol = None
+        if self.contract_metadata_source is not None:
+            try:
+                contract_result = self.contract_metadata_source()
+            except Exception as error:
+                return {
+                    "status": "error", "scanned": 0, "results": [], "alerts": [],
+                    "reason": f"合约元数据获取失败：{error}",
+                }
+            if (
+                not isinstance(contract_result, dict)
+                or contract_result.get("status") != "success"
+                or not isinstance(contract_result.get("data"), list)
+            ):
+                return {
+                    "status": "error", "scanned": 0, "results": [], "alerts": [],
+                    "reason": (
+                        contract_result.get("message", "合约元数据不可用")
+                        if isinstance(contract_result, dict)
+                        else "合约元数据格式无效"
+                    ),
+                }
+            contract_by_symbol = {}
+            for contract in contract_result["data"]:
+                if (
+                    not isinstance(contract, dict)
+                    or not isinstance(contract.get("symbol"), str)
+                    or contract["symbol"] != contract["symbol"].strip().upper()
+                    or not contract["symbol"].isalnum()
+                    or contract["symbol"] in contract_by_symbol
+                    or not isinstance(contract.get("tradable"), bool)
+                ):
+                    return {
+                        "status": "error", "scanned": 0, "results": [], "alerts": [],
+                        "reason": "合约元数据包含重复或无效记录",
+                    }
+                listing_age = contract.get("listing_age_days")
+                if listing_age is not None and (
+                    isinstance(listing_age, bool)
+                    or not isinstance(listing_age, (int, float))
+                    or not math.isfinite(float(listing_age))
+                    or listing_age < 0
+                ):
+                    return {
+                        "status": "error", "scanned": 0, "results": [], "alerts": [],
+                        "reason": f"{contract['symbol']}上市天数无效",
+                    }
+                contract_by_symbol[contract["symbol"]] = contract
 
         try:
             market_data = self.ticker_source()
@@ -296,14 +362,30 @@ class AltcoinAnomalyScanner:
             ):
                 continue
 
+            contract = None
+            if contract_by_symbol is not None:
+                contract = contract_by_symbol.get(symbol)
+                if contract is None or contract.get("tradable") is not True:
+                    continue
+                listing_age = contract.get("listing_age_days")
+                if listing_age is None or listing_age < min_listing_age_days:
+                    continue
+
             seen.add(symbol)
             candidates.append({
                 "symbol": symbol,
                 "quote_volume": float(quote_volume),
-                "price_change_percent": float(
-                    price_change_percent
-                ),
+                "price_change_percent": float(price_change_percent),
                 "last_price": float(last_price),
+                "listing_age_days": (
+                    contract.get("listing_age_days") if contract is not None else None
+                ),
+                "contract_status": (
+                    contract.get("status") if contract is not None else None
+                ),
+                "contract_type": (
+                    contract.get("contract_type") if contract is not None else None
+                ),
             })
 
         candidates.sort(
@@ -512,6 +594,7 @@ def main():
     parser.add_argument("--interval", default="5m")
     parser.add_argument("--limit", type=int, default=100)
     parser.add_argument("--max-symbols", type=int, default=20)
+    parser.add_argument("--minimum-listing-age-days", type=float, default=30)
     parser.add_argument(
         "--min-quote-volume",
         type=float,
@@ -519,11 +602,14 @@ def main():
     )
     args = parser.parse_args()
 
-    result = AltcoinAnomalyScanner().scan_market(
+    result = AltcoinAnomalyScanner(
+        contract_metadata_source=get_futures_contract_metadata,
+    ).scan_market(
         interval=args.interval,
         limit=args.limit,
         max_symbols=args.max_symbols,
         min_quote_volume=args.min_quote_volume,
+        min_listing_age_days=args.minimum_listing_age_days,
     )
     print(
         json.dumps(
