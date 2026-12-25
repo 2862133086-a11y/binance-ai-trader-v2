@@ -27,6 +27,10 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITLEAKS_ENABLE_COMMENTS: "false"
+          GITLEAKS_VERSION: "8.24.3"
+
+      - name: 扫描全部Git提交历史（不限制提交范围）
+        run: gitleaks detect --redact --verbose --exit-code=2
 
   test:
     runs-on: ubuntu-latest
