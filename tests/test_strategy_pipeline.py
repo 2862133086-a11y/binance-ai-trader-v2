@@ -121,6 +121,7 @@ def test_collect_fold_trades_maps_local_entry_indices_to_full_dataset():
             {
                 "fold": 1,
                 "warmup_start": 10,
+                "test_start": 20,
                 "test_end": 30,
                 "result": {
                     "trades": [
@@ -131,17 +132,18 @@ def test_collect_fold_trades_maps_local_entry_indices_to_full_dataset():
             {
                 "fold": 2,
                 "warmup_start": 30,
+                "test_start": 40,
                 "test_end": 50,
                 "result": {
                     "trades": [
-                        {"entry_index": 4, "net_pnl": -2, "fees": 0.5},
+                        {"entry_index": 12, "net_pnl": -2, "fees": 0.5},
                     ],
                 },
             },
         ],
     })
 
-    assert [item["entry_index"] for item in result] == [22, 34]
+    assert [item["entry_index"] for item in result] == [22, 42]
     assert [item["walk_forward_fold"] for item in result] == [1, 2]
 
 
@@ -154,6 +156,7 @@ def test_collect_fold_trades_rejects_invalid_local_entry_index():
             "folds": [{
                 "fold": 1,
                 "warmup_start": 10,
+                "test_start": 15,
                 "test_end": 20,
                 "result": {"trades": [{"entry_index": 10}]},
             }],
