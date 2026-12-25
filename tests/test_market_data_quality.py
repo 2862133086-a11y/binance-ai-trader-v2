@@ -151,3 +151,32 @@ def test_quality_report_rejects_invalid_time_range(tmp_path):
     stores = make_data(tmp_path)
     with pytest.raises(ValueError, match="不能晚于"):
         report(stores, start_time_ms=END, end_time_ms=BASE)
+
+
+def test_quality_report_detects_archive_payload_hash_tampering(tmp_path):
+    import json
+    import sqlite3
+
+    stores = make_data(tmp_path)
+    klines = stores[0]
+    with sqlite3.connect(klines.database_path) as db:
+        row = db.execute(
+            """SELECT payload_json FROM archived_klines
+               WHERE market='spot' AND symbol='BTCUSDT' ORDER BY open_time LIMIT 1"""
+        ).fetchone()
+        candle = json.loads(row[0])
+        candle["close"] += 0.25
+        db.execute(
+            """UPDATE archived_klines SET payload_json=?
+               WHERE market='spot' AND symbol='BTCUSDT' AND open_time=?""",
+            (
+                json.dumps(candle, sort_keys=True, separators=(",", ":")),
+                candle["open_time"],
+            ),
+        )
+
+    result = report(stores)
+    assert result["status"] == "error"
+    assert "KLINE_ARCHIVE_HASH_INVALID" in {
+        item["code"] for item in result["alerts"]
+    }
