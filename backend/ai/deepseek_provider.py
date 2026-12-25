@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import os
+import time
 from typing import Any
 
 import httpx
@@ -45,6 +46,7 @@ class DeepSeekResearchProvider:
             "max_tokens": self._config.max_output_tokens,
             "stream": False,
         }
+        started = time.perf_counter()
         try:
             response = self._client.post(
                 DEEPSEEK_CHAT_URL,
@@ -81,9 +83,11 @@ class DeepSeekResearchProvider:
         usage = data.get("usage", {})
         if not isinstance(usage, dict):
             usage = {}
+        latency_ms = (time.perf_counter() - started) * 1000
         return {
             "status": "success",
             "provider": "deepseek",
+            "latency_ms": round(latency_ms, 3),
             "model": data.get("model", self._config.model),
             "text": text.strip(),
             "usage": {
