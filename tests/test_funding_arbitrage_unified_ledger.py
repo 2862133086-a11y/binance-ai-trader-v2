@@ -107,23 +107,19 @@ def test_bridge_persists_paired_leg_state_in_the_shared_ledger(tmp_path):
     assert state["cash"]["USDT"]["reserved"] == "40"
 
 
-def test_incomplete_pair_cancel_releases_only_unfilled_shared_cash_and_is_idempotent(tmp_path):
+def test_unfilled_pair_cancel_releases_shared_cash_and_is_idempotent(tmp_path):
     bridge = make_bridge(tmp_path)
     bridge.reserve_entry(event_id="cancel-reserve", reservation_id="cancel-order", amount="100")
     bridge.create_pair(event_id="cancel-create", pair_id="cancel-pair",
                        reservation_id="cancel-order", symbol="BTCUSDT")
-    bridge.record_leg_fill(event_id="cancel-spot-fill", pair_id="cancel-pair",
-                           leg="spot", fill_id="cancel-spot-1",
-                           notional="50", cash_consumption="40")
-
     cancelled = bridge.cancel_pair(event_id="cancel-event", pair_id="cancel-pair",
                                    reason="perpetual_leg_rejected")
     assert cancelled["status"] == "cancelled"
-    assert cancelled["released_amount"] == "60"
+    assert cancelled["released_amount"] == "100"
     snapshot = bridge.snapshot()
-    assert snapshot["cash"]["USDT"]["balance"] == "160"
+    assert snapshot["cash"]["USDT"]["balance"] == "200"
     assert snapshot["cash"]["USDT"]["reserved"] == "0"
-    assert snapshot["cash"]["USDT"]["available"] == "160"
+    assert snapshot["cash"]["USDT"]["available"] == "200"
     assert snapshot["reservations"][0]["status"] == "released"
 
     replay = bridge.cancel_pair(event_id="cancel-event", pair_id="cancel-pair",
@@ -147,3 +143,15 @@ def test_pair_cancel_rejects_balanced_pair_and_preserves_reservation(tmp_path):
         bridge.cancel_pair(event_id="invalid-balanced-cancel", pair_id="balanced-pair",
                            reason="should_not_cancel_balanced_pair")
     assert bridge.snapshot()["cash"]["USDT"]["reserved"] == "20"
+
+
+def test_pair_with_executed_single_leg_cannot_be_cancelled_without_unwind(tmp_path):
+    bridge = make_bridge(tmp_path)
+    bridge.reserve_entry(event_id="risk-reserve", reservation_id="risk-order", amount="100")
+    bridge.create_pair(event_id="risk-create", pair_id="risk-pair", reservation_id="risk-order", symbol="BTCUSDT")
+    bridge.record_leg_fill(event_id="risk-spot", pair_id="risk-pair", leg="spot", fill_id="risk-spot-fill", notional="50", cash_consumption="40")
+    before = bridge.snapshot()
+    with pytest.raises(ValueError, match="executed exposure"):
+        bridge.cancel_pair(event_id="unsafe-cancel", pair_id="risk-pair", reason="perpetual_leg_rejected")
+    assert bridge.snapshot() == before
+    assert bridge.snapshot()["cash"]["USDT"]["reserved"] == "60"
