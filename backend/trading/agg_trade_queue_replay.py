@@ -143,7 +143,7 @@ def replay_limit_queue_from_agg_trades(
         "source": "binance_public_aggTrade",
         "warning": (
             "成交量来自历史公开聚合成交；前置队列数量仍是研究假设，未包含同价位排队优先级变化、"
-            "隐藏流动性及订单撤改单历史，不代表真实可成交保证。"
+            "隐藏流动性、RPI订单聚合和订单撤改单历史，不代表普通订单簿可见主动流量或真实可成交保证。"
             + ("；观测到聚合成交ID跳号，可能存在未覆盖事件，成交量估算需谨慎。" if id_gaps else "")
         ),
     }
