@@ -20,6 +20,7 @@ This document defines the required architecture; it is not evidence that the led
 - Conversion must be atomic and idempotent. A repeated event ID cannot create funds twice.
 - Portfolio NAV may be displayed in a reporting currency only using timestamped FX marks with explicit valuation source and staleness checks. Missing/stale FX data makes the relevant valuation unavailable and blocks new risk-increasing allocations.
 - All reservations, releases, settlements and fees must be atomic against the same account version so crypto and equity workers cannot spend the same cash concurrently.
+- Paper fills consume reserved cash through an atomic, idempotent settlement event. Both ledger event IDs and venue/simulator fill IDs are unique; replaying a fill cannot debit the portfolio twice. Partial fills reduce the reservation remainder, and unused cash is released on cancellation/expiry.
 
 ## Shared portfolio controls
 
