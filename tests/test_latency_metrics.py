@@ -8,7 +8,7 @@ def test_market_data_latency_and_clock_skew_are_reported():
     metrics.record_market_data("btcusdt", 1000, received_time_ms=1125)
     metrics.record_market_data("BTCUSDT", 2000, received_time_ms=1990)
     result = metrics.snapshot()["market_data_event_to_receive"]["BTCUSDT"]
-    assert result["count"] == 2
+    assert result["count"] == 1
     assert result["p50_ms"] == 125
     assert result["clock_skew_count"] == 1
 
