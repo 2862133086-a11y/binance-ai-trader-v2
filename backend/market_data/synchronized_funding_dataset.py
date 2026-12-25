@@ -315,6 +315,9 @@ def build_synchronized_funding_dataset(
             "missing_candles_filled": 0,
             "funding_event_count": len(funding_events),
             "borrow_rate_coverage_percent": metadata["borrow_rate_coverage_percent"],
+            "borrow_availability_coverage_candles": metadata[
+                "borrow_availability_coverage_candles"
+            ],
         },
     }
 
