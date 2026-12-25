@@ -243,6 +243,47 @@ class AccountRiskManager:
         self.last_equity_timestamp_ms = last_equity_timestamp_ms
         self.daily_attribution_complete = daily_attribution_complete
 
+    def record_equity(self, account_equity, now=None, *, has_open_position=False):
+        """记录含未实现盈亏和预计平仓成本的账户权益，按UTC日切分净值变化。"""
+        if not _valid_number(account_equity):
+            raise ValueError("账户权益必须是有限数字")
+        if not isinstance(has_open_position, bool):
+            raise ValueError("has_open_position必须是布尔值")
+        try:
+            equity = float(account_equity)
+            current_time = self._utc_now(now)
+            timestamp_ms = int(current_time.timestamp() * 1000)
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError("账户权益盯市参数无效") from None
+
+        if not self.equity_tracking_enabled:
+            # 兼容旧版仅记录已实现盈亏的状态，升级时保留当日既有盈亏。
+            if self.current_day == current_time.date() and self.day_start_balance is not None:
+                self.day_start_balance = equity - self.daily_net_pnl
+            else:
+                self.day_start_balance = equity
+            self.equity_tracking_enabled = True
+
+        self._rollover(
+            current_time, equity, has_open_position=has_open_position,
+        )
+        if self.day_start_balance is None:
+            self.day_start_balance = equity
+        daily_net_pnl = math.fsum((equity, -self.day_start_balance))
+        if not math.isfinite(daily_net_pnl):
+            raise ValueError("账户当日盯市盈亏计算结果无效")
+
+        self.daily_net_pnl = daily_net_pnl
+        self.last_equity = equity
+        self.last_equity_timestamp_ms = timestamp_ms
+        self._update_halt_state()
+        return {
+            "daily_net_pnl": self.daily_net_pnl,
+            "daily_attribution_complete": self.daily_attribution_complete,
+            "halted": self.daily_halted,
+            "reason": self.halt_reason or "账户权益盯市更新",
+        }
+
     def can_open(self, account_balance, now=None):
         """检查账户是否允许开设新仓位。"""
 
@@ -261,8 +302,11 @@ class AccountRiskManager:
                 "reason": "账户风险检查参数无效",
             }
 
-        self._rollover(current_time, balance)
-        self._update_halt_state()
+        if self.equity_tracking_enabled:
+            self.record_equity(balance, current_time, has_open_position=False)
+        else:
+            self._rollover(current_time, balance)
+            self._update_halt_state()
 
         if self.daily_halted:
             return {
@@ -293,17 +337,18 @@ class AccountRiskManager:
 
         self._rollover(current_time)
 
-        try:
-            daily_net_pnl = math.fsum(
-                (self.daily_net_pnl, pnl)
-            )
-        except (OverflowError, ValueError):
-            raise ValueError("当日累计盈亏计算异常") from None
+        if not self.equity_tracking_enabled:
+            try:
+                daily_net_pnl = math.fsum(
+                    (self.daily_net_pnl, pnl)
+                )
+            except (OverflowError, ValueError):
+                raise ValueError("当日累计盈亏计算异常") from None
 
-        if not math.isfinite(daily_net_pnl):
-            raise ValueError("当日累计盈亏计算结果无效")
+            if not math.isfinite(daily_net_pnl):
+                raise ValueError("当日累计盈亏计算结果无效")
 
-        self.daily_net_pnl = daily_net_pnl
+            self.daily_net_pnl = daily_net_pnl
 
         if pnl < 0:
             self.consecutive_losses += 1
