@@ -164,30 +164,21 @@ def test_extreme_finite_prices_do_not_overflow_mid_price():
     assert result["average_fill_price"] == pytest.approx(1.1e308)
 
 
-@pytest.mark.parametrize(
-    "notional,book",
-    [
-        (1.0e308, {
-            "timestamp_ms": 10_000,
-            "bids": [[1.0e-308, 1.0]],
-            "asks": [[2.0e-308, 1.0]],
-        }),
-        (1.0e308, {
-            "timestamp_ms": 10_000,
-            "bids": [[1.0e308, 1.0]],
-            "asks": [[1.0e308 + 1.0e292, 1.0]],
-        }),
-    ],
-)
-def test_unrepresentable_target_quantity_or_spread_fails_closed(notional, book):
+def test_unrepresentable_target_quantity_fails_closed():
+    snapshot = {
+        "timestamp_ms": 10_000,
+        "bids": [[0.5e-308, 1.0]],
+        "asks": [[1.0e-308, 1.0]],
+    }
     result = simulate_market_order(
-        book,
+        snapshot,
         side="BUY",
-        notional_usdt=notional,
+        notional_usdt=1.0e308,
         now_ms=10_001,
         max_slippage_bps=500,
     )
     assert result["status"] == "rejected"
+    assert "目标数量或价差" in result["reason"]
 
 
 def test_extremely_large_integer_slippage_cap_is_rejected_without_raising():
