@@ -123,7 +123,7 @@
 - [x] CI 覆盖率报告与门槛；最近一次已记录的整体覆盖率门槛为 80%，核心风险/交易模块设独立门槛。
 - [x] Ruff 基础静态检查、pip-audit、Trivy CRITICAL/HIGH 阻断、CycloneDX SBOM 工件。
 - [x] Docker smoke test、模拟模式安全扫描、敏感字段日志脱敏工具初版。
-- [x] CHANGELOG、版本发布/回滚流程、SQLite 备份和只恢复到新路径的校验 CLI。
+- [x] 版本发布/回滚流程、SQLite 备份和只恢复到新路径的校验 CLI；开发变更日志统一保存在本文件。
 - [~] 依赖 wheel 哈希锁定、完整 lint/格式/类型检查、所有日志 Handler 统一脱敏、异地备份和恢复演练。
 
 ### 4.2 行情与数据质量
