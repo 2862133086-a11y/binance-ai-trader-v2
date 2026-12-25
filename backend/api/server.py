@@ -8,7 +8,7 @@ import uvicorn
 
 from backend.security.redaction import install_secret_redaction
 
-from backend.api.app import create_app
+from backend.api.app import create_app, normalize_key_ring
 from backend.market_data.funding_arbitrage_history_store import (
     FundingArbitrageHistoryStore,
 )
@@ -19,10 +19,23 @@ from backend.trading.paper_runtime import (
 
 def main():
     install_secret_redaction()
-    api_key = os.getenv("PAPER_API_KEY", "")
-    admin_key = os.getenv("PAPER_ADMIN_KEY", "")
-    if len(api_key) < 24 or len(admin_key) < 24:
-        raise SystemExit("启动API前必须配置至少24字符的PAPER_API_KEY和PAPER_ADMIN_KEY")
+    try:
+        api_keys = normalize_key_ring(
+            os.getenv("PAPER_API_KEYS"),
+            os.getenv("PAPER_API_KEY"),
+            "PAPER_API_KEYS",
+        )
+        admin_keys = normalize_key_ring(
+            os.getenv("PAPER_ADMIN_KEYS"),
+            os.getenv("PAPER_ADMIN_KEY"),
+            "PAPER_ADMIN_KEYS",
+        )
+    except ValueError as error:
+        raise SystemExit(f"API密钥配置无效：{error}") from None
+    if not api_keys or not admin_keys:
+        raise SystemExit("启动API前必须配置PAPER_API_KEYS/PAPER_ADMIN_KEYS，或旧版单密钥变量")
+    if any(left == right for left in api_keys for right in admin_keys):
+        raise SystemExit("只读API密钥与管理员密钥必须不同")
 
     config = PaperRuntimeConfig.from_env()
     runtime = PaperTradingRuntime(config)
@@ -73,8 +86,8 @@ def main():
     application = create_app(
         service=runtime.service,
         runtime_status_provider=status_provider,
-        api_key=api_key,
-        admin_key=admin_key,
+        api_keys=api_keys,
+        admin_keys=admin_keys,
         funding_history_store=funding_history_store,
         allowed_hosts=hosts,
         cors_origins=origins,

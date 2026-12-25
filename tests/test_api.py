@@ -3,9 +3,10 @@
 from types import SimpleNamespace
 import time
 
+import pytest
 from fastapi.testclient import TestClient
 
-from backend.api.app import create_app
+from backend.api.app import create_app, normalize_key_ring
 
 
 READ_KEY = "r" * 32
@@ -54,6 +55,51 @@ class FakeService:
 
 def auth(key):
     return {"Authorization": f"Bearer {key}"}
+
+
+def test_api_and_admin_key_rings_accept_old_and_new_keys_during_rotation():
+    old_read = "p" * 32
+    new_admin = "b" * 32
+    service = FakeService()
+    client = TestClient(create_app(
+        service=service,
+        api_keys=(READ_KEY, old_read),
+        admin_keys=(ADMIN_KEY, new_admin),
+    ))
+
+    for key in (READ_KEY, old_read):
+        response = client.get("/api/v1/runtime/status", headers=auth(key))
+        assert response.status_code == 200
+
+    for index, key in enumerate((ADMIN_KEY, new_admin)):
+        response = client.post(
+            "/api/v1/paper/pause",
+            headers={**auth(key), "X-Operator-ID": f"rotating-admin-{index}"},
+            json={"reason": "rotation test"},
+        )
+        assert response.status_code == 200
+
+
+def test_key_ring_validation_rejects_duplicates_short_keys_and_cross_role_reuse():
+    with pytest.raises(ValueError, match="重复"):
+        normalize_key_ring([READ_KEY, READ_KEY], label="PAPER_API_KEYS")
+    with pytest.raises(ValueError, match="至少24个字符"):
+        normalize_key_ring(["short"], label="PAPER_API_KEYS")
+    with pytest.raises(ValueError, match="不同密钥"):
+        create_app(api_keys=[READ_KEY], admin_keys=[READ_KEY])
+    with pytest.raises(ValueError, match="不能同时设置"):
+        create_app(api_key=READ_KEY, api_keys=[READ_KEY], admin_key=ADMIN_KEY)
+
+
+def test_key_ring_environment_variable_overrides_legacy_key_and_supports_fallback():
+    assert normalize_key_ring(
+        "new-" + "n" * 24 + ",old-" + "o" * 24,
+        "legacy-" + "l" * 24,
+        "PAPER_API_KEYS",
+    ) == ("new-" + "n" * 24, "old-" + "o" * 24)
+    assert normalize_key_ring(
+        None, "legacy-" + "l" * 24, "PAPER_API_KEYS"
+    ) == ("legacy-" + "l" * 24,)
 
 
 def test_health_is_public_but_protected_routes_require_authentication():

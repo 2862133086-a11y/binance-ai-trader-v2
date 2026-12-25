@@ -17,7 +17,7 @@
    - `PAPER_RUNTIME_ENABLED=true`
    - `PAPER_RUNTIME_EXECUTE=false`
    - `PAPER_RUNTIME_SYMBOLS=BTCUSDT,ETHUSDT`
-   - `PAPER_API_KEY=`与`PAPER_ADMIN_KEY=`：两个不同的高熵随机密钥，各至少24字符
+   - `PAPER_API_KEYS=`与`PAPER_ADMIN_KEYS=`：两个不同角色的密钥环，逗号分隔，每环最多5把，每把至少24字符；旧版`PAPER_API_KEY`/`PAPER_ADMIN_KEY`仍可作为回退
    - `API_ALLOWED_HOSTS=localhost,127.0.0.1`
    - `API_HOST=127.0.0.1`
 4. 确保环境文件权限为`0600`，目录权限为`0700`，文件归属`root:binance-trader`。
@@ -34,8 +34,8 @@ sudo systemctl status binance-paper-api.service
 
 ## API权限
 
-- `PAPER_API_KEY`只允许读取运行状态、行情健康、模拟账户和订单。
-- `PAPER_ADMIN_KEY`单独用于暂停/恢复新开仓。
+- `PAPER_API_KEYS`只允许读取运行状态、行情健康、模拟账户和订单；`PAPER_ADMIN_KEYS`单独用于暂停/恢复新开仓。
+- 轮换时先将新旧密钥同时放入对应密钥环并受控重启，验证新密钥可用后，再移除旧密钥并再次重启。密钥环不支持在线热更新。
 - 暂停只阻止新开仓，不自动撤单、不强制平仓；已有订单和仓位必须人工复核。
 - API不提供真实交易下单路由。实盘凭证不应配置在此服务中。
 
