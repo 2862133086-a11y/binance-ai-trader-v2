@@ -1,0 +1,372 @@
+"""Single-account multi-currency paper portfolio cash ledger.
+
+This is a paper-only accounting primitive. It never connects to a broker or
+submits orders. Crypto/equity execution integration is intentionally separate.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import sqlite3
+import time
+from contextlib import contextmanager
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+from typing import Any
+
+
+_CURRENCY = re.compile(r"^[A-Z]{3,10}$")
+_ASSET_CLASSES = {"crypto", "us_equity"}
+
+
+def _decimal(value: Any, field: str, *, positive: bool = False, nonnegative: bool = False) -> Decimal:
+    if isinstance(value, bool) or not isinstance(value, (str, int, Decimal)):
+        raise ValueError(f"{field} must be a decimal string, integer or Decimal")
+    try:
+        result = Decimal(str(value))
+    except (InvalidOperation, ValueError):
+        raise ValueError(f"{field} must be a finite decimal") from None
+    if not result.is_finite():
+        raise ValueError(f"{field} must be a finite decimal")
+    if positive and result <= 0:
+        raise ValueError(f"{field} must be greater than zero")
+    if nonnegative and result < 0:
+        raise ValueError(f"{field} cannot be negative")
+    return result
+
+
+def _currency(value: Any, field: str) -> str:
+    if not isinstance(value, str) or not _CURRENCY.fullmatch(value):
+        raise ValueError(f"{field} must be an uppercase currency code")
+    return value
+
+
+def _event_id(value: Any) -> str:
+    if not isinstance(value, str) or not value.strip() or len(value) > 128:
+        raise ValueError("event_id must be a non-empty string of at most 128 chars")
+    return value.strip()
+
+
+class UnifiedPaperPortfolioLedger:
+    """One account identity, currency cash sub-ledgers and atomic reservations."""
+
+    def __init__(
+        self,
+        database_path: str | Path,
+        *,
+        account_id: str = "paper-main",
+        initial_usdt: str | int | Decimal = "200",
+        clock_ms=None,
+    ):
+        if not isinstance(database_path, (str, Path)) or not str(database_path).strip():
+            raise ValueError("database_path must be a valid path")
+        if not isinstance(account_id, str) or not account_id.strip() or len(account_id) > 128:
+            raise ValueError("account_id is invalid")
+        initial = _decimal(initial_usdt, "initial_usdt", positive=True)
+        if initial != Decimal("200"):
+            raise ValueError("the configured initial simulated capital must remain 200 USDT")
+        self.database_path = str(database_path)
+        if self.database_path != ":memory:":
+            Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
+        self.account_id = account_id.strip()
+        self._clock_ms = clock_ms or (lambda: int(time.time() * 1000))
+        self._initialize()
+
+    @contextmanager
+    def _connect(self):
+        db = sqlite3.connect(self.database_path, timeout=10, isolation_level=None)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys=ON")
+        db.execute("PRAGMA busy_timeout=10000")
+        try:
+            yield db
+        finally:
+            db.close()
+
+    @contextmanager
+    def _transaction(self):
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                yield db
+                db.execute("COMMIT")
+            except Exception:
+                db.execute("ROLLBACK")
+                raise
+
+    def _initialize(self):
+        with self._connect() as db:
+            if self.database_path != ":memory:":
+                for attempt in range(20):
+                    try:
+                        db.execute("PRAGMA journal_mode=WAL")
+                        break
+                    except sqlite3.OperationalError as error:
+                        if "locked" not in str(error).lower() or attempt == 19:
+                            raise
+                        time.sleep(min(0.025 * (attempt + 1), 0.25))
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS portfolio_identity (
+                    singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+                    account_id TEXT NOT NULL UNIQUE,
+                    created_at_ms INTEGER NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS portfolio_cash (
+                    currency TEXT PRIMARY KEY,
+                    balance TEXT NOT NULL,
+                    reserved TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS portfolio_reservations (
+                    reservation_id TEXT PRIMARY KEY,
+                    asset_class TEXT NOT NULL CHECK(asset_class IN ('crypto','us_equity')),
+                    currency TEXT NOT NULL,
+                    amount TEXT NOT NULL,
+                    remaining TEXT NOT NULL,
+                    status TEXT NOT NULL CHECK(status IN ('open','released','consumed')),
+                    created_at_ms INTEGER NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS portfolio_events (
+                    event_id TEXT PRIMARY KEY,
+                    event_type TEXT NOT NULL,
+                    payload_hash TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    created_at_ms INTEGER NOT NULL
+                );
+                CREATE TRIGGER IF NOT EXISTS portfolio_events_no_update
+                BEFORE UPDATE ON portfolio_events BEGIN
+                    SELECT RAISE(ABORT, 'portfolio events are immutable');
+                END;
+                CREATE TRIGGER IF NOT EXISTS portfolio_events_no_delete
+                BEFORE DELETE ON portfolio_events BEGIN
+                    SELECT RAISE(ABORT, 'portfolio events are immutable');
+                END;
+            """)
+        with self._transaction() as db:
+            identity = db.execute(
+                "SELECT account_id FROM portfolio_identity WHERE singleton=1"
+            ).fetchone()
+            if identity is None:
+                db.execute(
+                    "INSERT INTO portfolio_identity(singleton,account_id,created_at_ms) VALUES(1,?,?)",
+                    (self.account_id, self._now()),
+                )
+                db.execute(
+                    "INSERT INTO portfolio_cash(currency,balance,reserved) VALUES('USDT','200','0')"
+                )
+            elif identity["account_id"] != self.account_id:
+                raise ValueError("database already belongs to a different unified account")
+
+    def _now(self) -> int:
+        value = self._clock_ms()
+        if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+            raise ValueError("clock_ms must return a positive integer")
+        return value
+
+    @staticmethod
+    def _payload_hash(payload: dict) -> tuple[str, str]:
+        encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+        return hashlib.sha256(encoded.encode("utf-8")).hexdigest(), encoded
+
+    def _claim_event(self, db, event_id: str, event_type: str, payload: dict) -> bool:
+        digest, encoded = self._payload_hash(payload)
+        existing = db.execute(
+            "SELECT payload_hash FROM portfolio_events WHERE event_id=?", (event_id,)
+        ).fetchone()
+        if existing is not None:
+            if existing["payload_hash"] != digest:
+                raise ValueError("event_id was already used with a different payload")
+            return False
+        db.execute(
+            "INSERT INTO portfolio_events(event_id,event_type,payload_hash,payload_json,created_at_ms) VALUES(?,?,?,?,?)",
+            (event_id, event_type, digest, encoded, self._now()),
+        )
+        return True
+
+    @staticmethod
+    def _cash_row(db, currency: str):
+        row = db.execute(
+            "SELECT balance,reserved FROM portfolio_cash WHERE currency=?", (currency,)
+        ).fetchone()
+        if row is None:
+            db.execute(
+                "INSERT INTO portfolio_cash(currency,balance,reserved) VALUES(?,?,?)",
+                (currency, "0", "0"),
+            )
+            return Decimal("0"), Decimal("0")
+        return Decimal(row["balance"]), Decimal(row["reserved"])
+
+    @staticmethod
+    def _write_cash(db, currency: str, balance: Decimal, reserved: Decimal):
+        if balance < 0 or reserved < 0 or reserved > balance:
+            raise ValueError("cash ledger invariant violated")
+        db.execute(
+            "INSERT INTO portfolio_cash(currency,balance,reserved) VALUES(?,?,?) "
+            "ON CONFLICT(currency) DO UPDATE SET balance=excluded.balance,reserved=excluded.reserved",
+            (currency, str(balance), str(reserved)),
+        )
+
+    def snapshot(self) -> dict:
+        with self._connect() as db:
+            identity = db.execute(
+                "SELECT account_id FROM portfolio_identity WHERE singleton=1"
+            ).fetchone()
+            cash_rows = db.execute(
+                "SELECT currency,balance,reserved FROM portfolio_cash ORDER BY currency"
+            ).fetchall()
+            reservations = db.execute(
+                "SELECT reservation_id,asset_class,currency,amount,remaining,status "
+                "FROM portfolio_reservations ORDER BY created_at_ms,reservation_id"
+            ).fetchall()
+            return {
+                "account_id": identity["account_id"],
+                "cash": {
+                    row["currency"]: {
+                        "balance": row["balance"],
+                        "reserved": row["reserved"],
+                        "available": str(Decimal(row["balance"]) - Decimal(row["reserved"])),
+                    }
+                    for row in cash_rows
+                },
+                "reservations": [dict(row) for row in reservations],
+                "paper_only": True,
+            }
+
+    def convert_fx(
+        self,
+        event_id: str,
+        *,
+        from_currency: str,
+        to_currency: str,
+        debit_amount: str | int | Decimal,
+        rate: str | int | Decimal,
+        fee_amount: str | int | Decimal = "0",
+        quote_source: str,
+        quote_timestamp_ms: int,
+        executed_at_ms: int | None = None,
+        max_quote_age_ms: int = 30_000,
+    ) -> dict:
+        event_id = _event_id(event_id)
+        source = _currency(from_currency, "from_currency")
+        target = _currency(to_currency, "to_currency")
+        debit = _decimal(debit_amount, "debit_amount", positive=True)
+        fx_rate = _decimal(rate, "rate", positive=True)
+        fee = _decimal(fee_amount, "fee_amount", nonnegative=True)
+        if source == target:
+            raise ValueError("FX conversion currencies must differ")
+        if not isinstance(quote_source, str) or not quote_source.strip() or len(quote_source) > 128:
+            raise ValueError("quote_source is invalid")
+        executed = self._now() if executed_at_ms is None else executed_at_ms
+        for label, value in (("quote_timestamp_ms", quote_timestamp_ms), ("executed_at_ms", executed)):
+            if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+                raise ValueError(f"{label} must be a positive integer")
+        if isinstance(max_quote_age_ms, bool) or not isinstance(max_quote_age_ms, int) or not 1 <= max_quote_age_ms <= 300_000:
+            raise ValueError("max_quote_age_ms must be between 1 and 300000")
+        if quote_timestamp_ms > executed or executed - quote_timestamp_ms > max_quote_age_ms:
+            raise ValueError("FX quote is future-dated or stale")
+        credit = debit * fx_rate - fee
+        if credit <= 0:
+            raise ValueError("FX conversion credit must be positive")
+        payload = {
+            "from_currency": source, "to_currency": target,
+            "debit_amount": str(debit), "rate": str(fx_rate),
+            "fee_amount": str(fee), "credit_amount": str(credit),
+            "quote_source": quote_source.strip(),
+            "quote_timestamp_ms": quote_timestamp_ms, "executed_at_ms": executed,
+        }
+        with self._transaction() as db:
+            if not self._claim_event(db, event_id, "fx_conversion", payload):
+                return {"status": "duplicate", "event_id": event_id, "paper_only": True}
+            source_balance, source_reserved = self._cash_row(db, source)
+            available = source_balance - source_reserved
+            if debit > available:
+                raise ValueError("insufficient available cash for FX conversion")
+            target_balance, target_reserved = self._cash_row(db, target)
+            self._write_cash(db, source, source_balance - debit, source_reserved)
+            self._write_cash(db, target, target_balance + credit, target_reserved)
+            payload["source_balance_after"] = str(source_balance - debit)
+            payload["target_balance_after"] = str(target_balance + credit)
+            # Replace the initially claimed payload with the complete audit record.
+            digest, encoded = self._payload_hash(payload)
+            db.execute(
+                "UPDATE portfolio_events SET payload_hash=?,payload_json=? WHERE event_id=?",
+                (digest, encoded, event_id),
+            )
+        return {"status": "applied", "event_id": event_id, **payload, "paper_only": True}
+
+    def reserve_cash(
+        self,
+        event_id: str,
+        *,
+        reservation_id: str,
+        asset_class: str,
+        currency: str,
+        amount: str | int | Decimal,
+    ) -> dict:
+        event_id = _event_id(event_id)
+        if not isinstance(reservation_id, str) or not reservation_id.strip() or len(reservation_id) > 128:
+            raise ValueError("reservation_id is invalid")
+        reservation_id = reservation_id.strip()
+        if asset_class not in _ASSET_CLASSES:
+            raise ValueError("asset_class must be crypto or us_equity")
+        currency = _currency(currency, "currency")
+        value = _decimal(amount, "amount", positive=True)
+        payload = {
+            "reservation_id": reservation_id, "asset_class": asset_class,
+            "currency": currency, "amount": str(value),
+        }
+        with self._transaction() as db:
+            if not self._claim_event(db, event_id, "cash_reservation", payload):
+                return {"status": "duplicate", "event_id": event_id, "paper_only": True}
+            if db.execute(
+                "SELECT 1 FROM portfolio_reservations WHERE reservation_id=?", (reservation_id,)
+            ).fetchone():
+                raise ValueError("reservation_id already exists")
+            balance, reserved = self._cash_row(db, currency)
+            if value > balance - reserved:
+                raise ValueError("insufficient available cash")
+            self._write_cash(db, currency, balance, reserved + value)
+            db.execute(
+                "INSERT INTO portfolio_reservations VALUES(?,?,?,?,?,?,?)",
+                (reservation_id, asset_class, currency, str(value), str(value), "open", self._now()),
+            )
+        return {"status": "reserved", "event_id": event_id, **payload, "paper_only": True}
+
+    def release_cash(
+        self,
+        event_id: str,
+        *,
+        reservation_id: str,
+        amount: str | int | Decimal | None = None,
+    ) -> dict:
+        event_id = _event_id(event_id)
+        if not isinstance(reservation_id, str) or not reservation_id.strip():
+            raise ValueError("reservation_id is invalid")
+        reservation_id = reservation_id.strip()
+        with self._transaction() as db:
+            row = db.execute(
+                "SELECT asset_class,currency,remaining,status FROM portfolio_reservations WHERE reservation_id=?",
+                (reservation_id,),
+            ).fetchone()
+            if row is None:
+                raise ValueError("reservation does not exist")
+            remaining = Decimal(row["remaining"])
+            release = remaining if amount is None else _decimal(amount, "amount", positive=True)
+            if row["status"] != "open" or release > remaining:
+                raise ValueError("reservation is not open or release exceeds remaining amount")
+            payload = {
+                "reservation_id": reservation_id, "amount": str(release),
+                "currency": row["currency"], "asset_class": row["asset_class"],
+            }
+            if not self._claim_event(db, event_id, "cash_release", payload):
+                return {"status": "duplicate", "event_id": event_id, "paper_only": True}
+            balance, reserved = self._cash_row(db, row["currency"])
+            if release > reserved:
+                raise ValueError("reserved cash invariant violated")
+            new_remaining = remaining - release
+            self._write_cash(db, row["currency"], balance, reserved - release)
+            db.execute(
+                "UPDATE portfolio_reservations SET remaining=?,status=? WHERE reservation_id=?",
+                (str(new_remaining), "released" if new_remaining == 0 else "open", reservation_id),
+            )
+        return {"status": "released", "event_id": event_id, **payload, "paper_only": True}
