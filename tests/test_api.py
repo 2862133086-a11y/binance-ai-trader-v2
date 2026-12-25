@@ -303,3 +303,149 @@ def test_emergency_close_rejects_invalid_reason():
         json={"reason": ""},
     )
     assert response.status_code == 422
+
+
+
+def test_alert_audit_api_requires_read_and_admin_access_and_tracks_review(tmp_path):
+    import pytest
+    from backend.market_data.alert_audit_log import SQLiteAlertAuditLog
+
+    audit = SQLiteAlertAuditLog(tmp_path / "alerts.sqlite3")
+    event = {
+        "category": "account_risk",
+        "severity": "critical",
+        "symbol": "BTCUSDT",
+        "message": "paper account risk limit reached",
+        "details": {"balance": 180.0},
+        "fingerprint": "b" * 64,
+    }
+    event_id = audit(event)["event_id"]
+    client = TestClient(create_app(
+        service=FakeService(),
+        api_key=READ_KEY,
+        admin_key=ADMIN_KEY,
+        alert_audit_log=audit,
+    ))
+    path = f"/api/v1/alerts/audit/{event_id}"
+
+    assert client.get("/api/v1/alerts/audit").status_code == 401
+    assert client.get(
+        "/api/v1/alerts/audit", headers=auth(READ_KEY),
+    ).json()["count"] == 1
+    assert client.post(
+        f"{path}/acknowledge",
+        headers=auth(READ_KEY),
+        json={"note": "seen"},
+    ).status_code == 401
+    assert client.post(
+        f"{path}/acknowledge",
+        headers=auth(ADMIN_KEY),
+        json={"note": "seen"},
+    ).status_code == 400
+
+    admin_headers = {
+        **auth(ADMIN_KEY),
+        "X-Operator-ID": "risk-operator",
+    }
+    acknowledged = client.post(
+        f"{path}/acknowledge",
+        headers=admin_headers,
+        json={"note": "review started"},
+    )
+    assert acknowledged.status_code == 200
+    resolved = client.post(
+        f"{path}/resolve",
+        headers=admin_headers,
+        json={"note": "paper account and order state checked"},
+    )
+    assert resolved.status_code == 200
+
+    reviews = client.get(
+        f"{path}/reviews", headers=auth(READ_KEY),
+    )
+    assert reviews.status_code == 200
+    assert reviews.json()["status"] == "resolved"
+    assert [row["action"] for row in reviews.json()["reviews"]] == [
+        "resolved", "acknowledged",
+    ]
+
+
+def test_alert_audit_api_explicit_retry_is_admin_only_and_preserves_history(tmp_path):
+    import pytest
+    from backend.market_data.alert_audit_log import SQLiteAlertAuditLog
+
+    calls = []
+    def notifier(payload):
+        calls.append(payload)
+        if len(calls) == 1:
+            raise RuntimeError("temporary notification outage")
+
+    audit = SQLiteAlertAuditLog(
+        tmp_path / "alerts.sqlite3",
+        notifier=notifier,
+    )
+    event = {
+        "category": "paper_order_rejected",
+        "severity": "critical",
+        "symbol": "BTCUSDT",
+        "message": "paper order rejected",
+        "details": {"order_id": "paper-order-1"},
+        "fingerprint": "c" * 64,
+    }
+    with pytest.raises(RuntimeError, match="temporary"):
+        audit(event)
+    failed_id = audit.list_events(delivery_status="failed")[0]["id"]
+    client = TestClient(create_app(
+        service=FakeService(),
+        api_key=READ_KEY,
+        admin_key=ADMIN_KEY,
+        alert_audit_log=audit,
+    ))
+    path = f"/api/v1/alerts/audit/{failed_id}/retry"
+    assert client.post(path, headers=auth(READ_KEY)).status_code == 401
+    headers = {**auth(ADMIN_KEY), "X-Operator-ID": "risk-operator"}
+    response = client.post(path, headers=headers)
+    assert response.status_code == 200
+    assert response.json()["status"] == "retried"
+    rows = audit.list_events()
+    assert len(rows) == 2
+    assert {row["delivery_status"] for row in rows} == {"failed", "delivered"}
+
+
+def test_alert_audit_api_fails_closed_when_audit_store_is_missing_or_state_invalid():
+    client = TestClient(create_app(
+        service=FakeService(),
+        api_key=READ_KEY,
+        admin_key=ADMIN_KEY,
+    ))
+    assert client.get(
+        "/api/v1/alerts/audit", headers=auth(READ_KEY),
+    ).status_code == 503
+
+    from backend.market_data.alert_audit_log import SQLiteAlertAuditLog
+    import tempfile
+    from pathlib import Path
+    with tempfile.TemporaryDirectory() as directory:
+        audit = SQLiteAlertAuditLog(Path(directory) / "alerts.sqlite3")
+        event_id = audit({
+            "category": "account_risk",
+            "severity": "critical",
+            "message": "risk",
+            "fingerprint": "d" * 64,
+        })["event_id"]
+        configured = TestClient(create_app(
+            service=FakeService(),
+            api_key=READ_KEY,
+            admin_key=ADMIN_KEY,
+            alert_audit_log=audit,
+        ))
+        headers = {**auth(ADMIN_KEY), "X-Operator-ID": "risk-operator"}
+        assert configured.post(
+            f"/api/v1/alerts/audit/{event_id}/resolve",
+            headers=headers,
+            json={"note": "not acknowledged"},
+        ).status_code == 409
+        assert configured.get(
+            "/api/v1/alerts/audit?delivery_status=invalid",
+            headers=auth(READ_KEY),
+        ).status_code == 422
