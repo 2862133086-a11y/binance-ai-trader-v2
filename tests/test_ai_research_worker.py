@@ -23,6 +23,12 @@ class DeepSeekConfig:
     max_output_tokens: int = 10
     max_input_characters: int = 20000
 
+@dataclass
+class KimiConfig:
+    model: str = "kimi-test"
+    max_output_tokens: int = 10
+    max_input_characters: int = 20000
+
 
 class FakeProvider:
     def __init__(self, provider_name, config, result=None, error=None):
@@ -69,6 +75,10 @@ def setup(tmp_path, provider, price_table=None):
             "deepseek": {"deepseek-test": {
                 "input_per_million_usd": "0.5",
                 "output_per_million_usd": "1",
+            }},
+            "kimi": {"kimi-test": {
+                "input_per_million_usd": "2",
+                "output_per_million_usd": "10",
             }},
         },
     )
@@ -175,3 +185,17 @@ def test_worker_rejects_forged_untrusted_data_boundary(tmp_path):
     assert outcome["status"] == "rejected"
     assert provider.calls == 0
     assert queue.get("forged").status == "failed"
+
+
+
+def test_worker_reserves_and_settles_kimi_cost(tmp_path):
+    provider = FakeProvider("kimi", KimiConfig(), result=result("kimi"))
+    queue, budget, worker = setup(tmp_path, provider)
+    enqueue(queue, task_id="kimi-task")
+    outcome = worker.run_once(now=101)
+    assert outcome["status"] == "completed"
+    assert provider.calls == 1
+    assert queue.get("kimi-task").result["provider"] == "kimi"
+    usage = budget.monthly_usage()
+    assert usage["actual_micros"] > 0
+    assert usage["reserved_micros"] == 0
