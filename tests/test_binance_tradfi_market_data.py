@@ -278,3 +278,24 @@ def test_late_depth_snapshot_cannot_restore_state_after_disconnect_and_reconnect
     )
     assert accepted is False
     assert state.snapshot("NVDAUSDT")["depth"]["ready"] is False
+
+
+def test_runtime_records_event_to_receive_latency_for_accepted_events():
+    from json import dumps
+
+    from backend.market_data.binance_tradfi_market_data import TradFiWebSocketRuntime
+
+    class Metrics:
+        def __init__(self):
+            self.events = []
+
+        def record_market_data(self, symbol, event_time):
+            self.events.append((symbol, event_time))
+
+    metrics = Metrics()
+    runtime = TradFiWebSocketRuntime(["NVDAUSDT"], latency_metrics=metrics)
+    runtime.state.set_connected("market", True)
+    assert runtime._dispatch_message(
+        "market", dumps({"data": mark_event()}),
+    ) is True
+    assert metrics.events == [("NVDAUSDT", 1800000000000)]
