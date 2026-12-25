@@ -1,5 +1,6 @@
 """历史K线SQLite归档测试。"""
 
+import json
 import sqlite3
 from datetime import datetime, timezone
 
@@ -146,8 +147,8 @@ def test_kline_archive_cli_refuses_to_write_during_retention(tmp_path, monkeypat
     assert "历史数据正在清理" in output["reason"]
     if database.exists():
         from backend.market_data.kline_archive import KlineArchiveStore
-        with KlineArchiveStore(database) as store:
-            assert store.query_klines(
-                "spot", "BTCUSDT", "5m",
-                start_time_ms=0, end_time_ms=299_999,
-            ) == []
+        store = KlineArchiveStore(database)
+        assert store.query_klines(
+            "spot", "BTCUSDT", "5m",
+            start_time_ms=0, end_time_ms=299_999,
+        ) == []
