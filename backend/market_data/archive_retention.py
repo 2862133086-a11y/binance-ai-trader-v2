@@ -12,9 +12,12 @@ def two_year_cutoff_ms(now_ms=None):
         now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
     if isinstance(now_ms, bool) or not isinstance(now_ms, int) or now_ms <= 0:
         raise ValueError("now_ms必须是正的毫秒时间戳")
-    current = datetime.fromtimestamp(now_ms / 1000, tz=timezone.utc)
     try:
-        cutoff = current.replace(year=current.year - RETENTION_YEARS)
-    except ValueError:
-        cutoff = current.replace(year=current.year - RETENTION_YEARS, day=28)
-    return int(cutoff.timestamp() * 1000)
+        current = datetime.fromtimestamp(now_ms / 1000, tz=timezone.utc)
+        try:
+            cutoff = current.replace(year=current.year - RETENTION_YEARS)
+        except ValueError:
+            cutoff = current.replace(year=current.year - RETENTION_YEARS, day=28)
+        return int(cutoff.timestamp() * 1000)
+    except (OverflowError, OSError, ValueError):
+        raise ValueError("now_ms超出支持的UTC日期范围") from None
