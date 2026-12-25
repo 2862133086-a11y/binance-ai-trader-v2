@@ -54,6 +54,26 @@ def test_parse_monthly_zip_excludes_unclosed_candle_and_hashes_source():
     assert len(result["sha256"]) == 64
 
 
+
+def test_parse_spot_microsecond_timestamps_normalizes_to_milliseconds():
+    payload = _zip_rows([_row(
+        1_704_067_200_000_000, 1_704_067_259_999_999,
+    )])
+    result = parse_monthly_klines_zip(
+        payload, now_ms=1_704_067_260_000,
+    )
+    assert result["status"] == "success"
+    assert result["klines"][0]["open_time"] == 1_704_067_200_000
+    assert result["klines"][0]["close_time"] == 1_704_067_259_999
+
+
+def test_parse_monthly_zip_rejects_mixed_timestamp_units():
+    payload = _zip_rows([_row(
+        1_704_067_200_000_000, 1_704_067_259_999,
+    )])
+    with pytest.raises(ValueError, match="时间单位不一致"):
+        parse_monthly_klines_zip(payload, now_ms=1_704_067_260_000)
+
 def test_parse_monthly_zip_rejects_corruption_duplicate_and_invalid_ohlc():
     with pytest.raises(ValueError, match="损坏"):
         parse_monthly_klines_zip(b"not a zip")
