@@ -40,6 +40,8 @@ def build_parser():
 
 
 def main(argv=None):
+    from backend.security.redaction import install_secret_redaction
+    install_secret_redaction()
     args = build_parser().parse_args(argv)
     if args.start_time_ms <= 0 or args.end_time_ms <= args.start_time_ms:
         print("时间范围无效：必须为正数且开始时间早于结束时间", file=sys.stderr)
