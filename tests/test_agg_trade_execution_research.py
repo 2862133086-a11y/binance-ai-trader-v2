@@ -87,3 +87,15 @@ def test_rejects_extreme_queue_multiplier():
         build_agg_trade_execution_research_report(
             [sample()], queue_ahead_multipliers=[1e300]
         )
+
+
+
+def test_report_surfaces_trade_id_gap_as_coverage_warning():
+    report = build_agg_trade_execution_research_report([
+        sample(events=[event(10), event(12)])
+    ], queue_ahead_multipliers=[1])
+    scenario = report["samples"][0]["scenarios"][0]
+    summary = report["regime_summaries"][0]
+    assert scenario["id_gap_count"] == 1
+    assert scenario["id_sequence_contiguous"] is False
+    assert summary["samples_with_id_gaps"] == 1
