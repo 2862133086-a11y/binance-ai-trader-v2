@@ -522,7 +522,8 @@ class StrategyResearchQueue:
             db.execute(
                 """UPDATE strategy_research_jobs
                    SET status='completed', result_json=?, worker_id=NULL,
-                       lease_expires_at=NULL, version=version+1
+                       lease_expires_at=NULL, lease_token_sha256=NULL,
+                       version=version+1
                    WHERE job_id=? AND status='running' AND worker_id=? AND version=?""",
                 (result_json, job_id, worker, row["version"]),
             )
