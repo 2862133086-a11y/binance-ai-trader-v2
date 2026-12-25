@@ -197,6 +197,18 @@ class FundingArbitrageOrderStateMachine:
                     and leg["filled_quantity"] != leg["quantity"]
                 )
                 or (
+                    leg.get("last_received_at_ms") is not None
+                    and (
+                        isinstance(leg["last_received_at_ms"], bool)
+                        or not isinstance(leg["last_received_at_ms"], int)
+                        or leg["last_received_at_ms"] < self.created_at_ms
+                        or (
+                            leg.get("updated_at_ms") is not None
+                            and leg["last_received_at_ms"] < leg["updated_at_ms"]
+                        )
+                    )
+                )
+                or (
                     leg.get("reason") is not None
                     and (
                         not isinstance(leg.get("reason"), str)
@@ -406,6 +418,7 @@ class FundingArbitrageOrderStateMachine:
             "average_fill_price": None,
             "status": "NEW",
             "updated_at_ms": None,
+            "last_received_at_ms": None,
             "reason": None,
         }
 
@@ -503,6 +516,7 @@ class FundingArbitrageOrderStateMachine:
                     float(average_fill_price) if average_fill_price is not None else None
                 ),
                 "updated_at_ms": timestamp_ms,
+                "last_received_at_ms": timestamp_ms,
                 "reason": reason.strip() if isinstance(reason, str) else None,
             })
             event = {
@@ -522,6 +536,88 @@ class FundingArbitrageOrderStateMachine:
                 return {
                     "status": "rejected",
                     "reason": f"订单状态持久化失败并已回滚：{persistence_error}",
+                }
+            return {"status": "accepted", **event}
+
+    def reconcile_late_fill(
+        self,
+        leg,
+        *,
+        filled_quantity,
+        average_fill_price,
+        exchange_timestamp_ms,
+        received_at_ms,
+        reason="late_fill_reconciled_after_cancel_ack",
+    ):
+        """仅接纳发生于撤单确认时刻之前、但在本地之后才收到的累计成交回报。
+
+        这不是对撤单后的新成交放行；事件交易所时间必须不晚于撤单确认时间。
+        """
+        with self._lock:
+            if not isinstance(leg, str) or leg not in self.legs:
+                return {"status": "rejected", "reason": "未知套利腿"}
+            current = self.legs[leg]
+            if current["status"] != "CANCELLED":
+                return {"status": "rejected", "reason": "迟到成交对账仅适用于已确认撤单的订单腿"}
+            if (
+                isinstance(exchange_timestamp_ms, bool)
+                or not isinstance(exchange_timestamp_ms, int)
+                or exchange_timestamp_ms < self.created_at_ms
+                or exchange_timestamp_ms > current["updated_at_ms"]
+            ):
+                return {"status": "rejected", "reason": "迟到成交的交易所时间必须位于撤单确认之前"}
+            if (
+                isinstance(received_at_ms, bool)
+                or not isinstance(received_at_ms, int)
+                or received_at_ms <= current.get(
+                    "last_received_at_ms", current["updated_at_ms"]
+                )
+                or received_at_ms < current["updated_at_ms"]
+                or received_at_ms <= exchange_timestamp_ms
+            ):
+                return {"status": "rejected", "reason": "迟到成交接收时间无效或发生倒退"}
+            if (
+                not _finite(filled_quantity)
+                or filled_quantity <= current["filled_quantity"]
+                or filled_quantity > current["quantity"]
+            ):
+                return {"status": "rejected", "reason": "迟到成交累计数量必须单调增加且不超过委托数量"}
+            if not _positive(average_fill_price):
+                return {"status": "rejected", "reason": "迟到成交累计均价无效"}
+            if not isinstance(reason, str) or not reason.strip():
+                return {"status": "rejected", "reason": "迟到成交对账原因无效"}
+
+            previous_legs = copy.deepcopy(self.legs)
+            previous_events = copy.deepcopy(self.events)
+            next_status = (
+                "FILLED" if filled_quantity == current["quantity"] else "CANCELLED"
+            )
+            current.update({
+                "status": next_status,
+                "filled_quantity": float(filled_quantity),
+                "average_fill_price": float(average_fill_price),
+                "last_received_at_ms": received_at_ms,
+            })
+            event = {
+                "event_type": "late_fill_reconciliation",
+                "leg": leg,
+                "order_id": current["order_id"],
+                "order_status": next_status,
+                "filled_quantity": current["filled_quantity"],
+                "average_fill_price": current["average_fill_price"],
+                "exchange_timestamp_ms": exchange_timestamp_ms,
+                "timestamp_ms": received_at_ms,
+                "reason": reason.strip(),
+                "aggregate_status": self._aggregate_status(),
+            }
+            self.events.append(event)
+            persistence_error = self._persist_after_update(
+                previous_legs, previous_events
+            )
+            if persistence_error is not None:
+                return {
+                    "status": "rejected",
+                    "reason": f"迟到成交对账持久化失败并已回滚：{persistence_error}",
                 }
             return {"status": "accepted", **event}
 
