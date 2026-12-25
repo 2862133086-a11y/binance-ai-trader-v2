@@ -135,7 +135,10 @@ def main():
         os.getenv(
             "FUNDING_RESEARCH_DB_PATH",
             "data/funding_arbitrage_history.sqlite3",
-        )
+        ),
+        shared_group_access=os.getenv(
+            "FUNDING_RESEARCH_SHARED_GROUP_ACCESS", ""
+        ).strip().lower() in {"1", "true", "yes", "on"},
     )
     try:
         application = create_app(
