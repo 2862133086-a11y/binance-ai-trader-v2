@@ -1047,6 +1047,41 @@ class PaperTrader:
         )
         estimated_exit_fee = stop_execution_price * new_quantity * self.fee_rate
         risk_amount = gross_risk + new_entry_fee + estimated_exit_fee
+        planned_gross_risk = (
+            (execution_price - stop_execution_price) * order.quantity
+            if side == "long"
+            else (stop_execution_price - execution_price) * order.quantity
+        )
+        planned_risk = (
+            planned_gross_risk
+            + execution_price * order.quantity * self.fee_rate
+            + stop_execution_price * order.quantity * self.fee_rate
+        )
+        if not _valid_number(planned_risk) or planned_risk <= 0:
+            raise ValueError("完整开仓订单的风险预算无效")
+        if current is None:
+            if self.account_risk_manager.consecutive_losses > 0:
+                guard = evaluate_risk_increase(
+                    action="new_trade",
+                    current_notional=0.0,
+                    proposed_notional=execution_price * order.quantity,
+                    current_stop_risk=0.0,
+                    proposed_stop_risk=planned_risk,
+                    consecutive_losses=self.account_risk_manager.consecutive_losses,
+                    max_consecutive_losses=self.account_risk_manager.max_consecutive_losses,
+                    previous_trade_risk=self.account_risk_manager.last_approved_trade_risk,
+                    proposed_trade_risk=planned_risk,
+                )
+                if not guard["allowed"]:
+                    raise ValueError(
+                        "连续亏损后的完整订单风险限制拒绝成交："
+                        + ",".join(guard["breaches"])
+                    )
+            approved_risk_limit = planned_risk
+        else:
+            approved_risk_limit = self.account_risk_manager.last_approved_trade_risk
+            if approved_risk_limit is None or risk_amount > approved_risk_limit + 1e-9:
+                raise ValueError("累计部分成交将超过已批准订单风险预算，拒绝成交")
         audit = check_trade_permission(
             decision=decision, current_position=False,
             entry_price=average_entry, stop_loss=stop_execution_price,
@@ -1065,6 +1100,11 @@ class PaperTrader:
         )
         previous_risk_state = self.account_risk_manager.snapshot()
         try:
+            self.account_risk_manager.last_approved_trade_risk = (
+                risk_amount
+                if order.filled_quantity + quantity >= order.quantity - 1e-12
+                else approved_risk_limit
+            )
             self.account_risk_manager.record_equity(
                 self._estimate_liquidation_equity(
                     new_balance, new_position, reference_price,
