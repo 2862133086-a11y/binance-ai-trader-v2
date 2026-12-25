@@ -43,7 +43,7 @@ class AlertResolveRequest(BaseModel):
 
 class ResearchApprovalRequest(BaseModel):
     strategy_id: str = Field(min_length=1, max_length=64, pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$")
-    candidate_version: int = Field(gt=0)
+    candidate_version: int = Field(gt=0, strict=True)
     dataset_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     price_market: str = Field(pattern=r"^(spot|perpetual)$")
     approval_note: str = Field(min_length=1, max_length=1000)
