@@ -1080,15 +1080,42 @@ def test_persistent_entry_pause_blocks_new_open_but_allows_close(tmp_path):
     assert close_order["status"] == "submitted"
 
 
-def test_full_strategy_execution_is_rejected_while_account_entry_pause_is_active(tmp_path):
+def test_paused_account_keeps_market_analysis_but_never_enters_or_fetches_execution_data(
+    tmp_path, monkeypatch,
+):
     service, trader, store = make_store_backed_service(tmp_path)
     service.pause_new_entries("operator emergency pause")
+    analysis_calls = []
+    execution_calls = []
+
+    monkeypatch.setattr(
+        service.kline_provider,
+        "fetch_and_cache",
+        lambda **kwargs: {"status": "success", "data": make_trending_klines()},
+    )
+    monkeypatch.setattr(
+        service.trading_engine,
+        "analyze",
+        lambda **kwargs: analysis_calls.append(kwargs) or {
+            "status": "success",
+            "symbol": kwargs["symbol"],
+            "decision": "LONG",
+            "reasons": ["analysis only"],
+        },
+    )
+    service.price_source = lambda symbol: execution_calls.append("price")
+    service.order_book_source = lambda symbol: execution_calls.append("order_book")
 
     result = service.evaluate_symbol("BTCUSDT", execute=True)
 
-    assert result["status"] == "rejected"
-    assert result["stage"] == "account_pause"
-    assert result["reason"] == "operator emergency pause"
+    assert result["status"] == "success"
+    assert result["decision"] == "LONG"
+    assert result["execution_blocked"] is True
+    assert result["execution_block_stage"] == "account_pause"
+    assert result["execution_block_reason"] == "operator emergency pause"
+    assert len(analysis_calls) == 1
+    assert execution_calls == []
+    assert trader.position is None
     assert store.list_orders(account_key="partial-service-test") == []
 
 
