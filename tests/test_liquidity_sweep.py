@@ -54,3 +54,36 @@ def test_liquidity_sweep_warms_up_and_rejects_invalid_parameters():
         analyze_liquidity_sweep(
             history_with_sweep("bearish"), min_wick_ratio=0,
         )
+
+
+
+def test_detects_equal_high_liquidity_cluster_sweep():
+    highs = [109, 110, 108, 109, 110.05, 108, 107]
+    lows = [107, 108, 106, 107, 108, 106, 105]
+    rows = []
+    for high, low in zip(highs, lows):
+        middle = (high + low) / 2
+        rows.append({
+            "open": middle, "high": high, "low": low,
+            "close": middle, "volume": 1000,
+        })
+    rows.append({
+        "open": 109.8, "high": 111, "low": 109.2,
+        "close": 109.5, "volume": 2000,
+    })
+    result = analyze_liquidity_sweep(
+        rows, left=1, right=1, volume_period=3,
+        cluster_tolerance_ratio=0.001, min_cluster_points=2,
+    )
+    assert result["signal"] == "bearish_sweep"
+    assert result["swept_cluster"]["side"] == "high"
+    assert result["swept_cluster"]["points_count"] == 2
+    assert result["lookahead_safe"] is True
+
+
+def test_liquidity_cluster_parameters_are_validated():
+    rows = history_with_sweep("bearish")
+    with pytest.raises(ValueError, match="cluster_tolerance_ratio"):
+        analyze_liquidity_sweep(rows, cluster_tolerance_ratio=0)
+    with pytest.raises(ValueError, match="min_cluster_points"):
+        analyze_liquidity_sweep(rows, min_cluster_points=1)
