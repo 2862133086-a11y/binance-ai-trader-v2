@@ -1,6 +1,7 @@
 import pytest
 
 from backend.backtest.walk_forward import run_walk_forward
+from backend.market_data.archive_activity_guard import retention_guard
 
 
 def make_prices(count=25):
@@ -160,3 +161,26 @@ def test_walk_forward_rejects_overlapping_out_of_sample_windows():
             test_candles=10,
             step_candles=5,
         )
+
+
+
+def test_walk_forward_holds_activity_lease_against_retention(tmp_path):
+    coordination_db = str(tmp_path / "archive-activity.sqlite3")
+    blocked = []
+
+    def factory():
+        with pytest.raises(RuntimeError, match="活动回测/研究任务"):
+            with retention_guard(coordination_db):
+                pass
+        blocked.append(True)
+        return lambda history: "hold"
+
+    result = run_walk_forward(
+        make_prices(12),
+        factory,
+        warmup_candles=5,
+        test_candles=6,
+        activity_lock_database=coordination_db,
+    )
+    assert result["status"] == "success"
+    assert blocked == [True]
