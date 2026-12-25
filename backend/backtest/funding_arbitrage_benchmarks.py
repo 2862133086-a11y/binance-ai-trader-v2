@@ -145,17 +145,22 @@ def compare_funding_arbitrage_to_benchmarks(
     borrow_cost = math.fsum(
         float(trade["borrow_cost_usdt"]) for trade in arbitrage["trades"]
     )
-    price_only_net = math.fsum(
+    price_only_trade_pnls = [
         float(trade["net_pnl_usdt"]) - float(trade["funding_income_usdt"])
         for trade in arbitrage["trades"]
-    )
+    ]
+    price_only_net = math.fsum(price_only_trade_pnls)
     if not all(math.isfinite(value) for value in (
         funding_income, borrow_cost, price_only_net,
     )):
         raise ValueError("套利基准归因汇总溢出")
-    price_only_balance = float(initial_balance) + price_only_net
-    if not math.isfinite(price_only_balance):
-        raise ValueError("套利价格成本基准余额无效")
+    price_only_balances = [float(initial_balance)]
+    for pnl in price_only_trade_pnls:
+        next_balance = price_only_balances[-1] + pnl
+        if not math.isfinite(next_balance):
+            raise ValueError("套利价格成本基准余额无效")
+        price_only_balances.append(next_balance)
+    price_only_metrics = _curve_metrics(initial_balance, price_only_balances)
 
     cash = {
         "benchmark": "cash",
@@ -170,17 +175,15 @@ def compare_funding_arbitrage_to_benchmarks(
     price_only = {
         "benchmark": "delta_neutral_price_and_cost_without_funding",
         "initial_balance": round(float(initial_balance), 8),
-        "final_balance": round(price_only_balance, 8),
-        "net_profit_usdt": round(price_only_net, 8),
-        "return_percent": round(
-            price_only_net / float(initial_balance) * 100, 8
-        ),
-        "max_drawdown_percent": None,
+        "final_balance": price_only_metrics["final_balance"],
+        "net_profit_usdt": price_only_metrics["net_profit_usdt"],
+        "return_percent": price_only_metrics["return_percent"],
+        "max_drawdown_percent": price_only_metrics["max_drawdown_percent"],
         "closed_trades": arbitrage["closed_trades"],
         "skipped_signals": arbitrage["skipped_signals"],
         "funding_income_removed_usdt": round(funding_income, 8),
         "borrow_cost_retained_usdt": round(borrow_cost, 8),
-        "drawdown_available": False,
+        "drawdown_sampling": "initial_balance_plus_arbitrage_trade_exit_points",
     }
     funding_strategy = {
         "benchmark": "funding_arbitrage",
