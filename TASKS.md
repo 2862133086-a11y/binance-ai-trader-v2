@@ -824,3 +824,5 @@
 - [!] 本轮不自动启用归档服务，不在GitHub Actions里下载海量历史文件；部署者需显式启用，并将SQLite放在持久化数据卷。全程只读取公开行情，不使用账户API密钥、不创建订单。
 
 - [x] aggTrade高频写入使用独立 `data/agg_trade_history.sqlite3`，与K线历史库隔离；写入前检查磁盘剩余空间，默认保留512 MiB安全余量，低于阈值停止写入并显式报错。
+
+- [x] 新增 `deploy/systemd/binance-agg-trade-archive.service` 加固服务模板，与K线归档服务分开运行；模板不自动启用，部署时必须显式配置公开行情采集开关。
