@@ -40,6 +40,11 @@ def build_parser():
         default="data/funding_arbitrage_history.sqlite3",
         help="SQLite数据库路径",
     )
+    parser.add_argument(
+        "--activity-lock-database",
+        default=DEFAULT_ACTIVITY_LOCK_DATABASE,
+        help="与历史清理共享的SQLite活动协调数据库",
+    )
     return parser
 
 
