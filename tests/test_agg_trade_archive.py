@@ -41,6 +41,31 @@ def test_backfill_clears_previously_unresolved_gap_marker(tmp_path):
     assert store.verify_integrity()["valid"] is True
 
 
+
+def test_source_file_manifest_is_immutable_and_idempotent(tmp_path):
+    store = AggTradeArchiveStore(tmp_path / "trades.sqlite3")
+    digest = "a" * 64
+    recorded = store.record_source_file(
+        "BTCUSDT", "BTCUSDT-aggTrades-2024-01.zip", digest, 2,
+        first_trade_id=10, last_trade_id=12,
+    )
+    assert recorded["status"] == "recorded"
+    duplicate = store.record_source_file(
+        "BTCUSDT", "BTCUSDT-aggTrades-2024-01.zip", digest, 2,
+        first_trade_id=10, last_trade_id=12,
+    )
+    assert duplicate["status"] == "duplicate"
+    assert store.source_files("BTCUSDT")[0]["source_sha256"] == digest
+    with pytest.raises(ValueError, match="冲突"):
+        store.record_source_file(
+            "BTCUSDT", "BTCUSDT-aggTrades-2024-01.zip", "b" * 64, 2,
+            first_trade_id=10, last_trade_id=12,
+        )
+    with pytest.raises(ValueError, match="安全文件名"):
+        store.record_source_file(
+            "BTCUSDT", "../unsafe.zip", digest, 0,
+        )
+
 def test_agg_trade_archive_refuses_to_write_when_disk_reserve_is_low(tmp_path, monkeypatch):
     import shutil
 
