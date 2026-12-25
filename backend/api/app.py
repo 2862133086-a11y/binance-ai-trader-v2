@@ -318,6 +318,7 @@ def create_app(
                 "event_id": event_id,
                 "status": audit.review_status(event_id),
                 "reviews": audit.list_reviews(event_id),
+                "retry_operations": audit.list_retry_operations(event_id),
             }
         except AlertAuditError as error:
             status = 404 if "不存在" in str(error) else 422
@@ -366,7 +367,7 @@ def create_app(
         audit=Depends(require_alert_audit),
     ):
         try:
-            return audit.retry_failed(event_id)
+            return audit.retry_failed(event_id, actor=operator_id)
         except AlertAuditError as error:
             status = 404 if "不存在" in str(error) else 409
             raise HTTPException(status_code=status, detail=str(error)) from None
