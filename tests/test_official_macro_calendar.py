@@ -8,7 +8,7 @@ from backend.market_data.official_macro_calendar import (
 def test_parse_bea_ics_uses_utc_timestamp_and_official_identity():
     feed = """BEGIN:VCALENDAR
 BEGIN:VEVENT
-SUMMARY:Personal Consumption Expenditures
+SUMMARY:PCE Personal Consumption Expenditures
 DTSTART;VALUE=DATE-TIME:20270129T133000Z
 DTSTAMP;VALUE=DATE-TIME:20261220T120000Z
 UID:bea-123@example.gov
@@ -109,7 +109,7 @@ END:VCALENDAR
         end_ms=1_900_000_000_000, now_ms=now_ms,
         fetch_text=text_fetch, fetch_json=lambda url: {"events": []},
     )
-    assert result["status"] == "success"
+    assert result["status"] == "success", result
     assert result["event_count"] == 1
     blocked = risk_filter.check_entry("BTCUSDT", now_ms=1_800_014_400_000)
     assert blocked["allowed"] is False
