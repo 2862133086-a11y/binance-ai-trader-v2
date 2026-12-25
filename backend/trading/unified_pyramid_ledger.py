@@ -156,10 +156,26 @@ class UnifiedPortfolioPyramidLedger:
         risk["margin_required_base"] = _number(risk.get("margin_required_base"), "margin_required_base", positive=True)
         risk["stop_risk_base"] = _number(risk.get("stop_risk_base"), "stop_risk_base", positive=True)
         risk["gap_stress_loss_base"] = _number(risk.get("gap_stress_loss_base", 0), "gap_stress_loss_base", nonnegative=True)
+        quote_rate = _number(risk.get("quote_to_base_rate"), "quote_to_base_rate", positive=True)
+        risk["quote_to_base_rate"] = quote_rate
         self.risk_manager._position(risk, 0)
         now = self.clock_ms() if now_ms is None else now_ms
         if isinstance(now, bool) or not isinstance(now, int) or now <= 0:
             raise ValueError("now_ms invalid")
+        if risk["quote_currency"] == "USDT":
+            if not math.isclose(quote_rate, 1.0, rel_tol=0, abs_tol=1e-9):
+                raise ValueError("USDT quote_to_base_rate must equal 1")
+        else:
+            fx_time = risk.get("fx_timestamp_ms")
+            if (isinstance(fx_time, bool) or not isinstance(fx_time, int)
+                    or fx_time > now or now - fx_time > 5_000 or not risk["fx_rate_fresh"]):
+                raise ValueError("non-USDT risk position requires a fresh point-in-time FX rate")
+        minimum_notional = qty * mark * quote_rate
+        minimum_stop_risk = abs(entry - stop) * qty * quote_rate
+        if risk["notional_base"] + 1e-9 < minimum_notional:
+            raise ValueError("risk notional understates quantity times mark price")
+        if risk["stop_risk_base"] + 1e-9 < minimum_stop_risk:
+            raise ValueError("risk stop loss understates structural stop distance")
         payload = json.dumps(risk, sort_keys=True, separators=(",", ":"))
         with self.ledger._transaction() as db:
             db.execute("""INSERT INTO portfolio_risk_positions
@@ -300,9 +316,11 @@ class UnifiedPortfolioPyramidLedger:
                 cumulative_quantity = intent["cumulative_quantity"]
             risk = json.loads(row["risk_payload_json"])
             add_notional = qty * fill_price
-            if cumulative_notional + add_notional > intent_base_notional * self.max_add_fraction + 1e-9:
+            add_notional_base = add_notional * float(risk["quote_to_base_rate"])
+            if cumulative_notional + add_notional_base > intent_base_notional * self.max_add_fraction + 1e-9:
                 return {"status": "blocked", "reason": "add_size_exceeds_small_add_limit", **blocked}
-            cash_balance, cash_reserved = self.ledger._cash_row(db, "USDT")
+            fee_currency = risk["quote_currency"]
+            cash_balance, cash_reserved = self.ledger._cash_row(db, fee_currency)
             available = cash_balance - cash_reserved
             if fee_decimal > available:
                 return {"status": "blocked", "reason": "insufficient_available_cash_for_fee", **blocked}
@@ -317,18 +335,25 @@ class UnifiedPortfolioPyramidLedger:
                     return {"status": "blocked", "reason": "short_stop_must_tighten_and_remain_protective", **blocked}
             new_qty = row["quantity"] + qty
             new_avg = (row["average_entry_price"] * row["quantity"] + fill_price * qty) / new_qty
-            stop_risk = abs(new_avg - proposed_stop) * new_qty
+            stop_risk = abs(new_avg - proposed_stop) * new_qty * float(risk["quote_to_base_rate"])
             if stop_risk > float(risk["stop_risk_base"]) + 1e-9:
                 return {"status": "blocked", "reason": "combined_stop_risk_must_not_increase", **blocked}
             new_risk = dict(risk)
-            new_risk["notional_base"] = float(risk["notional_base"]) + add_notional
+            new_risk["notional_base"] = float(risk["notional_base"]) + add_notional_base
             new_risk["margin_required_base"] = float(risk["margin_required_base"]) + margin_increment
             new_risk["stop_risk_base"] = stop_risk
+            minimum_margin_increment = (
+                add_notional_base if risk["asset_class"] == "crypto" and risk["is_altcoin"]
+                else add_notional_base / 3
+            )
+            if margin_increment + 1e-9 < minimum_margin_increment:
+                return {"status": "blocked", "reason": "incremental_margin_below_leverage_cap", **blocked}
             risk_rows = db.execute("""SELECT position_id,risk_payload_json FROM portfolio_risk_positions
                 WHERE status='open' AND position_id<>?""", (position_id,)).fetchall()
             all_positions = [json.loads(item["risk_payload_json"]) for item in risk_rows] + [new_risk]
             risk_result = self.risk_manager.evaluate(
-                all_positions, equity, available_buying_power_base=float(available - fee_decimal),
+                all_positions, equity,
+                available_buying_power_base=float((available - fee_decimal) * float(risk["quote_to_base_rate"])),
             )
             if not risk_result["allowed"]:
                 return {"status": "blocked", "reason": "unified_portfolio_risk_blocked",
@@ -378,7 +403,7 @@ class UnifiedPortfolioPyramidLedger:
             db.execute("""UPDATE portfolio_trend_pyramid_state SET
                 add_count=add_count+?,current_notional=current_notional+? WHERE position_id=?""",
                 (1 if intent is None else 0, add_notional, position_id))
-            self.ledger._write_cash(db, "USDT", cash_balance - fee_decimal, cash_reserved)
+            self.ledger._write_cash(db, fee_currency, cash_balance - fee_decimal, cash_reserved)
             success_payload = {"risk_result": risk_result, "risk_snapshot_hash": risk_hash}
         return {"status": "success", "idempotent": False,
                 "position": self.get_position(position_id), **success_payload,
