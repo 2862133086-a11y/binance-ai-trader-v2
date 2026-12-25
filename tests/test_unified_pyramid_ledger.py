@@ -28,6 +28,8 @@ def _setup(tmp_path, *, enabled=False, clock=1_800_000_000_000):
         position_id="btc-position", risk_position=_risk_position(),
         quantity=1, entry_price=100, mark_price=100, stop_price=95,
     )
+    pyramid.attest_portfolio_snapshot(snapshot_id="snap-1",
+        expected_position_versions={"btc-position": 0}, now_ms=clock)
     return ledger, pyramid
 
 
@@ -35,10 +37,10 @@ def _fill(**changes):
     args = {
         "position_id": "btc-position", "event_id": "pyr-event-1",
         "fill_id": "pyr-fill-1", "quantity": 0.1, "price": 110,
-        "mark_price": 110, "proposed_stop_price": 106,
+        "mark_price": 110, "proposed_stop_price": 100.6,
         "fee_quote": 0.01, "accrued_costs_quote": 0.01,
         "margin_increment_base": 11, "account_equity_base": 200,
-        "expected_version": 0, "portfolio_snapshot_complete": True,
+        "expected_version": 0, "portfolio_snapshot_id": "snap-1",
     }
     args.update(changes)
     return args
@@ -68,7 +70,7 @@ def test_add_fill_and_unified_cash_fee_are_atomic_and_idempotent(tmp_path):
 
 def test_risk_recalculation_blocks_over_budget_and_snapshot_incomplete(tmp_path):
     ledger, pyramid = _setup(tmp_path, enabled=True)
-    assert pyramid.apply_add_fill(**_fill(portfolio_snapshot_complete=False))["reason"] == "portfolio_snapshot_incomplete"
+    assert pyramid.apply_add_fill(**_fill(portfolio_snapshot_id="missing"))["reason"] == "portfolio_snapshot_stale_or_missing"
     result = pyramid.apply_add_fill(**_fill(proposed_stop_price=95.1))
     assert result["status"] == "blocked"
     assert result["reason"] == "unified_portfolio_risk_blocked"
@@ -82,9 +84,12 @@ def test_conflicting_replay_stale_version_and_bad_stop_fail_closed(tmp_path):
         pyramid.apply_add_fill(**_fill(quantity=0.2))
     with pytest.raises(ValueError, match="stale unified position version"):
         pyramid.apply_add_fill(**_fill(event_id="event-2", fill_id="fill-2"))
-    assert pyramid.apply_add_fill(**_fill(event_id="event-2", fill_id="fill-2",
-        expected_version=1, proposed_stop_price=107,
-        margin_increment_base=11)).get("status") == "blocked" or True
+    pyramid.attest_portfolio_snapshot(snapshot_id="snap-2",
+        expected_position_versions={"btc-position": 1}, now_ms=1_800_000_000_000)
+    second = pyramid.apply_add_fill(**_fill(event_id="event-2", fill_id="fill-2",
+        expected_version=1, portfolio_snapshot_id="snap-2", mark_price=120,
+        price=120, proposed_stop_price=102.4, margin_increment_base=12))
+    assert second["status"] == "success"
 
 
 def test_atomic_rollback_on_insufficient_fee_cash_and_bad_snapshot(tmp_path):
