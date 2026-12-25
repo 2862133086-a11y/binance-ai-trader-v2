@@ -98,7 +98,11 @@ END:VCALENDAR
     risk_filter = MarketEventRiskFilter(clock=lambda: now_ms)
 
     def text_fetch(url):
-        return feed if "bea.gov" in url else "BEGIN:VCALENDAR\nEND:VCALENDAR"
+        if "bea.gov" in url:
+            return feed
+        if "federalreserve.gov" in url:
+            return "<h1>Federal Open Market Committee</h1><h2>Meeting calendars</h2>"
+        return "BEGIN:VCALENDAR\nEND:VCALENDAR"
 
     result = refresh_market_event_filter(
         risk_filter, start_ms=1_700_000_000_000,
@@ -138,7 +142,7 @@ def test_fomc_calendar_uses_second_day_statement_time_and_skips_strategy_meeting
     from backend.market_data.official_macro_calendar import parse_fomc_calendar_html
 
     html = """
-    <h2>2027 FOMC Meetings</h2>
+    <h1>Federal Open Market Committee</h1><h2>Meeting calendars</h2><h2>2027 FOMC Meetings</h2>
     <p>January</p><p>26-27</p>
     <p>October</p><p>26-27</p><p>Monetary Policy Strategy Meeting</p>
     <p>November</p><p>16-17*</p>
@@ -154,3 +158,17 @@ def test_fomc_calendar_uses_second_day_statement_time_and_skips_strategy_meeting
         "fomc:2027:01:27", "fomc:2027:11:17"
     }
     assert all(event["severity"] == "critical" for event in events)
+
+
+def test_official_calendar_parsers_reject_non_calendar_payloads():
+    import pytest
+    with pytest.raises(ValueError):
+        parse_ics_events("temporary error page", source_id="bea", fetched_at_ms=1)
+    from backend.market_data.official_macro_calendar import parse_fomc_calendar_html
+    with pytest.raises(ValueError):
+        parse_fomc_calendar_html(
+            "<html>temporarily unavailable</html>",
+            start_ms=1_800_000_000_000,
+            end_ms=1_900_000_000_000,
+            published_at_ms=1_800_000_000_000,
+        )
