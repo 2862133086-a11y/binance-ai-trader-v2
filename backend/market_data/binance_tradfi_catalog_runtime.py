@@ -44,3 +44,24 @@ def refresh_tradfi_catalog(
         "automatic_trading_allowed": False,
         "paper_only": True,
     }
+
+
+def main(argv=None) -> int:
+    import argparse
+    import json
+
+    parser = argparse.ArgumentParser(description="Refresh Binance TradFi perpetual catalog (public read-only API)")
+    parser.add_argument(
+        "--database",
+        default="/var/lib/binance-market-archive/tradfi_catalog.sqlite3",
+        help="SQLite catalog snapshot database",
+    )
+    args = parser.parse_args(argv)
+    store = TradFiCatalogStore(args.database)
+    result = refresh_tradfi_catalog(store)
+    print(json.dumps(result, ensure_ascii=False, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
