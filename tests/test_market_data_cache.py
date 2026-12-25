@@ -436,3 +436,43 @@ def test_invalid_kline_close_time_is_rejected(field, value):
         cache.add_kline("BTCUSDT", kline)
 
     assert cache.get_klines("BTCUSDT") == []
+
+
+def test_out_of_order_kline_does_not_evict_newer_history():
+    """迟到的旧 K 线不能挤掉缓存中较新的交易所时间数据。"""
+    cache = MarketDataCache(max_klines=3)
+
+    for timestamp, close in [(2000, 102), (3000, 103), (4000, 104)]:
+        cache.add_kline(
+            "BTCUSDT",
+            make_interval_kline(timestamp, close=close, interval="1m"),
+        )
+
+    # 重连补数时，时间戳更旧的数据最后到达。
+    cache.add_kline(
+        "BTCUSDT",
+        make_interval_kline(1000, close=101, interval="1m"),
+    )
+
+    result = cache.get_klines("BTCUSDT", interval="1m")
+    assert [item["open_time"] for item in result] == [2000, 3000, 4000]
+    assert [item["close"] for item in result] == [102, 103, 104]
+
+
+def test_out_of_order_batch_is_sorted_before_capacity_eviction():
+    """同一批次乱序到达时，容量淘汰仍按开盘时间执行。"""
+    cache = MarketDataCache(max_klines=3)
+
+    cache.add_klines(
+        "BTCUSDT",
+        [
+            make_interval_kline(5000, close=105, interval="1m"),
+            make_interval_kline(1000, close=101, interval="1m"),
+            make_interval_kline(4000, close=104, interval="1m"),
+            make_interval_kline(2000, close=102, interval="1m"),
+            make_interval_kline(3000, close=103, interval="1m"),
+        ],
+    )
+
+    result = cache.get_klines("BTCUSDT", interval="1m")
+    assert [item["open_time"] for item in result] == [3000, 4000, 5000]
