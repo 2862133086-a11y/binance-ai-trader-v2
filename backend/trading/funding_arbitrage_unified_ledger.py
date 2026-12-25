@@ -166,7 +166,7 @@ class FundingArbitrageUnifiedLedger:
 
     def record_funding(
         self, *, event_id: str, funding_event_id: str, amount,
-        position_id: str | None = None,
+        position_id: str | None = None, pair_id: str | None = None,
     ):
         """Record a settled funding payment against its originating position."""
         return self._cash_flow(
@@ -175,11 +175,13 @@ class FundingArbitrageUnifiedLedger:
             amount=amount,
             flow_type="funding_income",
             position_id=position_id,
+            pair_id=pair_id,
         )
 
     def record_fee(
         self, *, event_id: str, execution_id: str, amount,
         order_id: str | None = None, position_id: str | None = None,
+        pair_id: str | None = None,
     ):
         """Record a fee linked to the paper order and/or position that incurred it."""
         return self._cash_flow(
@@ -189,6 +191,7 @@ class FundingArbitrageUnifiedLedger:
             flow_type="trading_fee",
             order_id=order_id,
             position_id=position_id,
+            pair_id=pair_id,
         )
 
 
@@ -209,7 +212,7 @@ class FundingArbitrageUnifiedLedger:
 
     def record_borrow_cost(
         self, *, event_id: str, borrow_interval_id: str, amount,
-        position_id: str | None = None,
+        position_id: str | None = None, pair_id: str | None = None,
     ):
         """Record a borrow cost against the short leg's paper position."""
         return self._cash_flow(
@@ -218,11 +221,13 @@ class FundingArbitrageUnifiedLedger:
             amount=self._negative_amount(amount),
             flow_type="borrow_cost",
             position_id=position_id,
+            pair_id=pair_id,
         )
 
     def record_realized_pnl(
         self, *, event_id: str, close_id: str, amount,
         order_id: str | None = None, position_id: str | None = None,
+        pair_id: str | None = None,
     ):
         """Record signed realized PnL linked to its close order and position."""
         return self._cash_flow(
@@ -232,6 +237,7 @@ class FundingArbitrageUnifiedLedger:
             flow_type="realized_pnl",
             order_id=order_id,
             position_id=position_id,
+            pair_id=pair_id,
         )
 
     @staticmethod
@@ -250,7 +256,7 @@ class FundingArbitrageUnifiedLedger:
 
     def _cash_flow(
         self, *, event_id, reference_id, amount, flow_type,
-        order_id=None, position_id=None,
+        order_id=None, position_id=None, pair_id=None,
     ):
         return self.ledger.apply_cash_flow(
             self._identifier(event_id, "event_id"),
@@ -261,6 +267,7 @@ class FundingArbitrageUnifiedLedger:
             reference_id=self._identifier(reference_id, "reference_id"),
             order_id=order_id,
             position_id=position_id,
+            pair_id=pair_id,
         )
 
     def snapshot(self):
