@@ -31,8 +31,8 @@ DETECTORS = {
     "horizontal_box": analyze_box_breakout,
     "rising_wedge": analyze_wedge_breakout,
     "falling_wedge": analyze_wedge_breakout,
-    "head_shoulders_top": analyze_head_shoulders_breakout,
-    "inverse_head_shoulders": analyze_head_shoulders_breakout,
+    "head_and_shoulders_top": analyze_head_shoulders_breakout,
+    "inverse_head_and_shoulders": analyze_head_shoulders_breakout,
     "double_top": analyze_double_top_bottom,
     "double_bottom": analyze_double_top_bottom,
 }
