@@ -6,6 +6,7 @@ creates orders, or treats an unknown TradFi product as an equity contract.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 
@@ -18,6 +19,8 @@ class EquityPerpetual:
     margin_asset: str
     settlement_asset: str | None
     settlement_asset_source: str | None
+    liquidation_fee_rate: str | None
+    market_take_bound: str | None
     status: str
     contract_type: str
     underlying_type: str
@@ -40,6 +43,18 @@ def _positive_int(value: Any) -> int | None:
     except (TypeError, ValueError):
         return None
     return result if result > 0 else None
+
+
+def _positive_decimal_text(value: Any) -> str | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        number = Decimal(str(value))
+    except (InvalidOperation, TypeError, ValueError):
+        return None
+    if not number.is_finite() or number <= 0:
+        return None
+    return format(number, "f")
 
 
 def _subtypes(value: Any) -> tuple[str, ...]:
@@ -114,6 +129,8 @@ def discover_listed_equity_perpetuals(payload: dict[str, Any]) -> tuple[EquityPe
             margin_asset=margin_asset,
             settlement_asset=settlement_asset or None,
             settlement_asset_source=settlement_source,
+            liquidation_fee_rate=_positive_decimal_text(item.get("liquidationFee")),
+            market_take_bound=_positive_decimal_text(item.get("marketTakeBound")),
             status=status,
             contract_type=contract_type,
             underlying_type=_text(item.get("underlyingType")),
@@ -169,6 +186,8 @@ def build_catalog_snapshot(payload: dict[str, Any], *, observed_at_ms: int) -> d
             "settlement_asset": settlement_asset,
             "settlement_asset_source": settlement_source,
             "settlement_asset_verified": settlement_asset is not None,
+            "liquidation_fee_rate": _positive_decimal_text(item.get("liquidationFee")),
+            "market_take_bound": _positive_decimal_text(item.get("marketTakeBound")),
             "status": _text(item.get("status")) or "UNKNOWN",
             "tradable": _text(item.get("status")) == "TRADING",
             "contract_type": contract_type,
