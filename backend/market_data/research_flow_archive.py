@@ -7,6 +7,10 @@ import sqlite3
 import time
 from pathlib import Path
 
+from backend.market_data.archive_activity_guard import (
+    DEFAULT_ACTIVITY_LOCK_DATABASE, activity_lease,
+)
+
 RETENTION_MS = 2 * 365 * 24 * 60 * 60 * 1000
 _RECORD_TYPES = {
     "onchain_transfer", "onchain_metric", "wallet_attribution",
@@ -17,10 +21,14 @@ _RECORD_TYPES = {
 class ResearchFlowArchiveStore:
     """Persist only normalized research records; no strategy/order integration."""
 
-    def __init__(self, database_path="data/research_flow_archive.sqlite3", *, clock_ms=None):
+    def __init__(self, database_path="data/research_flow_archive.sqlite3", *,
+                 activity_lock_database=DEFAULT_ACTIVITY_LOCK_DATABASE, clock_ms=None):
         if not isinstance(database_path, (str, Path)) or not str(database_path).strip():
             raise ValueError("database_path invalid")
         self.path = str(database_path)
+        self.activity_lock_database = str(activity_lock_database)
+        if not self.activity_lock_database.strip():
+            raise ValueError("activity_lock_database invalid")
         self.clock_ms = clock_ms or (lambda: int(time.time() * 1000))
         if self.path != ":memory:":
             Path(self.path).parent.mkdir(parents=True, exist_ok=True)
@@ -88,20 +96,22 @@ class ResearchFlowArchiveStore:
             raise ValueError("research record timestamps are future-dated")
         payload = json.dumps(record, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
         digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
-        with self._connect() as db:
-            db.execute("BEGIN IMMEDIATE")
-            existing = db.execute("""SELECT 1 FROM research_flow_records
-                WHERE record_id=? AND payload_sha256=?""", (record_id, digest)).fetchone()
-            if existing:
+        with activity_lease(self.activity_lock_database, "research-flow-archive-write"):
+            with self._connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                existing = db.execute("""SELECT 1 FROM research_flow_records
+                    WHERE record_id=? AND payload_sha256=?""",
+                    (record_id, digest)).fetchone()
+                if existing:
+                    db.commit()
+                    return {"status": "duplicate", "record_id": record_id, "inserted": False}
+                db.execute("""INSERT INTO research_flow_records
+                    (record_id,payload_sha256,record_type,source_id,event_time_ms,
+                     observed_at_ms,payload_json,archived_at_ms)
+                    VALUES(?,?,?,?,?,?,?,?)""",
+                    (record_id, digest, record["record_type"], source_id,
+                     event_time, observed, payload, now))
                 db.commit()
-                return {"status": "duplicate", "record_id": record_id, "inserted": False}
-            db.execute("""INSERT INTO research_flow_records
-                (record_id,payload_sha256,record_type,source_id,event_time_ms,
-                 observed_at_ms,payload_json,archived_at_ms)
-                VALUES(?,?,?,?,?,?,?,?)""",
-                (record_id, digest, record["record_type"], source_id,
-                 event_time, observed, payload, now))
-            db.commit()
         return {"status": "inserted", "record_id": record_id,
                 "inserted": True, "payload_sha256": digest}
 
@@ -127,11 +137,12 @@ class ResearchFlowArchiveStore:
         if start_time_ms is not None and end_time_ms is not None and start_time_ms > end_time_ms:
             raise ValueError("start_time_ms cannot be after end_time_ms")
         where = " WHERE " + " AND ".join(clauses) if clauses else ""
-        with self._connect() as db:
-            rows = db.execute(
-                f"SELECT payload_json FROM research_flow_records{where} ORDER BY event_time_ms DESC,observed_at_ms DESC LIMIT ?",
-                (*params, limit),
-            ).fetchall()
+        with activity_lease(self.activity_lock_database, "research-flow-archive-read"):
+            with self._connect() as db:
+                rows = db.execute(
+                    f"SELECT payload_json FROM research_flow_records{where} ORDER BY event_time_ms DESC,observed_at_ms DESC LIMIT ?",
+                    (*params, limit),
+                ).fetchall()
         return [json.loads(row["payload_json"]) for row in rows]
 
     def prune_before(self, cutoff_ms=None):
