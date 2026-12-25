@@ -292,10 +292,22 @@ class UnifiedPaperPortfolioLedger:
                 "WHERE reservation_id=? ORDER BY created_at_ms,fill_id",
                 (row["reservation_id"],),
             ).fetchall()
+            closure = db.execute(
+                "SELECT event_id,spot_closed_notional,perpetual_closed_notional,"
+                "cash_flows_json,created_at_ms FROM portfolio_arbitrage_closures WHERE pair_id=?",
+                (pair_id.strip(),),
+            ).fetchone()
+            closure_data = dict(closure) if closure is not None else None
+            if closure_data is not None:
+                try:
+                    closure_data["cash_flows"] = json.loads(closure_data.pop("cash_flows_json"))
+                except (TypeError, json.JSONDecodeError):
+                    raise ValueError("arbitrage closure record is invalid") from None
             return {
                 **dict(row),
                 "reservation": dict(reservation) if reservation is not None else None,
                 "fills": [dict(fill) for fill in fills],
+                "closure": closure_data,
                 "paper_only": True,
             }
 
