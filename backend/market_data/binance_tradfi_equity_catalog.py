@@ -51,9 +51,11 @@ def _is_individual_equity(record: dict[str, Any]) -> bool:
     """Require explicit exchange metadata; never infer from a ticker string."""
     underlying_type = _text(record.get("underlyingType"))
     subtypes = set(_subtypes(record.get("underlyingSubType")))
-    # Binance documents the field names but does not enumerate stock values.
-    # STOCK remains a candidate classifier, not verified production evidence.
-    if underlying_type != "STOCK" or not subtypes:
+    # Binance's public product taxonomy describes stock perps as an equity
+    # subset; the public exchangeInfo schema does not enumerate the subtype
+    # values. EQUITY is therefore only a candidate classifier until a live
+    # stock response and its subtype are captured and verified.
+    if underlying_type != "EQUITY" or not subtypes:
         return False
     excluded = {"ETF", "ETN", "INDEX", "COMMODITY", "FOREX", "FX", "FUND"}
     return not bool(subtypes & excluded)
