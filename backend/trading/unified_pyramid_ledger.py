@@ -684,6 +684,8 @@ class UnifiedPortfolioPyramidLedger:
             except ValueError as error:
                 return {"status": "blocked", "reason": str(error), **blocked}
             effective_equity = min(equity, account_values["equity_base"])
+            account_values["effective_equity_base"] = effective_equity
+            account_values["caller_equity_cap_base"] = equity
             if effective_equity <= 0:
                 return {"status": "blocked", "reason": "nonpositive_unified_portfolio_equity", **blocked}
             risk_result = self.risk_manager.evaluate(
