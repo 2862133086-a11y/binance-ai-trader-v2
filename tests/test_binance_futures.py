@@ -12,6 +12,7 @@ from backend.market_data.binance_futures import (
     get_futures_open_interest_history,
     get_futures_funding_rate,
     get_futures_leverage_context,
+    get_futures_contract_metadata,
 )
 
 
@@ -675,3 +676,84 @@ def test_get_futures_leverage_context_rejects_future_funding_timestamp():
 
     assert result["status"] == "error"
     assert "指标计算无效" in result["message"]
+
+
+
+def test_get_futures_contract_metadata_filters_and_listing_age():
+    server_time = 1_800_000_000_000
+    payload = {
+        "serverTime": server_time,
+        "symbols": [
+            {
+                "symbol": "BTCUSDT", "status": "TRADING",
+                "contractType": "PERPETUAL", "quoteAsset": "USDT",
+                "baseAsset": "BTC", "marginAsset": "USDT",
+                "onboardDate": server_time - 10 * 86_400_000,
+                "deliveryDate": 0,
+                "filters": [
+                    {"filterType": "PRICE_FILTER", "tickSize": "0.10"},
+                    {"filterType": "LOT_SIZE", "stepSize": "0.001"},
+                ],
+            },
+            {
+                "symbol": "OLDUSDT", "status": "SETTLING",
+                "contractType": "PERPETUAL", "quoteAsset": "USDT",
+                "baseAsset": "OLD", "marginAsset": "USDT",
+                "onboardDate": server_time - 100 * 86_400_000,
+                "deliveryDate": server_time + 86_400_000,
+                "filters": [],
+            },
+        ],
+    }
+    with patch(
+        "backend.market_data.binance_futures.urlopen",
+        return_value=FakeResponse(payload),
+    ):
+        result = get_futures_contract_metadata("btcusdt")
+
+    assert result["status"] == "success"
+    assert result["count"] == 1
+    btc = result["data"][0]
+    assert btc["symbol"] == "BTCUSDT"
+    assert btc["tradable"] is True
+    assert btc["listing_age_days"] == 10
+    assert btc["filters"]["LOT_SIZE"]["stepSize"] == "0.001"
+
+
+def test_get_futures_contract_metadata_marks_nontrading_contract_not_tradable():
+    server_time = 1_800_000_000_000
+    payload = {
+        "serverTime": server_time,
+        "symbols": [{
+            "symbol": "OLDUSDT", "status": "SETTLING",
+            "contractType": "PERPETUAL", "quoteAsset": "USDT",
+            "baseAsset": "OLD", "marginAsset": "USDT",
+            "onboardDate": server_time - 100 * 86_400_000,
+            "deliveryDate": server_time + 86_400_000,
+            "filters": [],
+        }],
+    }
+    with patch(
+        "backend.market_data.binance_futures.urlopen",
+        return_value=FakeResponse(payload),
+    ):
+        result = get_futures_contract_metadata()
+
+    assert result["status"] == "success"
+    assert result["data"][0]["tradable"] is False
+
+
+def test_get_futures_contract_metadata_rejects_unknown_symbol_and_bad_payload():
+    payload = {"serverTime": 1_800_000_000_000, "symbols": []}
+    with patch(
+        "backend.market_data.binance_futures.urlopen",
+        return_value=FakeResponse(payload),
+    ):
+        assert get_futures_contract_metadata("BTCUSDT")["status"] == "error"
+
+    payload["serverTime"] = True
+    with patch(
+        "backend.market_data.binance_futures.urlopen",
+        return_value=FakeResponse(payload),
+    ):
+        assert get_futures_contract_metadata()["status"] == "error"
