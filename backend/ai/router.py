@@ -4,7 +4,6 @@ from __future__ import annotations
 import os
 from typing import Any
 
-import httpx
 
 from backend.ai.provider import (
     AIProviderError,
@@ -60,6 +59,19 @@ def build_research_provider(environ=None, *, client_factory=None):
     ).strip().lower()
     backup_name = str(env.get("AI_FALLBACK_PROVIDER", "")).strip().lower()
 
+    def bounded(name, default, minimum, maximum, cast=float):
+        try:
+            value = cast(env.get(name, default))
+        except (TypeError, ValueError):
+            raise AIProviderError(f"{name}配置无效") from None
+        if not minimum <= value <= maximum:
+            raise AIProviderError(f"{name}超出允许范围")
+        return value
+
+    timeout = bounded("AI_TIMEOUT_SECONDS", 20, 1, 60)
+    output_tokens = bounded("AI_MAX_OUTPUT_TOKENS", 1200, 1, 4000, int)
+    input_chars = bounded("AI_MAX_INPUT_CHARACTERS", 20000, 1, 100000, int)
+
     def make(name):
         if name == "openai":
             key = str(env.get("OPENAI_API_KEY", "")).strip()
@@ -69,9 +81,9 @@ def build_research_provider(environ=None, *, client_factory=None):
             config = OpenAIConfig(
                 api_key=key,
                 model=model,
-                timeout_seconds=float(env.get("AI_TIMEOUT_SECONDS", 20)),
-                max_output_tokens=int(env.get("AI_MAX_OUTPUT_TOKENS", 1200)),
-                max_input_characters=int(env.get("AI_MAX_INPUT_CHARACTERS", 20000)),
+                timeout_seconds=timeout,
+                max_output_tokens=output_tokens,
+                max_input_characters=input_chars,
             )
             client = client_factory() if client_factory else None
             return OpenAIResearchProvider(config, client=client)
