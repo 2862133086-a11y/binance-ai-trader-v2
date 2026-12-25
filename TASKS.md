@@ -668,3 +668,10 @@
 - 官方 USD-M exchangeInfo 明确提供 marginAsset，但通用 schema 未列出独立 settleAsset 字段。对 USD-M PERPETUAL/TRADIFI_PERPETUAL，已将 marginAsset 作为逐合约结算币种来源（binance_usdm_marginAsset_semantics）；若实际响应含独立 settlementAsset/settleAsset，则显式字段优先。
 - 资金授权分别校验 margin currency 与 settlement currency；两者不同时，必须在统一账户中各自存在真实正余额。USDT 不能替代 USDC，不能按交易对后缀推断，也不做自动换汇。
 - 新提交：c7b30f3（币种守卫）、16b4add（不同结算币余额测试）。
+
+
+### 2026-12-25 — 脱敏 fixture 生成器与币种隔离收尾
+- 新增 build_sanitized_live_fixture：从真实完整公开 exchangeInfo 响应按 symbol 白名单提取 contractType/status/baseAsset/quoteAsset/marginAsset/underlyingType/underlyingSubType/filters 等字段，排序后生成 SHA-256 可复现 fixture，并排除 API Key、签名等非白名单字段。当前只有单元测试，尚未生成真实个股捕获 fixture。
+- 结算币种守卫补充：当 marginAsset 与结算币种不同，必须在账户余额映射中分别存在正余额；USDT 不能替代 USDC，USDC 也不能替代 USDT。
+- 新提交：4e2cb28（fixture sanitizer）、1c4746a（sanitizer 测试）、def19a8（测试依赖）、c7b30f3（结算余额校验）、16b4add（不同币种测试）。
+- CI run 51792640535 的 Docker、PWA、Git 历史密钥扫描已 success，自动化测试仍 in_progress；新 fixture sanitizer 提交尚待后续 CI。
