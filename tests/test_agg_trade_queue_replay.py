@@ -88,3 +88,9 @@ def test_wrong_symbol_price_or_invalid_direction_is_rejected():
         )
     with pytest.raises(ValueError, match="正数"):
         normalize_agg_trade(event(10, quantity="0"))
+
+
+
+def test_batch_rejects_non_adjacent_duplicate_id():
+    with pytest.raises(ValueError, match="非相邻"):
+        validate_agg_trade_batch([event(10), event(11), event(10)])
