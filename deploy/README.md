@@ -71,3 +71,41 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now binance-kline-archive.service
 sudo systemctl status binance-kline-archive.service
 ```
+
+
+## 周期性资金费结算历史归档服务
+
+`binance-funding-history-archive.service`只调用公开历史资金费结算数据接口，并把事件幂等写入独立SQLite历史库。它不读取账户、不使用API密钥、不借币、不下单。服务使用独立的`binance-funding-archive`系统用户和`/var/lib/binance-funding-archive`状态目录；异常退出最多按systemd限流策略重启，不会影响纸面交易服务。
+
+部署步骤：
+
+1. 创建专用非登录系统用户：
+
+```bash
+sudo useradd --system --home /var/lib/binance-funding-archive --shell /usr/sbin/nologin binance-funding-archive
+sudo install -d -m 0700 /etc/binance-ai-trader
+```
+
+2. 创建环境文件`/etc/binance-ai-trader/funding-history-archive.env`，仅配置公开数据归档参数：
+
+```bash
+FUNDING_HISTORY_ARCHIVE_ENABLED=true
+FUNDING_HISTORY_ARCHIVE_SYMBOLS=BTCUSDT,ETHUSDT
+FUNDING_HISTORY_ARCHIVE_POLL_SECONDS=3600
+FUNDING_HISTORY_ARCHIVE_LOOKBACK_DAYS=365
+FUNDING_HISTORY_ARCHIVE_MAX_PAGES=5
+```
+
+文件权限设为`0600`。数据库路径由systemd unit固定到`/var/lib/binance-funding-archive/funding_arbitrage_history.sqlite3`，不需要配置交易所凭证。
+
+3. 安装并启动服务：
+
+```bash
+sudo install -m 0644 deploy/systemd/binance-funding-history-archive.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now binance-funding-history-archive.service
+sudo systemctl status binance-funding-history-archive.service
+sudo journalctl -u binance-funding-history-archive.service -f
+```
+
+4. 如需停止归档，执行`sudo systemctl disable --now binance-funding-history-archive.service`。下载分页有界，重复事件幂等；服务与纸面交易使用不同数据库和系统用户。
