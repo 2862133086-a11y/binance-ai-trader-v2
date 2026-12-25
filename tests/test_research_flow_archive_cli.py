@@ -1,15 +1,17 @@
 import json
+import time
 
 from backend.market_data.research_flow_archive_cli import main
 from backend.market_data.research_flow_sources import normalize_liquidation_event
 
 
 def test_research_flow_archive_cli_imports_only_normalized_jsonl(tmp_path, capsys):
+    now = int(time.time() * 1000)
     source = normalize_liquidation_event(
         {"o": {"s": "BTCUSDT", "S": "SELL", "z": "0.5",
-               "ap": "50000", "T": 1_800_000_000_000}},
+               "ap": "50000", "T": now - 100}},
         source_url="https://fstream.binance.com/ws/!forceOrder@arr",
-        observed_at_ms=1_800_000_000_100,
+        observed_at_ms=now,
     )
     input_path = tmp_path / "records.jsonl"
     input_path.write_text(json.dumps(source) + "\n" + json.dumps(source) + "\n", encoding="utf-8")
