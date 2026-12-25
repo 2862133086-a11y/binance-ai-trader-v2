@@ -1707,3 +1707,71 @@ def test_unrealized_daily_risk_halt_is_persisted_before_process_restart(tmp_path
     assert restored.account_risk_manager.can_open(
         restored.balance,
     )["allowed"] is False
+
+
+def test_trend_pyramid_requires_profit_confirmation_small_size_and_tighter_stop():
+    trader = PaperTrader(initial_balance=200)
+    original = trader.open_position(
+        symbol="BTCUSDT", side="long", quantity=0.1,
+        entry_price=100, stop_loss=95,
+    )
+    updated = trader.add_trend_position(
+        quantity=0.02, market_price=110, new_stop_loss=102,
+        trend_confirmed=True, structure_confirmed=True,
+    )
+    assert updated.quantity == pytest.approx(0.12)
+    assert updated.stop_loss == 102
+    assert updated.entry_price > original.entry_price
+    assert trader.balance < 200
+
+
+def test_trend_pyramid_rejects_loss_averaging_and_unconfirmed_trend():
+    trader = PaperTrader(initial_balance=200)
+    trader.open_position(
+        symbol="BTCUSDT", side="long", quantity=0.1,
+        entry_price=100, stop_loss=95,
+    )
+    with pytest.raises(ValueError, match="未盈利"):
+        trader.add_trend_position(
+            quantity=0.01, market_price=98, new_stop_loss=96,
+            trend_confirmed=True, structure_confirmed=True,
+        )
+    with pytest.raises(ValueError, match="未重新确认"):
+        trader.add_trend_position(
+            quantity=0.01, market_price=110, new_stop_loss=102,
+            trend_confirmed=False, structure_confirmed=True,
+        )
+    assert trader.position.quantity == pytest.approx(0.1)
+
+
+def test_trend_pyramid_rejects_oversized_add_and_stop_widening():
+    trader = PaperTrader(initial_balance=200)
+    trader.open_position(
+        symbol="BTCUSDT", side="long", quantity=0.1,
+        entry_price=100, stop_loss=95,
+    )
+    with pytest.raises(ValueError, match="25%"):
+        trader.add_trend_position(
+            quantity=0.03, market_price=110, new_stop_loss=102,
+            trend_confirmed=True, structure_confirmed=True,
+        )
+    with pytest.raises(ValueError, match="必须收紧"):
+        trader.add_trend_position(
+            quantity=0.01, market_price=110, new_stop_loss=94,
+            trend_confirmed=True, structure_confirmed=True,
+        )
+    assert trader.position.quantity == pytest.approx(0.1)
+
+
+def test_trend_pyramid_rejects_addition_that_increases_stop_risk():
+    trader = PaperTrader(initial_balance=200)
+    trader.open_position(
+        symbol="BTCUSDT", side="long", quantity=0.1,
+        entry_price=100, stop_loss=95,
+    )
+    with pytest.raises(ValueError, match="扩大原持仓止损风险"):
+        trader.add_trend_position(
+            quantity=0.02, market_price=110, new_stop_loss=96,
+            trend_confirmed=True, structure_confirmed=True,
+        )
+    assert trader.position.quantity == pytest.approx(0.1)

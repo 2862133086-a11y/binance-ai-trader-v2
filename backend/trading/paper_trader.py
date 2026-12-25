@@ -1594,6 +1594,140 @@ class PaperTrader:
         return position
 
     @_synchronized
+    def add_trend_position(
+        self,
+        quantity,
+        market_price,
+        new_stop_loss,
+        *,
+        trend_confirmed,
+        structure_confirmed,
+        paper_order_id=None,
+        paper_order_version=None,
+        paper_order_event_id=None,
+    ):
+        """Add a small, profitable trend pyramid only when structural risk contracts.
+
+        This is deliberately separate from open_position: it cannot average down,
+        cannot widen a stop, and cannot increase the pre-add stop-risk budget.
+        """
+        p = self.position
+        if p is None:
+            raise ValueError("没有现有持仓，禁止顺势加仓")
+        if not isinstance(trend_confirmed, bool) or not isinstance(structure_confirmed, bool):
+            raise ValueError("趋势和结构确认标记必须是布尔值")
+        if not trend_confirmed or not structure_confirmed:
+            raise ValueError("趋势方向或市场结构未重新确认，拒绝加仓")
+        if not _valid_number(quantity) or not _valid_number(market_price) or not _valid_number(new_stop_loss):
+            raise ValueError("加仓数量、当前价格和结构止损必须是有效数字")
+        quantity = float(quantity)
+        market_price = float(market_price)
+        new_stop_loss = float(new_stop_loss)
+        if quantity <= 0 or market_price <= 0 or new_stop_loss <= 0:
+            raise ValueError("加仓参数必须大于零")
+        if p.close_order_id is not None:
+            raise ValueError("现有持仓正在平仓，禁止加仓")
+        if quantity > p.quantity * 0.25 + 1e-12:
+            raise ValueError("单次顺势加仓不得超过原持仓数量的25%")
+        if p.side == "long":
+            if market_price <= p.entry_price:
+                raise ValueError("多头原持仓未盈利，禁止补仓")
+            if not (p.stop_loss <= new_stop_loss < market_price):
+                raise ValueError("多头新结构止损必须收紧且低于当前价格")
+            execution_price = market_price * (1 + self.slippage_rate)
+            stop_execution_price = new_stop_loss * (1 - self.slippage_rate)
+        else:
+            if market_price >= p.entry_price:
+                raise ValueError("空头原持仓未盈利，禁止补仓")
+            if not (market_price < new_stop_loss <= p.stop_loss):
+                raise ValueError("空头新结构止损必须收紧且高于当前价格")
+            execution_price = market_price * (1 - self.slippage_rate)
+            stop_execution_price = new_stop_loss * (1 + self.slippage_rate)
+        if not all(_valid_number(v) and v > 0 for v in (execution_price, stop_execution_price)):
+            raise ValueError("加仓滑点或止损价格无效")
+
+        # Require genuine net unrealized profit after estimated exit costs.
+        current_exit = market_price * (1 - self.slippage_rate if p.side == "long" else 1 + self.slippage_rate)
+        unrealized = (
+            (current_exit - p.entry_price) * p.quantity
+            if p.side == "long"
+            else (p.entry_price - current_exit) * p.quantity
+        )
+        estimated_exit_fee = current_exit * p.quantity * self.fee_rate
+        if unrealized - estimated_exit_fee - p.entry_fee <= 0:
+            raise ValueError("原持仓扣除费用后尚未实现浮盈，禁止顺势加仓")
+
+        new_quantity = p.quantity + quantity
+        new_notional = new_quantity * execution_price
+        position_limit = self.balance * (
+            MAX_ALTCOIN_POSITION_RATIO if p.is_altcoin else MAX_POSITION_RATIO
+        )
+        if not _valid_number(new_notional) or new_notional > position_limit:
+            raise ValueError("加仓后总仓位超过账户允许上限")
+
+        new_entry_fee = quantity * execution_price * self.fee_rate
+        new_entry_slippage = abs(execution_price - market_price) * quantity
+        combined_entry_price = (
+            p.entry_price * p.quantity + execution_price * quantity
+        ) / new_quantity
+        combined_entry_reference = (
+            p.entry_reference_price * p.quantity + market_price * quantity
+        ) / new_quantity
+        combined_entry_fee = p.entry_fee + new_entry_fee
+        combined_entry_slippage = p.entry_slippage + new_entry_slippage
+
+        old_stop_risk = (
+            max(0.0, (p.entry_price - p.stop_loss) if p.side == "long" else (p.stop_loss - p.entry_price))
+            * p.quantity
+            + p.entry_fee
+            + p.stop_loss * p.quantity * self.fee_rate
+        )
+        new_stop_risk = (
+            max(0.0, (combined_entry_price - new_stop_loss) if p.side == "long" else (new_stop_loss - combined_entry_price))
+            * new_quantity
+            + combined_entry_fee
+            + stop_execution_price * new_quantity * self.fee_rate
+        )
+        if not all(_valid_number(v) for v in (old_stop_risk, new_stop_risk)):
+            raise ValueError("加仓前后止损风险计算异常")
+        if new_stop_risk > old_stop_risk + 1e-9:
+            raise ValueError("加仓会扩大原持仓止损风险预算，拒绝执行")
+
+        if new_entry_fee >= self.balance:
+            raise ValueError("账户余额不足以支付加仓手续费")
+        new_balance = self.balance - new_entry_fee
+        updated = Position(**{
+            **asdict(p),
+            "quantity": new_quantity,
+            "entry_price": combined_entry_price,
+            "entry_reference_price": combined_entry_reference,
+            "entry_fee": combined_entry_fee,
+            "entry_slippage": combined_entry_slippage,
+            "stop_loss": new_stop_loss,
+        })
+        previous_risk_state = self.account_risk_manager.snapshot()
+        try:
+            self.account_risk_manager.record_equity(
+                self._estimate_liquidation_equity(new_balance, updated, market_price),
+                has_open_position=True,
+            )
+            self._persist_state(
+                balance=new_balance,
+                position=updated,
+                paper_order_id=paper_order_id,
+                paper_order_version=paper_order_version,
+                paper_order_event_id=paper_order_event_id,
+                paper_order_fill_quantity=quantity if paper_order_id is not None else None,
+                paper_order_fill_price=execution_price if paper_order_id is not None else None,
+            )
+        except (ValueError, RuntimeError):
+            self.account_risk_manager.restore(previous_risk_state)
+            raise
+        self.balance = new_balance
+        self.position = updated
+        return updated
+
+    @_synchronized
     def close_position(
         self,
         exit_price,
