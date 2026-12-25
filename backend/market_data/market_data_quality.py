@@ -65,6 +65,20 @@ def build_market_data_quality_report(
         raise ValueError("limit不能超过100000")
 
     alerts = []
+    kline_integrity = kline_store.verify_integrity()
+    if not kline_integrity.get("valid"):
+        alerts.append({
+            "severity": "error",
+            "code": "KLINE_ARCHIVE_HASH_INVALID",
+            "errors": kline_integrity.get("errors", []),
+        })
+    borrow_integrity = borrow_store.verify_integrity() if borrow_store else None
+    if borrow_integrity is not None and not borrow_integrity.get("valid"):
+        alerts.append({
+            "severity": "error",
+            "code": "BORROW_RATE_HASH_INVALID",
+            "errors": borrow_integrity.get("errors", []),
+        })
     market_rows = {}
     market_gaps = {}
     for market in ("spot", "futures"):
@@ -292,6 +306,11 @@ def build_market_data_quality_report(
                 versions[0]["dataset_sha256"] if versions else None
             ),
             "latest_common_kline_close_time_ms": latest_common_close,
+        },
+        "integrity": {
+            "kline_archive": kline_integrity,
+            "borrow_rate_history": borrow_integrity,
+            "latest_dataset_sha256_verified": latest_dataset is not None,
         },
         "alerts": alerts,
         "automatic_repair": False,
