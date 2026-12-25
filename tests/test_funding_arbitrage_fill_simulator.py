@@ -348,3 +348,26 @@ def test_cancel_acknowledgement_latency_counts_against_book_freshness():
     )
     assert result["status"] == "rejected"
     assert "撤单确认延迟" in result["reason"]
+
+
+
+def test_limit_order_cancel_race_can_leave_a_partial_cancelled_fill():
+    from backend.trading.funding_arbitrage_fill_simulator import (
+        simulate_limit_order_queue,
+    )
+
+    result = simulate_limit_order_queue(
+        book(),
+        side="BUY",
+        limit_price=99.9,
+        order_quantity=0.5,
+        queue_ahead_quantity=1.0,
+        aggressive_trade_quantity_before_cancel=1.2,
+        cancel_latency_ms=100,
+        aggressive_trade_quantity_during_cancel=0.1,
+        now_ms=10_100,
+    )
+    assert result["status"] == "partial_cancelled"
+    assert result["filled_before_cancel"] == pytest.approx(0.2)
+    assert result["cancel_race_fill_quantity"] == pytest.approx(0.1)
+    assert result["remaining_quantity"] == pytest.approx(0.2)
