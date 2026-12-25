@@ -411,7 +411,7 @@ def test_cross_store_reference_audit_accepts_account_owned_order_and_position(tm
     from backend.trading.paper_order_state import PaperOrderStateStore
 
     account = ledger(tmp_path)
-    paper_store = PaperOrderStateStore(tmp_path / "paper-orders.sqlite3")
+    paper_store = PaperOrderStateStore(tmp_path / "portfolio.sqlite3")
     paper_store.save_account_snapshot(
         "paper-main",
         {"balance": 200.0, "position": {"position_id": "paper-position-linked"}, "history": []},
@@ -434,10 +434,14 @@ def test_cross_store_reference_audit_accepts_account_owned_order_and_position(tm
 
     report = account.audit_paper_references(paper_store, account_key="paper-main")
 
-    assert report["status"] == "healthy"
+    assert report["status"] == "reconciliation_required"
     assert report["cash_flow_events_checked"] == 1
     assert report["cross_database_atomicity"] is False
-    assert report["new_entries_allowed"] is True
+    assert report["same_database_file"] is True
+    assert report["new_entries_allowed"] is False
+    assert {item["code"] for item in report["issues"]} == {
+        "atomic_strategy_position_integration_missing",
+    }
 
 
 def test_cross_store_reference_audit_blocks_missing_or_foreign_order(tmp_path):
@@ -469,6 +473,8 @@ def test_cross_store_reference_audit_blocks_missing_or_foreign_order(tmp_path):
     assert report["status"] == "reconciliation_required"
     assert report["new_entries_allowed"] is False
     assert {item["code"] for item in report["issues"]} == {
+        "paper_and_portfolio_ledgers_use_different_database_files",
+        "atomic_strategy_position_integration_missing",
         "cash_flow_order_reference_missing",
         "cash_flow_position_reference_missing",
     }
