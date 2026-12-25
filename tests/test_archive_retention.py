@@ -1,6 +1,5 @@
 """滚动两年市场数据保留策略测试。"""
 from datetime import datetime, timezone
-import sqlite3
 
 import pytest
 
