@@ -59,12 +59,12 @@ def test_borrow_rate_store_is_idempotent_and_supports_as_of_queries(tmp_path):
 
 def test_conflicting_snapshot_rejects_entire_batch(tmp_path):
     store = BorrowRateHistoryStore(str(tmp_path / "borrow.sqlite3"))
-    store.record_snapshots("BTCUSDT", [snapshot(1_700_000_000_000)])
+    store.record_snapshots("BTCUSDT", [snapshot(1_700_000_060_000)])
 
     with pytest.raises(ValueError, match="内容冲突"):
         store.record_snapshots("BTCUSDT", [
-            snapshot(1_700_000_000_000, rate_per_hour=0.0003),
-            snapshot(1_700_000_060_000),
+            snapshot(1_700_000_000_000),
+            snapshot(1_700_000_060_000, rate_per_hour=0.0003),
         ])
 
     assert store.coverage("BTCUSDT")[0]["snapshots"] == 1
