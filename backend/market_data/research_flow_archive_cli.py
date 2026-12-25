@@ -17,7 +17,9 @@ def main(argv=None):
         description="归档已规范化的链上资金流/钱包归因/强平研究记录（不联网、不交易）"
     )
     parser.add_argument("--input-jsonl", required=True)
-    parser.add_argument("--database", default=os.environ.get(\n        "RESEARCH_FLOW_ARCHIVE_DB_PATH", "data/research_flow_archive.sqlite3"\n    ))
+    parser.add_argument("--database", default=os.environ.get(
+        "RESEARCH_FLOW_ARCHIVE_DB_PATH", "data/research_flow_archive.sqlite3"
+    ))
     parser.add_argument("--activity-lock-database", default=DEFAULT_ACTIVITY_LOCK_DATABASE)
     args = parser.parse_args(argv)
     path = Path(args.input_jsonl).expanduser()
