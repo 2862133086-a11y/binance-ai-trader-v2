@@ -59,3 +59,26 @@ def test_holm_bonferroni_rejects_invalid_inputs(p_values, alpha):
 
     with pytest.raises(ValueError):
         apply_holm_bonferroni(p_values, alpha=alpha)
+
+
+def test_holm_bonferroni_controls_familywise_error_and_preserves_order():
+    from backend.backtest.data_snooping import apply_holm_bonferroni
+
+    result = apply_holm_bonferroni([0.01, 0.04, 0.03, 0.2], alpha=0.05)
+    assert result["status"] == "success"
+    assert result["family_size"] == 4
+    assert [row["original_index"] for row in result["results"]] == [0, 1, 2, 3]
+    assert [row["adjusted_p_value"] for row in result["results"]] == [0.04, 0.09, 0.09, 0.2]
+    assert [row["reject_null"] for row in result["results"]] == [True, False, False, False]
+    assert result["strategy_promotion_authorized"] is False
+
+
+@pytest.mark.parametrize("p_values,alpha", [
+    ([], 0.05), ([True], 0.05), ([float("nan")], 0.05),
+    ([-0.1], 0.05), ([1.1], 0.05), ([0.1], 1.0),
+])
+def test_holm_bonferroni_rejects_invalid_inputs(p_values, alpha):
+    from backend.backtest.data_snooping import apply_holm_bonferroni
+
+    with pytest.raises(ValueError):
+        apply_holm_bonferroni(p_values, alpha=alpha)
