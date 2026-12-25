@@ -642,3 +642,13 @@ def test_failed_pyramid_risk_check_rolls_back_paper_order_and_account_fill(tmp_p
     assert order.filled_quantity == 0
     assert pyramid.get_position("btc-position")["version"] == 0
     assert ledger.snapshot() == before_cash
+
+
+
+def test_caller_cannot_inflate_equity_above_unified_cash_and_mark_to_market(tmp_path):
+    ledger, pyramid = _setup(tmp_path, enabled=True)
+    result = pyramid.apply_add_fill(**_fill(account_equity_base=1_000_000_000))
+    assert result["status"] == "success"
+    assert result["portfolio_account_values"]["cash_base"] == pytest.approx(200)
+    assert result["portfolio_account_values"]["unrealized_pnl_base"] == pytest.approx(10)
+    assert result["portfolio_account_values"]["effective_equity_base"] == pytest.approx(210)
