@@ -11,7 +11,7 @@ BEGIN:VEVENT
 SUMMARY:Personal Consumption Expenditures
 DTSTART;VALUE=DATE-TIME:20270129T133000Z
 DTSTAMP;VALUE=DATE-TIME:20261220T120000Z
-UID:bea-123
+UID:bea-123@example.gov
 END:VEVENT
 END:VCALENDAR
 """
@@ -19,6 +19,7 @@ END:VCALENDAR
     assert len(events) == 1
     assert events[0]["event_time_ms"] == 1_801_229_400_000
     assert events[0]["severity"] == "high"
+    assert "@" not in events[0]["source_event_id"]
 
 
 def test_parse_ics_rejects_date_only_events():
