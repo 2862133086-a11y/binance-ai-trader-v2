@@ -1141,3 +1141,19 @@ def test_unified_ledger_recovery_gate_blocks_when_integrity_audit_is_unhealthy()
     assert result["status"] == "reconciliation_required"
     assert trader.position is None
     assert trader.balance == 200
+
+
+def test_healthy_unified_ledger_recovery_gate_does_not_fall_back_to_standalone_balance():
+    trader = FundingArbitragePaperTrader(initial_balance=200)
+    adapter = _RecoveryGateAdapter()
+    coordinator = FundingArbitrageExecutionCoordinator(
+        trader, unified_ledger_adapter=adapter
+    )
+
+    result = execute(coordinator, 1.0, 1.0)
+
+    assert result["status"] == "unified_ledger_execution_not_integrated"
+    assert result["new_entries_allowed"] is False
+    assert result["automatic_retry_allowed"] is False
+    assert trader.position is None
+    assert trader.balance == 200
