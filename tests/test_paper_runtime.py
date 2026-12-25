@@ -124,6 +124,29 @@ class FakeWebSocket:
         return {"status": "stopping"}
 
 
+def test_runtime_status_snapshot_exposes_latest_scan_without_mutating_internal_results():
+    depth = FakeWebSocket()
+    ticker = FakeWebSocket()
+    service = FakeService(depth)
+    config = PaperRuntimeConfig(symbols=("BTCUSDT", "ETHUSDT"))
+    runtime = PaperTradingRuntime(
+        config,
+        service=service,
+        depth_websocket=depth,
+        ticker_websocket=ticker,
+    )
+
+    results = runtime._scan_once()
+    snapshot = runtime.status_snapshot()
+    snapshot["results"][0]["decision"] = "MUTATED"
+
+    assert len(results) == 2
+    assert snapshot["status"] == "starting"
+    assert snapshot["scanned_symbol_count"] == 0
+    assert snapshot["last_scan_at_ms"] is not None
+    assert runtime.status_snapshot()["results"][0]["decision"] == "HOLD"
+
+
 def test_runtime_runs_one_paper_only_cycle_and_shuts_down_all_workers():
     config = PaperRuntimeConfig(
         symbols=("BTCUSDT", "SOLUSDT"),
