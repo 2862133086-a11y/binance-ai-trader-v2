@@ -310,9 +310,12 @@ def test_snapshot_exposes_source_and_receive_timestamp():
     assert monitor.check({
         "symbol": "BTCUSDT", "price": 100,
         "timestamp": now_ms, "source": "binance-usdm-rest",
+        "received_at_ms": now_ms + 1, "timestamp_kind": "exchange",
     })
     snapshot = monitor.snapshot(now_ms=now_ms + 100)
     data = snapshot["symbols"]["BTCUSDT"]
     assert data["source"] == "binance-usdm-rest"
     assert isinstance(data["received_at_ms"], int)
     assert data["last_timestamp_ms"] == now_ms
+    assert data["received_at_ms"] == now_ms + 1
+    assert data["timestamp_kind"] == "exchange"
