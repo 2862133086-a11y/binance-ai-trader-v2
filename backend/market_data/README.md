@@ -263,3 +263,32 @@ python -m backend.market_data.market_data_quality \
 币安 USDⓈ-M `GET /fapi/v1/aggTrades` 文档将 `a` 定义为聚合成交ID，并说明 `fromId` 为包含起点；文档没有承诺聚合成交ID必须逐个连续。因此读取器只拒绝ID倒退和冲突重复，对向前跳号保留 `id_gap_count` 与 `id_sequence_contiguous=false` 元数据，不把跳号直接认定为数据损坏。队列回放会显式标记观测ID跳号及覆盖不确定性，研究报告也保留该标记。官方文档还说明聚合成交包含RPI订单，且不提供独立标记；因此聚合数量不能直接等同于普通订单簿可见的主动成交量，回放警告会明确提示该限制。
 
 按当前币安接口文档，USDⓈ-M aggTrades REST接口仅支持查询最近48小时内的成交历史。分页读取器还受单轮页数上限约束；返回 `complete=false` 表示本轮达到分页上限，必须按 `next_from_id` 续传。若需要更长时间的连续历史，应从现在开始持续归档，或使用币安公开历史数据文件；不能把该REST接口描述为任意年份的历史回溯接口。
+
+
+### Binance Vision 多年历史K线归档
+
+`binance_vision_archive.py` 从固定官方域名 `data.binance.vision` 下载月度ZIP，支持现货与USD-M永续K线。解析器只在内存中读取ZIP，不解压到任意文件路径；限制压缩文件大小、解压大小、CSV行数和成员数，校验OHLCV及时间顺序，并排除未收盘K线。归档复用 `KlineArchiveStore`，由SQLite事务、唯一键、SHA-256和内容冲突拒绝保护。
+
+批量下载示例（最多120个月，按实际数据可用性返回404月份）：
+
+```bash
+python -m backend.market_data.binance_vision_archive_cli \
+  --market futures --symbol BTCUSDT --interval 1m \
+  --start-month 2022-01 --end-month 2025-12 \
+  --database data/market_history.sqlite3
+```
+
+### 实时聚合成交归档
+
+`AggTradeArchiveStore` 将公开USD-M aggTrade按交易对和聚合成交ID写入SQLite，重复数据幂等，冲突内容拒绝覆盖；记录成交ID跳号、来源和SHA-256。完整性扫描按批次读取，避免长期数据库全量载入内存。
+
+`BinanceAggTradeArchiveStream` 订阅 `@aggTrade` WebSocket流，连接中断后指数退避重连；检测到ID跳号时优先尝试从公开REST aggTrades接口补漏，补漏失败仍保存观测事件并显式标记未恢复缺口。REST补漏仍受最近48小时限制。运行入口默认关闭：
+
+```bash
+export AGG_TRADE_ARCHIVE_ENABLED=true
+export AGG_TRADE_ARCHIVE_SYMBOLS=BTCUSDT,ETHUSDT
+export AGG_TRADE_ARCHIVE_DB_PATH=data/market_history.sqlite3
+python -m backend.market_data.agg_trade_archive_runtime
+```
+
+该归档只读取公开行情，无需API密钥，不连接账户、不发送订单。监控输出包含连接状态、最后事件时间、事件延迟、静默时长和未恢复缺口。K线周期归档仍由现有 `kline_archive_runtime` 负责；历史Vision下载与实时WebSocket归档是互补数据源，不应把任一来源的成功等同于所有交易对/周期完整。
