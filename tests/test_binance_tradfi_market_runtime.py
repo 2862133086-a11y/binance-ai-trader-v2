@@ -1,4 +1,5 @@
 import json
+from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -164,3 +165,21 @@ def test_discovers_and_collects_every_exchange_listed_equity_symbol_dynamically(
     assert [row["symbol"] for row in result["contract_metadata"]] == ["METAUSDT", "NVDAUSDT"]
     assert result["classification_evidence"] == "candidate_only_live_value_unverified"
     assert result["automatic_trading_allowed"] is False
+
+
+def test_rejects_crossed_depth_even_when_book_ticker_is_valid():
+    def mutate(path, payload):
+        if path.endswith("/depth"):
+            payload["bids"] = [["100.3", "2"]]
+            payload["asks"] = [["100.2", "3"]]
+        return payload
+    with pytest.raises(TradFiMarketDataError, match="crossed"):
+        collect_symbol_snapshot("NVDAUSDT", opener=_opener_factory(mutate=mutate),
+                                clock_ms=lambda: NOW)
+
+
+def test_http_451_is_reported_as_regional_access_unavailable_without_fallback():
+    def opener(url, timeout):
+        raise HTTPError(url, 451, "Unavailable For Legal Reasons", {}, None)
+    with pytest.raises(TradFiMarketDataError, match="HTTP 451"):
+        collect_symbol_snapshot("NVDAUSDT", opener=opener, clock_ms=lambda: NOW)
