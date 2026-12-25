@@ -7,8 +7,10 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import math
+import os
 import re
 import sqlite3
 import time
@@ -21,6 +23,48 @@ from threading import RLock
 _STRATEGY_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _MAX_JSON_BYTES = 65_536
+
+_APPROVER_ID = re.compile(r"^[A-Za-z0-9_.@-]{1,64}$")
+_SIGNATURE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _normalize_approver_keys(value):
+    if value is None:
+        value = os.getenv("PAPER_STRATEGY_APPROVER_KEYS")
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return {}
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except json.JSONDecodeError:
+            raise ValueError("PAPER_STRATEGY_APPROVER_KEYS必须是JSON对象") from None
+    if not isinstance(value, dict) or not 1 <= len(value) <= 100:
+        raise ValueError("策略审批密钥映射必须包含1到100个审批人")
+    normalized = {}
+    secrets_seen = set()
+    for actor, secret in value.items():
+        if not isinstance(actor, str) or not _APPROVER_ID.fullmatch(actor):
+            raise ValueError("策略审批人ID格式无效")
+        if not isinstance(secret, str) or len(secret) < 32:
+            raise ValueError("每个策略审批密钥必须至少32字符")
+        if secret in secrets_seen:
+            raise ValueError("不同策略审批人必须使用不同密钥")
+        normalized[actor] = secret
+        secrets_seen.add(secret)
+    return normalized
+
+
+def _approval_payload(action, strategy_id, version, expected_active_version, actor, reason):
+    return {
+        "action": action,
+        "strategy_id": strategy_id,
+        "version": version,
+        "expected_active_version": expected_active_version,
+        "approved_by": actor,
+        "reason": reason,
+    }
+
+
 
 _PROTECTED_RISK_KEYS = {
     "risk", "riskconfig", "risklimits", "riskbudget",
@@ -103,7 +147,12 @@ def _required_text(value, label, maximum=256):
 class StrategyRegistry:
     """SQLite策略注册表；SQLite单机文件，不提供跨主机分布式一致性。"""
 
-    def __init__(self, database_path="data/strategy_registry.sqlite3"):
+    def __init__(self, database_path="data/strategy_registry.sqlite3", *, approver_keys=None,
+                 require_approval_auth=True):
+        if not isinstance(require_approval_auth, bool):
+            raise ValueError("require_approval_auth必须是布尔值")
+        self.approver_keys = _normalize_approver_keys(approver_keys)
+        self.require_approval_auth = require_approval_auth
         if not isinstance(database_path, (str, Path)) or not str(database_path).strip():
             raise ValueError("database_path不能为空")
         if str(database_path) == ":memory:":
@@ -234,9 +283,56 @@ class StrategyRegistry:
             ),
         )
 
+
+    def create_approval_signature(
+        self, action, strategy_id, version, *, approved_by,
+        expected_active_version, reason, approval_signature=None,
+    ):
+        """Create an HMAC approval bound to one exact promotion/rollback request."""
+        actor = _required_text(approved_by, "approved_by", maximum=64)
+        secret = self.approver_keys.get(actor)
+        if secret is None:
+            raise ValueError("未配置该审批人的独立密钥")
+        if action not in {"promote", "rollback"}:
+            raise ValueError("审批action无效")
+        strategy_id = self._validate_strategy_id(strategy_id)
+        if isinstance(version, bool) or not isinstance(version, int) or version <= 0:
+            raise ValueError("version必须是正整数")
+        if expected_active_version is not None and (
+            isinstance(expected_active_version, bool)
+            or not isinstance(expected_active_version, int)
+            or expected_active_version <= 0
+        ):
+            raise ValueError("expected_active_version必须是正整数或None")
+        reason = _required_text(reason, "reason", maximum=2000)
+        payload = _approval_payload(
+            action, strategy_id, version, expected_active_version, actor, reason,
+        )
+        encoded = _canonical_json(payload, "approval")
+        return hmac.new(secret.encode("utf-8"), encoded.encode("utf-8"), hashlib.sha256).hexdigest()
+
+    def _verify_approval_signature(
+        self, action, strategy_id, version, *, approved_by,
+        expected_active_version, reason, signature,
+    ):
+        if not self.require_approval_auth:
+            return
+        secret = self.approver_keys.get(approved_by)
+        if secret is None or not isinstance(signature, str) or not _SIGNATURE.fullmatch(signature):
+            raise ValueError("策略晋级/回滚必须提供已认证审批人的有效签名")
+        payload = _approval_payload(
+            action, strategy_id, version, expected_active_version, approved_by, reason,
+        )
+        encoded = _canonical_json(payload, "approval")
+        expected = hmac.new(
+            secret.encode("utf-8"), encoded.encode("utf-8"), hashlib.sha256,
+        ).hexdigest()
+        if not hmac.compare_digest(signature, expected):
+            raise ValueError("策略审批签名无效或与本次操作内容不匹配")
+
     def _set_active(
         self, strategy_id, version, *, approved_by,
-        expected_active_version, reason, action,
+        expected_active_version, reason, action, approval_signature=None,
     ):
         strategy_id = self._validate_strategy_id(strategy_id)
         actor = _required_text(approved_by, "approved_by")
@@ -265,6 +361,13 @@ class StrategyRegistry:
             current = None if head is None else int(head["active_version"])
             if current != expected_active_version:
                 raise RuntimeError("策略激活版本冲突，请刷新当前版本后重试")
+            self._verify_approval_signature(
+                action, strategy_id, version,
+                approved_by=actor,
+                expected_active_version=expected_active_version,
+                reason=reason,
+                signature=approval_signature,
+            )
             if action == "rollback" and (
                 current is None or version >= current
             ):
@@ -292,12 +395,12 @@ class StrategyRegistry:
 
     def promote(
         self, strategy_id, version, *, approved_by,
-        expected_active_version=None, reason,
+        expected_active_version=None, reason, approval_signature=None,
     ):
         return self._set_active(
             strategy_id, version, approved_by=approved_by,
             expected_active_version=expected_active_version,
-            reason=reason, action="promote",
+            reason=reason, action="promote", approval_signature=approval_signature,
         )
 
     def rollback(
@@ -307,7 +410,7 @@ class StrategyRegistry:
         return self._set_active(
             strategy_id, version, approved_by=approved_by,
             expected_active_version=expected_active_version,
-            reason=reason, action="rollback",
+            reason=reason, action="rollback", approval_signature=approval_signature,
         )
 
     @staticmethod
