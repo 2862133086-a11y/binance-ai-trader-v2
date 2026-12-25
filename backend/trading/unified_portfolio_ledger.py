@@ -126,6 +126,17 @@ class UnifiedPaperPortfolioLedger:
                     status TEXT NOT NULL CHECK(status IN ('open','released','consumed')),
                     created_at_ms INTEGER NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS portfolio_arbitrage_pairs (
+                    pair_id TEXT PRIMARY KEY,
+                    reservation_id TEXT NOT NULL,
+                    symbol TEXT NOT NULL,
+                    max_leg_mismatch TEXT NOT NULL,
+                    spot_filled TEXT NOT NULL DEFAULT '0',
+                    perpetual_filled TEXT NOT NULL DEFAULT '0',
+                    status TEXT NOT NULL CHECK(status IN ('opening','balanced','imbalanced','closed','cancelled')),
+                    created_at_ms INTEGER NOT NULL,
+                    updated_at_ms INTEGER NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS portfolio_events (
                     event_id TEXT PRIMARY KEY,
                     event_type TEXT NOT NULL,
@@ -418,6 +429,131 @@ class UnifiedPaperPortfolioLedger:
                 (str(new_remaining), "consumed" if new_remaining == 0 else "open", reservation_id),
             )
         return {"status": "consumed", "event_id": event_id, **payload, "paper_only": True}
+
+    def create_arbitrage_pair(
+        self,
+        event_id: str,
+        *,
+        pair_id: str,
+        reservation_id: str,
+        symbol: str,
+        max_leg_mismatch: str | int | Decimal = "0.01",
+    ) -> dict:
+        """Create a durable paired-leg intent under an existing shared-cash reservation."""
+        event_id = _event_id(event_id)
+        for field, value in (("pair_id", pair_id), ("reservation_id", reservation_id), ("symbol", symbol)):
+            if not isinstance(value, str) or not value.strip() or len(value.strip()) > 128:
+                raise ValueError(f"{field} is invalid")
+        pair_id, reservation_id, symbol = pair_id.strip(), reservation_id.strip(), symbol.strip().upper()
+        mismatch = _decimal(max_leg_mismatch, "max_leg_mismatch", nonnegative=True)
+        if mismatch > Decimal("0.05"):
+            raise ValueError("max_leg_mismatch cannot exceed 5%")
+        payload = {
+            "pair_id": pair_id, "reservation_id": reservation_id,
+            "symbol": symbol, "max_leg_mismatch": str(mismatch),
+        }
+        with self._transaction() as db:
+            if self._existing_event_matches(db, event_id, payload):
+                return {"status": "duplicate", "pair_id": pair_id, "paper_only": True}
+            reservation = db.execute(
+                "SELECT status FROM portfolio_reservations WHERE reservation_id=?",
+                (reservation_id,),
+            ).fetchone()
+            if reservation is None or reservation["status"] != "open":
+                raise ValueError("arbitrage pair requires an open unified reservation")
+            existing = db.execute(
+                "SELECT reservation_id,symbol,max_leg_mismatch FROM portfolio_arbitrage_pairs WHERE pair_id=?",
+                (pair_id,),
+            ).fetchone()
+            if existing is not None:
+                raise ValueError("pair_id already exists")
+            if not self._claim_event(db, event_id, "arbitrage_pair_created", payload):
+                return {"status": "duplicate", "pair_id": pair_id, "paper_only": True}
+            now = self._now()
+            db.execute(
+                "INSERT INTO portfolio_arbitrage_pairs(pair_id,reservation_id,symbol,max_leg_mismatch,status,created_at_ms,updated_at_ms) VALUES(?,?,?,?,?,?,?)",
+                (pair_id, reservation_id, symbol, str(mismatch), "opening", now, now),
+            )
+        return {"status": "opening", "pair_id": pair_id, "paper_only": True}
+
+    def record_arbitrage_leg_fill(
+        self,
+        event_id: str,
+        *,
+        pair_id: str,
+        leg: str,
+        fill_id: str,
+        notional: str | int | Decimal,
+        cash_consumption: str | int | Decimal,
+    ) -> dict:
+        """Atomically audit one leg fill, consume shared reserve, and update pair balance."""
+        event_id = _event_id(event_id)
+        for field, value in (("pair_id", pair_id), ("fill_id", fill_id)):
+            if not isinstance(value, str) or not value.strip() or len(value.strip()) > 128:
+                raise ValueError(f"{field} is invalid")
+        pair_id, fill_id = pair_id.strip(), fill_id.strip()
+        if leg not in {"spot", "perpetual"}:
+            raise ValueError("leg must be spot or perpetual")
+        filled_notional = _decimal(notional, "notional", positive=True)
+        consumed = _decimal(cash_consumption, "cash_consumption", positive=True)
+        payload = {
+            "pair_id": pair_id, "leg": leg, "fill_id": fill_id,
+            "notional": str(filled_notional), "cash_consumption": str(consumed),
+        }
+        with self._transaction() as db:
+            if self._existing_event_matches(db, event_id, payload):
+                return {"status": "duplicate", "pair_id": pair_id, "paper_only": True}
+            pair = db.execute(
+                "SELECT reservation_id,max_leg_mismatch,spot_filled,perpetual_filled,status "
+                "FROM portfolio_arbitrage_pairs WHERE pair_id=?",
+                (pair_id,),
+            ).fetchone()
+            if pair is None or pair["status"] not in {"opening", "balanced"}:
+                raise ValueError("arbitrage pair is missing or not accepting fills")
+            fill_hash, _ = self._payload_hash(payload)
+            prior_fill = db.execute(
+                "SELECT payload_hash FROM portfolio_fills WHERE fill_id=?", (fill_id,)
+            ).fetchone()
+            if prior_fill is not None:
+                if prior_fill["payload_hash"] != fill_hash:
+                    raise ValueError("fill_id was already used with a different payload")
+                return {"status": "duplicate", "pair_id": pair_id, "paper_only": True}
+            reservation = db.execute(
+                "SELECT asset_class,currency,remaining,status FROM portfolio_reservations WHERE reservation_id=?",
+                (pair["reservation_id"],),
+            ).fetchone()
+            if reservation is None or reservation["status"] != "open" or consumed > Decimal(reservation["remaining"]):
+                raise ValueError("arbitrage pair reservation is not sufficient")
+            if not self._claim_event(db, event_id, "arbitrage_leg_fill", payload):
+                return {"status": "duplicate", "pair_id": pair_id, "paper_only": True}
+            db.execute(
+                "INSERT INTO portfolio_fills(fill_id,event_id,payload_hash,reservation_id,created_at_ms) VALUES(?,?,?,?,?)",
+                (fill_id, event_id, fill_hash, pair["reservation_id"], self._now()),
+            )
+            balance, reserved = self._cash_row(db, reservation["currency"])
+            if consumed > balance or consumed > reserved:
+                raise ValueError("reserved cash invariant violated")
+            self._write_cash(db, reservation["currency"], balance-consumed, reserved-consumed)
+            remaining = Decimal(reservation["remaining"]) - consumed
+            db.execute(
+                "UPDATE portfolio_reservations SET remaining=?,status=? WHERE reservation_id=?",
+                (str(remaining), "consumed" if remaining == 0 else "open", pair["reservation_id"]),
+            )
+            spot = Decimal(pair["spot_filled"]) + (filled_notional if leg == "spot" else Decimal("0"))
+            perp = Decimal(pair["perpetual_filled"]) + (filled_notional if leg == "perpetual" else Decimal("0"))
+            mismatch = abs(spot-perp) / max(spot,perp) if spot and perp else Decimal("1")
+            status = "opening" if not spot or not perp else (
+                "balanced" if mismatch <= Decimal(pair["max_leg_mismatch"]) else "imbalanced"
+            )
+            db.execute(
+                "UPDATE portfolio_arbitrage_pairs SET spot_filled=?,perpetual_filled=?,status=?,updated_at_ms=? WHERE pair_id=?",
+                (str(spot),str(perp),status,self._now(),pair_id),
+            )
+        return {
+            "status": status, "pair_id": pair_id,
+            "spot_filled": str(spot), "perpetual_filled": str(perp),
+            "leg_mismatch": str(mismatch), "paper_only": True,
+        }
 
     def apply_cash_flow(
         self,
