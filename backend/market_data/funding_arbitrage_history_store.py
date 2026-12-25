@@ -578,6 +578,113 @@ class FundingArbitrageHistoryStore:
 
 
 
+    def verify_integrity(self):
+        """检查SQLite结构及资金费历史记录的字段/JSON完整性。"""
+        errors = []
+        checked = {
+            "settlements": 0,
+            "forecasts": 0,
+            "opportunities": 0,
+        }
+        with self._lock:
+            self._require_open()
+            connection = self._connection
+            integrity_rows = connection.execute("PRAGMA integrity_check").fetchall()
+            if not integrity_rows or any(row[0] != "ok" for row in integrity_rows):
+                errors.append("sqlite_integrity_check_failed")
+
+            cursor = connection.execute(
+                """SELECT symbol, timestamp_ms, funding_rate, mark_price,
+                          spot_price, spot_price_timestamp_ms, spot_price_source
+                   FROM funding_settlements"""
+            )
+            while True:
+                rows = cursor.fetchmany(1000)
+                if not rows:
+                    break
+                for row in rows:
+                    checked["settlements"] += 1
+                    if (
+                        not _symbol(row["symbol"])
+                        or not _timestamp(row["timestamp_ms"])
+                        or not _finite(row["funding_rate"])
+                        or abs(row["funding_rate"]) > 0.05
+                        or not _finite(row["mark_price"])
+                        or row["mark_price"] <= 0
+                        or not _finite(row["spot_price"])
+                        or row["spot_price"] <= 0
+                        or not _timestamp(row["spot_price_timestamp_ms"])
+                        or row["spot_price_timestamp_ms"] >= row["timestamp_ms"]
+                        or row["timestamp_ms"] - row["spot_price_timestamp_ms"] > 60_000
+                        or not isinstance(row["spot_price_source"], str)
+                        or not row["spot_price_source"].strip()
+                    ):
+                        errors.append(
+                            f"invalid_settlement:{row['symbol']}/{row['timestamp_ms']}"
+                        )
+
+            cursor = connection.execute(
+                """SELECT symbol, forecast_timestamp_ms, target_funding_time_ms,
+                          predicted_funding_rate, source
+                   FROM funding_forecasts"""
+            )
+            while True:
+                rows = cursor.fetchmany(1000)
+                if not rows:
+                    break
+                for row in rows:
+                    checked["forecasts"] += 1
+                    if (
+                        not _symbol(row["symbol"])
+                        or not _timestamp(row["forecast_timestamp_ms"])
+                        or not _timestamp(row["target_funding_time_ms"])
+                        or row["target_funding_time_ms"] <= row["forecast_timestamp_ms"]
+                        or not _finite(row["predicted_funding_rate"])
+                        or abs(row["predicted_funding_rate"]) > 0.05
+                        or not isinstance(row["source"], str)
+                        or not row["source"].strip()
+                    ):
+                        errors.append(
+                            f"invalid_forecast:{row['symbol']}/{row['forecast_timestamp_ms']}"
+                        )
+
+            cursor = connection.execute(
+                """SELECT symbol, evaluated_at_ms, target_funding_time_ms,
+                          payload_json
+                   FROM funding_opportunity_snapshots"""
+            )
+            while True:
+                rows = cursor.fetchmany(1000)
+                if not rows:
+                    break
+                for row in rows:
+                    checked["opportunities"] += 1
+                    try:
+                        payload = json.loads(
+                            row["payload_json"],
+                            parse_constant=lambda value: (_ for _ in ()).throw(
+                                ValueError(f"非法JSON常量：{value}")
+                            ),
+                        )
+                    except (TypeError, ValueError, json.JSONDecodeError):
+                        payload = None
+                    if (
+                        not _symbol(row["symbol"])
+                        or not _timestamp(row["evaluated_at_ms"])
+                        or not _timestamp(row["target_funding_time_ms"])
+                        or row["target_funding_time_ms"] <= row["evaluated_at_ms"]
+                        or not isinstance(payload, dict)
+                    ):
+                        errors.append(
+                            f"invalid_opportunity:{row['symbol']}/{row['evaluated_at_ms']}"
+                        )
+
+        return {
+            "valid": not errors,
+            "checked": checked,
+            "errors": errors,
+        }
+
     def prune_before(self, cutoff_time_ms):
         """清理两年前的行情研究事件/预测快照，不删除交易账本或审批审计。"""
         if not _timestamp(cutoff_time_ms):
