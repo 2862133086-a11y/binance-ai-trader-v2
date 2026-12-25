@@ -94,7 +94,8 @@ def test_mainstream_crypto_2x_and_3x_are_allowed_only_when_all_gates_pass(levera
 
 def test_mainstream_crypto_1x_does_not_require_leverage_gates():
     result = UnifiedPortfolioRiskManager().evaluate(
-        [position("crypto", "BTCUSDT")], account_equity=100, available_buying_power_base=100,
+        [position("crypto", "BTCUSDT", stop_risk_base=0.2)],
+        account_equity=100, available_buying_power_base=100,
     )
     assert result["allowed"] is True
 
