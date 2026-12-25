@@ -279,7 +279,8 @@ class KlineArchiveStore:
             ).fetchall()
         return [dict(row) for row in rows]
 
-    def find_gaps(self, market, symbol, interval, *, max_gaps=10_000):
+    def find_gaps(self, market, symbol, interval, *, start_time_ms=None,
+                  end_time_ms=None, max_gaps=10_000):
         market, symbol, interval = self._validate_identity(
             market, symbol, interval,
         )
@@ -288,12 +289,27 @@ class KlineArchiveStore:
             or not 1 <= max_gaps <= 100_000
         ):
             raise ValueError("max_gaps必须是1到100000之间的整数")
+        for name, value in (("start_time_ms", start_time_ms), ("end_time_ms", end_time_ms)):
+            if value is not None and (
+                isinstance(value, bool) or not isinstance(value, int) or value < 0
+            ):
+                raise ValueError(f"{name} must be a nonnegative millisecond timestamp")
+        if start_time_ms is not None and end_time_ms is not None and start_time_ms > end_time_ms:
+            raise ValueError("start_time_ms cannot be after end_time_ms")
+        clauses = ["market=?", "symbol=?", "interval=?"]
+        params = [market, symbol, interval]
+        if start_time_ms is not None:
+            clauses.append("open_time>=?")
+            params.append(start_time_ms)
+        if end_time_ms is not None:
+            clauses.append("open_time<=?")
+            params.append(end_time_ms)
         with self._connect() as db:
             rows = db.execute(
-                """SELECT open_time FROM archived_klines
-                   WHERE market=? AND symbol=? AND interval=?
-                   ORDER BY open_time""",
-                (market, symbol, interval),
+                f"""SELECT open_time FROM archived_klines
+                    WHERE {' AND '.join(clauses)}
+                    ORDER BY open_time""",
+                params,
             ).fetchall()
         timestamps = [row["open_time"] for row in rows]
         if interval == "1M":
