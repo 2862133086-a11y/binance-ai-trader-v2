@@ -261,4 +261,4 @@ def test_legacy_open_position_without_equity_baseline_blocks_new_entries():
     )
     assert state["daily_attribution_complete"] is False
     assert state["halted"] is True
-    assert "首次启用权益盯市" in state["reason"]
+    assert "暂停新开仓" in state["reason"]
