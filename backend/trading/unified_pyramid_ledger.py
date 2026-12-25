@@ -561,6 +561,12 @@ class UnifiedPortfolioPyramidLedger:
                         or now - item["mark_time_ms"] > 5_000):
                     return {"status": "blocked", "reason": "stale_or_missing_portfolio_position_mark", **blocked}
                 other_rate = float(other["quote_to_base_rate"])
+                if other["quote_currency"] != "USDT":
+                    other_fx_time = other.get("fx_timestamp_ms")
+                    if (isinstance(other_fx_time, bool) or not isinstance(other_fx_time, int)
+                            or other_fx_time > now or now - other_fx_time > 5_000
+                            or not other.get("fx_rate_fresh")):
+                        return {"status": "blocked", "reason": "stale_or_missing_portfolio_fx_mark", **blocked}
                 other["notional_base"] = max(
                     float(other["notional_base"]),
                     float(item["quantity"]) * float(item["mark_price"]) * other_rate,
