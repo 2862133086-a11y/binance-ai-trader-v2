@@ -35,7 +35,37 @@ jobs:
 
       - name: 运行自动化测试
         run: |
-          python -m pytest -v --cov=backend --cov-report=term-missing --cov-report=xml:coverage.xml
+          python -m pytest -v --cov=backend --cov-report=term-missing --cov-report=xml:coverage.xml --cov-report=json:coverage.json --cov-fail-under=80
+
+      - name: 检查核心风控与执行模块覆盖率门槛
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          report = json.loads(Path("coverage.json").read_text(encoding="utf-8"))
+          minimums = {
+              "backend/risk/risk_manager.py": 80,
+              "backend/risk/position_sizer.py": 80,
+              "backend/risk/dynamic_stop_loss.py": 80,
+              "backend/risk/portfolio_risk.py": 80,
+              "backend/trading/paper_trader.py": 80,
+              "backend/trading/paper_trading_service.py": 80,
+              "backend/trading/paper_order_state.py": 80,
+          }
+          failures = []
+          for path, threshold in minimums.items():
+              details = report["files"].get(path)
+              if details is None:
+                  failures.append(f"{path}: coverage data missing")
+                  continue
+              actual = details["summary"]["percent_covered"]
+              print(f"{path}: {actual:.1f}% (minimum {threshold}%)")
+              if actual < threshold:
+                  failures.append(f"{path}: {actual:.1f}% is below {threshold}%")
+          if failures:
+              raise SystemExit("\n".join(failures))
+          PY
 
       - name: 上传 Python 覆盖率报告
         if: always() && hashFiles('coverage.xml') != ''
