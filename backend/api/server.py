@@ -153,7 +153,10 @@ def main():
             rate_limit_max_clients=rate_limit_max_clients,
         )
     except Exception:
-        funding_history_store.close()
+        try:
+            runtime.shutdown_before_start()
+        finally:
+            funding_history_store.close()
         raise
 
     watchdog_stop = threading.Event()
@@ -190,7 +193,9 @@ def main():
     finally:
         watchdog_stop.set()
         runtime.stop_event.set()
-        if runtime_thread.ident is not None:
+        if runtime_thread.ident is None:
+            runtime.shutdown_before_start()
+        else:
             runtime_thread.join(timeout=15)
         funding_history_store.close()
         if runtime_thread.is_alive():
