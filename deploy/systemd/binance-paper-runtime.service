@@ -4,6 +4,8 @@ Wants=network-online.target
 After=network-online.target
 
 [Service]
+SupplementaryGroups=binance-archive-coordination
+Environment=ARCHIVE_ACTIVITY_LOCK_DATABASE=/var/lib/binance-archive-coordination/archive_activity.sqlite3
 Type=simple
 User=binance-trader
 Group=binance-trader
@@ -15,7 +17,7 @@ Environment=PYTHONUNBUFFERED=1
 Environment=PYTHONDONTWRITEBYTECODE=1
 StateDirectory=binance-ai-trader
 StateDirectoryMode=0700
-UMask=0077
+UMask=0007
 ExecStart=/opt/binance-ai-trader-v2/.venv/bin/python -m backend.trading.paper_runtime
 Restart=on-failure
 RestartSec=15
@@ -31,7 +33,7 @@ ProtectControlGroups=true
 RestrictSUIDSGID=true
 LockPersonality=true
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
-ReadWritePaths=/var/lib/binance-ai-trader
+ReadWritePaths=/var/lib/binance-ai-trader /var/lib/binance-archive-coordination
 
 [Install]
 WantedBy=multi-user.target
