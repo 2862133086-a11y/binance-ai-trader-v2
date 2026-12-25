@@ -111,7 +111,7 @@
 - [~] 决策引擎已增加只读形态上下文元数据接口：核心方向先独立计算，形态证据只附加审计信息，不能修改decision/reasons或获得订单权限；专项测试覆盖冲突方向与风险拦截。跨批次去重/冷却和结构持久化仍待完成。
 - [~] 新增 backend/backtest/pattern_oos_validation.py：按单一形态、时间顺序扩展窗口、embargo 评估 precision/recall/假突破率、净R分布及市场状态分层；新增 build_pattern_evaluation_rows，对检测器逐根历史重放、仅将过去K线交给检测器，并以未来窗口独立标注大幅波动事件及保守止损/目标R结果。该标签衡量形态对未来大波动事件的覆盖，不代表方向预测正确；仍需从真实两年归档数据生成各形态报告、加入真实费用/滑点/资金费、置信区间、多重检验和基线对照，完成后才能验收。
 - [~] 新增 backend/market_data/research_event_sources.py：建立 Binance/SEC/Federal Reserve/BLS/BEA/Treasury 等官方来源白名单、域名校验、来源评级、事件去重和初始影响窗口归一化。当前是可信事件规范化层，不等同于定时抓取/历史回补/市场事件过滤器生产联动；仍需逐个官方端点适配、发布时间点校验、历史事件影响窗口回测校准和快照失效演练。
-- [~] 新增 backend/backtest/independent_flow_research.py：提供扩展窗口时间顺序样本外评估，并新增 Binance aggTrade 主动买卖量/名义金额/失衡度分桶特征聚合；新增 backend/market_data/binance_force_order_research.py：接入 Binance USD-M forceOrder 公开 WebSocket、SQLite 幂等归档和分桶强平名义金额统计。仍需连续运行采集、历史覆盖率诊断、成本后标签构造、分市场状态验证；链上数据尚无经审计来源接入，不能用交易所数据冒充链上行为。
+- [~] 新增 backend/backtest/independent_flow_research.py：提供扩展窗口时间顺序样本外评估，并新增 Binance aggTrade 主动买卖量/名义金额/失衡度分桶特征聚合；新增 backend/market_data/binance_force_order_research.py 和默认关闭的 backend/market_data/binance_force_order_runtime.py：接入 Binance USD-M forceOrder 公开 WebSocket、SQLite 幂等归档、分桶强平名义金额统计、SIGTERM/SIGINT 关闭及两年数据清理。仍需部署后连续运行采集、历史覆盖率诊断、成本后标签构造、分市场状态验证；链上数据尚无经审计来源接入，不能用交易所数据冒充链上行为。
 
 ### 4.4 风险控制与普通模拟交易
 - [x] Decimal 仓位计算、结构止损 + ATR 缓冲、费用/滑点、单仓位、每日/连续亏损熔断和止损后冷却。
