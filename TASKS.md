@@ -327,7 +327,7 @@
 ### P1 — 策略与执行研究
 - [ ] 图表形态、通道和流动性扫荡的样本外验证与误报分析。
 - [~] aggTrade/订单簿路径联合回放、成交偏差校准和单腿风险演练：新增 `backend/backtest/joint_agg_trade_orderbook_replay.py` 联合回放；新增 `backend/backtest/fill_slippage_calibration.py`，仅使用到达中间价与模拟成交回报配对样本，按时间前70%训练、后30%验证；新增 `backend/backtest/single_leg_failure_drill.py`，对两种套利方向、任一腿失败、残留敞口、逆向冲击、费用/滑点缓冲、损失缓冲和行情陈旧进行静态压力演练，明确不自动补腿或下单。均为研究/演练工具，不授权交易。仍未完成真实 paper-fill 样本积累、跨状态/跨年份校准、故障注入到统一账本的端到端恢复演练及跨数据库原子性验证。
-- [ ] 市场事件可信来源、链上/大额成交/强平数据（仅研究用途）。
+- [~] 市场事件可信来源、链上/大额成交/强平数据（仅研究用途）：现有官方事件来源白名单、Binance aggTrade/forceOrder研究采集与独立流量评估；新增 `backend/market_data/research_observation_normalizer.py`，统一大额成交、强平、Etherscan链上交易记录的来源域名、事件/观测时间、金额、置信度、交易哈希/区块高度/确认数校验，并明确 research_only、entry_signal=false、trading_authorized=false。新增专项测试并固定链上最低12确认阈值，防止输入数据自行降低最终性门槛。仍需持续采集覆盖、源端历史修订/重组检测、链上地址标签可审计来源与样本外验证；当前仅为规范化层，不等同于生产数据接入或可靠链上信号。
 - [~] 资金费预测多模型比较、漂移告警和多年份分层验证：现有 `funding_forecast_drift.py` 提供按唯一结算事件的时间顺序漂移筛查；新增 `backend/backtest/funding_forecast_model_comparison.py`，对 last-observation、rolling mean、rolling median、EWMA 四种基线做 expanding walk-forward 比较，并按UTC年份及输入市场状态分层。新增专项测试。仍需真实多年份结算数据、跨币种/市场状态样本量审计、统计置信区间与基准稳健性验证；模型排名不自动选模、不触发交易。
 - [ ] 趋势顺势加仓的持久化状态机、原子成交和组合风险审计；验收前保持关闭。
 
@@ -762,3 +762,13 @@
 ### 2026-12-25 CI复核补充
 - 联合回放与成交偏差校准的整合提交 `d4fc30a` 对应 Actions run `51797007152` 已完成 success；test job success，覆盖率门槛通过，报告总覆盖率 82.50%。该结果仅覆盖当时提交，不代表整个项目最终验收。
 - 资金费率多模型比较提交 `9e01aea` / `06bbb26` 与任务记录提交 `f5e0259` 的 Actions runs `51797168945` / `51797172936` / `51797186962` 已创建；检查时仍在执行或排队，需待完成后核验。
+
+
+### 2026-12-25 研究事件数据规范化补充
+- 新增 `backend/market_data/research_observation_normalizer.py` 与 `tests/test_research_observation_normalizer.py`。
+- 支持 Binance aggTrade 大额成交、Binance forceOrder 强平、Etherscan 链上交易三类研究记录；校验官方域名、事件与观测时间顺序、24小时新鲜度、唯一上游ID、美元名义金额、置信度，以及链上网络/区块高度/区块哈希/确认数。
+- 研究记录明确不生成 entry signal、不进入市场事件风险过滤器、不授权交易。Ethereum确认门槛固定为12，不能由输入数据自行降低。
+- 提交：`ea940a6`（实现）、`84bfddb`（测试）、`4065fc1`（固定确认阈值）、`5f703e5`（阈值回归测试）。
+- 限制：这只是严格规范化器；尚未构成链上供应商接入、区块重组处理、地址标签审计、完整历史覆盖或自动研究信号。
+### 2026-12-25 资金费率多模型CI复核
+- 资金费率多模型实现、测试和任务记录的 runs `51797168945`、`51797172936`、`51797186962` 均已完成 success（包含 test、React PWA、Docker build 和 Git历史密钥扫描）。
