@@ -1,7 +1,7 @@
 import pytest
 
 from backend.market_data.research_flow_sources import (
-    normalize_chain_transfer, normalize_liquidation_event,
+    normalize_chain_transfer, normalize_liquidation_event, normalize_onchain_metric,
     normalize_wallet_attribution, source_catalog,
 )
 
@@ -20,14 +20,15 @@ def test_chain_transfer_is_provisional_until_confirmations_and_never_infers_inte
         "etherscan_v2",
         {"tx_hash": "0x" + "a" * 64, "chain": "ethereum",
          "asset_symbol": "USDT", "from_address": "0x" + "1" * 40,
-         "to_address": "0x" + "2" * 40, "amount": "125000",
-         "token_decimals": 6, "block_height": 100,
+         "to_address": "0x" + "2" * 40, "amount": "125000000",
+         "token_decimals": 6, "amount_is_base_units": True, "block_height": 100,
          "block_time_ms": 1_800_000_000_000, "confirmations": 3,
          "direction": "transfer"},
         source_url="https://api.etherscan.io/v2/api", observed_at_ms=1_800_000_000_100,
     )
     assert record["finality_status"] == "provisional"
-    assert record["amount"] == "125000"
+    assert record["amount"] == "125.000000"
+    assert record["raw_amount"] == "125000000"
     assert record["address_intent_inferred"] is False
     assert record["trading_authorized"] is False
 
@@ -84,3 +85,18 @@ def test_liquidation_rejects_stale_records():
             source_url="https://fstream.binance.com/ws/!forceOrder@arr",
             observed_at_ms=1_800_000_000_000,
         )
+
+
+
+def test_glassnode_metric_preserves_period_revision_and_provider_caveat():
+    record = normalize_onchain_metric(
+        source_id="glassnode", metric="exchange_netflow", asset="BTC",
+        value="-123.4", unit="BTC", period_start_ms=1_800_000_000_000,
+        period_end_ms=1_800_000_060_000, observed_at_ms=1_800_000_060_100,
+        source_url="https://api.glassnode.com/v1/metrics/transactions/transfers_volume_exchanges_net",
+        revision=2,
+    )
+    assert record["value"] == "-123.4"
+    assert record["may_be_revised"] is True
+    assert record["revision"] == 2
+    assert record["trading_authorized"] is False
