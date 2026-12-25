@@ -40,6 +40,8 @@ def _inputs(session_type="REGULAR", **changes):
 
 
 def _evaluate(now, mark, book, session):
+    session_type = session.get("S", session.get("session"))
+    mode = "REGULAR_MEDIAN_MARK" if session_type == "REGULAR" else "OFF_HOURS_ORDERBOOK_EWMA"
     return evaluate_tradfi_market_snapshot(
         symbol="NVDAUSDT",
         mark=mark,
@@ -52,7 +54,7 @@ def _evaluate(now, mark, book, session):
         max_mark_index_deviation_fraction="0.02",
         max_spread_fraction="0.01",
         contract_status="TRADING",
-        index_mode="REGULAR_MEDIAN_MARK",
+        index_mode=mode,
         index_mode_source="binance_official_tradfi_pricing_faq",
     )
 
@@ -214,7 +216,7 @@ def test_paused_perpetual_contract_is_blocked_even_if_underlying_session_is_regu
         now_ms=now, max_mark_age_ms=5000, max_book_age_ms=5000,
         max_session_age_ms=5000, max_mark_index_deviation_fraction="0.02",
         max_spread_fraction="0.01", contract_status="PAUSED",
-        index_mode="OFF_HOURS_ORDERBOOK_EWMA",
+        index_mode="REGULAR_MEDIAN_MARK",
         index_mode_source="binance_official_tradfi_pricing_faq",
     )
     assert result["allowed"] is False
