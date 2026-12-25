@@ -4042,3 +4042,72 @@ def test_service_market_alert_dispatch_rejects_invalid_dispatcher(monkeypatch):
     service, _ = make_service(monkeypatch)
     with pytest.raises(ValueError, match="dispatcher必须提供dispatch方法"):
         service.dispatch_market_data_alerts(object())
+
+
+
+def test_account_risk_alert_dispatch_reports_pause_bankruptcy_and_loss_limit(tmp_path):
+    service, trader, store = make_store_backed_service(tmp_path)
+    sent = []
+    dispatcher = MarketAlertDispatcher(sent.append, cooldown_seconds=0)
+
+    trader.bankrupt = True
+    trader.account_risk_manager.consecutive_losses = trader.max_consecutive_losses
+    service.pause_new_entries(reason="operator safety pause", actor="test-operator")
+
+    results = service.dispatch_account_risk_alerts(dispatcher)
+
+    categories = {event["category"] for event in sent}
+    assert categories == {
+        "account_bankrupt",
+        "account_trading_paused",
+        "consecutive_loss_limit",
+    }
+    assert len(results) == 3
+    assert all(event["severity"] in {"warning", "critical"} for event in sent)
+    assert store.get_account_control(service.account_key)["paused"] is True
+    assert trader.bankrupt is True
+    assert trader.account_risk_manager.consecutive_losses == trader.max_consecutive_losses
+
+
+def test_account_daily_loss_alert_is_read_only(tmp_path):
+    service, trader, _ = make_store_backed_service(tmp_path)
+    risk = trader.account_risk_manager
+    risk.daily_halted = True
+    risk.daily_net_pnl = -4.0
+    risk.day_start_balance = 200.0
+    risk.consecutive_losses = 1
+    risk.halt_reason = "daily loss limit reached"
+    before = risk.snapshot()
+    sent = []
+
+    service.dispatch_account_risk_alerts(
+        MarketAlertDispatcher(sent.append, cooldown_seconds=0)
+    )
+
+    assert len(sent) == 1
+    assert sent[0]["category"] == "daily_loss_limit"
+    assert sent[0]["severity"] == "critical"
+    assert risk.snapshot() == before
+
+
+def test_account_risk_alert_dispatch_rejects_invalid_dispatcher(tmp_path):
+    service, _, _ = make_store_backed_service(tmp_path)
+    with pytest.raises(ValueError, match="dispatcher必须提供dispatch方法"):
+        service.dispatch_account_risk_alerts(object())
+
+
+def test_account_risk_alert_sink_failure_does_not_change_account_state(tmp_path):
+    service, trader, _ = make_store_backed_service(tmp_path)
+    trader.account_risk_manager.consecutive_losses = trader.max_consecutive_losses
+    before = trader.account_risk_manager.snapshot()
+
+    def fail_sink(_event):
+        raise OSError("notification sink unavailable")
+
+    with pytest.raises(OSError, match="notification sink unavailable"):
+        service.dispatch_account_risk_alerts(
+            MarketAlertDispatcher(fail_sink, cooldown_seconds=0)
+        )
+
+    assert trader.account_risk_manager.snapshot() == before
+    assert trader.position is None
