@@ -768,6 +768,11 @@ class UnifiedPaperPortfolioLedger:
                 "SELECT pair_id,reservation_id,spot_filled,perpetual_filled,status "
                 "FROM portfolio_arbitrage_pairs ORDER BY pair_id"
             ).fetchall()
+            fill_rows = db.execute(
+                "SELECT f.fill_id,f.event_id,f.reservation_id,e.event_type,e.payload_json "
+                "FROM portfolio_fills f LEFT JOIN portfolio_events e ON e.event_id=f.event_id "
+                "ORDER BY f.created_at_ms,f.fill_id"
+            ).fetchall()
 
             reserved_by_currency = defaultdict(Decimal)
             reservations_by_id = {}
@@ -841,9 +846,55 @@ class UnifiedPaperPortfolioLedger:
                         "reference": currency,
                     })
 
+            pair_by_reservation = {
+                item["reservation_id"]: item
+                for item in (dict(row) for row in pair_rows)
+            }
+            observed_fills = defaultdict(lambda: {"spot": Decimal("0"), "perpetual": Decimal("0")})
+            for row in fill_rows:
+                fill = dict(row)
+                reservation = reservations_by_id.get(fill["reservation_id"])
+                if reservation is None:
+                    issues.append({
+                        "code": "fill_reservation_missing",
+                        "reference": fill["fill_id"],
+                    })
+                    continue
+                if fill["event_type"] != "arbitrage_leg_fill" or fill["payload_json"] is None:
+                    issues.append({
+                        "code": "fill_event_missing_or_invalid",
+                        "reference": fill["fill_id"],
+                    })
+                    continue
+                pair = pair_by_reservation.get(fill["reservation_id"])
+                if pair is None:
+                    issues.append({
+                        "code": "fill_pair_missing",
+                        "reference": fill["fill_id"],
+                    })
+                    continue
+                try:
+                    payload = json.loads(fill["payload_json"])
+                    if payload.get("fill_id") != fill["fill_id"]:
+                        raise ValueError("fill id mismatch")
+                    leg = payload.get("leg")
+                    if leg not in {"spot", "perpetual"}:
+                        raise ValueError("invalid fill leg")
+                    notional = Decimal(payload["notional"])
+                    if not notional.is_finite() or notional <= 0:
+                        raise ValueError("invalid fill notional")
+                    observed_fills[fill["reservation_id"]][leg] += notional
+                except (ValueError, TypeError, KeyError, InvalidOperation, json.JSONDecodeError):
+                    issues.append({
+                        "code": "fill_event_payload_invalid",
+                        "reference": fill["fill_id"],
+                    })
+
             for row in pair_rows:
                 item = dict(row)
+                observed = observed_fills[item["reservation_id"]]
                 reservation = reservations_by_id.get(item["reservation_id"])
+                if reservation is None:
                 if reservation is None:
                     issues.append({
                         "code": "arbitrage_pair_reservation_missing",
@@ -853,6 +904,15 @@ class UnifiedPaperPortfolioLedger:
                 try:
                     spot = Decimal(item["spot_filled"])
                     perpetual = Decimal(item["perpetual_filled"])
+                    if spot != observed["spot"] or perpetual != observed["perpetual"]:
+                        issues.append({
+                            "code": "arbitrage_pair_fill_totals_mismatch",
+                            "reference": item["pair_id"],
+                            "stored_spot": str(spot),
+                            "observed_spot": str(observed["spot"]),
+                            "stored_perpetual": str(perpetual),
+                            "observed_perpetual": str(observed["perpetual"]),
+                        })
                     if not spot.is_finite() or not perpetual.is_finite() or spot < 0 or perpetual < 0:
                         raise InvalidOperation
                     if item["status"] == "balanced" and spot == 0 and perpetual == 0:
