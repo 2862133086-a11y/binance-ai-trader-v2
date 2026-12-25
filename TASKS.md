@@ -269,7 +269,7 @@
 ### 4.6 Binance TradFi 个股永续
 - [x] 独立资产类别标识 `us_equity_perp` 与合约类型 `TRADIFI_PERPETUAL` 的初版范围定义。
 - [x] 动态目录解析器初版：仅接受明确交易状态、个股分类和完整关键字段；未知/缺失字段 fail closed；自动交易默认关闭。
-- [!] 官方字段名已核对，但个股分类值尚未从真实完整 API 响应验证：官方 schema 只列出 underlyingType/underlyingSubType 字段，不枚举 STOCK 等值；仓库内 fixture 仅是官方文档的通用 COIN/STORAGE 示例，不得冒充个股真实响应。当前 STOCK 解析仅为候选识别，自动交易仍关闭。
+- [!] 官方字段名已核对，但个股分类值尚未从真实完整 API 响应验证：官方 schema 只列出 underlyingType/underlyingSubType 字段，不枚举 STOCK 等值；仓库内 fixture 仅是官方文档的通用 COIN/STORAGE 示例，不得冒充个股真实响应。当前 EQUITY/STOCK 解析仅为候选识别，自动交易仍关闭。
 - [~] 动态目录只读刷新 runtime 与 15 分钟 systemd timer 模板已提交；SQLite 快照版本、哈希、不可变差异审计、暂停/非交易、目录缺失隔离和恢复事件已有实现。尚未在部署主机启用或连续运行。
 - [~] 已按合约保留 quoteAsset、marginAsset 和显式 settlementAsset；官方 exchangeInfo schema 明确 marginAsset，但未列出独立 settleAsset 字段，故不再把 symbol 后缀或 marginAsset 自动当成结算币种。结算币种缺失时阻止保证金授权；USDT/USDC 余额独立核算，不换汇、不跨币种相加。
 - [~] 专用市场数据守卫已支持 premiumIndex markPrice/indexPrice、bookTicker 买卖价/数量/时间、官方 EquityUpdate 时段 WS 与 tradingSchedule REST；非交易时段不使用陈旧成交价代替指数，数据过期/偏差/价差异常 fail closed。尚缺真实股票永续行情样本与阈值校准。
@@ -594,7 +594,7 @@
 - 官方文档核验：USD-M GET /fapi/v1/exchangeInfo 响应字段包含 contractType、status、baseAsset、quoteAsset、marginAsset、underlyingType、underlyingSubType、filters 等；文档示例只展示 underlyingType=COIN、underlyingSubType=[STORAGE]，没有公布个股分类值的完整枚举。真实实时完整响应未能从当前执行环境取回，故没有把 STOCK/COMMON_STOCK 合成值冒充官方捕获 fixture。
 - 官方 !contractInfo WS 字段包括 e/E/s/ct/dt/ot/cs，可选 bks[] 中有 mmr、mi、ma 等档位信息；它是合约状态/档位更新流，不包含个股底层分类字段。
 - 官方 /fapi/v1/premiumIndex 提供 markPrice、indexPrice、lastFundingRate、nextFundingTime、time；/fapi/v1/ticker/bookTicker 提供 bidPrice/bidQty/askPrice/askQty/time；tradingSession WS 美股事件使用 e=EquityUpdate、E、t、T、S；REST /fapi/v1/tradingSchedule 的 marketSchedules.EQUITY.sessions[] 包含 startTime/endTime/type。
-- binance_tradfi_equity_catalog.py 改为候选分类，保留非交易状态记录，快照覆盖全部 TRADIFI_PERPETUAL 目录而非仅分类候选；分类值未验证时 classification_values_verified=false 且自动交易关闭。
+- binance_tradfi_equity_catalog.py 改为候选分类，保留非交易状态记录，快照覆盖非 COIN 的 USD-M PERPETUAL/TRADIFI_PERPETUAL 候选目录而非仅分类候选；分类值未验证时 classification_values_verified=false 且自动交易关闭。
 - 新增 binance_tradfi_equity_catalog_store.py：SQLite 不可变版本快照、SHA-256 内容哈希、逐 symbol 变更审计、暂停/非交易、目录缺失隔离、恢复事件；只有完整目录快照可用于缺失判定。
 - 新增 binance_tradfi_catalog_runtime.py：只读调用公开 /fapi/v1/exchangeInfo，无 API Key、无签名、无私有接口；新增 systemd oneshot/timer 模板，每 15 分钟刷新，尚未部署运行。
 - 新增 tradfi_settlement_currency.py：marginAsset 与显式 settlement asset 分离，逐币种余额/预留核算；结算币种未知、余额不足或保留额超限均阻止授权，无 FX 推断和跨币种求和。
@@ -608,7 +608,7 @@
 
 
 ### 2026-12-25 — TradFi 数据链补充
-- 目录快照现在保存完整 TRADIFI_PERPETUAL universe，包括非个股/未分类产品，以免底层分类值变化时被误判为下架；仅 STOCK 且具备非空 subtype 的记录进入候选集，仍标记为未经实时响应验证。
+- 目录快照现在保存完整 TRADIFI_PERPETUAL universe，包括非个股/未分类产品，以免底层分类值变化时被误判为下架；EQUITY/STOCK 且具备非空 subtype 的记录进入候选集，仍标记为未经实时响应验证。
 - 市场时段守卫新增官方 WS EquityUpdate 和 REST tradingSchedule 的独立规范化函数；缺失/重叠 session 区间拒绝估值与开仓。
 - 资金费风险模型支持官方 fundingRate 历史响应的 Regular 与 Special 事件，按每笔 markPrice 和 fundingRate 计算方向现金流；特殊资金费不再与常规费率混为一项。
 - 统一组合风险管理器兼容旧 us_equity 记录并接受规范资产类别 us_equity_perp。
@@ -622,3 +622,14 @@
 - 公共 !contractInfo WS 的 bks[] 文档字段包含 bnf/bnc/mmr/mi/ma/cf；其中 cf 只被官方描述为 quick-calculation auxiliary number，不能擅自解释为 maintenance deduction。研究模型新增保守归一化：当前 notional 档位按 ma 推算初始保证金率，维护保证金率取所有档位最高 mmr，maintenance deduction 置零以保守高估；该结果不是 Binance 实际清算模型，也不启用开仓。
 - contractInfo 只在 listing/settlement/bracket 更新时推送，且 bks 只在 bracket 更新时出现；没有最新 bks、USD-M st=1 标识或档位覆盖当前 notional 时 fail closed。
 - 官方资金费历史 /fapi/v1/fundingRate 是公开市场数据，响应含 fundingRate/fundingTime/markPrice/rateType；rateType=Special 表示股票股息产生的额外资金费。风险模型已按逐笔 markPrice 和 Regular/Special 分别计算方向现金流。
+
+
+### Binance 股票永续官方产品规则补充（2026-12-25 核验）
+- Binance Academy 股票永续专页（2026-04-23 更新）明确：股票永续合约 24/7 交易；当前股票永续 USDT 结算；资金费每 8 小时结算，利率上限/下限 ±2%；官方最大杠杆 10x（项目策略仍必须使用自己的更低风险上限，不能直接照搬交易所最大值）。
+- 同一官方专页明确：自 2026-05-16 起，equity-based TradFi Perps 使用 Orderbook EWMA 模式；指数使用订单簿 Impact Mid Price 并经 EWMA 平滑。行情守卫要求明确的 ORDERBOOK_EWMA 来源证据，不自行用普通 top-of-book 或最后成交价重建指数。
+- 股票永续 24/7 合约交易与 underlying equity session 必须分开：NO_TRADING 表示底层股票市场不交易，不代表 Binance 永续合约本身暂停。当前策略守卫默认只允许 REGULAR 新开仓；其他时段必须显式启用、具备最新 EWMA 指数证据并额外通过跳空压力评估。
+- 官方 USD-M exchangeInfo 通用示例的 contractType=PERPETUAL、underlyingType=COIN、underlyingSubType=[STORAGE]；该示例不能证明股票产品的实际 contractType/underlyingType/subtype 值。目录捕获器因此兼容记录 PERPETUAL 与 TRADIFI_PERPETUAL 的非 COIN 候选，但股票分类仍只作为未验证候选，必须等待真实股票 API 响应 fixture 才能验收。
+- 官方 stock-specific 页面说当前股票永续 USDT 结算；Binance 通用 TradFi FAQ 又提及非 USDT stablecoin 产品（如 USDC/USD1）。因此不能把通用 TradFi 规则套到股票合约，也不能把股票 USDT 规则套到所有 TradFi 合约；本项目仍逐合约读取明确结算资产，缺失即阻断。
+- 官方 fundingInfo 的 adjustedFundingRateCap/adjustedFundingRateFloor/fundingIntervalHours 已接入风险模型；股票永续要求 8 小时和 ±2% 上下限，且 Regular/Special 资金费分别记账，Special 是股票股息附加资金费。
+- 新提交：0298a09（EQUITY 候选分类）、8d4e460（分类测试）、145767e（runtime fixture）、d5b7503（非 COIN 候选目录）、336f1a6（快照存储）、5ace2dd（存储测试）、152e5a7（分类测试）、c3f52ad（资金费信息归一化）、8255e34（资金费来源时间戳）、626bd4f（资金费测试）、3ff4f17（8h/±2% 约束）、2c4410b（24/7 与底层交易时段分离）、79d5f35（时段测试）、c1f9649（风险测试）、9e69807（资金费测试）。
+- 官方来源：Binance Academy《How to Trade Stock Perpetual Contracts on Binance?》https://www.binance.com/en/academy/articles/how-to-trade-stock-perpetual-contracts-on-binance；Binance Support《What Is TradFi Perp and How to Trade on Binance?》https://www.binance.com/en/support/faq/detail/1b88e951ee42414396b0c3a86ba4be4f；USD-M REST API 文档 https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/market-data。
