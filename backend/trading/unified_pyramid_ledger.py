@@ -406,7 +406,7 @@ class UnifiedPortfolioPyramidLedger:
                        mark_price, mark_time_ms, proposed_stop_price, fee_quote,
                        accrued_costs_quote, margin_increment_base,
                        account_equity_base, expected_version,
-                       portfolio_snapshot_id, now_ms=None):
+                       portfolio_snapshot_id, now_ms=None, db_connection=None):
         blocked = {"order_submission_enabled": False, "trading_authorized": False,
                    "paper_only": True}
         if not self.feature_enabled:
@@ -445,8 +445,12 @@ class UnifiedPortfolioPyramidLedger:
             "portfolio_snapshot_id": portfolio_snapshot_id,
         }
         digest = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        if db_connection is not None and not db_connection.in_transaction:
+            raise ValueError("external unified-ledger connection must already be in a transaction")
+        transaction = self.ledger._transaction() if db_connection is None else nullcontext(db_connection)
         success_payload = None
-        with self.ledger._transaction() as db:
+        position_snapshot = None
+        with transaction as db:
             duplicate = db.execute("""SELECT payload_hash FROM portfolio_trend_pyramid_fills
                 WHERE event_id=? OR fill_id=?""", (event_id, fill_id)).fetchone()
             if duplicate:
@@ -633,7 +637,12 @@ class UnifiedPortfolioPyramidLedger:
                 cash_reserved + margin_quote,
             )
             success_payload = {"risk_result": risk_result, "risk_snapshot_hash": risk_hash}
+            position_row = db.execute(
+                "SELECT * FROM portfolio_risk_positions WHERE position_id=?",
+                (position_id,),
+            ).fetchone()
+            position_snapshot = dict(position_row) if position_row else None
         return {"status": "success", "idempotent": False,
-                "position": self.get_position(position_id), **success_payload,
+                "position": position_snapshot, **success_payload,
                 "order_submission_enabled": False, "trading_authorized": False,
                 "paper_only": True}
