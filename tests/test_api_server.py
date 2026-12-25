@@ -4,6 +4,7 @@ import threading
 import pytest
 
 from backend.api import server
+from backend.api.server import _runtime_error_status
 
 
 def test_invalid_server_config_does_not_start_runtime_and_closes_store(tmp_path, monkeypatch):
@@ -83,3 +84,14 @@ def test_invalid_server_config_does_not_start_runtime_and_closes_store(tmp_path,
     assert state["app_kwargs"]["research_queue"] is not None
     assert state["app_kwargs"]["strategy_registry"] is not None
     assert state["app_kwargs"]["research_dataset_store"] is not None
+
+
+def test_runtime_status_never_exposes_exception_message_or_embedded_credentials():
+    secret_message = "request failed api_key=super-secret-token Authorization: Bearer hidden-token"
+    payload = _runtime_error_status(secret_message, {"strategy_id": "trend"})
+    serialized = str(payload)
+    assert payload["error_code"] == "RuntimeError"
+    assert "super-secret-token" not in serialized
+    assert "hidden-token" not in serialized
+    assert secret_message not in serialized
+    assert payload["active_strategy"] == {"strategy_id": "trend"}
