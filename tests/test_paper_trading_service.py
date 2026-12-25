@@ -65,6 +65,8 @@ def make_service(
     price_source=None,
     order_book_source=None,
     market_event_filter=None,
+    spot_price_source=None,
+    cross_source_price_guard=None,
 ):
     provider = BinanceKlineProvider()
     klines = make_trending_klines()
