@@ -1269,7 +1269,7 @@ class UnifiedPaperPortfolioLedger:
             ).fetchall()
             closure_rows = db.execute(
                 "SELECT c.pair_id,c.event_id,c.spot_closed_notional,c.perpetual_closed_notional,"
-                "e.event_type,e.payload_json FROM portfolio_arbitrage_closures c "
+                "c.cash_flows_json,e.event_type,e.payload_json FROM portfolio_arbitrage_closures c "
                 "LEFT JOIN portfolio_events e ON e.event_id=c.event_id ORDER BY c.pair_id"
             ).fetchall()
             closures_by_pair = {row["pair_id"]: dict(row) for row in closure_rows}
