@@ -118,3 +118,20 @@
 - 颈线由两次触顶/触底之间的反向摆动点确定；只有最后一根收盘K线越过颈线及ATR缓冲，并通过相对成交量确认，才输出confirmed候选。
 - 最后一根突破K线不参与pivot、颈线或结构识别；输出结构ID、双点价位、颈线、反转深度与量能比，始终标记 `lookahead_safe=True`、`executable_signal=False`。
 - 当前仅支持单一中间反向摆动点的固定窗口初版；多重测试、宽松双点聚类、倾斜颈线、跨批次去重与样本外验证仍待完成。不得单独触发开平仓或决定仓位。
+
+
+## 两年归档样本外重放命令
+
+新增 `backend/backtest/pattern_oos_cli.py`，从 `KlineArchiveStore` 读取本地历史K线，对每个形态分别逐根重放检测器并生成时间顺序扩展窗口报告。CLI 会拒绝不足730天的归档；embargo 自动至少等于未来标签观察窗口，避免训练/测试边界标签重叠。
+
+示例（需先按项目归档流程下载并校验最近两年的公开K线）：
+
+```bash
+python -m backend.backtest.pattern_oos_cli \
+  --market futures --symbol BTCUSDT --interval 1h \
+  --pattern all --database data/market_history.sqlite3 \
+  --lookahead-bars 12 --min-train 500 --test-size 100 \
+  --embargo-bars 12 --round-trip-cost-bps 8
+```
+
+`--round-trip-cost-bps` 必须显式提供；`--funding-cost-r` 可传入每笔交易的资金费R成本估计。当前固定成本参数只是保守代理，不替代逐时点费率等级、历史盘口滑点、实际资金费结算及借币成本。报告的 `actual_positive` 定义为未来观察窗口内高/低价相对决策收盘价至少扩展1 ATR（任一方向），用于评估大波动事件覆盖率；不能将其解释为方向预测准确率。CLI 始终标记 `execution_enabled=false` 与 `standalone_entry_enabled=false`。
