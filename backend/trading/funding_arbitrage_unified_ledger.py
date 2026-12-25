@@ -106,6 +106,10 @@ class FundingArbitrageUnifiedLedger:
             cash_consumption=cash_consumption,
         )
 
+    def list_open_pairs(self, *, limit: int = 100):
+        """Recover every non-terminal pair from the shared durable ledger."""
+        return self.ledger.list_open_arbitrage_pairs(limit=limit)
+
     def get_pair_state(self, *, pair_id: str):
         """Read durable paired-leg state after process restart."""
         return self.ledger.get_arbitrage_pair(
