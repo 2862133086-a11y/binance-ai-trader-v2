@@ -77,6 +77,11 @@ class BinanceAggTradeArchiveStream:
         with self._lock:
             result = dict(self._stats)
         result["symbols"] = list(self.symbols)
+        received = result.get("last_received_at_ms")
+        result["silence_age_ms"] = (
+            max(0, int(time.time() * 1000) - received)
+            if isinstance(received, int) else None
+        )
         result["latest_trade_ids"] = {
             symbol: self.store.latest_trade_id(symbol) for symbol in self.symbols
         }
@@ -86,7 +91,8 @@ class BinanceAggTradeArchiveStream:
         with self._lock:
             self._stats.update(values)
             snapshot = dict(self._stats)
-        if self.on_status:
+        should_notify = "connected" in values or values.get("last_error") is not None
+        if should_notify and self.on_status:
             try:
                 self.on_status(snapshot)
             except Exception:
@@ -139,6 +145,11 @@ class BinanceAggTradeArchiveStream:
                 self._stats["duplicates"] += result["duplicates"]
                 self._stats["gaps"] += result["id_gap_count"]
                 self._stats["last_event_time_ms"] = event.get("T")
+                self._stats["last_received_at_ms"] = int(time.time() * 1000)
+                self._stats["event_lag_ms"] = max(
+                    0, self._stats["last_received_at_ms"] - int(event["T"]),
+                )
+                self._stats["event_stale"] = self._stats["event_lag_ms"] > 30_000
             if result["id_gap_count"]:
                 gap = {
                     "symbol": symbol.upper(),
