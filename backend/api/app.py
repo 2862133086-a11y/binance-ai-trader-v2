@@ -138,6 +138,7 @@ def create_app(
     api_keys=None,
     admin_keys=None,
     operator_keys=None,
+    admin_operator_keys=None,
     funding_history_store=None,
     alert_audit_log=None,
     allowed_hosts=None,
@@ -188,6 +189,20 @@ def create_app(
         # Snapshot credentials at app construction; caller mutation must not
         # silently add, remove, or reassign audited operator identities.
         operator_keys = MappingProxyType(dict(operator_keys))
+
+    if admin_operator_keys is not None:
+        admin_operator_keys = normalize_operator_keys(admin_operator_keys)
+        for operator_secret in admin_operator_keys.values():
+            if any(hmac.compare_digest(operator_secret, key) for key in expected_api_keys):
+                raise ValueError("管理员操作员密钥不能与只读API密钥复用")
+            if any(hmac.compare_digest(operator_secret, key) for key in expected_admin_keys):
+                raise ValueError("管理员操作员密钥不能与共享管理员密钥复用")
+            if operator_keys and any(
+                hmac.compare_digest(operator_secret, key)
+                for key in operator_keys.values()
+            ):
+                raise ValueError("管理员操作员密钥不能与告警操作员密钥复用")
+        admin_operator_keys = MappingProxyType(dict(admin_operator_keys))
 
     app = FastAPI(
         title="Binance AI Trader Paper API",
@@ -243,19 +258,22 @@ def create_app(
 
     def require_admin_access(
         authorization: str | None = Header(default=None),
-        x_operator_id: str | None = Header(default=None),
     ):
+        if admin_operator_keys:
+            matched_operator = None
+            for operator_id, operator_secret in admin_operator_keys.items():
+                if _bearer_matches(authorization, operator_secret):
+                    matched_operator = operator_id
+            if matched_operator is None:
+                raise HTTPException(status_code=401, detail="管理员操作员认证失败")
+            return matched_operator
         if not expected_admin_keys:
             raise HTTPException(status_code=503, detail="PAPER_ADMIN_KEYS未配置")
         if not _bearer_matches_any(authorization, expected_admin_keys):
             raise HTTPException(status_code=401, detail="管理员认证失败")
-        if (
-            not isinstance(x_operator_id, str)
-            or not x_operator_id.strip()
-            or len(x_operator_id.strip()) > 128
-        ):
-            raise HTTPException(status_code=400, detail="X-Operator-ID必须是1到128字符")
-        return x_operator_id.strip()
+        # Legacy shared admin credentials cannot prove an individual identity.
+        # Never trust a caller-supplied X-Operator-ID for audit attribution.
+        return "admin"
 
     def require_alert_operator(
         authorization: str | None = Header(default=None),
