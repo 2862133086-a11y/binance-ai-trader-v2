@@ -52,12 +52,7 @@ def main():
             }
         if runtime_result:
             return runtime_result
-        return {
-            "status": "running" if runtime_thread.is_alive() else "stopped",
-            "mode": "paper_only",
-            "execute_enabled": config.execute,
-            "active_strategy": runtime.active_strategy,
-        }
+        return runtime.status_snapshot()
 
     hosts = [
         item.strip()
