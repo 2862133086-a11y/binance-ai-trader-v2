@@ -1,6 +1,7 @@
 """按UTC滚动两年策略清理过期公开市场历史数据。"""
 import argparse
 import json
+import sqlite3
 
 from backend.market_data.archive_retention import two_year_cutoff_ms
 from backend.market_data.kline_archive import KlineArchiveStore
@@ -46,7 +47,10 @@ def main(argv=None):
         # 所有目标库必须先通过完整性检查，才允许对任一库执行删除，
         # 避免某个库已损坏时其他库先被部分清理。
         for name, store in stores.items():
-            result = store.verify_integrity()
+            try:
+                result = store.verify_integrity()
+            except (OSError, RuntimeError, ValueError, sqlite3.Error) as error:
+                result = {"valid": False, "reason": str(error)}
             report["integrity_preflight"][name] = result
             if not isinstance(result, dict) or result.get("valid") is not True:
                 report["status"] = "blocked"
