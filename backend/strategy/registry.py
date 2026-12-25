@@ -147,12 +147,8 @@ def _required_text(value, label, maximum=256):
 class StrategyRegistry:
     """SQLite策略注册表；SQLite单机文件，不提供跨主机分布式一致性。"""
 
-    def __init__(self, database_path="data/strategy_registry.sqlite3", *, approver_keys=None,
-                 require_approval_auth=True):
-        if not isinstance(require_approval_auth, bool):
-            raise ValueError("require_approval_auth必须是布尔值")
+    def __init__(self, database_path="data/strategy_registry.sqlite3", *, approver_keys=None):
         self.approver_keys = _normalize_approver_keys(approver_keys)
-        self.require_approval_auth = require_approval_auth
         if not isinstance(database_path, (str, Path)) or not str(database_path).strip():
             raise ValueError("database_path不能为空")
         if str(database_path) == ":memory:":
@@ -315,8 +311,6 @@ class StrategyRegistry:
         self, action, strategy_id, version, *, approved_by,
         expected_active_version, reason, signature,
     ):
-        if not self.require_approval_auth:
-            return
         secret = self.approver_keys.get(approved_by)
         if secret is None or not isinstance(signature, str) or not _SIGNATURE.fullmatch(signature):
             raise ValueError("策略晋级/回滚必须提供已认证审批人的有效签名")
