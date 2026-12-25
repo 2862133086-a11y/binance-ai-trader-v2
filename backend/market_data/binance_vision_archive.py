@@ -39,8 +39,9 @@ def monthly_klines_url(market, symbol, interval, year, month):
         raise ValueError("year必须在2017到2100之间")
     if isinstance(month, bool) or not isinstance(month, int) or not 1 <= month <= 12:
         raise ValueError("month必须在1到12之间")
-    filename = f"{symbol}-{interval}-{year:04d}-{month:02d}.zip"
-    return f"{BASE_URLS[market]}/{symbol}/{interval}/{filename}"
+    vision_interval = "1mo" if interval == "1M" else interval
+    filename = f"{symbol}-{vision_interval}-{year:04d}-{month:02d}.zip"
+    return f"{BASE_URLS[market]}/{symbol}/{vision_interval}/{filename}"
 
 
 def _parse_csv_row(row, index):
