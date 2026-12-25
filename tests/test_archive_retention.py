@@ -173,6 +173,8 @@ def test_public_archive_and_funding_research_services_are_isolated_from_paper_ac
     assert "EnvironmentFile=/etc/binance-ai-trader/funding-research.env" in research
     assert "StateDirectoryMode=2770" in research
     assert "UMask=0007" in research
+    assert "FUNDING_RESEARCH_SHARED_GROUP_ACCESS=true" in research
+    assert "FUNDING_RESEARCH_SHARED_GROUP_ACCESS=true" in api
     assert "ReadWritePaths=/var/lib/binance-funding-research" in research
     assert "SupplementaryGroups=binance-funding-research" in api
     assert "UMask=0007" in api
@@ -183,6 +185,7 @@ def test_public_archive_and_funding_research_services_are_isolated_from_paper_ac
 
     archive_env = Path("deploy/data-archive.env.example").read_text()
     research_env = Path("deploy/funding-research.env.example").read_text()
+    assert "FUNDING_RESEARCH_SHARED_GROUP_ACCESS=true" in research_env
     for environment in (archive_env, research_env):
         assert "BINANCE_API_KEY" not in environment
         assert "BINANCE_API_SECRET" not in environment
