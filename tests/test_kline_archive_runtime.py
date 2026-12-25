@@ -135,3 +135,22 @@ def test_kline_archive_cycle_holds_activity_lease(tmp_path, monkeypatch):
     result = scheduler.run_once()
     assert result["status"] == "success"
     assert observed == [True]
+
+
+def test_kline_archive_cycle_defers_cleanly_during_retention(tmp_path, monkeypatch):
+    import backend.market_data.kline_archive_runtime as runtime_module
+
+    coordination_db = str(tmp_path / "archive-activity.sqlite3")
+    monkeypatch.setattr(runtime_module, "DEFAULT_ACTIVITY_LOCK_DATABASE", coordination_db)
+    config = KlineArchiveConfig(
+        symbols=("BTCUSDT",), markets=("spot",), intervals=("5m",),
+        start_time_ms=0, database_path=str(tmp_path / "archive.sqlite3"),
+    )
+    provider = FakeProvider([])
+    scheduler = KlineArchiveScheduler(
+        config, providers={"spot": provider}, clock=lambda: 599_999,
+    )
+    with retention_guard(coordination_db):
+        result = scheduler.run_once()
+    assert result["status"] == "blocked"
+    assert provider.calls == []
