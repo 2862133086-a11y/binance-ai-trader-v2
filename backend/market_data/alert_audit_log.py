@@ -140,9 +140,11 @@ class SQLiteAlertAuditLog:
             raise AlertAuditError("delivery_status无效")
         clauses, values = [], []
         if category is not None:
-            clauses.append("category=?"); values.append(category)
+            clauses.append("category=?")
+            values.append(category)
         if delivery_status is not None:
-            clauses.append("delivery_status=?"); values.append(delivery_status)
+            clauses.append("delivery_status=?")
+            values.append(delivery_status)
         where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
         with self._connect() as db:
             rows = db.execute("SELECT * FROM alert_audit_events" + where + " ORDER BY id DESC LIMIT ?",

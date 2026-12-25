@@ -29,9 +29,11 @@ def test_failed_notification_is_audited_and_retryable(tmp_path):
     calls=[]
     def notifier(payload):
         calls.append(payload)
-        if len(calls)==1: raise RuntimeError("temporary notification failure")
-    log=SQLiteAlertAuditLog(tmp_path/"alerts.sqlite3",notifier=notifier,clock=lambda:100.0)
-    with pytest.raises(RuntimeError,match="temporary"): log(event())
+        if len(calls) == 1:
+            raise RuntimeError("temporary notification failure")
+    log = SQLiteAlertAuditLog(tmp_path / "alerts.sqlite3", notifier=notifier, clock=lambda: 100.0)
+    with pytest.raises(RuntimeError, match="temporary"):
+        log(event())
     failed=log.list_events(delivery_status="failed")
     assert len(failed)==1 and "temporary notification failure" in failed[0]["delivery_error"]
     assert log(event())["status"]=="delivered"
@@ -39,19 +41,25 @@ def test_failed_notification_is_audited_and_retryable(tmp_path):
 
 
 def test_retention_and_filters_are_bounded(tmp_path):
-    log=SQLiteAlertAuditLog(tmp_path/"alerts.sqlite3",max_rows=2,clock=lambda:100.0)
-    log(event("one")); log(event("two")); log(event("three"))
+    log = SQLiteAlertAuditLog(tmp_path / "alerts.sqlite3", max_rows=2, clock=lambda: 100.0)
+    log(event("one"))
+    log(event("two"))
+    log(event("three"))
     assert len(log.list_events(limit=10))==2
     assert log.list_events(category="other")==[]
     assert log.status()["total_events"]==2
 
 
 def test_invalid_payload_and_query_are_rejected(tmp_path):
-    log=SQLiteAlertAuditLog(tmp_path/"alerts.sqlite3")
-    bad=event(); bad["fingerprint"]="bad"
-    with pytest.raises(AlertAuditError,match="fingerprint"): log(bad)
-    with pytest.raises(AlertAuditError,match="limit"): log.list_events(limit=0)
-    with pytest.raises(AlertAuditError,match="delivery_status"): log.list_events(delivery_status=[])
+    log = SQLiteAlertAuditLog(tmp_path / "alerts.sqlite3")
+    bad = event()
+    bad["fingerprint"] = "bad"
+    with pytest.raises(AlertAuditError, match="fingerprint"):
+        log(bad)
+    with pytest.raises(AlertAuditError, match="limit"):
+        log.list_events(limit=0)
+    with pytest.raises(AlertAuditError, match="delivery_status"):
+        log.list_events(delivery_status=[])
 
 
 
