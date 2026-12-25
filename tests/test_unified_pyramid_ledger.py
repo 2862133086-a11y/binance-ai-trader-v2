@@ -88,7 +88,7 @@ def test_conflicting_replay_stale_version_and_bad_stop_fail_closed(tmp_path):
         expected_position_versions={"btc-position": 1}, now_ms=1_800_000_000_000)
     second = pyramid.apply_add_fill(**_fill(event_id="event-2", fill_id="fill-2",
         expected_version=1, portfolio_snapshot_id="snap-2", mark_price=120,
-        price=120, proposed_stop_price=102.1, margin_increment_base=12))
+        price=120, proposed_stop_price=102.2, margin_increment_base=12))
     assert second["status"] == "success"
 
 
