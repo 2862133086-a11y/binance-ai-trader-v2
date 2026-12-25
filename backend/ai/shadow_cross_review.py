@@ -9,9 +9,10 @@ from backend.ai.sanitizer import validate_safe_research_prompt
 
 
 class ShadowCrossReviewer:
-    """按稳定任务ID抽样调用第三模型，并使用同一AI费用账本单独预留/结算。
+    """按稳定任务ID做约1/N概率抽样，并使用同一AI费用账本单独预留/结算。
 
-    影子结果不投票、不合并为交易信号，也不能改变主模型结果或策略状态。
+    该哈希抽样不保证每N个任务恰好抽中一个任务。影子结果不投票、不合并为交易信号，
+    也不能改变主模型结果或策略状态。
     """
 
     def __init__(
