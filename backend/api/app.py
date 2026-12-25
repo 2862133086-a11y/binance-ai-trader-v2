@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hmac
+import json
 import time
 from dataclasses import asdict, is_dataclass
 import os
@@ -65,6 +66,39 @@ def normalize_key_ring(value, fallback=None, label="API_KEYS"):
     if len(set(keys)) != len(keys):
         raise ValueError(f"{label}不能包含重复密钥")
     return tuple(keys)
+
+
+def normalize_operator_keys(value):
+    """解析并验证告警操作员ID到独立Bearer密钥的映射。"""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except json.JSONDecodeError:
+            raise ValueError("PAPER_ALERT_OPERATOR_KEYS必须是JSON对象") from None
+    if not isinstance(value, dict) or not 1 <= len(value) <= 100:
+        raise ValueError("操作员密钥映射必须包含1到100个条目")
+    normalized = {}
+    seen_secrets = set()
+    for operator_id, operator_secret in value.items():
+        if (
+            not isinstance(operator_id, str)
+            or not operator_id
+            or len(operator_id) > 64
+            or any(
+                not (char.isascii() and (char.isalnum() or char in "_.@-"))
+                for char in operator_id
+            )
+        ):
+            raise ValueError("操作员密钥映射包含无效操作员ID")
+        if not isinstance(operator_secret, str) or len(operator_secret) < 24:
+            raise ValueError("每个操作员密钥必须至少24个字符")
+        if operator_secret in seen_secrets:
+            raise ValueError("不同操作员必须使用不同密钥")
+        normalized[operator_id] = operator_secret
+        seen_secrets.add(operator_secret)
+    return normalized
 
 
 def _bearer_matches(authorization, expected):
@@ -136,30 +170,12 @@ def create_app(
         raise ValueError("PAPER_API_KEYS与PAPER_ADMIN_KEYS必须使用不同密钥")
 
     if operator_keys is not None:
-        if (
-            not isinstance(operator_keys, dict)
-            or not operator_keys
-            or len(operator_keys) > 100
-        ):
-            raise ValueError("operator_keys必须是1到100个操作员ID到密钥映射")
-        seen_operator_secrets = set()
-        for operator_id, operator_secret in operator_keys.items():
-            if (
-                not isinstance(operator_id, str)
-                or not operator_id
-                or len(operator_id) > 64
-                or any(not (char.isascii() and (char.isalnum() or char in "_.@-")) for char in operator_id)
-            ):
-                raise ValueError("operator_keys包含无效操作员ID")
-            if not isinstance(operator_secret, str) or len(operator_secret) < 24:
-                raise ValueError("每个操作员密钥必须至少24个字符")
-            if operator_secret in seen_operator_secrets:
-                raise ValueError("不同操作员必须使用不同密钥")
+        operator_keys = normalize_operator_keys(operator_keys)
+        for operator_secret in operator_keys.values():
             if any(hmac.compare_digest(operator_secret, key) for key in expected_api_keys):
                 raise ValueError("操作员密钥不能与PAPER_API_KEY相同（包括PAPER_API_KEYS密钥环）")
             if any(hmac.compare_digest(operator_secret, key) for key in expected_admin_keys):
                 raise ValueError("操作员密钥不能与PAPER_ADMIN_KEY相同（包括PAPER_ADMIN_KEYS密钥环）")
-            seen_operator_secrets.add(operator_secret)
         # Snapshot credentials at app construction; caller mutation must not
         # silently add, remove, or reassign audited operator identities.
         operator_keys = MappingProxyType(dict(operator_keys))
