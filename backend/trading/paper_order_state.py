@@ -1568,6 +1568,10 @@ class PaperOrderStateStore:
             "account_key": key, "account_state": _load_strict_json(payload),
             "order_id": order_id, "filled_quantity": fill_qty,
             "average_fill_price": fill_price,
+            "unified_pyramid_fill": (
+                _load_strict_json(json.dumps(unified_pyramid_fill, sort_keys=True))
+                if unified_pyramid_fill is not None else None
+            ),
         }
         digest = hashlib.sha256(
             json.dumps(digest_payload, sort_keys=True, separators=(",", ":")).encode()
