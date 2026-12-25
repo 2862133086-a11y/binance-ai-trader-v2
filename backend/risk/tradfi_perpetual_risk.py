@@ -11,9 +11,12 @@ from backend.risk.perpetual_margin import calculate_isolated_liquidation
 
 
 def _finite(value, field, *, positive=False, nonnegative=False):
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
         raise ValueError(f"{field} must be a finite number")
-    result = float(value)
+    try:
+        result = float(value)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError(f"{field} must be a finite number") from None
     if not math.isfinite(result):
         raise ValueError(f"{field} must be a finite number")
     if positive and result <= 0:
