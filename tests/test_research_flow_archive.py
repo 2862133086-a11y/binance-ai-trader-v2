@@ -110,3 +110,16 @@ def test_pruning_obeys_two_year_retention_and_waits_for_active_research(tmp_path
             store.prune_before()
     assert store.prune_before() == 1
     assert store.query() == []
+
+
+
+def test_research_flow_archive_prunes_by_event_time_cutoff(tmp_path):
+    store = ResearchFlowArchiveStore(
+        tmp_path / "flows.sqlite3",
+        activity_lock_database=tmp_path / "activity.sqlite3",
+        clock_ms=lambda: 1_800_000_000_200,
+    )
+    store.append(_record())
+    assert store.prune_before(1_800_000_000_001) == 1
+    assert store.query() == []
+    assert store.verify_integrity()["valid"] is True
