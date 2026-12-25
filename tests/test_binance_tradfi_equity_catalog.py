@@ -18,6 +18,8 @@ def _record(**overrides):
         "baseAsset": "NVDA",
         "quoteAsset": "USDT",
         "marginAsset": "USDT",
+        "liquidationFee": "0.010000",
+        "marketTakeBound": "0.30",
         "underlyingType": "EQUITY",
         "underlyingSubType": ["COMMON_STOCK"],
         "onboardDate": 1760000000000,
@@ -34,6 +36,8 @@ def test_discovers_stock_candidate_but_marks_classification_unverified():
     assert found[0].margin_asset == "USDT"
     assert found[0].settlement_asset == "USDT"
     assert found[0].settlement_asset_source == "binance_usdm_marginAsset_semantics"
+    assert found[0].liquidation_fee_rate == "0.010000"
+    assert found[0].market_take_bound == "0.30"
     assert found[0].tradable is True
     assert found[0].classification_evidence == "candidate_only_live_value_unverified"
 
