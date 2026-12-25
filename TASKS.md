@@ -675,3 +675,9 @@
 - 结算币种守卫补充：当 marginAsset 与结算币种不同，必须在账户余额映射中分别存在正余额；USDT 不能替代 USDC，USDC 也不能替代 USDT。
 - 新提交：4e2cb28（fixture sanitizer）、1c4746a（sanitizer 测试）、def19a8（测试依赖）、c7b30f3（结算余额校验）、16b4add（不同币种测试）。
 - CI run 51792640535 的 Docker、PWA、Git 历史密钥扫描已 success，自动化测试仍 in_progress；新 fixture sanitizer 提交尚待后续 CI。
+
+
+### 2026-12-25 — 风险模型跨币种隔离
+- TradFi 专用风险模型现在同时要求 margin_currency 与 settlement_currency；两者不一致时拒绝合并保证金、费用、资金费和清算损益，除非未来实现并验证独立 FX 来源/时点/币种方向。当前不支持跨币种保证金折算。
+- 新提交：caa551b（风险模型币种隔离）、817423c（跨币种拒绝测试）。
+- CI run 51792640535（提交 de9d464）全部 success；run 51792810203（含 fixture sanitizer）自动化测试仍在运行。跨币种风险模型新增提交待 CI 验收。
