@@ -140,6 +140,7 @@ def test_retention_systemd_timers_are_daily_and_services_are_network_isolated():
     assert "User=binance-market-archive" in market_service
     assert "ReadWritePaths=/var/lib/binance-market-archive" in market_service
     assert "--only public-market" in market_service
+    assert "--research-flow-database /var/lib/binance-market-archive/research_flow_archive.sqlite3" in market_service
     assert "User=binance-funding-archive" in funding_service
     assert "ReadWritePaths=/var/lib/binance-funding-archive" in funding_service
     assert "--only funding" in funding_service
@@ -191,6 +192,7 @@ def test_public_archive_and_funding_research_services_are_isolated_from_paper_ac
     archive_env = Path("deploy/data-archive.env.example").read_text()
     research_env = Path("deploy/funding-research.env.example").read_text()
     assert "FUNDING_RESEARCH_SHARED_GROUP_ACCESS=true" in research_env
+    assert "RESEARCH_FLOW_ARCHIVE_DB_PATH=/var/lib/binance-market-archive/research_flow_archive.sqlite3" in archive_env
     for environment in (archive_env, research_env):
         assert "BINANCE_API_KEY" not in environment
         assert "BINANCE_API_SECRET" not in environment
