@@ -36,7 +36,8 @@ def one_long_strategy(_config):
 
 def test_registered_strategy_pipeline_uses_same_data_and_records_hashes(tmp_path):
     registry = StrategyRegistry(
-        str(tmp_path / "strategy.sqlite3"), require_approval_auth=False,
+        str(tmp_path / "strategy.sqlite3"),
+        approver_keys={"operator": "operator-approval-secret-" + "x" * 32},
     )
     first = registry.register_candidate(
         "trend", {"trend_short_period": 5}, created_by="researcher",
@@ -47,6 +48,11 @@ def test_registered_strategy_pipeline_uses_same_data_and_records_hashes(tmp_path
     registry.promote(
         "trend", first["version"], approved_by="operator",
         expected_active_version=None, reason="baseline",
+        approval_signature=registry.create_approval_signature(
+            "promote", "trend", first["version"],
+            approved_by="operator", expected_active_version=None,
+            reason="baseline",
+        ),
         approval_signature=registry.create_approval_signature(
             "promote", "trend", first["version"],
             approved_by="operator", expected_active_version=None,
