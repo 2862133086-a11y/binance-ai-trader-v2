@@ -10,6 +10,8 @@ from backend.market_data.funding_arbitrage_history_store import FundingArbitrage
 
 
 def main(argv=None):
+    from backend.security.redaction import install_secret_redaction
+    install_secret_redaction()
     parser = argparse.ArgumentParser(description="清理两年保留期之外的公开市场历史数据")
     parser.add_argument("--now-ms", type=int, default=None, help="仅用于测试的当前UTC毫秒时间戳")
     parser.add_argument("--only", choices=("all", "market", "public-market", "borrow", "funding"), default="all")
