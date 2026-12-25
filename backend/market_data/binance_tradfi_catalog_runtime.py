@@ -64,6 +64,46 @@ def build_sanitized_live_fixture(
     }
 
 
+def capture_sanitized_live_fixture(
+    *, symbols: list[str], output_path: str, opener=urlopen, clock_ms=None,
+) -> dict:
+    """Fetch public exchangeInfo and atomically write a sanitized live fixture."""
+    import json
+    from pathlib import Path
+
+    now = int(time.time() * 1000) if clock_ms is None else clock_ms()
+    if isinstance(now, bool) or not isinstance(now, int) or now <= 0:
+        raise ValueError("clock_ms must return a positive integer")
+    if not isinstance(output_path, str) or not output_path.strip():
+        raise ValueError("output_path is required")
+    payload = request_json(
+        BASE_URL + EXCHANGE_INFO_PATH,
+        timeout=REQUEST_TIMEOUT_SECONDS,
+        opener=opener,
+        budget=None,
+    )
+    fixture = build_sanitized_live_fixture(
+        payload, symbols=symbols, captured_at_ms=now,
+    )
+    path = Path(output_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(
+        json.dumps(fixture, ensure_ascii=False, indent=2, sort_keys=True) + "\\n",
+        encoding="utf-8",
+    )
+    temporary.replace(path)
+    return {
+        "status": "fixture_written",
+        "path": str(path),
+        "symbol_count": len(fixture["symbols"]),
+        "payload_sha256": fixture["_selected_payload_sha256"],
+        "source_endpoint": EXCHANGE_INFO_PATH,
+        "authenticated": False,
+        "paper_only": True,
+    }
+
+
 def refresh_tradfi_catalog(
     store: TradFiCatalogStore, *, opener=urlopen, clock_ms=None,
 ) -> dict:
@@ -102,9 +142,23 @@ def main(argv=None) -> int:
         default="/var/lib/binance-market-archive/tradfi_catalog.sqlite3",
         help="SQLite catalog snapshot database",
     )
+    parser.add_argument(
+        "--fixture-symbol", action="append", default=[],
+        help="Optional exact symbol to include in a sanitized live fixture; repeatable",
+    )
+    parser.add_argument("--fixture-output", help="Write a sanitized live fixture to this path")
     args = parser.parse_args(argv)
-    store = TradFiCatalogStore(args.database)
-    result = refresh_tradfi_catalog(store)
+    if args.fixture_output:
+        if not args.fixture_symbol:
+            parser.error("--fixture-output requires at least one --fixture-symbol")
+        result = capture_sanitized_live_fixture(
+            symbols=args.fixture_symbol, output_path=args.fixture_output,
+        )
+    else:
+        if args.fixture_symbol:
+            parser.error("--fixture-symbol requires --fixture-output")
+        store = TradFiCatalogStore(args.database)
+        result = refresh_tradfi_catalog(store)
     print(json.dumps(result, ensure_ascii=False, sort_keys=True))
     return 0
 
