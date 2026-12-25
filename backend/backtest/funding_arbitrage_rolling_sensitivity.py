@@ -161,6 +161,11 @@ def run_funding_arbitrage_rolling_sensitivity(
         )
     if len(windows) > 20:
         raise ValueError("滚动窗口不能超过20折")
+    total_signal_evaluations = (
+        len(combinations) * sum(end - start for start, end in windows)
+    )
+    if total_signal_evaluations > 500_000:
+        raise ValueError("参数组合与滚动窗口的总信号评估量超过50万上限")
 
     results = []
     for combination_index, parameters in enumerate(combinations, start=1):
