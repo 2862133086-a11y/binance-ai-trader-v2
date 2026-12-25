@@ -157,6 +157,20 @@ class FundingPaperExecutionConfig:
             raise ValueError("资金费率纸面执行环境配置无效") from error
 
 
+
+class UnifiedLedgerExecutionNotIntegrated(RuntimeError):
+    """Raised while the legacy isolated-account arbitrage runtime is disabled."""
+
+
+def require_unified_arbitrage_execution():
+    """Prevent production startup from creating a second spendable paper account."""
+    raise UnifiedLedgerExecutionNotIntegrated(
+        "资金费率套利仍使用独立模拟账户；统一账本尚未接管双腿成交、"
+        "持仓、费用、资金费结算和紧急退出。为防止创建第二个200 USDT账户，"
+        "生产套利运行器保持关闭；请继续使用只读研究运行器。"
+    )
+
+
 class FundingArbitragePaperRuntime:
     """单仓位、每轮最多一次尝试的资金费率纸面执行编排器。"""
 
@@ -762,6 +776,8 @@ def main(argv=None):
         )
 
         config = FundingPaperExecutionConfig.from_env()
+        if config.enabled:
+            require_unified_arbitrage_execution()
         margin_assumptions = load_funding_paper_margin_assumptions()
         margin_provider = build_funding_paper_margin_provider(
             margin_assumptions,
@@ -876,6 +892,15 @@ def main(argv=None):
         ):
             return 1
         return 0 if result.get("status") == "stopped" else 1
+    except UnifiedLedgerExecutionNotIntegrated as error:
+        print(json.dumps({
+            "status": "blocked",
+            "mode": "paper_only",
+            "paper_execution_enabled": False,
+            "live_trading_enabled": False,
+            "reason": str(error),
+        }, ensure_ascii=False))
+        return 2
     except Exception as error:
         print(json.dumps({
             "status": "error",
