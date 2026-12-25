@@ -68,3 +68,29 @@ def test_independent_feature_research_is_non_executable():
     assert result["sample_count"] == 40
     assert result["fold_count"] >= 1
     assert result["predictive_validity"].startswith("not_established")
+
+
+def test_aggtrade_order_flow_uses_aggressor_side_and_bucketed_notional():
+    from backend.backtest.independent_flow_research import aggregate_aggtrade_order_flow
+    rows = [
+        {"symbol":"BTCUSDT","trade_id":1,"timestamp_ms":60_001,
+         "price":"100","quantity":"2","buyer_is_maker":False},
+        {"symbol":"BTCUSDT","trade_id":2,"timestamp_ms":60_002,
+         "price":"101","quantity":"1","buyer_is_maker":True},
+    ]
+    result = aggregate_aggtrade_order_flow(rows, bucket_ms=60_000)
+    assert len(result) == 1
+    assert result[0]["aggressive_buy_notional"] == 200
+    assert result[0]["aggressive_sell_notional"] == 101
+    assert result[0]["signed_notional_imbalance"] == pytest.approx(99 / 301)
+    assert result[0]["execution_enabled"] is False
+
+
+def test_aggtrade_order_flow_rejects_mixed_symbols_and_reordered_ids():
+    from backend.backtest.independent_flow_research import aggregate_aggtrade_order_flow
+    base = {"symbol":"BTCUSDT","trade_id":1,"timestamp_ms":60_001,
+            "price":"100","quantity":"2","buyer_is_maker":False}
+    with pytest.raises(ValueError):
+        aggregate_aggtrade_order_flow([base, {**base,"symbol":"ETHUSDT","trade_id":2}])
+    with pytest.raises(ValueError):
+        aggregate_aggtrade_order_flow([base, {**base,"trade_id":1,"timestamp_ms":60_002}])
