@@ -9,6 +9,10 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from backend.market_data.archive_activity_guard import (
+    DEFAULT_ACTIVITY_LOCK_DATABASE,
+    activity_lease,
+)
 from backend.market_data.funding_arbitrage_history_store import (
     FundingArbitrageHistoryStore,
 )
@@ -159,7 +163,7 @@ class FundingHistoryArchiveRuntime:
             raise ValueError("clock_ms必须可调用")
         self.stop_event = stop_event or threading.Event()
 
-    def run_once(self):
+    def _run_once(self):
         now_ms = self.clock_ms()
         if not _valid_positive_int(now_ms):
             return {
@@ -187,6 +191,13 @@ class FundingHistoryArchiveRuntime:
             "inserted_events": sum(item["inserted_events"] for item in reports),
             "duplicate_events": sum(item["duplicate_events"] for item in reports),
         }
+
+    def run_once(self):
+        with activity_lease(
+            DEFAULT_ACTIVITY_LOCK_DATABASE,
+            "funding-history-archive-cycle",
+        ):
+            return self._run_once()
 
     def _archive_symbol(self, symbol, now_ms):
         try:
