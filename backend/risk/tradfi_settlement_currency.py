@@ -1,7 +1,7 @@
-"""Settlement-currency isolation for Binance TradFi perpetual paper accounting.
+"""Settlement and margin currency isolation for Binance TradFi contracts.
 
-No FX is inferred here. Balances and reserved margin remain segregated by the
-contract's explicit marginAsset (the exchangeInfo settlement/margin currency).
+No FX is inferred here. marginAsset is used only for margin availability;
+settlement currency must be explicitly present in contract-specific evidence.
 """
 from __future__ import annotations
 
@@ -30,16 +30,20 @@ def _currency(value, field: str = "currency") -> str:
     return value
 
 
-def settlement_currency(contract: dict) -> str:
-    """Read the explicit exchangeInfo marginAsset; never infer from symbol suffix."""
+def margin_currency(contract: dict) -> str:
+    """Read exchangeInfo.marginAsset; never infer from a symbol suffix."""
     if not isinstance(contract, dict):
         raise ValueError("contract must be an object")
-    margin_asset = _currency(contract.get("margin_asset") or contract.get("marginAsset"),
-                             "margin_asset")
-    declared_settlement = contract.get("settlement_asset") or contract.get("settlementAsset")
-    if declared_settlement is not None and _currency(declared_settlement, "settlement_asset") != margin_asset:
-        raise ValueError("settlement_asset conflicts with Binance marginAsset")
-    return margin_asset
+    return _currency(contract.get("margin_asset") or contract.get("marginAsset"),
+                     "margin_asset")
+
+
+def settlement_currency(contract: dict) -> str:
+    """Require an explicit contract-specific settlement asset; no marginAsset fallback."""
+    if not isinstance(contract, dict):
+        raise ValueError("contract must be an object")
+    value = contract.get("settlement_asset") or contract.get("settlementAsset") or contract.get("settleAsset")
+    return _currency(value, "settlement_asset")
 
 
 def available_margin_by_currency(
@@ -63,18 +67,32 @@ def authorize_contract_margin(
     contract: dict, *, balances: dict[str, object],
     reserved: dict[str, object], required_margin: object,
 ) -> dict:
-    """Check one contract only against its own settlement/margin currency."""
-    currency = settlement_currency(contract)
+    """Check marginAsset balance and require separately verified settlement currency."""
+    try:
+        margin_ccy = margin_currency(contract)
+        settle_ccy = settlement_currency(contract)
+    except ValueError as error:
+        return {
+            "allowed": False, "status": "rejected",
+            "reason": str(error), "margin_currency": None,
+            "settlement_currency": None, "settlement_currency_verified": False,
+            "fx_conversion_performed": False,
+            "cross_currency_aggregation_performed": False,
+            "automatic_trading_allowed": False, "paper_only": True,
+        }
     available = available_margin_by_currency(balances, reserved)
     required = _amount(required_margin, "required_margin")
-    currency_available = Decimal(available.get(currency, "0"))
+    currency_available = Decimal(available.get(margin_ccy, "0"))
     allowed = required > 0 and currency_available >= required
     return {
+        "status": "success" if allowed else "rejected",
         "allowed": allowed,
-        "currency": currency,
+        "margin_currency": margin_ccy,
+        "settlement_currency": settle_ccy,
+        "settlement_currency_verified": True,
         "required_margin": str(required),
         "available_margin": str(currency_available),
-        "breach": None if allowed else f"insufficient_{currency}_margin",
+        "breach": None if allowed else f"insufficient_{margin_ccy}_margin",
         "fx_conversion_performed": False,
         "cross_currency_aggregation_performed": False,
         "automatic_trading_allowed": False,
