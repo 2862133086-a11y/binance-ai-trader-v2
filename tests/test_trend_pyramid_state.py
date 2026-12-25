@@ -73,6 +73,7 @@ def test_conflicting_duplicate_stale_version_and_max_add_count_fail_closed(tmp_p
     with pytest.raises(ValueError, match="stale position version"):
         _add(store, event_id="evt-2", fill_id="fill-2")
     _add(store, event_id="evt-2", fill_id="fill-2", expected_version=1,
+         proposed_stop_price=107,
          portfolio_audit=_audit(audit_id="audit-2", version=4))
     result = _add(store, event_id="evt-3", fill_id="fill-3", expected_version=2,
                   portfolio_audit=_audit(audit_id="audit-3", version=5))
