@@ -553,3 +553,71 @@ def test_scan_market_skips_leverage_requests_for_non_alert_symbols():
     assert result["leverage_context_error_count"] == 0
     assert result["alerts"] == []
     assert result["results"][0]["leverage_context"]["status"] == "not_requested"
+
+
+def test_scan_market_filters_nontrading_and_newly_listed_contracts():
+    provider = BinanceKlineProvider()
+    provider.fetch_and_cache = lambda symbol, **kwargs: {
+        "status": "success", "symbol": symbol, "data": make_pump_klines(),
+    }
+    tickers = {
+        "status": "success",
+        "data": [
+            {"symbol": "DOGEUSDT", "quote_volume": 30_000_000,
+             "price_change_percent": 10, "last_price": 0.2},
+            {"symbol": "NEWUSDT", "quote_volume": 20_000_000,
+             "price_change_percent": 20, "last_price": 0.1},
+            {"symbol": "HALTEDUSDT", "quote_volume": 10_000_000,
+             "price_change_percent": 5, "last_price": 0.3},
+        ],
+    }
+    contracts = {
+        "status": "success",
+        "data": [
+            {"symbol": "DOGEUSDT", "tradable": True, "listing_age_days": 100,
+             "status": "TRADING", "contract_type": "PERPETUAL"},
+            {"symbol": "NEWUSDT", "tradable": True, "listing_age_days": 2,
+             "status": "TRADING", "contract_type": "PERPETUAL"},
+            {"symbol": "HALTEDUSDT", "tradable": False, "listing_age_days": 200,
+             "status": "SETTLING", "contract_type": "PERPETUAL"},
+        ],
+    }
+    scanner = AltcoinAnomalyScanner(
+        kline_provider=provider,
+        ticker_source=lambda: tickers,
+        contract_metadata_source=lambda: contracts,
+        leverage_context_source=lambda symbol, **kwargs: {
+            "status": "success", "symbol": symbol,
+            "open_interest_change_percent": 1.0,
+            "funding_rate": 0.0001, "leverage_signal": "neutral",
+        },
+    )
+    result = scanner.scan_market(min_quote_volume=0, max_symbols=5)
+
+    assert result["status"] == "success"
+    assert result["candidate_count"] == 1
+    assert result["selected_symbols"] == ["DOGEUSDT"]
+    assert result["results"][0]["market_context"]["listing_age_days"] == 100
+
+
+def test_scan_market_fails_closed_when_contract_metadata_is_unavailable():
+    scanner = AltcoinAnomalyScanner(
+        ticker_source=lambda: {"status": "success", "data": []},
+        contract_metadata_source=lambda: {
+            "status": "error", "message": "exchangeInfo unavailable",
+        },
+    )
+    result = scanner.scan_market()
+    assert result["status"] == "error"
+    assert result["scanned"] == 0
+    assert "exchangeInfo unavailable" in result["reason"]
+
+
+def test_scan_market_rejects_invalid_listing_age_threshold():
+    scanner = AltcoinAnomalyScanner(
+        ticker_source=lambda: {"status": "success", "data": []},
+        contract_metadata_source=lambda: {"status": "success", "data": []},
+    )
+    result = scanner.scan_market(min_listing_age_days=float("nan"))
+    assert result["status"] == "error"
+    assert result["scanned"] == 0
