@@ -24,7 +24,7 @@ SOURCE_CATALOG = {
         "caveat": "Explorer indexing delay and chain reorgs must be represented.",
     },
     "tronscan": {
-        "domain": "api.tronscan.org", "kind": "onchain_transfer",
+        "domain": "apilist.tronscanapi.com", "kind": "onchain_transfer",
         "trust": "explorer_index", "api_key_required": False,
         "coverage": "indexed_transfer_records",
         "caveat": "Explorer indexing and token metadata can lag or be corrected.",
