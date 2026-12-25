@@ -604,9 +604,9 @@ def test_alert_operator_auth_compares_every_configured_key(monkeypatch):
     import backend.api.app as api_module
 
     operator_keys = {
-        "risk-a": "a" * 32,
-        "risk-b": "b" * 32,
-        "risk-c": "c" * 32,
+        "risk-a": "x" * 32,
+        "risk-b": "y" * 32,
+        "risk-c": "z" * 32,
     }
     client = TestClient(create_app(
         service=FakeService(),
