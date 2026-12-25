@@ -1662,7 +1662,12 @@ class PaperTrader:
 
         previous_risk_state = self.account_risk_manager.snapshot()
         previous_stop_loss_timestamp = self.last_stop_loss_timestamp
-        self.account_risk_manager.record_trade(net_pnl)
+        self.account_risk_manager.record_trade(
+            net_pnl, has_open_position=True,
+        )
+        self.account_risk_manager.record_equity(
+            new_balance, has_open_position=False,
+        )
 
         if reason.strip() == "stop_loss":
             self.last_stop_loss_timestamp = time.time()
