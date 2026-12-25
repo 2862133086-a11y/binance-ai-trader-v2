@@ -440,7 +440,7 @@ class UnifiedPortfolioPyramidLedger:
                     cumulative_notional=cumulative_notional+?,
                     cumulative_quantity=cumulative_quantity+?,
                     status=?,updated_at_ms=? WHERE intent_id=? AND status='open'""",
-                    (add_notional, qty, "completed" if intent_complete else "open", now, intent_id))
+                    (add_notional_base, qty, "completed" if intent_complete else "open", now, intent_id))
             db.execute("""INSERT INTO portfolio_trend_pyramid_fills
                 (fill_id,event_id,position_id,intent_id,payload_hash,quantity,price,fee_quote,
                  resulting_version,created_at_ms) VALUES(?,?,?,?,?,?,?,?,?,?)""",
