@@ -139,6 +139,7 @@ class UnifiedPortfolioPyramidLedger:
         risk["margin_required_base"] = _number(risk.get("margin_required_base"), "margin_required_base", positive=True)
         risk["stop_risk_base"] = _number(risk.get("stop_risk_base"), "stop_risk_base", positive=True)
         risk["gap_stress_loss_base"] = _number(risk.get("gap_stress_loss_base", 0), "gap_stress_loss_base", nonnegative=True)
+        self.risk_manager._position(risk, 0)
         now = self.clock_ms() if now_ms is None else now_ms
         if isinstance(now, bool) or not isinstance(now, int) or now <= 0:
             raise ValueError("now_ms invalid")
@@ -277,6 +278,8 @@ class UnifiedPortfolioPyramidLedger:
             new_qty = row["quantity"] + qty
             new_avg = (row["average_entry_price"] * row["quantity"] + fill_price * qty) / new_qty
             stop_risk = abs(new_avg - proposed_stop) * new_qty
+            if stop_risk > float(risk["stop_risk_base"]) + 1e-9:
+                return {"status": "blocked", "reason": "combined_stop_risk_must_not_increase", **blocked}
             new_risk = dict(risk)
             new_risk["notional_base"] = float(risk["notional_base"]) + add_notional
             new_risk["margin_required_base"] = float(risk["margin_required_base"]) + margin_increment
