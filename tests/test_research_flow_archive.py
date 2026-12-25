@@ -1,7 +1,8 @@
 import pytest
 
 from backend.market_data.archive_activity_guard import activity_lease
-from backend.market_data.research_flow_archive import ResearchFlowArchiveStore, RETENTION_MS
+from backend.market_data.research_flow_archive import ResearchFlowArchiveStore
+from backend.market_data.archive_retention import two_year_cutoff_ms
 from backend.market_data.research_flow_sources import (
     normalize_chain_transfer, normalize_wallet_attribution,
 )
@@ -35,7 +36,7 @@ def test_research_flow_archive_is_append_only_idempotent_and_research_only(tmp_p
 
 def test_research_flow_archive_preserves_provider_revisions(tmp_path):
     store = ResearchFlowArchiveStore(
-        tmp_path / "flows.sqlite3", clock_ms=lambda: 1_800_000_000_200,
+        tmp_path / "flows.sqlite3", activity_lock_database=tmp_path / "activity.sqlite3", clock_ms=lambda: 1_800_000_000_200,
     )
     record = _record()
     store.append(record)
@@ -94,7 +95,7 @@ def test_pruning_obeys_two_year_retention_and_waits_for_active_research(tmp_path
         activity_lock_database=tmp_path / "activity.sqlite3",
         clock_ms=lambda: now,
     )
-    old_time = now - RETENTION_MS - 1_000
+    old_time = two_year_cutoff_ms(now) - 1_000
     old = normalize_chain_transfer(
         "etherscan_v2",
         {"tx_hash": "0x" + "c" * 64, "chain": "ethereum",
