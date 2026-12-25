@@ -412,6 +412,11 @@ def test_cross_store_reference_audit_accepts_account_owned_order_and_position(tm
 
     account = ledger(tmp_path)
     paper_store = PaperOrderStateStore(tmp_path / "paper-orders.sqlite3")
+    paper_store.save_account_snapshot(
+        "paper-main",
+        {"balance": 200.0, "position": {"position_id": "paper-position-linked"}, "history": []},
+        expected_version=0,
+    )
     paper_store.register_order_with_intent(
         "paper-order-linked", "BTCUSDT", "BUY", 0.1,
         account_key="paper-main",
@@ -420,11 +425,6 @@ def test_cross_store_reference_audit_accepts_account_owned_order_and_position(tm
             "quantity": 0.1, "stop_loss": 95, "take_profit": None,
             "is_altcoin": False, "short_approved": False,
         },
-    )
-    paper_store.save_account_snapshot(
-        "paper-main",
-        {"balance": 200.0, "position": {"position_id": "paper-position-linked"}, "history": []},
-        expected_version=0,
     )
     account.apply_cash_flow(
         "linked-cash-flow", asset_class="crypto", currency="USDT",
