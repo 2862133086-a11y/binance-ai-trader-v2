@@ -139,3 +139,44 @@ sudo journalctl -u binance-funding-history-archive.service -f
 ```
 
 4. 如需停止归档，执行`sudo systemctl disable --now binance-funding-history-archive.service`。下载分页有界，重复事件幂等；服务与纸面交易使用不同数据库和系统用户。
+
+
+## AI研究worker（默认不启用）
+
+仓库提供 `binance-ai-research.service` 和 `binance-ai-research.timer`。该worker只处理经过 `ResearchTaskQueue.enqueue_research` 白名单脱敏的研究任务，不读取交易账户、不连接Binance私有API、不创建或提交任何订单。timer模板每10分钟触发一次，每次最多处理3项；默认不启用，也不会因为部署项目自动启动。
+
+安装步骤（仅在供应商资格、隐私政策、API Key、当期token费率和月度预算已由管理员核实后）：
+
+1. 创建专用非登录用户和环境目录：
+
+```bash
+sudo useradd --system --user-group --home /var/lib/binance-ai-research --shell /usr/sbin/nologin binance-ai-research
+sudo install -d -m 0700 /etc/binance-ai-trader
+sudo install -d -o binance-ai-research -g binance-ai-research -m 0700 /var/lib/binance-ai-research
+```
+
+2. 创建 `/etc/binance-ai-trader/ai-research.env`，设置 `AI_ENABLED=true`、`AI_PRIMARY_PROVIDER`、可选 `AI_FALLBACK_PROVIDER`、对应API Key/模型、`AI_MONTHLY_BUDGET_USD`，以及每个启用模型的 `*_INPUT_PRICE_PER_MILLION_USD` 和 `*_OUTPUT_PRICE_PER_MILLION_USD`。价格必须核对供应商当期官方价格；文件权限设为0600，属主root。
+
+3. 安装unit文件：
+
+```bash
+sudo install -m 0644 deploy/systemd/binance-ai-research.service /etc/systemd/system/
+sudo install -m 0644 deploy/systemd/binance-ai-research.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+```
+
+4. 首次先手动执行一次服务并检查日志：
+
+```bash
+sudo systemctl start binance-ai-research.service
+sudo journalctl -u binance-ai-research.service -n 100 --no-pager
+```
+
+5. 只有在人工确认配置、预算与研究任务来源后，才启用timer：
+
+```bash
+sudo systemctl enable --now binance-ai-research.timer
+sudo systemctl status binance-ai-research.timer
+```
+
+停止时执行 `sudo systemctl disable --now binance-ai-research.timer`。AI服务不应与模拟交易执行权限共享凭据；API Key仅授予模型调用权限并保存在服务器环境文件/密钥管理器，不得提交仓库或放入前端。
