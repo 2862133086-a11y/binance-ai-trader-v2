@@ -1543,6 +1543,12 @@ def test_paper_partial_fill_and_unified_pyramid_state_commit_atomically_and_repl
 
 def test_paper_order_failure_rolls_back_unified_pyramid_cash_fill_and_audit(tmp_path):
     store, ledger, pyramid, kwargs = setup_integrated_pyramid_order(tmp_path)
+    without_unified = dict(kwargs)
+    without_unified.pop("unified_pyramid_ledger")
+    without_unified.pop("unified_pyramid_fill")
+    with pytest.raises(RuntimeError, match="cannot settle without unified portfolio risk transaction"):
+        store.commit_account_partial_fill(**without_unified)
+    assert pyramid.get_position("base-btc-position")["version"] == 0
     kwargs = {**kwargs, "event_id": "injected-pyramid-failure"}
     kwargs["unified_pyramid_fill"] = {
         **kwargs["unified_pyramid_fill"],
