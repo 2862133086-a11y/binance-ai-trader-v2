@@ -26,6 +26,7 @@ from backend.market_data.binance_local_order_book import (
 BASE_WS_URL = "wss://fstream.binance.com"
 MARKET_WS_PATH = "/market/stream"
 PUBLIC_WS_PATH = "/public/stream"
+DEPTH_SNAPSHOT_MIN_INTERVAL_SECONDS = 1.0
 
 
 def _timestamp(value: Any, field: str) -> int:
@@ -301,6 +302,8 @@ class TradFiWebSocketRuntime:
         self._threads = {}
         self._depth_syncing = set()
         self._depth_threads = set()
+        self._depth_rate_lock = threading.Lock()
+        self._last_depth_request_monotonic = 0.0
         self._started = False
 
     def _url(self, channel: str) -> str:
@@ -370,6 +373,14 @@ class TradFiWebSocketRuntime:
                     if self._stop_event.is_set():
                         break
                     try:
+                        with self._depth_rate_lock:
+                            elapsed = time.monotonic() - self._last_depth_request_monotonic
+                            wait_seconds = max(
+                                0.0, DEPTH_SNAPSHOT_MIN_INTERVAL_SECONDS - elapsed,
+                            )
+                            if self._stop_event.wait(wait_seconds):
+                                break
+                            self._last_depth_request_monotonic = time.monotonic()
                         snapshot = self._depth_snapshot_fetcher(symbol)
                         if self.state.apply_depth_snapshot(
                             symbol, snapshot, expected_generation=generation,
