@@ -289,7 +289,7 @@ class TradFiWebSocketRuntime:
     def __init__(
         self, symbols: list[str], *, on_update=None,
         websocket_app_factory=None, depth_snapshot_fetcher=None,
-        max_retry_delay: int = 30,
+        latency_metrics=None, max_retry_delay: int = 30,
     ):
         self.plan = build_tradfi_stream_plan(symbols)
         self.state = TradFiMarketDataState(self.plan["symbols"])
@@ -303,6 +303,11 @@ class TradFiWebSocketRuntime:
             raise ValueError("max_retry_delay must be a positive integer")
         if depth_snapshot_fetcher is not None and not callable(depth_snapshot_fetcher):
             raise ValueError("depth_snapshot_fetcher must be callable")
+        if latency_metrics is not None and not callable(
+            getattr(latency_metrics, "record_market_data", None)
+        ):
+            raise ValueError("latency_metrics must expose record_market_data")
+        self.latency_metrics = latency_metrics
         self.on_update = on_update
         self._factory = websocket_app_factory or websocket.WebSocketApp
         self._depth_snapshot_fetcher = depth_snapshot_fetcher or fetch_usdm_depth_snapshot
@@ -359,6 +364,15 @@ class TradFiWebSocketRuntime:
 
         if not accepted:
             return False
+        if self.latency_metrics is not None:
+            event_time = data.get("E")
+            if isinstance(event_time, int) and not isinstance(event_time, bool):
+                for symbol in symbols:
+                    if symbol in self.state.symbols:
+                        try:
+                            self.latency_metrics.record_market_data(symbol, event_time)
+                        except ValueError:
+                            continue
         if self.on_update is not None:
             for symbol in symbols:
                 if symbol in self.state.symbols:
