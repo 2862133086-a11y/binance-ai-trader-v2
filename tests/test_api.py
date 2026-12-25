@@ -653,6 +653,11 @@ def test_normalize_operator_keys_parses_json_and_rejects_invalid_mapping():
     assert normalize_operator_keys(None) is None
     with pytest.raises(ValueError, match="JSON对象"):
         normalize_operator_keys("{bad json")
+    with pytest.raises(ValueError, match="重复操作员ID"):
+        normalize_operator_keys(
+            '{"risk-a":"x-xxxxxxxxxxxxxxxxxxxxxxxx",'
+            '"risk-a":"y-yyyyyyyyyyyyyyyyyyyyyyyy"}'
+        )
     with pytest.raises(ValueError, match="无效操作员ID"):
         normalize_operator_keys({"invalid id": "x" * 32})
     with pytest.raises(ValueError, match="至少24个字符"):
