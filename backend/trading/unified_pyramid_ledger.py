@@ -243,6 +243,44 @@ class UnifiedPortfolioPyramidLedger:
         return {"snapshot_id": snapshot_id.strip(), "positions_hash": digest,
                 "position_count": len(normalized), "created_at_ms": now}
 
+    def list_open_intents(self, *, limit=100):
+        """Return durable unfinished intents for restart/reconnect reconciliation.
+
+        This is a read-only recovery view. It never resubmits an order or assumes
+        that a missing fill callback means an exchange-side order was cancelled.
+        """
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
+            raise ValueError("limit must be between 1 and 1000")
+        with self.ledger._connect() as db:
+            rows = db.execute(
+                """SELECT i.intent_id,i.position_id,i.base_position_notional,
+                          i.cumulative_notional,i.cumulative_quantity,
+                          i.created_at_ms,i.updated_at_ms,
+                          p.version,p.quantity,p.average_entry_price,p.mark_price,
+                          p.stop_price,p.status
+                   FROM portfolio_trend_pyramid_intents i
+                   JOIN portfolio_risk_positions p USING(position_id)
+                   WHERE i.status='open'
+                   ORDER BY i.created_at_ms,i.intent_id LIMIT ?""",
+                (limit,),
+            ).fetchall()
+            results = []
+            for row in rows:
+                item = dict(row)
+                fills = db.execute(
+                    """SELECT fill_id,event_id,quantity,price,fee_quote,
+                              resulting_version,created_at_ms
+                       FROM portfolio_trend_pyramid_fills
+                       WHERE intent_id=? ORDER BY created_at_ms,fill_id""",
+                    (row["intent_id"],),
+                ).fetchall()
+                item["fills"] = [dict(fill) for fill in fills]
+                item["recovery_required"] = True
+                item["automatic_order_resubmission"] = False
+                item["trading_authorized"] = False
+                results.append(item)
+        return results
+
     def get_position(self, position_id):
         with self.ledger._connect() as db:
             row = db.execute("""SELECT p.*,s.add_count,s.base_notional,s.current_notional
