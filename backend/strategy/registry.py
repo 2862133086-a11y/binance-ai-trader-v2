@@ -22,6 +22,30 @@ _STRATEGY_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _MAX_JSON_BYTES = 65_536
 
+_PROTECTED_RISK_KEYS = {
+    "risk", "riskconfig", "risklimits", "riskbudget",
+    "maxriskpertrade", "maxriskpercent", "maxpositionratio",
+    "maxpositionpercent", "maxleverage", "leverage",
+    "positionsize", "positionratio", "allowshort", "shortenabled",
+    "shortapproval", "initialbalance", "accountbalance",
+}
+
+
+def _validate_strategy_config_policy(value, path="config"):
+    """Prevent strategy candidates from carrying account/risk-limit overrides."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            normalized = re.sub(r"[^a-z0-9]", "", key.lower()) if isinstance(key, str) else ""
+            if normalized in _PROTECTED_RISK_KEYS:
+                raise ValueError(
+                    f"{path}.{key}属于受保护的账户/风险配置，策略候选不得修改"
+                )
+            _validate_strategy_config_policy(item, f"{path}.{key}")
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            _validate_strategy_config_policy(item, f"{path}[{index}]")
+
+
 
 def _validate_json_value(value, path="config"):
     if value is None or isinstance(value, (str, bool)):
@@ -155,6 +179,7 @@ class StrategyRegistry:
         actor = _required_text(created_by, "created_by")
         if not isinstance(notes, str) or len(notes) > 2000:
             raise ValueError("notes必须是字符串且不超过2000字符")
+        _validate_strategy_config_policy(config)
         config_json = _canonical_json(config, "config")
         digest = hashlib.sha256(config_json.encode("utf-8")).hexdigest()
         now = time.time()
