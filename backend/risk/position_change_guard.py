@@ -13,6 +13,7 @@ def _finite(value, field):
 def evaluate_risk_increase(*, action: str, current_notional: float,
     proposed_notional: float, current_stop_risk: float, proposed_stop_risk: float,
     current_unrealized_net_pnl: float | None = None, consecutive_losses: int = 0,
+    max_consecutive_losses: int = 3,
     previous_trade_risk: float | None = None, proposed_trade_risk: float | None = None,
     risk_reduction_cooldown: bool = False) -> dict:
     """Reject averaging down, post-loss risk escalation and active cooldown entries."""
@@ -26,6 +27,8 @@ def evaluate_risk_increase(*, action: str, current_notional: float,
         raise ValueError("notional and stop risk cannot be negative")
     if isinstance(consecutive_losses, bool) or not isinstance(consecutive_losses, int) or consecutive_losses < 0:
         raise ValueError("consecutive_losses must be a nonnegative integer")
+    if isinstance(max_consecutive_losses, bool) or not isinstance(max_consecutive_losses, int) or max_consecutive_losses < 1:
+        raise ValueError("max_consecutive_losses must be a positive integer")
     if not isinstance(risk_reduction_cooldown, bool):
         raise ValueError("risk_reduction_cooldown must be boolean")
     breaches = []
@@ -51,7 +54,7 @@ def evaluate_risk_increase(*, action: str, current_notional: float,
                     raise ValueError("trade risk cannot be negative")
                 if proposed > previous + 1e-9:
                     breaches.append("post_loss_risk_escalation_forbidden")
-            if consecutive_losses >= 3:
+            if consecutive_losses >= max_consecutive_losses:
                 breaches.append("consecutive_loss_cooldown_required")
     if action == "reduce_position":
         if proposed_notional > current_notional + 1e-9:
