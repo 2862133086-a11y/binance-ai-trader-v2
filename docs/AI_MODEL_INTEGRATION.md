@@ -5,7 +5,9 @@
 本阶段新增受限的 OpenAI Responses API 文本适配器，供后续研究 worker 调用。它不是把 ChatGPT 对话本身搬到服务器，也不构成持续运行的研究代理。
 
 - 默认关闭：AI_ENABLED=false、AI_PROVIDER=disabled。
-- 显式启用时要求 OPENAI_API_KEY 与 OPENAI_MODEL。
+- 显式启用时要求所选供应商对应的 API Key 与模型名。
+- 支持 OpenAI 主模型 + DeepSeek 备用模型，或反向配置；备用只在主模型超时、网络错误、HTTP 429/5xx 时切换。鉴权、参数、权限及其他 4xx 错误不切换，避免掩盖配置错误。
+- DeepSeek 使用官方固定端点 `https://api.deepseek.com/chat/completions`，模型名通过配置指定（默认 `deepseek-flash`）；不接受自定义 API URL。
 - API Key 仅从服务器环境变量/密钥管理器读取；不得提交到 Git、前端构建变量、日志或聊天。
 - 固定请求官方 https://api.openai.com/v1/responses，不支持自定义 URL，避免把密钥发送到任意主机。
 - 请求不提供 tools/function calling，不赋予交易、文件系统、shell、网络浏览或账户操作能力。
@@ -17,8 +19,12 @@
 
     AI_ENABLED=false
     AI_PROVIDER=disabled
+    AI_PRIMARY_PROVIDER=openai
+    AI_FALLBACK_PROVIDER=deepseek
     OPENAI_API_KEY=
     OPENAI_MODEL=
+    DEEPSEEK_API_KEY=
+    DEEPSEEK_MODEL=deepseek-flash
     AI_TIMEOUT_SECONDS=20
     AI_MAX_OUTPUT_TOKENS=1200
     AI_MAX_INPUT_CHARACTERS=20000
@@ -34,6 +40,13 @@
         report = provider.analyze("只提供脱敏后的研究证据。")
 
 生产调用者还必须实现任务队列、调用频率/费用预算、审计日志、敏感数据脱敏、用户权限隔离、人工审批和失败退避。当前阶段尚未实现这些生产运行组件，因此不得将此适配器直接当作 24/7 AI worker。
+
+## DeepSeek 官方接口依据
+
+DeepSeek 官方文档说明其 API 兼容 OpenAI Chat Completions 格式，官方 Base URL 为 `https://api.deepseek.com`，Chat Completions 路径为 `/chat/completions`。当前适配器使用固定完整端点，不允许通过环境变量改写主机地址。模型 ID 和价格可能更新，部署前应以官方文档和价格页为准：
+
+- https://api-docs.deepseek.com/zh-cn/quick_start/your_first_api_call/
+- https://api-docs.deepseek.com/api/create-chat-completion/
 
 ## 后续阶段
 
