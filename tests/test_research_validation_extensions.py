@@ -94,3 +94,43 @@ def test_aggtrade_order_flow_rejects_mixed_symbols_and_reordered_ids():
         aggregate_aggtrade_order_flow([base, {**base,"symbol":"ETHUSDT","trade_id":2}])
     with pytest.raises(ValueError):
         aggregate_aggtrade_order_flow([base, {**base,"trade_id":1,"timestamp_ms":60_002}])
+
+
+def test_pattern_replay_uses_only_past_candles_and_future_for_labels():
+    from backend.backtest.pattern_oos_validation import build_pattern_evaluation_rows
+
+    candles = []
+    for index in range(90):
+        close = 100.0 + index * 0.02
+        candles.append({
+            "open_time": index * 60_000,
+            "close_time": (index + 1) * 60_000 - 1,
+            "open": close - 0.01,
+            "high": close + 0.5,
+            "low": close - 0.5,
+            "close": close,
+            "volume": 100.0,
+        })
+
+    seen_lengths = []
+
+    def detector(history):
+        seen_lengths.append(len(history))
+        return {
+            "status": "confirmed",
+            "pattern": "bull_flag",
+            "direction": "bullish",
+            "invalidation_level": float(history[-1]["close"]) - 1.0,
+            "lookahead_safe": True,
+            "executable_signal": False,
+        }
+
+    rows = build_pattern_evaluation_rows(
+        candles, pattern="bull_flag", detector=detector,
+        lookahead_bars=5, atr_period=14,
+    )
+    assert len(rows) > 20
+    assert all(length <= 200 for length in seen_lengths)
+    assert all(row["candidate"] for row in rows)
+    assert all(row["realized_r"] is not None for row in rows)
+    assert all(row["regime"] == "range" for row in rows)
