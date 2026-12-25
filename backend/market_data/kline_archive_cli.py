@@ -3,6 +3,10 @@
 import argparse
 import json
 
+from backend.market_data.archive_activity_guard import (
+    DEFAULT_ACTIVITY_LOCK_DATABASE,
+    activity_lease,
+)
 from backend.market_data.kline_archive import KlineArchiveStore
 from backend.market_data.kline_provider import (
     BinanceKlineProvider,
@@ -22,6 +26,7 @@ def main(argv=None):
     parser.add_argument("--database", default="data/market_history.sqlite3")
     parser.add_argument("--limit", type=int, default=1000)
     parser.add_argument("--max-pages", type=int, default=20)
+    parser.add_argument("--activity-lock-database", default=DEFAULT_ACTIVITY_LOCK_DATABASE)
     args = parser.parse_args(argv)
 
     provider = (
@@ -51,12 +56,21 @@ def main(argv=None):
         }, ensure_ascii=False))
         return 0
 
-    store = KlineArchiveStore(args.database)
-    archived = store.append_klines(
-        args.market, args.symbol.strip().upper(), args.interval,
-        fetched["data"],
-    )
-    verification = store.verify_integrity()
+    try:
+        with activity_lease(args.activity_lock_database, "kline-archive-cli-import"):
+            store = KlineArchiveStore(args.database)
+            archived = store.append_klines(
+                args.market, args.symbol.strip().upper(), args.interval,
+                fetched["data"],
+            )
+            verification = store.verify_integrity()
+    except RuntimeError as error:
+        print(json.dumps({
+            "status": "blocked",
+            "reason": str(error),
+            "mode": "public_market_data_only",
+        }, ensure_ascii=False))
+        return 2
     result = {
         "status": "success" if verification["valid"] else "error",
         "market": args.market,
