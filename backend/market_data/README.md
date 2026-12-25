@@ -11,6 +11,7 @@
 - `binance_public.py`：币安现货公开行情接口。
 - `binance_futures.py`：币安 USDT 永续合约公开价格、订单簿深度、24小时市场统计、未平仓量和资金费率接口。
 - `binance_websocket.py`：WebSocket 实时行情接收、断线重连和异常行情处理。
+- `../trading/agg_trade_queue_replay.py`：校验公开逐笔聚合成交事件，并按历史主动成交量进行限价队列纸面回放；前置队列仍是显式假设。
 - `data_validator.py`：行情数据、价格和时间戳验证。
 - `kline_integrity_checker.py`：K线完整性、周期、时间戳和 OHLCV 数据检查。
 - `kline_provider.py`：K线数据获取、校验、缓存和有界历史区间分页。
