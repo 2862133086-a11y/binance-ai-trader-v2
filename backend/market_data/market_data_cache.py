@@ -170,9 +170,21 @@ class MarketDataCache:
                 # 相同周期、相同开盘时间直接覆盖
                 history[key] = item
 
+            # WebSocket 重连/补数可能乱序到达。必须按交易所开盘时间排序后
+            # 再淘汰最旧数据，不能按到达顺序淘汰，否则迟到的旧 K 线会挤掉新数据。
+            for interval, history in staged.items():
+                ordered = sorted(
+                    history.items(),
+                    key=lambda pair: (
+                        0 if pair[0][0] == "open_time" else 1,
+                        pair[0][1],
+                    ),
+                )
+                staged[interval] = OrderedDict(ordered)
+
                 # 只限制当前周期的缓存数量
-                while len(history) > self.max_klines:
-                    history.popitem(last=False)
+                while len(staged[interval]) > self.max_klines:
+                    staged[interval].popitem(last=False)
 
             # 所有操作完成后统一提交
             if prepared:
