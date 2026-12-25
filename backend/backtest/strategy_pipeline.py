@@ -268,18 +268,47 @@ def run_registered_strategy_experiments(
         folds = result["experiments"][name]["folds"]
         returns = [float(fold["metrics"]["total_return"]) for fold in folds]
         fold_returns[name] = returns
-        dsr_results[name] = evaluate_deflated_sharpe_ratio(
-            returns, effective_trials=len(versions),
-        )
+        if len(returns) < 3:
+            dsr_results[name] = {
+                "status": "insufficient_data",
+                "reason": "walk_forward_folds_below_three",
+                "deployment_authorized": False,
+                "strategy_promotion_authorized": False,
+            }
+            continue
+        try:
+            dsr_results[name] = evaluate_deflated_sharpe_ratio(
+                returns, effective_trials=len(versions),
+            )
+        except ValueError as error:
+            # Constant/degenerate fold returns cannot produce a valid Sharpe.
+            # Keep the research run available and report the diagnostic gap.
+            dsr_results[name] = {
+                "status": "insufficient_data",
+                "reason": str(error),
+                "deployment_authorized": False,
+                "strategy_promotion_authorized": False,
+            }
 
-    holm_result = apply_holm_bonferroni([
-        1.0 - dsr_results[f"version_{version}"]["deflated_sharpe_probability"]
-        for version in versions
-    ])
-    multiple_testing = {
-        f"version_{version}": holm_result["results"][index]
-        for index, version in enumerate(versions)
-    }
+    if all(item.get("status") == "success" for item in dsr_results.values()):
+        holm_result = apply_holm_bonferroni([
+            1.0 - dsr_results[f"version_{version}"]["deflated_sharpe_probability"]
+            for version in versions
+        ])
+        multiple_testing = {
+            f"version_{version}": holm_result["results"][index]
+            for index, version in enumerate(versions)
+        }
+    else:
+        # Do not silently test only the subset with computable Sharpe values.
+        multiple_testing = {
+            f"version_{version}": {
+                "status": "insufficient_data",
+                "reason": "incomplete_dsr_family",
+                "family_wise_error_control": False,
+            }
+            for version in versions
+        }
 
     pbo_result = None
     reference_returns = next(iter(fold_returns.values()))
