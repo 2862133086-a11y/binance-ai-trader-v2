@@ -54,11 +54,12 @@ def test_official_event_rejects_domain_spoofing():
 
 
 def test_independent_feature_research_is_non_executable():
-    rows = [{"timestamp_ms": i + 1, "feature_value": float(i),
-             "forward_return": float(i) / 1000} for i in range(40)]
+    rows = [{"timestamp_ms": i + 1, "feature_value": float(i % 2),
+             "forward_return": float(i % 2) / 1000} for i in range(40)]
     result = evaluate_feature_forward_returns(
         rows, feature="aggressive_buy_imbalance", horizon_ms=60_000
     )
     assert result["execution_enabled"] is False
     assert result["sample_count"] == 40
+    assert result["fold_count"] >= 1
     assert result["predictive_validity"].startswith("not_established")
