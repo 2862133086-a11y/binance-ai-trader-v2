@@ -70,10 +70,26 @@ print(audit.list_events(category="paper_order_stale", limit=100))
 1. 查询 `delivery_status="failed"` 的记录，记录event_id、category、fingerprint和错误摘要。
 2. 检查通知回调依赖的网络连通性、凭据有效期、目标地址、服务限流和超时配置。
 3. 先用非交易类测试事件验证通知通道。
-4. 修复原因后，通过应用的显式告警入口重新分发原事件；不要直接修改或删除审计记录。
+4. 修复原因后，可使用 `audit.retry_failed(event_id)` 显式重试失败记录；该操作会创建新的审计尝试，原始失败记录保留。也可通过应用的显式告警入口重新分发原事件；不要直接修改或删除审计记录。
 5. 确认新投递记录状态为 `delivered`，并在外部通知服务可用时核对平台侧结果。
 
 当前实现不会自动重试失败事件。手动重新分发会生成新的审计尝试记录。外部服务可能在回调抛错前已接收请求，因此重试存在重复通知可能；通知回调应尽可能使用fingerprint实现幂等。
+
+
+单条失败记录的显式重试示例：
+
+```python
+from backend.market_data.alert_audit_log import SQLiteAlertAuditLog
+
+audit = SQLiteAlertAuditLog(
+    "/app/data/alert_audit.sqlite3",
+    notifier=your_notification_callback,
+)
+result = audit.retry_failed(event_id=123)
+print(result)
+```
+
+该接口只允许重试当前仍保留且状态为 `failed` 的事件，并要求已配置通知回调。每次重试都会新增审计行，原始失败行不会被覆盖。当前没有后台自动重试worker；运维人员应先排查失败原因，再显式调用。并发运维人员应避免同时重试同一事件，以免造成重复通知。
 
 ### SQLite不可写、磁盘满或数据库损坏
 
