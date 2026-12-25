@@ -48,6 +48,11 @@ def run_walk_forward(
     if engine_config is None:
         engine_config = {}
 
+    if step_candles < test_candles:
+        raise ValueError(
+            "step_candles不能小于test_candles，避免样本外测试窗口重叠和重复计入交易"
+        )
+
     if not isinstance(engine_config, dict):
         raise ValueError("engine_config必须是字典")
 
