@@ -4,6 +4,8 @@ Wants=network-online.target binance-funding-research.service
 After=network-online.target binance-funding-research.service
 
 [Service]
+SupplementaryGroups=binance-archive-coordination
+Environment=ARCHIVE_ACTIVITY_LOCK_DATABASE=/var/lib/binance-archive-coordination/archive_activity.sqlite3
 Type=simple
 User=binance-trader
 Group=binance-trader
@@ -34,7 +36,7 @@ ProtectControlGroups=true
 RestrictSUIDSGID=true
 LockPersonality=true
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
-ReadWritePaths=/var/lib/binance-ai-trader /var/lib/binance-funding-research
+ReadWritePaths=/var/lib/binance-ai-trader /var/lib/binance-funding-research /var/lib/binance-archive-coordination
 
 [Install]
 WantedBy=multi-user.target
