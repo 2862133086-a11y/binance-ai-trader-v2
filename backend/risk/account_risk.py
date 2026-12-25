@@ -1,6 +1,6 @@
 """账户级风险保护模块。
 
-控制每日累计已实现亏损和连续亏损次数。
+控制每日盯市净值回撤和连续亏损次数。
 当前状态保存在进程内存中；生产部署前应接入持久化存储。
 """
 
@@ -24,7 +24,7 @@ def _valid_number(value):
 class AccountRiskManager:
     """账户级风险熔断器。
 
-    默认每日最大已实现亏损为当日开始资金的 2%，
+    默认每日最大盯市亏损为当日开始账户权益的 2%，
     连续亏损达到 3 笔后暂停当日新开仓。
     """
 
@@ -272,7 +272,6 @@ class AccountRiskManager:
             legacy_daily_pnl = self.daily_net_pnl
             same_legacy_day = (
                 legacy_day == current_time.date()
-                and legacy_day_start is not None
             )
             self._rollover(current_time, equity)
             if same_legacy_day:
