@@ -140,7 +140,7 @@ def build_agg_trade_execution_research_report(
         "automatic_strategy_selection": False,
         "warning": (
             "结果仅比较不同前置队列假设下的历史公开aggTrade成交量回放；"
-            "aggTrade不包含完整订单簿增量、撤单历史、隐藏流动性或本策略自身订单回报。"
+            "aggTrade不包含完整订单簿增量、撤单历史、隐藏流动性或本策略自身订单回报，且聚合成交数量可能包含RPI订单。"
             "估算成交率不是实测成交率，不得据此宣称模型已校准或保证可成交。"
         ),
     }
