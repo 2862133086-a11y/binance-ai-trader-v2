@@ -132,7 +132,7 @@ def test_official_trading_session_websocket_payload_is_normalized():
     }
     normalized = normalize_trading_session_ws(event)
     assert normalized["source"] == "binance_usdm_trading_session_ws"
-    assert normalized["session"] if "session" in normalized else normalized["S"] == "REGULAR"
+    assert normalized["S"] == "REGULAR"
 
 
 def test_official_rest_schedule_selects_exact_current_session():
