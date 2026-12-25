@@ -42,7 +42,8 @@ def _fill(**changes):
         "position_id": "btc-position", "intent_id": "intent-1",
         "intent_complete": True, "event_id": "pyr-event-1",
         "fill_id": "pyr-fill-1", "quantity": 0.1, "price": 110,
-        "mark_price": 110, "proposed_stop_price": 100.5,
+        "mark_price": 110, "mark_time_ms": 1_800_000_000_000,
+        "proposed_stop_price": 100.5,
         "fee_quote": 0.01, "accrued_costs_quote": 0.01,
         "margin_increment_base": 11, "account_equity_base": 200,
         "expected_version": 0, "portfolio_snapshot_id": "snap-1",
@@ -76,6 +77,7 @@ def test_add_fill_and_unified_cash_fee_are_atomic_and_idempotent(tmp_path):
 def test_risk_recalculation_blocks_over_budget_and_snapshot_incomplete(tmp_path):
     ledger, pyramid = _setup(tmp_path, enabled=True)
     assert pyramid.apply_add_fill(**_fill(portfolio_snapshot_id="missing"))["reason"] == "portfolio_snapshot_stale_or_missing"
+    assert pyramid.apply_add_fill(**_fill(mark_time_ms=1_800_000_000_000 - 5_001))["reason"] == "stale_or_missing_mark_price"
     result = pyramid.apply_add_fill(**_fill(account_equity_base=50))
     assert result["status"] == "blocked"
     assert result["reason"] == "unified_portfolio_risk_blocked"
