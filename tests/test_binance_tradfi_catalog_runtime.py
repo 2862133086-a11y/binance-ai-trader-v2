@@ -13,6 +13,11 @@ from backend.market_data.binance_tradfi_equity_catalog_store import TradFiCatalo
 
 def test_refresh_uses_complete_public_exchange_info_without_authentication(tmp_path):
     payload = {
+        "serverTime": 1800000000000,
+        "timezone": "UTC",
+        "rateLimits": [],
+        "exchangeFilters": [],
+        "assets": [],
         "symbols": [{
             "symbol": "NVDAUSDT",
             "pair": "NVDAUSDT",
@@ -74,7 +79,7 @@ def test_refresh_rejects_invalid_or_partial_exchange_info_payload(tmp_path):
             clock_ms=lambda: 1800000000000,
         )
     except ValueError as error:
-        assert "incomplete" in str(error)
+        assert "symbols array" in str(error)
     else:
         raise AssertionError("invalid response must be rejected")
     assert store.latest_snapshot() is None
@@ -125,7 +130,11 @@ def test_sanitized_live_fixture_is_deterministic_and_contains_only_public_fields
 
 
 def test_sanitized_fixture_rejects_missing_symbols_and_invalid_timestamp():
-    payload = {"symbols": []}
+    payload = {
+        "serverTime": 1800000000000, "timezone": "UTC",
+        "rateLimits": [], "exchangeFilters": [], "assets": [],
+        "symbols": [],
+    }
     with pytest.raises(ValueError, match="missing requested symbols"):
         build_sanitized_live_fixture(
             payload, symbols=["NVDAUSDT"], captured_at_ms=1800000000000,
