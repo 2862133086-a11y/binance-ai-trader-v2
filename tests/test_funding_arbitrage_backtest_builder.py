@@ -1,3 +1,6 @@
+import pytest
+
+from backend.market_data.archive_activity_guard import retention_guard
 from backend.backtest.funding_arbitrage_backtest import (
     build_funding_arbitrage_backtest_signal_from_store,
     run_funding_arbitrage_backtest,
@@ -264,3 +267,29 @@ def test_builder_and_backtest_support_per_event_forecasts_for_multiple_settlemen
     finally:
         store.close()
 
+
+
+
+def test_builder_holds_activity_lease_while_reading_forecasts_and_settlements(tmp_path):
+    store = make_store()
+    coordination_db = str(tmp_path / "archive-activity.sqlite3")
+    original = store.latest_forecast_as_of
+    observed = []
+
+    def guarded(*args, **kwargs):
+        with pytest.raises(RuntimeError, match="活动回测/研究任务"):
+            with retention_guard(coordination_db):
+                pass
+        observed.append(True)
+        return original(*args, **kwargs)
+
+    store.latest_forecast_as_of = guarded
+    try:
+        result = build(
+            store,
+            activity_lock_database=coordination_db,
+        )
+        assert result["status"] == "ready"
+        assert observed == [True]
+    finally:
+        store.close()
