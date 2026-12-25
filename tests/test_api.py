@@ -624,7 +624,7 @@ def test_alert_operator_auth_compares_every_configured_key(monkeypatch):
     monkeypatch.setattr(api_module.hmac, "compare_digest", counting_compare)
     response = client.post(
         "/api/v1/alerts/audit/1/acknowledge",
-        headers=auth(operator_keys["risk-c"]),
+        headers=auth(operator_keys["risk-a"]),
         json={"note": "timing test"},
     )
     assert response.status_code == 503
