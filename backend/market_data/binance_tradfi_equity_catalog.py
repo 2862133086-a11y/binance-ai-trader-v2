@@ -55,7 +55,7 @@ def _is_individual_equity(record: dict[str, Any]) -> bool:
     # subset; the public exchangeInfo schema does not enumerate the subtype
     # values. EQUITY is therefore only a candidate classifier until a live
     # stock response and its subtype are captured and verified.
-    if underlying_type != "EQUITY" or not subtypes:
+    if underlying_type not in {"EQUITY", "STOCK"} or not subtypes:
         return False
     excluded = {"ETF", "ETN", "INDEX", "COMMODITY", "FOREX", "FX", "FUND"}
     return not bool(subtypes & excluded)
@@ -80,7 +80,7 @@ def discover_listed_equity_perpetuals(payload: dict[str, Any]) -> tuple[EquityPe
         status = _text(item.get("status"))
         if not symbol or symbol in seen:
             continue
-        if contract_type != "TRADIFI_PERPETUAL":
+        if contract_type not in {"TRADIFI_PERPETUAL", "PERPETUAL"}:
             continue
         if not _is_individual_equity(item):
             continue
@@ -124,7 +124,11 @@ def build_catalog_snapshot(payload: dict[str, Any], *, observed_at_ms: int) -> d
     catalog = []
     seen = set()
     for item in payload["symbols"]:
-        if not isinstance(item, dict) or _text(item.get("contractType")) != "TRADIFI_PERPETUAL":
+        if not isinstance(item, dict):
+            continue
+        contract_type = _text(item.get("contractType"))
+        underlying_type = _text(item.get("underlyingType"))
+        if contract_type not in {"TRADIFI_PERPETUAL", "PERPETUAL"} or underlying_type == "COIN":
             continue
         symbol = _text(item.get("symbol"))
         if not symbol or symbol in seen:
@@ -145,7 +149,7 @@ def build_catalog_snapshot(payload: dict[str, Any], *, observed_at_ms: int) -> d
             "settlement_asset_verified": bool(_text(item.get("settleAsset") or item.get("settlementAsset"))),
             "status": _text(item.get("status")) or "UNKNOWN",
             "tradable": _text(item.get("status")) == "TRADING",
-            "contract_type": "TRADIFI_PERPETUAL",
+            "contract_type": contract_type,
             "underlying_type": underlying_type or None,
             "underlying_subtype": subtypes,
             "classification_candidate": candidate,
@@ -160,7 +164,7 @@ def build_catalog_snapshot(payload: dict[str, Any], *, observed_at_ms: int) -> d
     candidate_count = sum(bool(item["classification_candidate"]) for item in catalog)
     return {
         "source": "binance_usdm_exchange_info",
-        "contract_type": "TRADIFI_PERPETUAL",
+        "contract_type": "BINANCE_USDM_NON_COIN_CANDIDATES",
         "observed_at_ms": observed_at_ms,
         "count": len(catalog),
         "candidate_count": candidate_count,
@@ -168,7 +172,7 @@ def build_catalog_snapshot(payload: dict[str, Any], *, observed_at_ms: int) -> d
         "classification_values_verified": False,
         "automatic_trading_allowed": False,
         "reason": (
-            "Complete TradFi perpetual directory snapshot. Individual-stock classification "
+            "Complete non-COIN USD-M perpetual candidate snapshot. Individual-stock classification "
             "values are not enumerated in the public schema; STOCK is only a candidate label "
             "until a sanitized live exchangeInfo response is captured. No contract is enabled."
         ),
