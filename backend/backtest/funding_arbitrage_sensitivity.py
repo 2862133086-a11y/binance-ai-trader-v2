@@ -6,6 +6,7 @@ import statistics
 from backend.backtest.funding_arbitrage_backtest import (
     run_funding_arbitrage_backtest,
 )
+from backend.backtest.candidate_universe import validate_candidate_universe
 
 
 def _valid_number(value):
@@ -110,6 +111,10 @@ def run_funding_arbitrage_walk_forward_sensitivity(
     train_signal_count=20,
     test_signal_count=10,
     step_signal_count=None,
+    candidate_universe_snapshot=None,
+    candidate_universe_ids=None,
+    candidate_universe_dataset_sha256=None,
+    require_candidate_universe=False,
 ):
     """对参数网格执行滚动训练/样本外窗口评估，不自动挑选参数。
 
@@ -141,6 +146,38 @@ def run_funding_arbitrage_walk_forward_sensitivity(
         raise ValueError("step_signal_count必须在1到1000之间")
     if len(signals) > 10_000:
         raise ValueError("signals不能超过10000条")
+    if not isinstance(require_candidate_universe, bool):
+        raise ValueError("require_candidate_universe必须是布尔值")
+
+    universe_inputs = (
+        candidate_universe_snapshot is not None,
+        candidate_universe_ids is not None,
+        candidate_universe_dataset_sha256 is not None,
+    )
+    if any(universe_inputs) and not all(universe_inputs):
+        raise ValueError("候选池快照、候选ID和数据集哈希必须同时提供")
+    candidate_universe_validation = None
+    signal_symbols = sorted({
+        item.get("symbol", "").strip().upper()
+        for item in signals
+        if isinstance(item, dict) and isinstance(item.get("symbol"), str)
+        and item.get("symbol", "").strip()
+    })
+    if all(universe_inputs):
+        if (
+            not isinstance(candidate_universe_ids, (list, tuple, set))
+            or not 1 <= len(candidate_universe_ids) <= 10_000
+        ):
+            raise ValueError("candidate_universe_ids必须包含1到10000个候选")
+        candidate_universe_validation = validate_candidate_universe(
+            candidate_universe_snapshot,
+            candidate_universe_ids,
+            dataset_sha256=candidate_universe_dataset_sha256,
+        )
+        if not set(signal_symbols).issubset(set(candidate_universe_ids)):
+            raise ValueError("信号交易对不属于冻结候选池")
+    elif require_candidate_universe:
+        raise ValueError("该研究运行要求提供冻结候选池快照")
 
     # 先用原始参数验证完整信号时间顺序、结算事件和双腿持仓区间。
     run_funding_arbitrage_backtest(
@@ -283,6 +320,13 @@ def run_funding_arbitrage_walk_forward_sensitivity(
         "parameter_count": len(combinations),
         "fold_results": fold_results,
         "parameter_summaries": summary_rows,
+        "candidate_universe": {
+            "status": "validated" if candidate_universe_validation else "not_provided",
+            "validation": candidate_universe_validation,
+            "snapshot": candidate_universe_snapshot,
+            "signal_symbols": signal_symbols,
+            "survivorship_bias_corrected": False,
+        },
         "automatic_parameter_selection": False,
         "deployment_authorized": False,
         "warning": (
@@ -290,5 +334,10 @@ def run_funding_arbitrage_walk_forward_sensitivity(
             "不自动选择最优参数。若测试窗口重叠，同一信号可能出现在多个fold中。"
             "结果仍依赖调用方提供的历史预测快照和实际结算事件，不覆盖完整订单簿队列、"
             "真实分档保证金、强平和借币召回模型。"
+            + (
+                " 本次未提供冻结候选池，不能据此声称控制幸存者偏差。"
+                if candidate_universe_validation is None
+                else " 冻结候选池已校验，但仍不能证明上游候选全集包含全部退市/失活资产。"
+            )
         ),
     }
