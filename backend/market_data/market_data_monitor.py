@@ -95,6 +95,18 @@ class MarketDataMonitor:
         if not math.isfinite(timestamp_ms):
             return self._reject("invalid_timestamp")
 
+        source = data.get("source")
+        if not isinstance(source, str) or not source.strip():
+            source = "unknown"
+        source = source.strip()[:128]
+        received_at_ms = data.get("received_at_ms")
+        if (isinstance(received_at_ms, bool) or not isinstance(received_at_ms, int)
+                or received_at_ms <= 0):
+            received_at_ms = int(time.time() * 1000)
+        timestamp_kind = data.get("timestamp_kind")
+        if timestamp_kind not in {"exchange", "local_received"}:
+            timestamp_kind = "unknown"
+
         with self._lock:
             self._received_count += 1
             previous_timestamp = self.last_timestamps.get(symbol)
@@ -107,6 +119,9 @@ class MarketDataMonitor:
                 return False
 
             self.last_timestamps[symbol] = timestamp_ms
+            self.last_sources[symbol] = source
+            self.last_received_at_ms[symbol] = received_at_ms
+            self.last_timestamp_kinds[symbol] = timestamp_kind
             self._accepted_count += 1
 
             if update_price:
