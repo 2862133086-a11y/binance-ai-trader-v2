@@ -57,7 +57,7 @@ def test_safe_prompt_delimits_untrusted_evidence():
     assert "UNTRUSTED_MARKET_EVIDENCE_JSON" in prompt
     assert "END_UNTRUSTED_MARKET_EVIDENCE" in prompt
     assert '"rsi":44' in prompt
-    assert "trading" in prompt
+    assert "非交易" in prompt
 
 
 def test_rejects_non_object_and_bounds_payload_size():
