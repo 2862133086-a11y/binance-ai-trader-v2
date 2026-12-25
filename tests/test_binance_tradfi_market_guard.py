@@ -52,8 +52,8 @@ def _evaluate(now, mark, book, session):
         max_mark_index_deviation_fraction="0.02",
         max_spread_fraction="0.01",
         contract_status="TRADING",
-        index_mode="ORDERBOOK_EWMA",
-        index_mode_source="binance_official_stock_perpetual_product_guide",
+        index_mode="REGULAR_MEDIAN_MARK",
+        index_mode_source="binance_official_tradfi_pricing_faq",
     )
 
 
@@ -83,8 +83,8 @@ def test_premarket_and_overnight_require_explicit_configuration():
         now_ms=now, max_mark_age_ms=5000, max_book_age_ms=5000,
         max_session_age_ms=5000, max_mark_index_deviation_fraction="0.02",
         max_spread_fraction="0.01", allowed_entry_sessions=("REGULAR", "OVERNIGHT"),
-        contract_status="TRADING", index_mode="ORDERBOOK_EWMA",
-        index_mode_source="binance_official_stock_perpetual_product_guide",
+        contract_status="TRADING", index_mode="REGULAR_MEDIAN_MARK",
+        index_mode_source="binance_official_tradfi_pricing_faq",
     )
     assert result["entry_allowed"] is True
 
@@ -185,8 +185,8 @@ def test_no_trading_underlying_session_can_still_trade_24x7_contract_with_verifi
         now_ms=now, max_mark_age_ms=5000, max_book_age_ms=5000,
         max_session_age_ms=5000, max_mark_index_deviation_fraction="0.02",
         max_spread_fraction="0.01", allowed_entry_sessions=("NO_TRADING",),
-        contract_status="TRADING", index_mode="ORDERBOOK_EWMA",
-        index_mode_source="binance_official_stock_perpetual_product_guide",
+        contract_status="TRADING", index_mode="OFF_HOURS_ORDERBOOK_EWMA",
+        index_mode_source="binance_official_tradfi_pricing_faq",
     )
     assert result["entry_allowed"] is True
     assert result["perpetual_contract_trades_24x7"] is True
@@ -214,8 +214,8 @@ def test_paused_perpetual_contract_is_blocked_even_if_underlying_session_is_regu
         now_ms=now, max_mark_age_ms=5000, max_book_age_ms=5000,
         max_session_age_ms=5000, max_mark_index_deviation_fraction="0.02",
         max_spread_fraction="0.01", contract_status="PAUSED",
-        index_mode="ORDERBOOK_EWMA",
-        index_mode_source="binance_official_stock_perpetual_product_guide",
+        index_mode="OFF_HOURS_ORDERBOOK_EWMA",
+        index_mode_source="binance_official_tradfi_pricing_faq",
     )
     assert result["allowed"] is False
     assert result["valuation_allowed"] is False
