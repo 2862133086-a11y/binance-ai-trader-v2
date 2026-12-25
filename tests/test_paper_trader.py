@@ -2066,7 +2066,7 @@ def test_account_state_json_parser_rejects_non_standard_constants():
         _reject_json_constant("NaN")
 
 
-@pytest.mark.parametrize("value", [True, "1", None, float("nan"), float("inf"), 10**10000])
+@pytest.mark.parametrize("value", [True, "1", None, float("nan"), float("inf"), pytest.param(10**10000, id="extremely_large_integer")])
 def test_account_numeric_validator_rejects_invalid_values(value):
     assert _valid_number(value) is False
 
