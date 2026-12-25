@@ -577,8 +577,14 @@ class UnifiedPaperPortfolioLedger:
             ).fetchone()
             if pair is None:
                 raise ValueError("arbitrage pair does not exist")
-            if pair["status"] not in {"opening", "imbalanced"}:
-                raise ValueError("only incomplete or imbalanced pairs can be cancelled")
+            if pair["status"] != "opening":
+                raise ValueError("only an unbalanced-free opening pair can be cancelled; filled legs require an explicit emergency unwind")
+            filled = db.execute(
+                "SELECT spot_filled,perpetual_filled FROM portfolio_arbitrage_pairs WHERE pair_id=?",
+                (pair_id,),
+            ).fetchone()
+            if Decimal(filled["spot_filled"]) != 0 or Decimal(filled["perpetual_filled"]) != 0:
+                raise ValueError("pair has executed exposure; record emergency unwind fills before cancellation")
             reservation = db.execute(
                 "SELECT currency,remaining,status FROM portfolio_reservations WHERE reservation_id=?",
                 (pair["reservation_id"],),
