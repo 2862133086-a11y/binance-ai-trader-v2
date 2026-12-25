@@ -15,7 +15,7 @@ def test_refresh_uses_complete_public_exchange_info_without_authentication(tmp_p
             "baseAsset": "NVDA",
             "quoteAsset": "USDT",
             "marginAsset": "USDT",
-            "underlyingType": "STOCK",
+            "underlyingType": "EQUITY",
             "underlyingSubType": ["COMMON_STOCK"],
             "onboardDate": 1760000000000,
             "filters": [{"filterType": "PRICE_FILTER", "tickSize": "0.01"}],
