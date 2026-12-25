@@ -11,6 +11,7 @@ from backend.ai.provider import (
     OpenAIResearchProvider,
 )
 from backend.ai.deepseek_provider import DeepSeekConfig, DeepSeekResearchProvider
+from backend.ai.kimi_provider import KimiConfig, KimiResearchProvider
 
 
 class ResearchProviderChain:
@@ -101,10 +102,24 @@ def build_research_provider(environ=None, *, client_factory=None):
             )
             client = client_factory() if client_factory else None
             return DeepSeekResearchProvider(config, client=client)
+        if name == "kimi":
+            key = str(env.get("MOONSHOT_API_KEY", "")).strip()
+            model = str(env.get("MOONSHOT_MODEL", "kimi-k3.1-pro")).strip()
+            if not key or not model:
+                raise AIProviderError("Kimi主/备模型已配置但缺少MOONSHOT_API_KEY或模型名")
+            config = KimiConfig(
+                api_key=key,
+                model=model,
+                timeout_seconds=timeout,
+                max_output_tokens=output_tokens,
+                max_input_characters=input_chars,
+            )
+            client = client_factory() if client_factory else None
+            return KimiResearchProvider(config, client=client)
         raise AIProviderError(f"不支持的AI供应商配置: {name}")
 
-    if primary_name not in {"openai", "deepseek"}:
-        raise AIProviderError("AI已启用，但AI_PRIMARY_PROVIDER必须为openai或deepseek")
+    if primary_name not in {"openai", "deepseek", "kimi"}:
+        raise AIProviderError("AI已启用，但AI_PRIMARY_PROVIDER必须为openai、deepseek或kimi")
     if backup_name and backup_name not in {"openai", "deepseek"}:
         raise AIProviderError("AI_FALLBACK_PROVIDER必须为openai或deepseek")
     if backup_name == primary_name:
