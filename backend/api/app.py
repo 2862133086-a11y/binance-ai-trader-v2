@@ -6,6 +6,7 @@ import hmac
 import time
 from dataclasses import asdict, is_dataclass
 import os
+from types import MappingProxyType
 from typing import Callable
 
 from fastapi import Depends, FastAPI, Header, HTTPException
@@ -94,6 +95,9 @@ def create_app(
             if expected_admin_key and hmac.compare_digest(operator_secret, expected_admin_key):
                 raise ValueError("操作员密钥不能与PAPER_ADMIN_KEY相同")
             seen_operator_secrets.add(operator_secret)
+        # Snapshot credentials at app construction; caller mutation must not
+        # silently add, remove, or reassign audited operator identities.
+        operator_keys = MappingProxyType(dict(operator_keys))
 
     app = FastAPI(
         title="Binance AI Trader Paper API",
