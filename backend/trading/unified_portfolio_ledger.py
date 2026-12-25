@@ -168,8 +168,12 @@ class UnifiedPaperPortfolioLedger:
         encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
         return hashlib.sha256(encoded.encode("utf-8")).hexdigest(), encoded
 
-    def _claim_event(self, db, event_id: str, event_type: str, payload: dict) -> bool:
-        digest, encoded = self._payload_hash(payload)
+    def _claim_event(
+        self, db, event_id: str, event_type: str, payload: dict,
+        *, audit_payload: dict | None = None,
+    ) -> bool:
+        digest, _ = self._payload_hash(payload)
+        _, encoded = self._payload_hash(payload if audit_payload is None else audit_payload)
         existing = db.execute(
             "SELECT payload_hash FROM portfolio_events WHERE event_id=?", (event_id,)
         ).fetchone()
@@ -273,16 +277,21 @@ class UnifiedPaperPortfolioLedger:
             if debit > available:
                 raise ValueError("insufficient available cash for FX conversion")
             target_balance, target_reserved = self._cash_row(db, target)
-            payload = {
+            request_payload = {
                 "from_currency": source, "to_currency": target,
                 "debit_amount": str(debit), "rate": str(fx_rate),
-                "fee_amount": str(fee), "credit_amount": str(credit),
-                "quote_source": quote_source.strip(),
+                "fee_amount": str(fee), "quote_source": quote_source.strip(),
                 "quote_timestamp_ms": quote_timestamp_ms, "executed_at_ms": executed,
+            }
+            payload = {
+                **request_payload, "credit_amount": str(credit),
                 "source_balance_after": str(source_balance - debit),
                 "target_balance_after": str(target_balance + credit),
             }
-            if not self._claim_event(db, event_id, "fx_conversion", payload):
+            if not self._claim_event(
+                db, event_id, "fx_conversion", request_payload,
+                audit_payload=payload,
+            ):
                 return {"status": "duplicate", "event_id": event_id, "paper_only": True}
             self._write_cash(db, source, source_balance - debit, source_reserved)
             self._write_cash(db, target, target_balance + credit, target_reserved)
