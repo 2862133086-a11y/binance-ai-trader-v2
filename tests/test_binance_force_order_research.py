@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from backend.market_data.binance_force_order_research import (
@@ -68,3 +70,46 @@ def test_force_order_store_prunes_only_older_than_cutoff(tmp_path):
         "BTCUSDT", start_ms=0, end_ms=3_000_000
     )
     assert result["rows"][0]["bucket_start_ms"] == 1_980_000
+
+
+
+def test_force_order_callback_failure_does_not_kill_collector(tmp_path):
+    from backend.market_data.binance_force_order_research import (
+        BinanceForceOrderResearchStream,
+    )
+
+    store = ForceOrderResearchStore(tmp_path / "force.sqlite3")
+
+    def broken_callback(event):
+        raise RuntimeError("observer failed")
+
+    stream = BinanceForceOrderResearchStream(
+        ["BTCUSDT"], store=store, on_event=broken_callback
+    )
+    stream._on_message(None, json.dumps(_payload()))
+    assert stream.stats["inserted"] == 1
+    assert stream.stats["callback_errors"] == 1
+
+
+def test_force_order_stream_retries_factory_failure_and_can_stop(tmp_path):
+    from backend.market_data.binance_force_order_research import (
+        BinanceForceOrderResearchStream,
+    )
+
+    stream = None
+
+    def broken_factory(*args, **kwargs):
+        raise RuntimeError("socket factory failed")
+
+    def stop_after_retry(delay):
+        stream.stop()
+
+    stream = BinanceForceOrderResearchStream(
+        ["BTCUSDT"],
+        database_path=tmp_path / "force.sqlite3",
+        websocket_app_factory=broken_factory,
+        sleeper=stop_after_retry,
+    )
+    stream.run_forever()
+    assert stream.stats["connection_errors"] == 1
+    assert stream.stats["connected"] is False
