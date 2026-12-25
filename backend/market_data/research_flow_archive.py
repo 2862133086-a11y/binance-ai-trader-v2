@@ -216,6 +216,8 @@ class ResearchFlowArchiveStore:
             )
             if (payload.get("research_only") is not True
                     or payload.get("trading_authorized") is not False
+                    or not isinstance(payload.get("record_id"), str)
+                    or not re.fullmatch(r"[a-f0-9]{64}", payload.get("record_id", ""))
                     or payload.get("record_id") != row["record_id"]
                     or payload.get("record_type") != row["record_type"]
                     or payload.get("source_id") != row["source_id"]
