@@ -248,3 +248,20 @@ K线JSON必须来自已验证的历史归档；metadata至少包含market、symb
 `backend.market_data.borrow_rate_history_store.BorrowRateHistoryStore`保存带时间戳、来源、每小时借币利率和可借名义额度的历史快照。相同交易对/时间戳重复且内容一致时幂等；内容冲突会回滚整批写入。支持按时间范围读取、按指定时点查询最近且未过期的快照、覆盖率统计和SQLite/行哈希完整性检查。
 
 `load_snapshots`输出的记录可直接传给同步资金费率数据集构建器。没有可借额度数据时必须保留为未知；不可借状态和未量化额度不会被解释为可借。当前实现是历史存储与导入接口，不会调用账户借币API，也不自动抓取交易所私有借币利率；外部来源、历史覆盖和可借额度真实性仍需单独核验。
+
+
+### 数据集构建CLI
+
+可使用`python -m backend.market_data.synchronized_funding_dataset_cli`从本地归档构建并保存版本：
+
+```bash
+python -m backend.market_data.synchronized_funding_dataset_cli \
+  --symbol BTCUSDT --interval 5m \
+  --start-time-ms 1700000100000 --end-time-ms 1700000699999 \
+  --kline-db data/market_history.sqlite3 \
+  --funding-db data/funding_history.sqlite3 \
+  --dataset-db data/funding_datasets.sqlite3 \
+  --borrow-rates-json data/borrow_rates_BTCUSDT.json
+```
+
+借币JSON必须是带时间戳、小时利率、来源的记录列表；可选提供`available`和`available_notional_usdt`。CLI会在保存后回读并再次校验SHA-256；重复运行同一数据集只返回已存在版本，不重复写入。
