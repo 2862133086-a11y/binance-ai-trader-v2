@@ -986,3 +986,14 @@
 - [!] 尚无已购买服务器和目标网络连续实测；0.1–1秒行情到达、1–5秒普通AI响应仅为首轮工程目标范围，不是已测结果或供应商SLA。部署后至少连续采集24小时p50/p95/p99、断线重连和超时率。
 - [ ] latency metrics尚未接入生产仪表盘和所有行情采集入口；后续需完成埋点、时钟同步监控、网络探测与真实模型账单/耗时测量。
 - [ ] AI仍未连接正式交易决策链；先用于研究和影子信号。LLM不逐tick决策，程序行情处理与独立风险层保持实时且拥有最终否决权。
+
+
+### 2026-12-25 — AI预算口径更新与Kimi受限provider接入
+- 月度预算按最新要求更新：目标约260元/月，绝对上限280元/月；目标分配为VPS 90 + OpenAI 115 + DeepSeek 8 + Kimi预留12 + 其他预留35 = 260元；上限组合100 + 120 + 10 + 15 + 35 = 280元。VPS尚未购买，不自动采购。
+- 更新AI接入文档和.env.example，明确AI_MONTHLY_BUDGET_USD只控制已启用模型API费用，不含VPS；首期OpenAI/DeepSeek API建议合计先限制18 USD/月，按实际汇率和费用留缓冲。
+- 新增 backend/ai/kimi_provider.py：固定Moonshot国际平台官方Chat Completions端点，无tools/function calling，非流式文本输出，输入/输出/超时限制、token usage归一化和latency_ms；结果固定标记research_only=true、trading_authorized=false、automatic_strategy_update=false。
+- router支持Kimi作为明确配置的主模型或备用模型；worker与CLI纳入Kimi token费率预算预留/结算。Kimi默认不启用，MOONSHOT_API_KEY为空；不切换地区端点、不使用代理规避地区资格。
+- 当前路由仍是一主一备，未实现OpenAI+DeepSeek+Kimi三模型同时交叉审查。下一步需单独开发低频影子交叉审查调度、独立预算预留、结果对齐和模型分歧审计；不允许逐tick调用多个LLM。
+- Kimi官方快速开始示例模型为kimi-k3.1-pro；官方价格页当前列示输入2 USD/MTok、输出10 USD/MTok，缓存计费另算。价格和账户资格部署前必须重新核验，未配置真实密钥/费率、未发起真实API调用。
+- 行情/AI延迟指标目前仍未接入所有生产采集入口与仪表盘，尚未购买服务器和开展24小时实测。
+- fac40e61 对应时钟偏差统计测试修正后的CI run 51810980042 已通过。Kimi provider及后续配置提交对应的CI正在排队/运行，必须等待最新整合提交全绿后再标记验收。
