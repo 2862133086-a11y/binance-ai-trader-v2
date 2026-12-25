@@ -86,5 +86,5 @@ def test_invalid_audit_and_position_inputs_are_rejected(tmp_path):
     with pytest.raises(ValueError):
         store.register_position(
             position_id="bad", symbol="BTCUSDT", side="long",
-            quantity=1, entry_price=100, stop_price=101, stop_risk=1,
+            quantity=1, entry_price=100, stop_price=101,
         )
