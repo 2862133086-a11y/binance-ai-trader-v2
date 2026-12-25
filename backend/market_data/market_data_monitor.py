@@ -24,6 +24,8 @@ class MarketDataMonitor:
 
         self.last_timestamps = {}
         self.last_prices = {}
+        self.last_sources = {}
+        self.last_received_at_ms = {}
         self._received_count = 0
         self._accepted_count = 0
         self._rejected_counts = {
@@ -142,6 +144,8 @@ class MarketDataMonitor:
             if symbol is None:
                 self.last_timestamps.clear()
                 self.last_prices.clear()
+                self.last_sources.clear()
+                self.last_received_at_ms.clear()
                 return
 
             if not isinstance(symbol, str):
@@ -154,6 +158,8 @@ class MarketDataMonitor:
 
             self.last_timestamps.pop(symbol, None)
             self.last_prices.pop(symbol, None)
+            self.last_sources.pop(symbol, None)
+            self.last_received_at_ms.pop(symbol, None)
 
     def snapshot(self, now_ms=None):
         """返回可供API/仪表盘使用的行情质量快照与陈旧告警。"""
@@ -175,6 +181,8 @@ class MarketDataMonitor:
                 stale = age_ms > stale_after_ms
                 symbols[symbol] = {
                     "last_timestamp_ms": timestamp,
+                    "received_at_ms": self.last_received_at_ms.get(symbol),
+                    "source": self.last_sources.get(symbol, "unknown"),
                     "age_ms": round(age_ms, 3),
                     "last_price": self.last_prices.get(symbol),
                     "status": "stale" if stale else "healthy",
