@@ -78,6 +78,10 @@ class UnifiedPortfolioPyramidLedger:
                 BEFORE DELETE ON portfolio_risk_snapshot_attestations BEGIN
                     SELECT RAISE(ABORT, 'risk snapshot attestations are immutable');
                 END;
+                CREATE TABLE IF NOT EXISTS portfolio_risk_position_reservations (
+                    position_id TEXT PRIMARY KEY REFERENCES portfolio_risk_positions(position_id),
+                    reservation_id TEXT NOT NULL UNIQUE
+                );
                 CREATE TABLE IF NOT EXISTS portfolio_trend_pyramid_state (
                     position_id TEXT PRIMARY KEY REFERENCES portfolio_risk_positions(position_id),
                     add_count INTEGER NOT NULL DEFAULT 0 CHECK(add_count BETWEEN 0 AND 2),
@@ -136,10 +140,12 @@ class UnifiedPortfolioPyramidLedger:
             if "intent_id" not in fill_columns:
                 db.execute("ALTER TABLE portfolio_trend_pyramid_fills ADD COLUMN intent_id TEXT NOT NULL DEFAULT ''")
 
-    def register_position(self, *, position_id, risk_position, quantity,
+    def register_position(self, *, position_id, reservation_id, risk_position, quantity,
                           entry_price, mark_price, stop_price, mark_time_ms=None, now_ms=None):
         if not isinstance(position_id, str) or not position_id.strip() or len(position_id) > 128:
             raise ValueError("position_id invalid")
+        if not isinstance(reservation_id, str) or not reservation_id.strip() or len(reservation_id) > 128:
+            raise ValueError("reservation_id invalid")
         if not isinstance(risk_position, dict):
             raise ValueError("risk_position must be a complete unified-risk position")
         qty = _number(quantity, "quantity", positive=True)
@@ -183,12 +189,24 @@ class UnifiedPortfolioPyramidLedger:
         if risk["stop_risk_base"] + 1e-9 < minimum_stop_risk:
             raise ValueError("risk stop loss understates structural stop distance")
         payload = json.dumps(risk, sort_keys=True, separators=(",", ":"))
+        required_margin_quote = Decimal(str(risk["margin_required_base"])) / Decimal(str(quote_rate))
         with self.ledger._transaction() as db:
+            reservation = db.execute("""SELECT asset_class,currency,remaining,status
+                FROM portfolio_reservations WHERE reservation_id=?""",
+                (reservation_id.strip(),)).fetchone()
+            if (reservation is None or reservation["status"] != "open"
+                    or reservation["currency"] != risk["quote_currency"]
+                    or reservation["asset_class"] != risk["asset_class"]
+                    or Decimal(reservation["remaining"]) < required_margin_quote):
+                raise ValueError("position requires a matching open unified-ledger margin reservation")
             db.execute("""INSERT INTO portfolio_risk_positions
                 (position_id,risk_payload_json,quantity,average_entry_price,mark_price,
                  stop_price,status,version,updated_at_ms)
                 VALUES(?,?,?,?,?,?,'open',0,?)""",
                 (position_id.strip(), payload, qty, entry, mark, stop, now))
+            db.execute("""INSERT INTO portfolio_risk_position_reservations
+                (position_id,reservation_id) VALUES(?,?)""",
+                (position_id.strip(), reservation_id.strip()))
             notional = risk["notional_base"]
             db.execute("""INSERT INTO portfolio_trend_pyramid_state
                 (position_id,add_count,base_notional,current_notional)
@@ -345,8 +363,15 @@ class UnifiedPortfolioPyramidLedger:
             fee_currency = risk["quote_currency"]
             cash_balance, cash_reserved = self.ledger._cash_row(db, fee_currency)
             available = cash_balance - cash_reserved
-            if fee_decimal > available:
-                return {"status": "blocked", "reason": "insufficient_available_cash_for_fee", **blocked}
+            reservation = db.execute("""SELECT r.reservation_id,r.amount,r.remaining,r.status
+                FROM portfolio_risk_position_reservations p
+                JOIN portfolio_reservations r USING(reservation_id)
+                WHERE p.position_id=?""", (position_id,)).fetchone()
+            if reservation is None or reservation["status"] != "open":
+                return {"status": "blocked", "reason": "margin_reservation_missing_or_closed", **blocked}
+            margin_quote = Decimal(str(margin_increment)) / Decimal(str(risk["quote_to_base_rate"]))
+            if fee_decimal + margin_quote > available:
+                return {"status": "blocked", "reason": "insufficient_available_cash_for_margin_and_fee", **blocked}
             directional_move = mark - row["average_entry_price"] if risk["side"] == "long" else row["average_entry_price"] - mark
             if directional_move * row["quantity"] - fee - accrued <= 0:
                 return {"status": "blocked", "reason": "position_must_have_positive_net_unrealized_pnl", **blocked}
@@ -377,7 +402,7 @@ class UnifiedPortfolioPyramidLedger:
             all_positions.sort(key=lambda item: (item["asset_class"], item["symbol"], item["side"]))
             risk_result = self.risk_manager.evaluate(
                 all_positions, equity,
-                available_buying_power_base=float((available - fee_decimal) * Decimal(str(risk["quote_to_base_rate"]))),
+                available_buying_power_base=float((cash_balance - fee_decimal) * Decimal(str(risk["quote_to_base_rate"]))),
             )
             if not risk_result["allowed"]:
                 return {"status": "blocked", "reason": "unified_portfolio_risk_blocked",
@@ -386,7 +411,9 @@ class UnifiedPortfolioPyramidLedger:
                 all_positions, sort_keys=True, separators=(",", ":")
             ).encode()).hexdigest()
             event_payload = dict(payload, risk_snapshot_hash=risk_hash,
-                                 risk_result=risk_result, account_id=self.ledger.account_id)
+                                 risk_result=risk_result, account_id=self.ledger.account_id,
+                                 margin_reservation_id=reservation["reservation_id"],
+                                 margin_quote=str(margin_quote))
             claimed = self.ledger._claim_event(db, event_id, "trend_pyramid_paper_fill", event_payload)
             if not claimed:
                 existing = db.execute(
@@ -427,7 +454,15 @@ class UnifiedPortfolioPyramidLedger:
             db.execute("""UPDATE portfolio_trend_pyramid_state SET
                 add_count=add_count+?,current_notional=current_notional+? WHERE position_id=?""",
                 (1 if intent is None else 0, add_notional_base, position_id))
-            self.ledger._write_cash(db, fee_currency, cash_balance - fee_decimal, cash_reserved)
+            db.execute("""UPDATE portfolio_reservations SET amount=?,remaining=?
+                WHERE reservation_id=? AND status='open'""",
+                (str(Decimal(reservation["amount"]) + margin_quote),
+                 str(Decimal(reservation["remaining"]) + margin_quote),
+                 reservation["reservation_id"]))
+            self.ledger._write_cash(
+                db, fee_currency, cash_balance - fee_decimal,
+                cash_reserved + margin_quote,
+            )
             success_payload = {"risk_result": risk_result, "risk_snapshot_hash": risk_hash}
         return {"status": "success", "idempotent": False,
                 "position": self.get_position(position_id), **success_payload,
