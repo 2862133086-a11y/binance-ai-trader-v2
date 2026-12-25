@@ -54,3 +54,10 @@ It reports sample coverage, return correlation and realized volatility with
 `research_only=true` and `capital_flow_inference=false`. Correlation cannot
 establish that capital moved from crypto into equities. The function is not
 yet wired into live strategy decisions or the dashboard.
+
+
+The authenticated dashboard API also exposes a research-only BTCUSDT/SPY
+synchronized context using matching closed 5m/15m/1h bars. It excludes an
+incomplete latest equity bar and returns insufficient-data rather than
+forward-filling when the US market is closed. This is a descriptive monitor,
+not a strategy input and not evidence of capital migration.
