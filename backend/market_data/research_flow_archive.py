@@ -248,6 +248,7 @@ class ResearchFlowArchiveStore:
                     or payload.get("source_id") != row["source_id"]
                     or self._event_time(payload) != row["event_time_ms"]
                     or payload.get("observed_at_ms") != row["observed_at_ms"]
+                    or _contains_secret_field(payload)
                     or not provenance_valid):
                 errors.append(f"policy:{row['record_id']}")
         return {"valid": not errors, "records": len(rows), "errors": errors}
