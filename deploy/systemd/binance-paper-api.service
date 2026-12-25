@@ -12,6 +12,7 @@ Group=binance-trader
 SupplementaryGroups=binance-funding-research
 WorkingDirectory=/opt/binance-ai-trader-v2
 EnvironmentFile=/etc/binance-ai-trader/paper-runtime.env
+UnsetEnvironment=PAPER_STRATEGY_APPROVER_KEYS
 Environment=PAPER_RUNTIME_DB_PATH=/var/lib/binance-ai-trader/paper_orders.sqlite3
 Environment=PAPER_STRATEGY_REGISTRY_DB_PATH=/var/lib/binance-ai-trader/strategy_registry.sqlite3
 Environment=PAPER_STRATEGY_RESEARCH_QUEUE_DB_PATH=/var/lib/binance-ai-trader/strategy_research_queue.sqlite3
