@@ -11,13 +11,17 @@ from statistics import mean
 
 
 def evaluate_feature_forward_returns(rows, *, feature, horizon_ms,
-                                     min_observations=30):
+                                     min_observations=30, train_size=20, test_size=10):
     if not isinstance(rows, list) or len(rows) < min_observations:
         raise ValueError("insufficient research observations")
     if not isinstance(feature, str) or not feature.strip():
         raise ValueError("feature name is required")
     if isinstance(horizon_ms, bool) or not isinstance(horizon_ms, int) or horizon_ms <= 0:
         raise ValueError("horizon_ms must be positive")
+    if isinstance(train_size, bool) or not isinstance(train_size, int) or train_size < 10:
+        raise ValueError("train_size must be at least 10")
+    if isinstance(test_size, bool) or not isinstance(test_size, int) or test_size < 1:
+        raise ValueError("test_size must be positive")
     values = []
     previous = -1
     for row in rows:
@@ -31,39 +35,46 @@ def evaluate_feature_forward_returns(rows, *, feature, horizon_ms,
             raise ValueError("non-finite feature or return")
         values.append((x, y))
         previous = ts
-    ordered = sorted(x for x, _ in values)
-    median_x = ordered[len(ordered) // 2]
-    low = [y for x, y in values if x <= median_x]
-    high = [y for x, y in values if x > median_x]
-    if not low or not high:
-        raise ValueError("feature has no usable cross-sectional variation")
-    high_mean, low_mean = mean(high), mean(low)
+    folds = []
+    cursor = train_size
+    while cursor < len(values):
+        train = values[:cursor]
+        test = values[cursor:cursor + test_size]
+        threshold = sorted(x for x, _ in train)[(len(train) - 1) // 2]
+        high = [y for x, y in test if x > threshold]
+        low = [y for x, y in test if x <= threshold]
+        if high and low:
+            folds.append({
+                "fold": len(folds) + 1,
+                "train_count": len(train),
+                "test_count": len(test),
+                "train_median_threshold": threshold,
+                "high_feature_mean_forward_return": mean(high),
+                "low_feature_mean_forward_return": mean(low),
+                "mean_return_spread": mean(high) - mean(low),
+            })
+        cursor += test_size
+    if not folds:
+        raise ValueError("no OOS fold contains both high and low feature observations")
+    spreads = [fold["mean_return_spread"] for fold in folds]
     return {
         "status": "research_only",
         "feature": feature,
         "horizon_ms": horizon_ms,
         "sample_count": len(values),
-        "split": "within_sample_median_diagnostic",
-        "high_feature_count": len(high), "low_feature_count": len(low),
-        "high_feature_mean_forward_return": high_mean,
-        "low_feature_mean_forward_return": low_mean,
-        "mean_return_spread": high_mean - low_mean,
-        "correlation": _correlation([x for x, _ in values], [y for _, y in values]),
+        "split": "expanding_chronological_oos",
+        "fold_count": len(folds),
+        "oos_mean_return_spread": mean(spreads),
+        "positive_spread_fold_ratio": sum(x > 0 for x in spreads) / len(spreads),
+        "oos_folds": folds,
         "execution_enabled": False,
-        "predictive_validity": "not_established_without_chronological_oos_and_costs",
+        "predictive_validity": "not_established_without_cost_calibration_regime_controls_and_multiple_testing_correction",
         "limitations": [
             "Feature timestamps must precede the entire forward-return horizon.",
+            "Forward returns must be net of fees, slippage and funding before conclusions.",
             "On-chain exchange labels and wallet attribution may be incomplete.",
             "Public liquidation feeds are partial and venue-specific.",
             "AggTrades are not a complete order book or cancellation feed.",
-            "Use chronological OOS folds, fees, slippage, regime controls and multiple-testing correction.",
+            "Compare against unconditional and volatility-matched baselines.",
         ],
     }
-
-
-def _correlation(xs, ys):
-    mx, my = mean(xs), mean(ys)
-    dx = [x - mx for x in xs]
-    dy = [y - my for y in ys]
-    denominator = math.sqrt(sum(x*x for x in dx) * sum(y*y for y in dy))
-    return sum(x*y for x, y in zip(dx, dy)) / denominator if denominator else None
