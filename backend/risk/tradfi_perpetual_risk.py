@@ -172,7 +172,7 @@ def evaluate_tradfi_position_risk(
     adverse_gap_fraction: float, exit_slippage_fraction: float,
     funding_events: list | None = None,
     funding_info: dict | None = None,
-    liquidation_fee_rate: float, settlement_currency: str,
+    liquidation_fee_rate: float, margin_currency: str, settlement_currency: str,
     margin_tier_source: str, margin_tier_as_of_ms: int,
     fee_source: str, fee_as_of_ms: int, funding_source: str,
     inputs_as_of_ms: int,
@@ -185,6 +185,10 @@ def evaluate_tradfi_position_risk(
             raise ValueError("side must be long or short")
         if not isinstance(settlement_currency, str) or not settlement_currency.isalnum() or settlement_currency != settlement_currency.upper():
             raise ValueError("settlement_currency is invalid")
+        if not isinstance(margin_currency, str) or not margin_currency.isalnum() or margin_currency != margin_currency.upper():
+            raise ValueError("margin_currency is invalid")
+        if margin_currency != settlement_currency:
+            raise ValueError("cross-currency margin and settlement are not supported without verified FX evidence")
         if margin_tier_source != "binance_public_contract_info_ws_conservative":
             raise ValueError("margin tiers must come from the public conservative contractInfo normalizer")
         if fee_source not in {
@@ -354,6 +358,7 @@ def evaluate_tradfi_position_risk(
         return {
             "status": "success", "allowed": False,
             "symbol": symbol, "side": side,
+            "margin_currency": margin_currency,
             "settlement_currency": settlement_currency,
             "notional_entry": notional_entry,
             "current_notional": current_notional,
