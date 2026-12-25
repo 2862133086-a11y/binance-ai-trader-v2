@@ -706,3 +706,13 @@ def test_production_arbitrage_runtime_refuses_legacy_isolated_account():
 
     with pytest.raises(UnifiedLedgerExecutionNotIntegrated, match="独立模拟账户"):
         require_unified_arbitrage_execution()
+
+
+def test_production_main_blocks_before_initializing_legacy_accounts(monkeypatch, capsys):
+    from backend.strategy.funding_arbitrage_paper_runtime import main
+
+    monkeypatch.setenv("FUNDING_PAPER_EXECUTION_ENABLED", "true")
+    assert main() == 2
+    output = capsys.readouterr().out
+    assert '"status": "blocked"' in output
+    assert "统一账本尚未接管" in output
