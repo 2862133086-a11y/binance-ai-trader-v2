@@ -388,3 +388,121 @@ pyramid.apply_add_fill(
     assert float(reopened_ledger.snapshot()["cash"]["USDT"]["reserved"]) == pytest.approx(100)
     assert reopened.apply_add_fill(**_fill())["status"] == "success"
     assert reopened.get_position("btc-position")["version"] == 1
+
+
+
+def test_pyramid_fills_from_two_os_processes_serialize_on_one_snapshot(tmp_path):
+    ledger, _ = _setup(tmp_path, enabled=True)
+    child = r"""
+import json
+import sys
+from backend.risk.unified_portfolio_risk import UnifiedPortfolioRiskManager
+from backend.trading.unified_portfolio_ledger import UnifiedPaperPortfolioLedger
+from backend.trading.unified_pyramid_ledger import UnifiedPortfolioPyramidLedger
+
+ledger = UnifiedPaperPortfolioLedger(
+    sys.argv[1], clock_ms=lambda: 1_800_000_000_000,
+)
+pyramid = UnifiedPortfolioPyramidLedger(
+    ledger, feature_enabled=True, risk_manager=UnifiedPortfolioRiskManager(),
+    clock_ms=lambda: 1_800_000_000_000,
+)
+result = pyramid.apply_add_fill(
+    position_id="btc-position", intent_id="intent-" + sys.argv[2],
+    intent_complete=True, event_id="process-event-" + sys.argv[2],
+    fill_id="process-fill-" + sys.argv[2], quantity=0.1, price=110,
+    mark_price=110, mark_time_ms=1_800_000_000_000,
+    proposed_stop_price=100.5, fee_quote=0.01,
+    accrued_costs_quote=0.01, margin_increment_base=11,
+    account_equity_base=200, expected_version=0,
+    portfolio_snapshot_id="snap-1", now_ms=1_800_000_000_000,
+)
+print(json.dumps({"status": result["status"], "reason": result.get("reason")}))
+"""
+    environment = os.environ.copy()
+    environment["TRADING_MODE"] = "paper"
+    environment["LIVE_TRADING_ENABLED"] = "false"
+    processes = [
+        subprocess.Popen(
+            [sys.executable, "-c", child, ledger.database_path, str(index)],
+            cwd=Path(__file__).resolve().parents[1], env=environment,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        for index in (1, 2)
+    ]
+    outputs = [process.communicate(timeout=20) for process in processes]
+    statuses = []
+    for process, (stdout, stderr) in zip(processes, outputs):
+        assert process.returncode == 0, stderr
+        import json
+        statuses.append(json.loads(stdout.strip())["status"])
+    assert statuses.count("success") == 1
+    assert statuses.count("blocked") == 1
+    reopened = UnifiedPortfolioPyramidLedger(
+        UnifiedPaperPortfolioLedger(
+            ledger.database_path, clock_ms=lambda: 1_800_000_000_000,
+        ),
+        feature_enabled=True, risk_manager=UnifiedPortfolioRiskManager(),
+        clock_ms=lambda: 1_800_000_000_000,
+    )
+    assert reopened.get_position("btc-position")["version"] == 1
+    assert reopened.get_position("btc-position")["quantity"] == pytest.approx(1.1)
+
+
+def test_pyramid_process_exit_after_commit_recovers_and_deduplicates(tmp_path):
+    ledger, _ = _setup(tmp_path, enabled=True)
+    child = r"""
+import os
+import sys
+from contextlib import contextmanager
+from backend.risk.unified_portfolio_risk import UnifiedPortfolioRiskManager
+from backend.trading.unified_portfolio_ledger import UnifiedPaperPortfolioLedger
+from backend.trading.unified_pyramid_ledger import UnifiedPortfolioPyramidLedger
+
+ledger = UnifiedPaperPortfolioLedger(
+    sys.argv[1], clock_ms=lambda: 1_800_000_000_000,
+)
+original_transaction = ledger._transaction
+@contextmanager
+def commit_then_exit():
+    with original_transaction() as db:
+        yield db
+    os._exit(81)
+ledger._transaction = commit_then_exit
+pyramid = UnifiedPortfolioPyramidLedger(
+    ledger, feature_enabled=True, risk_manager=UnifiedPortfolioRiskManager(),
+    clock_ms=lambda: 1_800_000_000_000,
+)
+pyramid.apply_add_fill(
+    position_id="btc-position", intent_id="intent-1",
+    intent_complete=True, event_id="pyr-event-1", fill_id="pyr-fill-1",
+    quantity=0.1, price=110, mark_price=110,
+    mark_time_ms=1_800_000_000_000, proposed_stop_price=100.5,
+    fee_quote=0.01, accrued_costs_quote=0.01,
+    margin_increment_base=11, account_equity_base=200,
+    expected_version=0, portfolio_snapshot_id="snap-1",
+    now_ms=1_800_000_000_000,
+)
+"""
+    environment = os.environ.copy()
+    environment["TRADING_MODE"] = "paper"
+    environment["LIVE_TRADING_ENABLED"] = "false"
+    result = subprocess.run(
+        [sys.executable, "-c", child, ledger.database_path],
+        cwd=Path(__file__).resolve().parents[1],
+        env=environment, capture_output=True, text=True, timeout=20, check=False,
+    )
+    assert result.returncode == 81, result.stderr
+
+    reopened_ledger = UnifiedPaperPortfolioLedger(
+        ledger.database_path, clock_ms=lambda: 1_800_000_000_000,
+    )
+    reopened = UnifiedPortfolioPyramidLedger(
+        reopened_ledger, feature_enabled=True,
+        risk_manager=UnifiedPortfolioRiskManager(),
+        clock_ms=lambda: 1_800_000_000_000,
+    )
+    assert reopened.get_position("btc-position")["version"] == 1
+    replay = reopened.apply_add_fill(**_fill())
+    assert replay["status"] == "duplicate"
+    assert reopened.get_position("btc-position")["version"] == 1
