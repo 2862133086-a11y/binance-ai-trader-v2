@@ -158,7 +158,9 @@ class ResearchFlowArchiveStore:
 
     def query(self, *, record_type=None, source_id=None, start_time_ms=None,
               end_time_ms=None, limit=10_000):
-        if record_type is not None and record_type not in _RECORD_TYPES:
+        if record_type is not None and (
+            not isinstance(record_type, str) or record_type not in _RECORD_TYPES
+        ):
             raise ValueError("record_type invalid")
         if source_id is not None and (not isinstance(source_id, str) or not source_id.strip()):
             raise ValueError("source_id invalid")
@@ -233,6 +235,7 @@ class ResearchFlowArchiveStore:
                 and parts is not None and parts.scheme == "https"
                 and parts.hostname is not None and not parts.query and not parts.fragment
                 and parts.username is None and parts.password is None
+                and parts.port in {None, 443}
                 and (parts.hostname.lower() == policy["domain"]
                      or parts.hostname.lower().endswith("." + policy["domain"]))
             )
