@@ -15,6 +15,11 @@ from backend.api.rate_limit import InMemoryTokenBucketRateLimiter
 from backend.market_data.funding_arbitrage_history_store import (
     FundingArbitrageHistoryStore,
 )
+from backend.market_data.synchronized_funding_dataset import (
+    SynchronizedFundingDatasetStore,
+)
+from backend.strategy.registry import StrategyRegistry
+from backend.strategy.research_queue import StrategyResearchQueue
 from backend.trading.paper_runtime import (
     PaperRuntimeConfig, PaperTradingRuntime, runtime_exit_code,
 )
@@ -140,6 +145,27 @@ def main():
             "FUNDING_RESEARCH_SHARED_GROUP_ACCESS", ""
         ).strip().lower() in {"1", "true", "yes", "on"},
     )
+    # The API control plane may inspect candidate versions and datasets for
+    # human research approval, but it must not hold strategy-promotion keys.
+    strategy_registry = StrategyRegistry(
+        os.getenv(
+            "PAPER_STRATEGY_REGISTRY_DB_PATH",
+            "/var/lib/binance-ai-trader/strategy_registry.sqlite3",
+        ),
+        approver_keys={},
+    )
+    research_queue = StrategyResearchQueue(
+        os.getenv(
+            "PAPER_STRATEGY_RESEARCH_QUEUE_DB_PATH",
+            "/var/lib/binance-ai-trader/strategy_research_queue.sqlite3",
+        )
+    )
+    research_dataset_store = SynchronizedFundingDatasetStore(
+        os.getenv(
+            "PAPER_FUNDING_DATASET_DB_PATH",
+            "/var/lib/binance-funding-research/funding_datasets.sqlite3",
+        )
+    )
     try:
         application = create_app(
             service=runtime.service,
@@ -149,6 +175,9 @@ def main():
             operator_keys=operator_keys,
             admin_operator_keys=admin_operator_keys,
             funding_history_store=funding_history_store,
+            research_queue=research_queue,
+            strategy_registry=strategy_registry,
+            research_dataset_store=research_dataset_store,
             allowed_hosts=hosts,
             cors_origins=origins,
             rate_limit_requests_per_window=rate_limit_requests,
