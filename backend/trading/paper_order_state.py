@@ -1629,18 +1629,12 @@ class PaperOrderStateStore:
                 if timestamp < old.updated_at:
                     raise ValueError("成交事件时间早于订单更新时间")
 
-                unified_result = None
-                if unified_pyramid_fill is not None:
-                    fill_args = dict(unified_pyramid_fill)
-                    fill_args.setdefault("now_ms", int(timestamp * 1000))
-                    unified_result = unified_pyramid_ledger.apply_add_fill(
-                        db_connection=db, **fill_args,
-                    )
-                    if unified_result.get("status") != "success":
-                        raise RuntimeError(
-                            "统一组合金字塔成交未通过风控，纸面订单成交一并回滚："
-                            + str(unified_result.get("reason", unified_result.get("status")))
-                        )
+                unified_result = self._apply_unified_pyramid_fill_in_transaction(
+                    db, order_id=order_id, event_id=event_id,
+                    fill_quantity=increment, fill_price=price, event_time=timestamp,
+                    unified_pyramid_ledger=unified_pyramid_ledger,
+                    unified_pyramid_fill=unified_pyramid_fill,
+                )
 
                 new_account_version = actual_account_version + 1
                 if account is None:
@@ -1824,18 +1818,12 @@ class PaperOrderStateStore:
                 if not math.isfinite(average_price) or average_price <= 0:
                     raise ValueError("累计成交均价无效")
 
-                unified_result = None
-                if unified_pyramid_fill is not None:
-                    fill_args = dict(unified_pyramid_fill)
-                    fill_args.setdefault("now_ms", int(timestamp * 1000))
-                    unified_result = unified_pyramid_ledger.apply_add_fill(
-                        db_connection=db, **fill_args,
-                    )
-                    if unified_result.get("status") != "success":
-                        raise RuntimeError(
-                            "统一组合金字塔成交未通过风控，纸面订单成交一并回滚："
-                            + str(unified_result.get("reason", unified_result.get("status")))
-                        )
+                unified_result = self._apply_unified_pyramid_fill_in_transaction(
+                    db, order_id=order_id, event_id=event_id,
+                    fill_quantity=fill_qty, fill_price=fill_price, event_time=timestamp,
+                    unified_pyramid_ledger=unified_pyramid_ledger,
+                    unified_pyramid_fill=unified_pyramid_fill,
+                )
 
                 new_account_version = actual_account_version + 1
                 if account is None:
