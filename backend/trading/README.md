@@ -93,6 +93,10 @@ print(review["by_asset_type"])
 
 统一账户完整设计、USD/USDT现金子账本、可审计模拟换汇、原子资金预留和验收条件见`UNIFIED_PORTFOLIO.md`。资产类别风险政策见`../risk/ASSET_CLASS_LEVERAGE_POLICY.md`：美股可在独立限额下适度提高杠杆风险偏好，但不放宽止损/单笔最大亏损，且必须通过保证金、跳空、流动性和统一组合风险检查；加密货币继续保守。上述文档定义要求，不代表相关账本、杠杆模型或美股模拟执行已完成。
 
+### 统一资金账本基础组件（尚未接入交易运行时）
+
+`unified_portfolio_ledger.py` 已提供一个数据库对应一个统一账户的纸面现金账本基础：首次初始化只写入200 USDT、不凭空创建USD；USD/USDT换汇要求新鲜且有来源的报价，记录汇率、费用、前后余额并通过不可变事件审计；事件ID幂等；crypto/us_equity订单资金预留共享同一现金余额并以SQLite `BEGIN IMMEDIATE`串行化。该组件当前尚未与`PaperTrader`、`PaperTradingService`或美股执行器联调，也未实现完整成交结算、统一NAV/FX盯市、风险预算和崩溃恢复验收，因此美股模拟下单仍保持关闭。
+
 ## 尚待完成
 
 - 真实公开行情接口的长期联调、断线重连和稳定性验证。
