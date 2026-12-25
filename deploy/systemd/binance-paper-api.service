@@ -1,7 +1,7 @@
 [Unit]
 Description=Binance AI Trader - Paper Runtime + FastAPI Control Plane (paper-only)
-Wants=network-online.target
-After=network-online.target
+Wants=network-online.target binance-funding-research.service
+After=network-online.target binance-funding-research.service
 
 [Service]
 Type=simple
