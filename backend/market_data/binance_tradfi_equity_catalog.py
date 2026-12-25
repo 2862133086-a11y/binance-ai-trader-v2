@@ -6,7 +6,7 @@ creates orders, or treats an unknown TradFi product as an equity contract.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Iterable
+from typing import Any
 
 
 @dataclass(frozen=True)
@@ -16,12 +16,15 @@ class EquityPerpetual:
     base_asset: str
     quote_asset: str
     margin_asset: str
+    settlement_asset: str
     status: str
     contract_type: str
     underlying_type: str
     underlying_subtype: tuple[str, ...]
     onboard_date_ms: int | None
     raw_filters: tuple[dict[str, Any], ...]
+    tradable: bool
+    classification_evidence: str
 
 
 def _text(value: Any) -> str:
@@ -48,9 +51,9 @@ def _is_individual_equity(record: dict[str, Any]) -> bool:
     """Require explicit exchange metadata; never infer from a ticker string."""
     underlying_type = _text(record.get("underlyingType"))
     subtypes = set(_subtypes(record.get("underlyingSubType")))
-    # Binance TradFi metadata has used STOCK as the underlying type for
-    # individual equities. Explicit ETF/index/commodity/FX labels are rejected.
-    if underlying_type not in {"STOCK", "EQUITY", "EQUITIES"}:
+    # Binance documents the field names but does not enumerate stock values.
+    # STOCK remains a candidate classifier, not verified production evidence.
+    if underlying_type != "STOCK":
         return False
     excluded = {"ETF", "ETN", "INDEX", "COMMODITY", "FOREX", "FX", "FUND"}
     return not bool(subtypes & excluded)
@@ -75,7 +78,7 @@ def discover_listed_equity_perpetuals(payload: dict[str, Any]) -> tuple[EquityPe
         status = _text(item.get("status"))
         if not symbol or symbol in seen:
             continue
-        if contract_type != "TRADIFI_PERPETUAL" or status != "TRADING":
+        if contract_type != "TRADIFI_PERPETUAL":
             continue
         if not _is_individual_equity(item):
             continue
@@ -97,12 +100,15 @@ def discover_listed_equity_perpetuals(payload: dict[str, Any]) -> tuple[EquityPe
             base_asset=base_asset,
             quote_asset=quote_asset,
             margin_asset=margin_asset,
+            settlement_asset=margin_asset,
             status=status,
             contract_type=contract_type,
             underlying_type=_text(item.get("underlyingType")),
             underlying_subtype=_subtypes(item.get("underlyingSubType")),
             onboard_date_ms=_positive_int(item.get("onboardDate")),
             raw_filters=safe_filters,
+            tradable=status == "TRADING",
+            classification_evidence="candidate_only_live_value_unverified",
         ))
     return tuple(sorted(found, key=lambda contract: contract.symbol))
 
@@ -123,7 +129,10 @@ def build_catalog_snapshot(payload: dict[str, Any], *, observed_at_ms: int) -> d
                 "base_asset": c.base_asset,
                 "quote_asset": c.quote_asset,
                 "margin_asset": c.margin_asset,
+                "settlement_asset": c.settlement_asset,
                 "status": c.status,
+                "tradable": c.tradable,
+                "classification_evidence": c.classification_evidence,
                 "underlying_type": c.underlying_type,
                 "underlying_subtype": list(c.underlying_subtype),
                 "onboard_date_ms": c.onboard_date_ms,
@@ -131,6 +140,12 @@ def build_catalog_snapshot(payload: dict[str, Any], *, observed_at_ms: int) -> d
             }
             for c in contracts
         ],
+        "classification_values_verified": False,
         "automatic_trading_allowed": False,
-        "reason": "Discovery only; contract-specific rules and regional eligibility require separate validation.",
+        "reason": (
+            "Candidate discovery only. Official Binance schema documents underlyingType/"
+            "underlyingSubType field names but does not enumerate individual-stock values; "
+            "a sanitized live exchangeInfo response is still required. Contract-specific "
+            "rules and account-region eligibility also require separate validation."
+        ),
     }
