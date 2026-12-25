@@ -21,6 +21,7 @@ from backend.market_data.kline_provider import BinanceKlineProvider
 from backend.market_data.market_data_monitor import MarketDataMonitor
 from backend.market_data.kline_integrity_checker import INTERVAL_MS
 from backend.market_data.price_anomaly import is_price_jump
+from backend.market_data.cross_source_monitor import CrossSourcePriceGuard
 from backend.trading.paper_trader import PaperTrader
 from backend.risk.market_event_filter import MarketEventRiskFilter
 from backend.trading.trading_engine import TradingEngine
@@ -98,6 +99,8 @@ class PaperTradingService:
         account_lease_ttl_seconds=60.0,
         confirmation_intervals=None,
         market_event_filter=None,
+        spot_price_source=None,
+        cross_source_price_guard=None,
     ):
         if (
             market_event_filter is not None
@@ -105,6 +108,25 @@ class PaperTradingService:
         ):
             raise ValueError("market_event_filter 必须是 MarketEventRiskFilter 实例")
         self.market_event_filter = market_event_filter
+        if spot_price_source is not None and not callable(spot_price_source):
+            raise ValueError("spot_price_source 必须可调用")
+        if (
+            cross_source_price_guard is not None
+            and not isinstance(cross_source_price_guard, CrossSourcePriceGuard)
+        ):
+            raise ValueError("cross_source_price_guard 类型无效")
+        if cross_source_price_guard is not None and spot_price_source is None:
+            raise ValueError("配置跨源价格守卫时必须提供 spot_price_source")
+        self.spot_price_source = spot_price_source
+        self.cross_source_price_guard = (
+            cross_source_price_guard
+            if cross_source_price_guard is not None
+            else (
+                CrossSourcePriceGuard()
+                if spot_price_source is not None
+                else None
+            )
+        )
         self.kline_provider = (
             kline_provider
             if kline_provider is not None
@@ -886,6 +908,65 @@ class PaperTradingService:
                 "stage": "ticker",
                 "analysis": analysis,
             }
+
+        if self.spot_price_source is not None:
+            try:
+                spot_quote = self.spot_price_source(symbol)
+            except Exception as error:
+                return {
+                    "status": "rejected",
+                    "reason": f"现货价格接口调用失败：{error}",
+                    "stage": "cross_source",
+                    "analysis": analysis,
+                }
+            if (
+                not isinstance(spot_quote, dict)
+                or spot_quote.get("status") != "success"
+                or spot_quote.get("symbol") != symbol
+            ):
+                return {
+                    "status": "rejected",
+                    "reason": (
+                        spot_quote.get("message", "现货价格获取失败")
+                        if isinstance(spot_quote, dict)
+                        else "现货价格接口返回格式无效"
+                    ),
+                    "stage": "cross_source",
+                    "analysis": analysis,
+                }
+
+            received_at_ms = int(time.time() * 1000)
+            spot_timestamp_ms = spot_quote.get(
+                "timestamp_ms",
+                spot_quote.get("timestamp", received_at_ms),
+            )
+            perpetual_timestamp_ms = quote.get(
+                "timestamp_ms",
+                quote.get("timestamp"),
+            )
+            cross_check = self.cross_source_price_guard.check(
+                {
+                    "symbol": symbol,
+                    "price": spot_quote.get("price"),
+                    "timestamp_ms": spot_timestamp_ms,
+                },
+                {
+                    "symbol": symbol,
+                    "price": quote.get("price"),
+                    "timestamp_ms": perpetual_timestamp_ms,
+                },
+                now_ms=received_at_ms,
+            )
+            if not cross_check.get("allowed"):
+                return {
+                    "status": "rejected",
+                    "reason": cross_check.get(
+                        "reason", "跨源价格风险检查未通过",
+                    ),
+                    "stage": "cross_source",
+                    "cross_source": cross_check,
+                    "analysis": analysis,
+                }
 
         threshold = (
             self.max_altcoin_price_jump_pct
