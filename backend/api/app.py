@@ -347,7 +347,7 @@ def create_app(
     def resolve_alert(
         event_id: int,
         request: AlertResolveRequest,
-        operator_id=Depends(require_admin_access),
+        operator_id=Depends(require_alert_operator),
         audit=Depends(require_alert_audit),
     ):
         try:
@@ -363,7 +363,7 @@ def create_app(
     @app.post("/api/v1/alerts/audit/{event_id}/retry")
     def retry_alert(
         event_id: int,
-        operator_id=Depends(require_admin_access),
+        operator_id=Depends(require_alert_operator),
         audit=Depends(require_alert_audit),
     ):
         try:
