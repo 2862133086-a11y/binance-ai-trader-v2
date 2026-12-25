@@ -45,14 +45,15 @@ def _actor(value, label="actor"):
 def _now(value):
     if value is None:
         return time.time()
-    if (
-        isinstance(value, bool)
-        or not isinstance(value, (int, float))
-        or not math.isfinite(float(value))
-        or value < 0
-    ):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
         raise ValueError("时间值无效")
-    return float(value)
+    try:
+        result = float(value)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("时间值无效") from None
+    if not math.isfinite(result):
+        raise ValueError("时间值无效")
+    return result
 
 
 def _validate_job_id(value):
@@ -144,9 +145,30 @@ class StrategyResearchQueue:
         actor = _actor(created_by, "created_by")
         if not isinstance(report, dict) or report.get("status") != "success":
             raise ValueError("只能导入成功的AI复盘报告")
+        if (
+            report.get("automatic_strategy_update") is not False
+            or report.get("strategy_change_recommended") is not False
+        ):
+            raise ValueError("复盘报告必须显式禁止自动修改策略")
         candidates = report.get("candidate_experiments")
-        if not isinstance(candidates, list):
-            raise ValueError("复盘报告缺少candidate_experiments列表")
+        evidence = report.get("evidence")
+        findings = report.get("findings")
+        if (
+            not isinstance(candidates, list)
+            or not isinstance(evidence, list)
+            or not isinstance(findings, list)
+        ):
+            raise ValueError("复盘报告缺少候选、证据或发现列表")
+        evidence_refs = {
+            item.get("trade_ref")
+            for item in evidence
+            if isinstance(item, dict) and isinstance(item.get("trade_ref"), str)
+        }
+        finding_ids = {
+            item.get("finding_id")
+            for item in findings
+            if isinstance(item, dict) and isinstance(item.get("finding_id"), str)
+        }
         report_json = _canonical(report, "review report")
         report_sha = _digest(report_json)
         now = _now(created_at)
@@ -172,6 +194,8 @@ class StrategyResearchQueue:
                     or not isinstance(validation, list)
                     or not validation
                     or any(not isinstance(item, str) or not item.strip() for item in validation)
+                    or candidate.get("finding_id") not in finding_ids
+                    or any(ref not in evidence_refs for ref in refs)
                 ):
                     raise ValueError(f"第{index + 1}个研究候选缺少可审计证据或验证要求")
                 candidate_json = _canonical(candidate, "candidate")
@@ -242,9 +266,11 @@ class StrategyResearchQueue:
         return self._decode_job(row)
 
     def list_jobs(self, *, status=None, limit=100):
-        if status is not None and status not in {
+        if status is not None and (
+            not isinstance(status, str) or status not in {
             "proposed", "approved", "running", "completed", "rejected", "failed",
-        }:
+            }
+        ):
             raise ValueError("status无效")
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
             raise ValueError("limit必须在1到1000之间")
@@ -417,15 +443,35 @@ class StrategyResearchQueue:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
-                """SELECT status, worker_id, approval_json, version
+                """SELECT status, worker_id, lease_expires_at,
+                          approval_json, version
                    FROM strategy_research_jobs WHERE job_id=?""",
                 (job_id,),
             ).fetchone()
             if row is None:
                 raise ValueError("研究作业不存在")
-            if row["status"] != "running" or row["worker_id"] != worker:
+            if (
+                row["status"] != "running"
+                or row["worker_id"] != worker
+                or row["lease_expires_at"] is None
+                or row["lease_expires_at"] <= now
+            ):
                 raise ValueError("当前worker没有该研究作业的有效租约")
             approval = json.loads(row["approval_json"])
+            if (
+                result.get("strategy_id") != approval["strategy_id"]
+                or result.get("strategy_version") != approval["candidate_version"]
+                or result.get("strategy_config_sha256") != approval["strategy_config_sha256"]
+                or result.get("price_market") != approval["price_market"]
+            ):
+                raise ValueError("回测结果策略版本或行情市场与审批内容不一致")
+            experiment_ids = result.get("experiment_ids")
+            if (
+                not isinstance(experiment_ids, list)
+                or not experiment_ids
+                or any(not isinstance(item, str) or not item.strip() for item in experiment_ids)
+            ):
+                raise ValueError("回测结果必须包含有效experiment_ids")
             if result.get("dataset_sha256") != approval["dataset_sha256"]:
                 raise ValueError("回测结果数据集哈希与审批版本不一致")
             if result.get("automatic_strategy_update") is not False:
@@ -459,13 +505,18 @@ class StrategyResearchQueue:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
-                """SELECT status, worker_id, version FROM strategy_research_jobs
-                   WHERE job_id=?""",
+                """SELECT status, worker_id, lease_expires_at, version
+                   FROM strategy_research_jobs WHERE job_id=?""",
                 (job_id,),
             ).fetchone()
             if row is None:
                 raise ValueError("研究作业不存在")
-            if row["status"] != "running" or row["worker_id"] != worker:
+            if (
+                row["status"] != "running"
+                or row["worker_id"] != worker
+                or row["lease_expires_at"] is None
+                or row["lease_expires_at"] <= now
+            ):
                 raise ValueError("当前worker没有该研究作业的有效租约")
             db.execute(
                 """UPDATE strategy_research_jobs
