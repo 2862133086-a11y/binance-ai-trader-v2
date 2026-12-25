@@ -57,7 +57,7 @@ def setup_integrated_pyramid_order(tmp_path):
     pyramid.attest_portfolio_snapshot(
         snapshot_id="integrated-pyramid-snapshot-1",
         expected_position_versions={"base-btc-position": 0},
-        now_ms=now_ms - 500,
+        now_ms=now_ms,
     )
     store.save_account_snapshot(
         "integrated-pyramid-account", {"balance": 200, "position_qty": 1},
