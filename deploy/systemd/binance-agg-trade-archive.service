@@ -8,7 +8,7 @@ Type=simple
 User=binance-trader
 Group=binance-trader
 WorkingDirectory=/opt/binance-ai-trader-v2
-EnvironmentFile=/etc/binance-ai-trader/paper-runtime.env
+EnvironmentFile=/etc/binance-ai-trader/data-archive.env
 Environment=AGG_TRADE_ARCHIVE_DB_PATH=/var/lib/binance-ai-trader/agg_trade_history.sqlite3
 Environment=PYTHONUNBUFFERED=1
 Environment=PYTHONDONTWRITEBYTECODE=1
