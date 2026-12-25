@@ -107,12 +107,18 @@ def _collect_global_fold_trades(walk_forward_result):
                     f"第{fold_number}折第{trade_number}笔交易entry_index无效"
                 )
             global_entry_index = warmup_start + local_entry_index
-            if not test_start <= global_entry_index < test_end:
+            signal_index = global_entry_index - 1
+            if (
+                not test_start <= signal_index < test_end
+                or not test_start <= global_entry_index < test_end
+            ):
                 raise ValueError(
-                    f"第{fold_number}折第{trade_number}笔交易不在样本外测试区间"
+                    f"第{fold_number}折第{trade_number}笔交易的信号/成交索引不在样本外测试区间"
                 )
             normalized = dict(trade)
             normalized["entry_index"] = global_entry_index
+            normalized["execution_entry_index"] = global_entry_index
+            normalized["regime_index"] = signal_index
             normalized["walk_forward_fold"] = fold.get("fold", fold_number)
             collected.append(normalized)
     return collected
@@ -251,6 +257,7 @@ def run_registered_strategy_experiments(
         regime_attribution = summarize_trades_by_regime(
             {"trades": attributed_trades},
             regime_result,
+            index_field="regime_index",
         )
         comparison_summary = next(
             (
@@ -270,7 +277,7 @@ def run_registered_strategy_experiments(
             "market_regime_summary": regime_summary,
             "market_regime_method": regime_summary["method"],
             "market_regime_attribution": regime_attribution,
-            "market_regime_attribution_scope": "walk_forward_fold_trade_observations",
+            "market_regime_attribution_scope": "walk_forward_fold_signal_candle_trade_observations",
             "selected_strategy": None,
             "deployment_authorized": False,
         })
