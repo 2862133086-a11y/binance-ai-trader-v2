@@ -325,9 +325,9 @@
 - [~] 账户地区资格只依据 Binance 账户验证信息和适用条款；不使用 VPN 或其他方式规避限制。实际账户证据未提供，资格保持未知/关闭。
 
 ### P1 — 策略与执行研究
-- [~] 图表形态、通道和流动性扫荡的样本外验证与误报分析：已将通道突破/流动性扫荡接入逐K线OOS回放，新增 precision/recall、假突破率、方向指标、净R和市场状态分层的Wilson 95%置信区间；CLI现按分页读取完整归档、仅取最近730天并拒绝区间缺K线。仍需在实际填充的两年归档上逐标的运行，加入点时真实费用/滑点/资金费、基线、多重检验及人工审阅；当前未生成实测结果。
+- [~] 图表形态、通道和流动性扫荡的样本外验证与误报分析：已将通道突破/流动性扫荡接入逐K线OOS回放，新增 precision/recall、假突破率、方向指标、净R和市场状态分层的Wilson 95%置信区间；CLI现按分页读取完整归档、仅取最近730天，拒绝归档末端过旧、窗口起点缺K线及窗口内缺口。仍需在实际填充的两年归档上逐标的运行，加入点时真实费用/滑点/资金费、基线、多重检验及人工审阅；当前未生成实测结果。
 - [~] aggTrade/订单簿路径联合回放、成交偏差校准和单腿风险演练：新增 `backend/backtest/joint_agg_trade_orderbook_replay.py` 联合回放；新增 `backend/backtest/fill_slippage_calibration.py`，仅使用到达中间价与模拟成交回报配对样本，按时间前70%训练、后30%验证；新增 `backend/backtest/single_leg_failure_drill.py`，对两种套利方向、任一腿失败、残留敞口、逆向冲击、费用/滑点缓冲、损失缓冲和行情陈旧进行静态压力演练，明确不自动补腿或下单。均为研究/演练工具，不授权交易。仍未完成真实 paper-fill 样本积累、跨状态/跨年份校准、故障注入到统一账本的端到端恢复演练及跨数据库原子性验证。
-- [~] 市场事件可信来源、链上/大额成交/强平数据（仅研究用途）：在既有 `research_observation_normalizer.py` 之外，新增 `backend/market_data/research_flow_sources.py`，涵盖 Binance USD-M forceOrder 快照、Etherscan V2、TronScan、mempool.space、Whale Alert、Glassnode 的来源域名/数据种类目录；校验链上交易哈希、区块时间/高度、确认数、base-unit与token decimals、地址标签提供方/置信度/新鲜度、聚合指标周期/修订号及强平快照延迟。新增 `docs/RESEARCH_FLOW_DATA_SOURCES.md` 说明官方文档、API Key要求和数据覆盖边界。全部输出research_only、trading_authorized=false。仍需接入受控采集、历史回补、重组/修订检测、供应商费用评估及跨源地址标签核验；当前是来源目录和规范化层，不是生产采集或可靠交易信号。
+- [~] 市场事件可信来源、链上/大额成交/强平数据（仅研究用途）：在既有 `research_observation_normalizer.py` 之外，新增 `backend/market_data/research_flow_sources.py`，涵盖 Binance USD-M forceOrder 快照、Etherscan V2、TronScan、mempool.space、Whale Alert、Glassnode 的来源域名/数据种类目录；校验链上交易哈希、区块时间/高度/哈希/transfer index、固定不可调低的12次确认门槛、base-unit与token decimals、地址标签提供方/置信度/新鲜度、聚合指标周期/修订号及强平快照延迟。新增 `docs/RESEARCH_FLOW_DATA_SOURCES.md` 说明官方文档、API Key要求和数据覆盖边界。全部输出research_only、trading_authorized=false。仍需接入受控采集、历史回补、重组/修订检测、供应商费用评估及跨源地址标签核验；当前是来源目录和规范化层，不是生产采集或可靠交易信号。
 - [~] 资金费预测多模型比较、漂移告警和多年份分层验证：现有 `funding_forecast_drift.py` 提供按唯一结算事件的时间顺序漂移筛查；新增 `backend/backtest/funding_forecast_model_comparison.py`，对 last-observation、rolling mean、rolling median、EWMA 四种基线做 expanding walk-forward 比较，并按UTC年份及输入市场状态分层。新增专项测试。仍需真实多年份结算数据、跨币种/市场状态样本量审计、统计置信区间与基准稳健性验证；模型排名不自动选模、不触发交易。
 - [~] 趋势顺势加仓的持久化状态机、原子成交和组合风险审计：新增 `backend/trading/unified_pyramid_ledger.py`，将持仓风险注册表、快照版本证明、模拟成交、不可变风险审计、手续费现金扣减和金字塔状态写入统一组合账本同一SQLite事务；支持幂等事件/成交ID、版本CAS、跨进程串行化、重启后恢复、部分成交按intent聚合（累计名义≤初始仓位25%）、最多两个加仓intent、净浮盈/加权均价/止损风险推导、止损收紧且风险不得增加、每次重新计算全注册组合风险。默认feature_enabled=false，不接入策略下单管线。仍需让所有现有策略仓位接入统一风险注册表、完成快照完整性编排、断线/乱序/部分成交故障注入、全组合多资产风险复算与最终安全验收；当前不能启用。
 
@@ -837,3 +837,9 @@
 - 每笔模拟加仓在同一SQLite事务内增加该reservation的amount/remaining、更新portfolio_cash.reserved、扣除对应报价币种手续费，并写入成交事件、持仓状态和不可变组合风险审计；保证金增量按统一计价货币汇率换算。
 - 可用现金校验同时覆盖手续费和新增保证金；组合风险引擎用账户现金总额（扣手续费、按报价币种换算）与全仓总保证金比较，避免把已预留保证金误算为额外可用现金。
 - 专项测试覆盖预留不足、加仓保证金增长、部分成交多次追加保证金、现金手续费/保证金原子性及重启恢复。所有交易仍为模拟成交记录，默认关闭且无订单提交。
+
+
+### 2026-12-25 — 两年窗口时间完整性与链上最终性固定
+- OOS CLI增加归档末端新鲜度检查（固定周期最多两个bar，月线最多62天），根据交易周期对齐最近730天窗口的首根应有K线；窗口起点缺bar、区间内缺口或归档末端过旧时拒绝生成正式报告。
+- 链上转账规范化新增区块哈希与transfer/log index，支持发现同一tx在不同block hash下的重组/重放记录；最终性门槛固定为12 confirmations，不允许调用方传参降低。
+- 当前仓库没有提交真实历史行情数据库文件；仍需在部署数据归档中运行真实两年样本外分析，未生成任何伪造结果。
