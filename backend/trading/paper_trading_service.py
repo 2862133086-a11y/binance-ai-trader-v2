@@ -103,6 +103,7 @@ class PaperTradingService:
         spot_price_source=None,
         cross_source_price_guard=None,
         market_stress_guard=None,
+        unified_portfolio_ledger=None,
     ):
         if (
             market_event_filter is not None
@@ -168,6 +169,12 @@ class PaperTradingService:
         )
         if not isinstance(self.order_state_store, PaperOrderStateStore):
             raise ValueError("order_state_store 必须是 PaperOrderStateStore 实例")
+        if unified_portfolio_ledger is not None and not all(
+            callable(getattr(unified_portfolio_ledger, method, None))
+            for method in ("audit_integrity", "audit_paper_references")
+        ):
+            raise ValueError("unified_portfolio_ledger必须提供只读完整性和引用审计")
+        self.unified_portfolio_ledger = unified_portfolio_ledger
 
         # 默认服务必须让账户快照与订单状态共用同一 SQLite store，
         # 否则开仓账户状态和订单 FILLED 事件无法在同一事务提交。
@@ -409,7 +416,14 @@ class PaperTradingService:
             return lease_error
         trader = self.trading_engine.paper_trader
         if trader.state_store is not self.order_state_store:
-            # 兼容纯内存测试/研究实例；它们没有可供崩溃恢复的持久化账本。
+            # 纯内存研究实例可保持兼容；一旦配置统一账本，就必须具备
+            # 可交叉核验的持久化账户/订单存储，否则不允许走开仓路径。
+            if self.unified_portfolio_ledger is not None:
+                return {
+                    "status": "reconciliation_required",
+                    "reason": "统一账本对账要求PaperTrader与订单状态共用持久化存储",
+                    "account_key": self.account_key,
+                }
             return {
                 "status": "ready",
                 "mode": "paper_only",
@@ -480,12 +494,40 @@ class PaperTradingService:
                 "worker_account_version": trader._state_version,
                 "persisted_account_version": snapshot["version"],
             }
+        if self.unified_portfolio_ledger is not None:
+            try:
+                ledger_report = self.unified_portfolio_ledger.audit_integrity()
+                reference_report = self.unified_portfolio_ledger.audit_paper_references(
+                    self.order_state_store, account_key=self.account_key,
+                )
+            except Exception as error:
+                return {
+                    "status": "reconciliation_required",
+                    "reason": f"统一账户账本对账失败：{type(error).__name__}",
+                    "account_key": self.account_key,
+                }
+            if (
+                not isinstance(ledger_report, dict)
+                or ledger_report.get("status") != "healthy"
+                or not isinstance(reference_report, dict)
+                or reference_report.get("status") != "healthy"
+            ):
+                return {
+                    "status": "reconciliation_required",
+                    "reason": "统一账户现金流水与订单/持仓引用未通过对账，禁止新开仓",
+                    "account_key": self.account_key,
+                    "ledger_audit": ledger_report,
+                    "paper_reference_audit": reference_report,
+                }
         return {
             "status": "ready",
             "mode": "paper_only",
             "account_key": self.account_key,
             "account_version": snapshot["version"],
             "active_order_count": 0,
+            "unified_ledger_audit": (
+                "healthy" if self.unified_portfolio_ledger is not None else "not_configured"
+            ),
         }
 
     def refresh_account_from_store(self):
