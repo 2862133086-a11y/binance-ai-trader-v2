@@ -16,6 +16,7 @@ def sample_result(*, bankrupt=False, trade_count=5, net_profit=6.0, drawdown=3.0
                 "total_loss": 10.0 - net_profit if net_profit >= 0 else 2.0 - net_profit,
                 "net_profit": net_profit,
                 "max_drawdown": drawdown,
+                "bankrupt": bankrupt,
             },
             "result": {"bankrupt": bankrupt},
         })
