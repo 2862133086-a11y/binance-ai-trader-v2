@@ -1,0 +1,276 @@
+"""Trend pyramid paper fills committed inside the unified portfolio ledger.
+
+This coordinator deliberately uses the UnifiedPaperPortfolioLedger's database
+and transaction boundary. It never submits orders. All open positions must be
+registered in the shared risk-position registry before a pyramid add is
+considered; incomplete portfolio snapshots fail closed.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import sqlite3
+
+from backend.risk.unified_portfolio_risk import UnifiedPortfolioRiskManager
+from backend.trading.unified_portfolio_ledger import UnifiedPaperPortfolioLedger
+
+
+def _number(value, name, *, positive=False, nonnegative=False):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{name} must be finite numeric")
+    result = float(value)
+    if not math.isfinite(result):
+        raise ValueError(f"{name} must be finite numeric")
+    if positive and result <= 0:
+        raise ValueError(f"{name} must be positive")
+    if nonnegative and result < 0:
+        raise ValueError(f"{name} must be nonnegative")
+    return result
+
+
+class UnifiedPortfolioPyramidLedger:
+    """Atomic paper-only pyramid coordinator sharing the unified ledger DB."""
+
+    def __init__(self, ledger, *, risk_manager=None, feature_enabled=False,
+                 max_add_fraction=0.25, max_add_count=2, clock_ms=None):
+        if not isinstance(ledger, UnifiedPaperPortfolioLedger):
+            raise ValueError("a UnifiedPaperPortfolioLedger instance is required")
+        if not isinstance(feature_enabled, bool):
+            raise ValueError("feature_enabled must be boolean")
+        self.ledger = ledger
+        self.risk_manager = risk_manager or UnifiedPortfolioRiskManager()
+        if not isinstance(self.risk_manager, UnifiedPortfolioRiskManager):
+            raise ValueError("risk_manager must be UnifiedPortfolioRiskManager")
+        self.feature_enabled = feature_enabled
+        self.max_add_fraction = _number(max_add_fraction, "max_add_fraction", positive=True)
+        if self.max_add_fraction > 0.25:
+            raise ValueError("max_add_fraction cannot exceed 0.25")
+        if isinstance(max_add_count, bool) or not isinstance(max_add_count, int) or not 1 <= max_add_count <= 2:
+            raise ValueError("max_add_count must be 1 or 2")
+        self.max_add_count = max_add_count
+        self.clock_ms = clock_ms or ledger._now
+        with ledger._connect() as db:
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS portfolio_risk_positions (
+                    position_id TEXT PRIMARY KEY,
+                    risk_payload_json TEXT NOT NULL,
+                    quantity REAL NOT NULL CHECK(quantity > 0),
+                    average_entry_price REAL NOT NULL CHECK(average_entry_price > 0),
+                    mark_price REAL NOT NULL CHECK(mark_price > 0),
+                    stop_price REAL NOT NULL CHECK(stop_price > 0),
+                    status TEXT NOT NULL CHECK(status IN ('open','closed')),
+                    version INTEGER NOT NULL DEFAULT 0,
+                    updated_at_ms INTEGER NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS portfolio_trend_pyramid_state (
+                    position_id TEXT PRIMARY KEY REFERENCES portfolio_risk_positions(position_id),
+                    add_count INTEGER NOT NULL DEFAULT 0 CHECK(add_count BETWEEN 0 AND 2),
+                    base_notional REAL NOT NULL CHECK(base_notional > 0),
+                    current_notional REAL NOT NULL CHECK(current_notional >= base_notional)
+                );
+                CREATE TABLE IF NOT EXISTS portfolio_trend_pyramid_fills (
+                    fill_id TEXT PRIMARY KEY,
+                    event_id TEXT NOT NULL UNIQUE,
+                    position_id TEXT NOT NULL REFERENCES portfolio_risk_positions(position_id),
+                    payload_hash TEXT NOT NULL,
+                    quantity REAL NOT NULL,
+                    price REAL NOT NULL,
+                    fee_quote REAL NOT NULL,
+                    resulting_version INTEGER NOT NULL,
+                    created_at_ms INTEGER NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS portfolio_pyramid_risk_audits (
+                    event_id TEXT PRIMARY KEY,
+                    position_id TEXT NOT NULL,
+                    risk_snapshot_hash TEXT NOT NULL,
+                    risk_result_json TEXT NOT NULL,
+                    created_at_ms INTEGER NOT NULL
+                );
+                CREATE TRIGGER IF NOT EXISTS portfolio_pyramid_audit_no_update
+                BEFORE UPDATE ON portfolio_pyramid_risk_audits BEGIN
+                    SELECT RAISE(ABORT, 'pyramid risk audits are immutable');
+                END;
+                CREATE TRIGGER IF NOT EXISTS portfolio_pyramid_audit_no_delete
+                BEFORE DELETE ON portfolio_pyramid_risk_audits BEGIN
+                    SELECT RAISE(ABORT, 'pyramid risk audits are immutable');
+                END;
+                CREATE TRIGGER IF NOT EXISTS portfolio_pyramid_fills_no_update
+                BEFORE UPDATE ON portfolio_trend_pyramid_fills BEGIN
+                    SELECT RAISE(ABORT, 'pyramid fills are immutable');
+                END;
+                CREATE TRIGGER IF NOT EXISTS portfolio_pyramid_fills_no_delete
+                BEFORE DELETE ON portfolio_trend_pyramid_fills BEGIN
+                    SELECT RAISE(ABORT, 'pyramid fills are immutable');
+                END;
+            """)
+
+    def register_position(self, *, position_id, risk_position, quantity,
+                          entry_price, mark_price, stop_price, now_ms=None):
+        if not isinstance(position_id, str) or not position_id.strip() or len(position_id) > 128:
+            raise ValueError("position_id invalid")
+        if not isinstance(risk_position, dict):
+            raise ValueError("risk_position must be a complete unified-risk position")
+        qty = _number(quantity, "quantity", positive=True)
+        entry = _number(entry_price, "entry_price", positive=True)
+        mark = _number(mark_price, "mark_price", positive=True)
+        stop = _number(stop_price, "stop_price", positive=True)
+        side = risk_position.get("side")
+        if side not in {"long", "short"}:
+            raise ValueError("risk position side invalid")
+        if (side == "long" and not stop < entry) or (side == "short" and not stop > entry):
+            raise ValueError("initial stop must be on protective side of entry")
+        risk = dict(risk_position)
+        risk["notional_base"] = _number(risk.get("notional_base"), "notional_base", positive=True)
+        risk["margin_required_base"] = _number(risk.get("margin_required_base"), "margin_required_base", positive=True)
+        risk["stop_risk_base"] = _number(risk.get("stop_risk_base"), "stop_risk_base", positive=True)
+        risk["gap_stress_loss_base"] = _number(risk.get("gap_stress_loss_base", 0), "gap_stress_loss_base", nonnegative=True)
+        now = self.clock_ms() if now_ms is None else now_ms
+        if isinstance(now, bool) or not isinstance(now, int) or now <= 0:
+            raise ValueError("now_ms invalid")
+        payload = json.dumps(risk, sort_keys=True, separators=(",", ":"))
+        with self.ledger._transaction() as db:
+            db.execute("""INSERT INTO portfolio_risk_positions
+                (position_id,risk_payload_json,quantity,average_entry_price,mark_price,
+                 stop_price,status,version,updated_at_ms)
+                VALUES(?,?,?,?,?,?,'open',0,?)""",
+                (position_id.strip(), payload, qty, entry, mark, stop, now))
+            notional = risk["notional_base"]
+            db.execute("""INSERT INTO portfolio_trend_pyramid_state
+                (position_id,add_count,base_notional,current_notional)
+                VALUES(?,0,?,?)""", (position_id.strip(), notional, notional))
+        return self.get_position(position_id)
+
+    def get_position(self, position_id):
+        with self.ledger._connect() as db:
+            row = db.execute("""SELECT p.*,s.add_count,s.base_notional,s.current_notional
+                FROM portfolio_risk_positions p JOIN portfolio_trend_pyramid_state s
+                USING(position_id) WHERE position_id=?""", (position_id,)).fetchone()
+        if row is None:
+            return None
+        result = dict(row)
+        result["risk_position"] = json.loads(result.pop("risk_payload_json"))
+        return result
+
+    def apply_add_fill(self, *, position_id, event_id, fill_id, quantity, price,
+                       mark_price, proposed_stop_price, fee_quote,
+                       accrued_costs_quote, margin_increment_base,
+                       account_equity_base, expected_version,
+                       portfolio_snapshot_complete=False, now_ms=None):
+        blocked = {"order_submission_enabled": False, "trading_authorized": False,
+                   "paper_only": True}
+        if not self.feature_enabled:
+            return {"status": "blocked", "reason": "trend_pyramid_feature_disabled", **blocked}
+        if portfolio_snapshot_complete is not True:
+            return {"status": "blocked", "reason": "portfolio_snapshot_incomplete", **blocked}
+        for name, value in (("event_id", event_id), ("fill_id", fill_id)):
+            if not isinstance(value, str) or not value.strip() or len(value) > 128:
+                raise ValueError(f"{name} invalid")
+        qty = _number(quantity, "quantity", positive=True)
+        fill_price = _number(price, "price", positive=True)
+        mark = _number(mark_price, "mark_price", positive=True)
+        proposed_stop = _number(proposed_stop_price, "proposed_stop_price", positive=True)
+        fee = _number(fee_quote, "fee_quote", nonnegative=True)
+        accrued = _number(accrued_costs_quote, "accrued_costs_quote", nonnegative=True)
+        margin_increment = _number(margin_increment_base, "margin_increment_base", positive=True)
+        equity = _number(account_equity_base, "account_equity_base", positive=True)
+        if isinstance(expected_version, bool) or not isinstance(expected_version, int) or expected_version < 0:
+            raise ValueError("expected_version invalid")
+        now = self.clock_ms() if now_ms is None else now_ms
+        if isinstance(now, bool) or not isinstance(now, int) or now <= 0:
+            raise ValueError("now_ms invalid")
+        payload = {
+            "position_id": position_id, "event_id": event_id, "fill_id": fill_id,
+            "quantity": qty, "price": fill_price, "mark_price": mark,
+            "proposed_stop_price": proposed_stop, "fee_quote": fee,
+            "accrued_costs_quote": accrued, "margin_increment_base": margin_increment,
+            "account_equity_base": equity, "expected_version": expected_version,
+        }
+        digest = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        with self.ledger._transaction() as db:
+            duplicate = db.execute("""SELECT payload_hash FROM portfolio_trend_pyramid_fills
+                WHERE event_id=? OR fill_id=?""", (event_id, fill_id)).fetchone()
+            if duplicate:
+                if duplicate["payload_hash"] == digest:
+                    return {"status": "duplicate", "idempotent": True, **blocked}
+                raise ValueError("conflicting duplicate pyramid fill")
+            row = db.execute("""SELECT p.*,s.add_count,s.current_notional
+                FROM portfolio_risk_positions p JOIN portfolio_trend_pyramid_state s
+                USING(position_id) WHERE position_id=?""", (position_id,)).fetchone()
+            if row is None or row["status"] != "open":
+                raise ValueError("open unified risk position not found")
+            if row["version"] != expected_version:
+                raise ValueError("stale unified position version")
+            if row["add_count"] >= self.max_add_count:
+                return {"status": "blocked", "reason": "maximum_add_count_reached", **blocked}
+            risk = json.loads(row["risk_payload_json"])
+            add_notional = qty * fill_price
+            if add_notional > row["current_notional"] * self.max_add_fraction + 1e-9:
+                return {"status": "blocked", "reason": "add_size_exceeds_small_add_limit", **blocked}
+            directional_move = mark - row["average_entry_price"] if risk["side"] == "long" else row["average_entry_price"] - mark
+            if directional_move * row["quantity"] - fee - accrued <= 0:
+                return {"status": "blocked", "reason": "position_must_have_positive_net_unrealized_pnl", **blocked}
+            if risk["side"] == "long":
+                if proposed_stop <= row["stop_price"] or proposed_stop >= mark or fill_price <= proposed_stop:
+                    return {"status": "blocked", "reason": "long_stop_must_tighten_and_remain_protective", **blocked}
+            else:
+                if proposed_stop >= row["stop_price"] or proposed_stop <= mark or fill_price >= proposed_stop:
+                    return {"status": "blocked", "reason": "short_stop_must_tighten_and_remain_protective", **blocked}
+            new_qty = row["quantity"] + qty
+            new_avg = (row["average_entry_price"] * row["quantity"] + fill_price * qty) / new_qty
+            stop_risk = abs(new_avg - proposed_stop) * new_qty
+            new_risk = dict(risk)
+            new_risk["notional_base"] = float(risk["notional_base"]) + add_notional
+            new_risk["margin_required_base"] = float(risk["margin_required_base"]) + margin_increment
+            new_risk["stop_risk_base"] = stop_risk
+            cash_balance, cash_reserved = self.ledger._cash_row(db, "USDT")
+            available = cash_balance - cash_reserved
+            if fee > available:
+                return {"status": "blocked", "reason": "insufficient_available_cash_for_fee", **blocked}
+            risk_rows = db.execute("""SELECT position_id,risk_payload_json FROM portfolio_risk_positions
+                WHERE status='open' AND position_id<>?""", (position_id,)).fetchall()
+            all_positions = [json.loads(item["risk_payload_json"]) for item in risk_rows] + [new_risk]
+            risk_result = self.risk_manager.evaluate(
+                all_positions, equity, available_buying_power_base=float(available - fee),
+            )
+            if not risk_result["allowed"]:
+                return {"status": "blocked", "reason": "unified_portfolio_risk_blocked",
+                        "risk_result": risk_result, **blocked}
+            risk_hash = hashlib.sha256(json.dumps(
+                all_positions, sort_keys=True, separators=(",", ":")
+            ).encode()).hexdigest()
+            event_payload = dict(payload, risk_snapshot_hash=risk_hash,
+                                 risk_result=risk_result, account_id=self.ledger.account_id)
+            claimed = self.ledger._claim_event(db, event_id, "trend_pyramid_paper_fill", event_payload)
+            if not claimed:
+                existing = db.execute(
+                    "SELECT payload_hash FROM portfolio_trend_pyramid_fills WHERE event_id=?",
+                    (event_id,),
+                ).fetchone()
+                if existing and existing["payload_hash"] == digest:
+                    return {"status": "duplicate", "idempotent": True, **blocked}
+                raise ValueError("portfolio event id already used")
+            db.execute("""INSERT INTO portfolio_pyramid_risk_audits
+                (event_id,position_id,risk_snapshot_hash,risk_result_json,created_at_ms)
+                VALUES(?,?,?,?,?)""",
+                (event_id, position_id, risk_hash,
+                 json.dumps(risk_result, sort_keys=True, separators=(",", ":")), now))
+            db.execute("""INSERT INTO portfolio_trend_pyramid_fills
+                (fill_id,event_id,position_id,payload_hash,quantity,price,fee_quote,
+                 resulting_version,created_at_ms) VALUES(?,?,?,?,?,?,?,?,?)""",
+                (fill_id, event_id, position_id, digest, qty, fill_price, fee,
+                 expected_version + 1, now))
+            db.execute("""UPDATE portfolio_risk_positions SET risk_payload_json=?,
+                quantity=?,average_entry_price=?,mark_price=?,stop_price=?,version=version+1,
+                updated_at_ms=? WHERE position_id=? AND version=?""",
+                (json.dumps(new_risk, sort_keys=True, separators=(",", ":")),
+                 new_qty, new_avg, mark, proposed_stop, now, position_id, expected_version))
+            db.execute("""UPDATE portfolio_trend_pyramid_state SET add_count=add_count+1,
+                current_notional=current_notional+? WHERE position_id=?""",
+                (add_notional, position_id))
+            self.ledger._write_cash(db, "USDT", cash_balance - fee, cash_reserved)
+            return {"status": "success", "idempotent": False,
+                    "position": self.get_position(position_id),
+                    "risk_result": risk_result, "risk_snapshot_hash": risk_hash,
+                    "order_submission_enabled": False, "trading_authorized": False,
+                    "paper_only": True}
