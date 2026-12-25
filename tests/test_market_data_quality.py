@@ -2,6 +2,8 @@
 
 import pytest
 
+from backend.market_data.archive_activity_guard import retention_guard
+
 from backend.market_data.borrow_rate_history_store import BorrowRateHistoryStore
 from backend.market_data.funding_arbitrage_history_store import FundingArbitrageHistoryStore
 from backend.market_data.kline_archive import KlineArchiveStore
@@ -194,3 +196,32 @@ def test_quality_report_detects_uncovered_start_and_end_of_requested_range(tmp_p
     codes = {item["code"] for item in result["alerts"]}
     assert "KLINE_RANGE_START_UNCOVERED" in codes
     assert "KLINE_RANGE_END_UNCOVERED" in codes
+
+
+def test_quality_report_holds_activity_lease_during_archive_checks(tmp_path, monkeypatch):
+    import backend.market_data.market_data_quality as quality_module
+
+    stores = make_data(tmp_path)
+    coordination_db = str(tmp_path / "archive-activity.sqlite3")
+    monkeypatch.setattr(
+        quality_module,
+        "DEFAULT_ACTIVITY_LOCK_DATABASE",
+        coordination_db,
+    )
+    original = stores[0].verify_integrity
+    observed = []
+
+    def guarded():
+        try:
+            with retention_guard(coordination_db):
+                pass
+        except RuntimeError as error:
+            if "活动回测/研究任务" not in str(error):
+                raise
+            observed.append(True)
+        return original()
+
+    stores[0].verify_integrity = guarded
+    result = report(stores)
+    assert result["status"] == "healthy"
+    assert observed == [True]
