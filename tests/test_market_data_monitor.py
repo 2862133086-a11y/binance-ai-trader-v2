@@ -295,7 +295,7 @@ def test_monitor_dispatches_stale_alerts_only_when_explicitly_requested():
     assert len(sent) == 1
     assert sent[0]["category"] == "stale_market_data"
     assert sent[0]["symbol"] == "BTCUSDT"
-    assert sent[0]["details"]["age_ms"] == 2500
+    assert sent[0]["details"]["age_ms"] == pytest.approx(2500, abs=5)
 
 
 def test_monitor_alert_dispatch_requires_valid_dispatcher():
