@@ -10,6 +10,7 @@ from backend.trading.paper_order_state import PaperOrderStateStore
 from backend.trading.paper_trader import PaperTrader
 from backend.trading.trading_engine import TradingEngine
 from backend.trading.paper_trading_service import PaperTradingService
+from backend.risk.market_event_filter import MarketEventRiskFilter
 
 
 def make_trending_klines():
@@ -59,7 +60,12 @@ def make_order_book(symbol, mid):
     }
 
 
-def make_service(monkeypatch, price_source=None, order_book_source=None):
+def make_service(
+    monkeypatch,
+    price_source=None,
+    order_book_source=None,
+    market_event_filter=None,
+):
     provider = BinanceKlineProvider()
     klines = make_trending_klines()
 
@@ -104,6 +110,7 @@ def make_service(monkeypatch, price_source=None, order_book_source=None):
                 current_price,
             )
         ),
+        market_event_filter=market_event_filter,
     )
 
     return service, trader
@@ -4247,3 +4254,37 @@ def test_order_execution_alerts_validate_inputs_and_dispatcher(monkeypatch):
             MarketAlertDispatcher(lambda event: None),
             now=float("nan"),
         )
+
+
+
+def test_service_market_event_filter_blocks_before_fetching_execution_quotes(monkeypatch):
+    now_ms = int(time.time() * 1000)
+    event_filter = MarketEventRiskFilter(clock=lambda: now_ms)
+    event_filter.replace_events(
+        [{
+            "event_id": "exchange-market-halt",
+            "event_type": "exchange_announcement",
+            "severity": "critical",
+            "title": "交易所重大系统公告",
+            "start_time_ms": now_ms - 60_000,
+            "end_time_ms": now_ms + 60_000,
+            "symbols": [],
+            "market_wide": True,
+            "source": "test-feed",
+        }],
+        updated_at_ms=now_ms,
+    )
+    calls = []
+    service, trader = make_service(
+        monkeypatch,
+        price_source=lambda symbol: calls.append("price"),
+        order_book_source=lambda symbol: calls.append("book"),
+        market_event_filter=event_filter,
+    )
+
+    result = service.evaluate_symbol("BTCUSDT", execute=True)
+
+    assert result["status"] == "hold"
+    assert "高影响市场事件风险窗口" in result["reasons"][0]
+    assert calls == []
+    assert trader.position is None
