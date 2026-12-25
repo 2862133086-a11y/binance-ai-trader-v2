@@ -801,17 +801,6 @@ def test_stock_perpetual_open_intent_requires_verified_binance_contract_and_risk
     assert store.get_order_intent("paper-main", order.order_id)["payload"] == intent
 
 
-@pytest.mark.parametrize("overrides,match", [
-    ({"classification_evidence": "candidate_only_live_value_unverified"}, "实时exchangeInfo验证"),
-    ({"underlying_subtype": ["ETF"]}, "不在允许范围"),
-    ({"settlement_asset": "USDC"}, "USDT保证金及USDT结算"),
-    ({"contract_status": "PENDING_TRADING"}, "当前不可交易"),
-    ({"leverage": 4, "project_max_leverage": 3}, "人工策略上限"),
-    ({"leverage": 11, "exchange_max_leverage": 10}, "Binance合约档位"),
-    ({"market_gate": {"status": "success", "allowed": False,
-                      "paper_only": True, "automatic_trading_allowed": False}}, "market_gate"),
-    ({"risk_snapshot_sha256": "invalid"}, "risk_snapshot_sha256"),
-])
 def test_stock_perpetual_above_three_x_requires_named_admin_approval(tmp_path):
     store = make_store(tmp_path)
     intent = _tradfi_open_intent(
@@ -841,6 +830,17 @@ def test_stock_perpetual_above_three_x_rejects_missing_admin_approval(tmp_path):
         )
 
 
+@pytest.mark.parametrize("overrides,match", [
+    ({"classification_evidence": "candidate_only_live_value_unverified"}, "实时exchangeInfo验证"),
+    ({"underlying_subtype": ["ETF"]}, "不在允许范围"),
+    ({"settlement_asset": "USDC"}, "USDT保证金及USDT结算"),
+    ({"contract_status": "PENDING_TRADING"}, "当前不可交易"),
+    ({"leverage": 4, "project_max_leverage": 3}, "人工策略上限"),
+    ({"leverage": 11, "exchange_max_leverage": 10}, "Binance合约档位"),
+    ({"market_gate": {"status": "success", "allowed": False,
+                      "paper_only": True, "automatic_trading_allowed": False}}, "market_gate"),
+    ({"risk_snapshot_sha256": "invalid"}, "risk_snapshot_sha256"),
+])
 def test_stock_perpetual_open_intent_fails_closed_on_unverified_or_unsafe_inputs(
     tmp_path, overrides, match
 ):
