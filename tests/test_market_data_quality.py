@@ -180,3 +180,17 @@ def test_quality_report_detects_archive_payload_hash_tampering(tmp_path):
     assert "KLINE_ARCHIVE_HASH_INVALID" in {
         item["code"] for item in result["alerts"]
     }
+
+
+def test_quality_report_detects_uncovered_start_and_end_of_requested_range(tmp_path):
+    stores = make_data(tmp_path)
+    result = report(
+        stores,
+        start_time_ms=BASE - STEP,
+        end_time_ms=END + STEP,
+    )
+
+    assert result["status"] == "error"
+    codes = {item["code"] for item in result["alerts"]}
+    assert "KLINE_RANGE_START_UNCOVERED" in codes
+    assert "KLINE_RANGE_END_UNCOVERED" in codes
