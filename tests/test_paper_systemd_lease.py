@@ -13,3 +13,11 @@ def test_paper_runtime_and_api_units_require_account_lease():
         assert "NoNewPrivileges=true" in content
         assert "ProtectSystem=strict" in content
         assert "ReadWritePaths=/var/lib/binance-ai-trader" in content
+
+
+def test_paper_api_unit_keeps_all_required_supplementary_groups():
+    content = Path("deploy/systemd/binance-paper-api.service").read_text(encoding="utf-8")
+    group_lines = [line for line in content.splitlines() if line.startswith("SupplementaryGroups=")]
+    assert group_lines == [
+        "SupplementaryGroups=binance-funding-research binance-archive-coordination"
+    ]
