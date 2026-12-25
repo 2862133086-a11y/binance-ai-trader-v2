@@ -29,6 +29,17 @@ def test_agg_trade_archive_is_idempotent_and_marks_id_gaps(tmp_path):
     assert store.query_events("BTCUSDT")[-1]["gap_before"] is True
 
 
+
+def test_backfill_clears_previously_unresolved_gap_marker(tmp_path):
+    store = AggTradeArchiveStore(tmp_path / "trades.sqlite3")
+    store.append_events([_event(10)])
+    store.append_events([_event(13)])
+    assert store.query_events("BTCUSDT")[-1]["gap_before"] is True
+    recovered = store.append_events([_event(11), _event(12)])
+    assert recovered["gaps_resolved"] == 1
+    assert store.query_events("BTCUSDT")[-1]["gap_before"] is False
+    assert store.verify_integrity()["valid"] is True
+
 def test_agg_trade_archive_rejects_conflicts_and_out_of_order_batch(tmp_path):
     store = AggTradeArchiveStore(tmp_path / "trades.sqlite3")
     store.append_events([_event(10)])
