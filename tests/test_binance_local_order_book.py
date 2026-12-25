@@ -73,7 +73,7 @@ def test_order_book_buffers_and_bridges_rest_snapshot_then_applies_diffs():
     assert result["status"] == "synchronized"
     assert result["last_update_id"] == 102
     assert result["bids"] == [["99.00", "4"], ["98.00", "1"]]
-    assert result["asks"] == [["101.00", "3"]]
+    assert result["asks"] == [["101.00", "3"], ["102.00", "5"]]
     assert result["automatic_trading_allowed"] is False
 
 
