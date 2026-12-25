@@ -21,6 +21,13 @@ def _valid_number(value):
 def _validate_scenarios(signals, scenarios):
     if not isinstance(signals, list):
         raise ValueError("signals必须是列表")
+    for signal_index, signal in enumerate(signals):
+        if not isinstance(signal, dict):
+            raise ValueError(f"第{signal_index}条回测信号格式无效")
+        if not _valid_number(signal.get("notional_usdt")) or signal["notional_usdt"] <= 0:
+            raise ValueError(f"第{signal_index}条回测信号名义金额无效")
+        if not _valid_number(signal.get("predicted_funding_rate")):
+            raise ValueError(f"第{signal_index}条预测资金费率无效")
     if not isinstance(scenarios, list) or not scenarios:
         raise ValueError("scenarios必须是非空列表")
     if len(scenarios) > 20:
@@ -299,6 +306,8 @@ def _scenario_result(
             "minimum_fill_notional_usdt": scenario[
                 "minimum_fill_notional_usdt"
             ],
+            "leg_failure_cases": scenario["leg_failure_cases"],
+            "effective_slippage_rate": scenario_slippage,
         },
         "initial_balance": round(float(initial_balance), 8),
         "final_balance": round(balance, 8),
