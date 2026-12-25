@@ -460,6 +460,13 @@ class PaperTradingService:
         """返回行情质量、各交易对新鲜度和陈旧数据告警。"""
         return self.market_data_monitor.snapshot(now_ms=now_ms)
 
+    def dispatch_market_data_alerts(self, dispatcher, now_ms=None):
+        """显式分发行情监控告警；健康快照和只读查询不会触发通知。"""
+        return self.market_data_monitor.dispatch_alerts(
+            dispatcher,
+            now_ms=now_ms,
+        )
+
     def close(self):
         """先封闭服务生命周期，再停止持仓保护和租约心跳；不修改账户或订单。"""
         with self._position_guard_lock:
