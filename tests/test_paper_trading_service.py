@@ -67,6 +67,7 @@ def make_service(
     market_event_filter=None,
     spot_price_source=None,
     cross_source_price_guard=None,
+    account_key=None,
 ):
     provider = BinanceKlineProvider()
     klines = make_trending_klines()
@@ -115,6 +116,7 @@ def make_service(
         spot_price_source=spot_price_source,
         cross_source_price_guard=cross_source_price_guard,
         market_event_filter=market_event_filter,
+        account_key=account_key,
     )
 
     return service, trader
@@ -1671,6 +1673,7 @@ def test_full_execution_is_blocked_when_recovery_finds_active_order(monkeypatch)
         monkeypatch,
         price_source=lambda symbol: calls.append("ticker"),
         order_book_source=lambda symbol: calls.append("order_book"),
+        account_key=f"cross-source-{time.time_ns()}",
     )
     service.order_state_store.register_order_with_intent(
         "startup-active-order", "BTCUSDT", "BUY", 0.01,
@@ -4331,6 +4334,7 @@ def test_service_fails_closed_when_optional_spot_source_fails(monkeypatch):
             "symbol": symbol,
             "message": "spot source unavailable",
         },
+        account_key=f"cross-source-{time.time_ns()}",
     )
 
     result = service.evaluate_symbol("BTCUSDT", execute=True)
