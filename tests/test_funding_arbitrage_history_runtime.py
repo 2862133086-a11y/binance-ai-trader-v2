@@ -1,5 +1,7 @@
 import pytest
 
+from backend.market_data.archive_activity_guard import retention_guard
+
 from backend.market_data.funding_arbitrage_history_runtime import (
     FundingHistoryArchiveConfig,
     FundingHistoryArchiveRuntime,
@@ -270,3 +272,38 @@ def test_archive_runtime_run_forever_is_bounded_for_tests(tmp_path):
     assert result["status"] == "stopped"
     assert result["cycles"] == 1
     assert result["execution_enabled"] is False
+
+
+def test_funding_history_archive_cycle_holds_activity_lease(tmp_path, monkeypatch):
+    import backend.market_data.funding_arbitrage_history_runtime as runtime_module
+
+    coordination_db = str(tmp_path / "archive-activity.sqlite3")
+    monkeypatch.setattr(runtime_module, "DEFAULT_ACTIVITY_LOCK_DATABASE", coordination_db)
+    now_ms = 1_800_000_000_000
+    store = FundingArbitrageHistoryStore(tmp_path / "funding.sqlite3")
+    original = store.latest_settlement_event
+    observed = []
+
+    def guarded(symbol):
+        with pytest.raises(RuntimeError, match="活动回测/研究任务"):
+            with retention_guard(coordination_db):
+                pass
+        observed.append(True)
+        return original(symbol)
+
+    store.latest_settlement_event = guarded
+    runtime = FundingHistoryArchiveRuntime(
+        make_config(tmp_path),
+        history_store=store,
+        fetcher=lambda *_args, **_kwargs: {
+            "status": "success", "data": [], "has_more": False,
+            "next_start_time_ms": None,
+        },
+        clock_ms=lambda: now_ms,
+    )
+    try:
+        result = runtime.run_once()
+        assert result["status"] == "success"
+        assert observed == [True]
+    finally:
+        store.close()
