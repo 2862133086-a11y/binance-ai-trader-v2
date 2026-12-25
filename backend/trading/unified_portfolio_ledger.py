@@ -159,6 +159,14 @@ class UnifiedPaperPortfolioLedger:
                     reservation_id TEXT NOT NULL,
                     created_at_ms INTEGER NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS portfolio_arbitrage_closures (
+                    pair_id TEXT PRIMARY KEY,
+                    event_id TEXT NOT NULL UNIQUE,
+                    spot_closed_notional TEXT NOT NULL,
+                    perpetual_closed_notional TEXT NOT NULL,
+                    cash_flows_json TEXT NOT NULL,
+                    created_at_ms INTEGER NOT NULL
+                );
                 CREATE TRIGGER IF NOT EXISTS portfolio_events_no_update
                 BEFORE UPDATE ON portfolio_events BEGIN
                     SELECT RAISE(ABORT, 'portfolio events are immutable');
@@ -831,6 +839,146 @@ class UnifiedPaperPortfolioLedger:
             "status": status, "pair_id": pair_id,
             "spot_filled": str(spot), "perpetual_filled": str(perp),
             "leg_mismatch": str(mismatch), "paper_only": True,
+        }
+
+    def close_arbitrage_pair(
+        self,
+        event_id: str,
+        *,
+        pair_id: str,
+        spot_closed_notional: str | int | Decimal,
+        perpetual_closed_notional: str | int | Decimal,
+        cash_flows: list[dict],
+    ) -> dict:
+        """Atomically close both simulated legs, book net cash flows and release unused reserve.
+
+        Each cash flow requires event_id, amount, flow_type and reference_id.
+        This is a full-close operation; partial unwinds remain open and require
+        reconciliation rather than being silently treated as closed.
+        """
+        event_id = _event_id(event_id)
+        if not isinstance(pair_id, str) or not pair_id.strip() or len(pair_id) > 128:
+            raise ValueError("pair_id is invalid")
+        pair_id = pair_id.strip()
+        spot_closed = _decimal(spot_closed_notional, "spot_closed_notional", positive=True)
+        perp_closed = _decimal(perpetual_closed_notional, "perpetual_closed_notional", positive=True)
+        if not isinstance(cash_flows, list) or len(cash_flows) > 20:
+            raise ValueError("cash_flows must be a list with at most 20 items")
+        normalized_flows = []
+        allowed_types = {"funding_income", "trading_fee", "realized_pnl", "borrow_cost"}
+        seen_ids = {event_id}
+        for index, flow in enumerate(cash_flows):
+            if not isinstance(flow, dict):
+                raise ValueError(f"cash_flows[{index}] must be an object")
+            flow_event_id = _event_id(flow.get("event_id"))
+            if flow_event_id in seen_ids:
+                raise ValueError("cash flow event IDs must be unique")
+            seen_ids.add(flow_event_id)
+            amount = _decimal(flow.get("amount"), f"cash_flows[{index}].amount")
+            if amount == 0:
+                raise ValueError("cash flow amount cannot be zero")
+            flow_type = flow.get("flow_type")
+            if flow_type not in allowed_types:
+                raise ValueError("unsupported arbitrage close cash flow type")
+            reference_id = flow.get("reference_id")
+            if not isinstance(reference_id, str) or not reference_id.strip() or len(reference_id) > 128:
+                raise ValueError("cash flow reference_id is invalid")
+            normalized_flows.append({
+                "event_id": flow_event_id,
+                "amount": str(amount),
+                "flow_type": flow_type,
+                "reference_id": reference_id.strip(),
+            })
+        payload = {
+            "pair_id": pair_id,
+            "spot_closed_notional": str(spot_closed),
+            "perpetual_closed_notional": str(perp_closed),
+            "cash_flows": normalized_flows,
+        }
+        with self._transaction() as db:
+            if self._existing_event_matches(db, event_id, payload):
+                existing = db.execute(
+                    "SELECT pair_id FROM portfolio_arbitrage_closures WHERE pair_id=? AND event_id=?",
+                    (pair_id, event_id),
+                ).fetchone()
+                if existing is not None:
+                    return {"status": "duplicate", "pair_id": pair_id, "paper_only": True}
+                raise ValueError("close event exists without durable closure record")
+            pair = db.execute(
+                "SELECT reservation_id,max_leg_mismatch,spot_filled,perpetual_filled,status "
+                "FROM portfolio_arbitrage_pairs WHERE pair_id=?",
+                (pair_id,),
+            ).fetchone()
+            if pair is None or pair["status"] not in {"opening", "balanced", "imbalanced"}:
+                raise ValueError("arbitrage pair is missing or already terminal")
+            spot_filled = Decimal(pair["spot_filled"])
+            perp_filled = Decimal(pair["perpetual_filled"])
+            if spot_filled <= 0 or perp_filled <= 0:
+                raise ValueError("both legs must have exposure before full close")
+            tolerance = Decimal(pair["max_leg_mismatch"])
+            if (
+                abs(spot_closed - spot_filled) / spot_filled > tolerance
+                or abs(perp_closed - perp_filled) / perp_filled > tolerance
+            ):
+                raise ValueError("close notionals do not fully cover both recorded legs")
+            reservation = db.execute(
+                "SELECT currency,remaining,status FROM portfolio_reservations WHERE reservation_id=?",
+                (pair["reservation_id"],),
+            ).fetchone()
+            if reservation is None:
+                raise ValueError("arbitrage pair reservation is missing")
+            remaining = Decimal(reservation["remaining"])
+            balance, reserved = self._cash_row(db, reservation["currency"])
+            if remaining > 0:
+                if reservation["status"] != "open" or remaining > reserved:
+                    raise ValueError("arbitrage reservation invariant violated")
+                reserved -= remaining
+                db.execute(
+                    "UPDATE portfolio_reservations SET remaining='0',status='released' WHERE reservation_id=?",
+                    (pair["reservation_id"],),
+                )
+            running_balance = balance
+            for flow in normalized_flows:
+                flow_payload = {
+                    "asset_class": "crypto",
+                    "currency": reservation["currency"],
+                    "amount": flow["amount"],
+                    "flow_type": flow["flow_type"],
+                    "reference_id": flow["reference_id"],
+                    "pair_id": pair_id,
+                }
+                if self._existing_event_matches(db, flow["event_id"], flow_payload):
+                    raise ValueError("close cash flow event was already used outside this close")
+                running_balance += Decimal(flow["amount"])
+                if running_balance < reserved:
+                    raise ValueError("close cash flows would violate shared cash/reservation invariant")
+                audit_payload = {
+                    **flow_payload,
+                    "balance_before": str(running_balance - Decimal(flow["amount"])),
+                    "balance_after": str(running_balance),
+                }
+                self._claim_event(
+                    db, flow["event_id"], "cash_flow", flow_payload,
+                    audit_payload=audit_payload,
+                )
+            closure_hash, _ = self._payload_hash(payload)
+            if not self._claim_event(db, event_id, "arbitrage_pair_closed", payload):
+                raise ValueError("close event could not be claimed")
+            db.execute(
+                "INSERT INTO portfolio_arbitrage_closures(pair_id,event_id,spot_closed_notional,perpetual_closed_notional,cash_flows_json,created_at_ms) VALUES(?,?,?,?,?,?)",
+                (pair_id, event_id, str(spot_closed), str(perp_closed), json.dumps(normalized_flows, sort_keys=True, separators=(",", ":")), self._now()),
+            )
+            self._write_cash(db, reservation["currency"], running_balance, reserved)
+            db.execute(
+                "UPDATE portfolio_arbitrage_pairs SET status='closed',updated_at_ms=? WHERE pair_id=?",
+                (self._now(), pair_id),
+            )
+        return {
+            "status": "closed",
+            "pair_id": pair_id,
+            "released_reserve": str(remaining),
+            "cash_flow_count": len(normalized_flows),
+            "paper_only": True,
         }
 
     def cancel_arbitrage_pair(self, event_id: str, *, pair_id: str, reason: str) -> dict:
