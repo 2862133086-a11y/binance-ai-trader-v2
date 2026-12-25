@@ -2021,13 +2021,17 @@ class PaperOrderStateStore:
             raise ValueError("event_id无效")
         increment = _number(fill_quantity, "fill_quantity")
         price = _number(fill_price, "fill_price")
-        digest = hashlib.sha256(json.dumps({
+        digest_payload = {
             "account_key": key,
             "order_id": order_id,
             "fill_quantity": increment,
             "fill_price": price,
-            "unified_pyramid_fill": unified_pyramid_fill,
-        }, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        }
+        if unified_pyramid_fill is not None:
+            digest_payload["unified_pyramid_fill"] = unified_pyramid_fill
+        digest = hashlib.sha256(json.dumps(
+            digest_payload, sort_keys=True, separators=(",", ":")
+        ).encode()).hexdigest()
         with self._connect() as db:
             # 同一只读事务保证账户快照和订单来自同一个SQLite一致性视图。
             db.execute("BEGIN")
