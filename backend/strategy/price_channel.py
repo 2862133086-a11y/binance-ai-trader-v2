@@ -57,14 +57,21 @@ def analyze_price_channel(
     """
     if not isinstance(klines, list):
         raise ValueError("klines must be a list")
+    for name, value in (
+        ("left", left), ("right", right), ("atr_period", atr_period),
+        ("min_touches_per_side", min_touches_per_side),
+    ):
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            raise ValueError(f"{name} must be a positive integer")
     if len(klines) < max(atr_period + 2, left + right + 5):
-        return {"status": "warmup", "signal": "none", "reason": "insufficient candles"}
+        return {
+            "status": "warmup", "signal": "none",
+            "reason": "insufficient candles", "lookahead_safe": True,
+            "executable_signal": False,
+        }
     for index, candle in enumerate(klines):
         if not validate_kline(candle):
             raise ValueError(f"invalid OHLCV at candle {index}")
-    for name, value in (("atr_period", atr_period), ("min_touches_per_side", min_touches_per_side)):
-        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-            raise ValueError(f"{name} must be a positive integer")
     for name, value in (
         ("touch_tolerance_atr", touch_tolerance_atr),
         ("parallel_slope_tolerance_atr", parallel_slope_tolerance_atr),
@@ -79,26 +86,26 @@ def analyze_price_channel(
     highs = [p for p in pivots["swing_highs"] if p["confirmed_at"] < last_index]
     lows = [p for p in pivots["swing_lows"] if p["confirmed_at"] < last_index]
     if len(highs) < min_touches_per_side or len(lows) < min_touches_per_side:
-        return {"status": "warmup", "signal": "none", "reason": "not enough confirmed pivots"}
+        return {"status": "warmup", "signal": "none", "reason": "not enough confirmed pivots", "lookahead_safe": True, "executable_signal": False}
 
     upper = _regression(highs)
     lower = _regression(lows)
     if upper is None or lower is None:
-        return {"status": "warmup", "signal": "none", "reason": "pivot regression unavailable"}
+        return {"status": "warmup", "signal": "none", "reason": "pivot regression unavailable", "lookahead_safe": True, "executable_signal": False}
     upper_slope, upper_intercept = upper
     lower_slope, lower_intercept = lower
     atr = _atr(klines, atr_period)
     if not math.isfinite(atr) or atr <= 0:
-        return {"status": "invalid", "signal": "none", "reason": "ATR unavailable"}
+        return {"status": "invalid", "signal": "none", "reason": "ATR unavailable", "lookahead_safe": True, "executable_signal": False}
 
     slope_gap = abs(upper_slope - lower_slope)
     if slope_gap > parallel_slope_tolerance_atr * atr:
-        return {"status": "no_channel", "signal": "none", "reason": "channel boundaries are not parallel"}
+        return {"status": "no_channel", "signal": "none", "reason": "channel boundaries are not parallel", "lookahead_safe": True, "executable_signal": False}
 
     upper_now = upper_slope * last_index + upper_intercept
     lower_now = lower_slope * last_index + lower_intercept
     if not all(math.isfinite(v) for v in (upper_now, lower_now)) or upper_now <= lower_now:
-        return {"status": "no_channel", "signal": "none", "reason": "channel boundaries invalid or crossed"}
+        return {"status": "no_channel", "signal": "none", "reason": "channel boundaries invalid or crossed", "lookahead_safe": True, "executable_signal": False}
 
     upper_touches = sum(
         abs(p["price"] - (upper_slope * p["index"] + upper_intercept)) <= touch_tolerance_atr * atr
@@ -109,7 +116,7 @@ def analyze_price_channel(
         for p in lows
     )
     if upper_touches < min_touches_per_side or lower_touches < min_touches_per_side:
-        return {"status": "forming", "signal": "none", "reason": "insufficient independent boundary touches"}
+        return {"status": "forming", "signal": "none", "reason": "insufficient independent boundary touches", "lookahead_safe": True, "executable_signal": False}
 
     mean_slope = (upper_slope + lower_slope) / 2
     if abs(mean_slope) <= flat_slope_atr * atr:
