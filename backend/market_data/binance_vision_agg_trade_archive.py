@@ -9,6 +9,10 @@ import math
 import zipfile
 from urllib.request import urlopen
 
+from backend.market_data.archive_activity_guard import (
+    DEFAULT_ACTIVITY_LOCK_DATABASE,
+    activity_lease,
+)
 from backend.market_data.agg_trade_archive import AggTradeArchiveStore
 
 BASE_URL = "https://data.binance.vision/data/futures/um/monthly/aggTrades"
@@ -84,7 +88,7 @@ def _parse_row(row, symbol, line_number):
     }
 
 
-def import_monthly_agg_trades_zip(
+def _import_monthly_agg_trades_zip(
     payload, symbol, *, store=None, database_path="data/agg_trade_history.sqlite3",
     batch_size=DEFAULT_BATCH_SIZE,
     max_uncompressed_bytes=MAX_UNCOMPRESSED_BYTES,
@@ -174,6 +178,26 @@ def import_monthly_agg_trades_zip(
         "first_trade_id": first_id, "last_trade_id": last_id,
         "sha256": source_hash,
     }
+
+
+def import_monthly_agg_trades_zip(
+    payload, symbol, *, store=None, database_path="data/agg_trade_history.sqlite3",
+    batch_size=DEFAULT_BATCH_SIZE,
+    max_uncompressed_bytes=MAX_UNCOMPRESSED_BYTES,
+    max_rows=MAX_ROWS,
+    activity_lock_database=DEFAULT_ACTIVITY_LOCK_DATABASE,
+):
+    """在流式解压和所有有界批次写入期间登记活动租约。"""
+    with activity_lease(
+        activity_lock_database,
+        "binance-vision-agg-trade-month-import",
+    ):
+        return _import_monthly_agg_trades_zip(
+            payload, symbol, store=store, database_path=database_path,
+            batch_size=batch_size,
+            max_uncompressed_bytes=max_uncompressed_bytes,
+            max_rows=max_rows,
+        )
 
 
 def archive_monthly_agg_trades(
