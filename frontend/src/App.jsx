@@ -578,10 +578,10 @@ export default function App() {
                         </label>
                       </div>
                       <div className="admin-buttons">
-                        <button disabled={busy || researchBusyJob === job.job_id || !adminKey.trim()} onClick={() => approveResearchJob(job.job_id)}>
+                        <button disabled={busy || Boolean(researchBusyJob) || !adminKey.trim()} onClick={() => approveResearchJob(job.job_id)}>
                           {researchBusyJob === job.job_id ? "处理中…" : "批准进入回测"}
                         </button>
-                        <button className="button-danger" disabled={busy || researchBusyJob === job.job_id || !adminKey.trim()} onClick={() => rejectResearchJob(job.job_id)}>
+                        <button className="button-danger" disabled={busy || Boolean(researchBusyJob) || !adminKey.trim()} onClick={() => rejectResearchJob(job.job_id)}>
                           拒绝
                         </button>
                       </div>
