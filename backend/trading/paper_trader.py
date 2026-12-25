@@ -1764,6 +1764,7 @@ class PaperTrader:
             raise ValueError("实时行情价格必须大于零")
 
         p = self.position
+        was_daily_halted = self.account_risk_manager.daily_halted
         self.account_risk_manager.record_equity(
             self._estimate_liquidation_equity(
                 self.balance, p, market_price,
@@ -1784,6 +1785,18 @@ class PaperTrader:
                 close_reason = "take_profit"
 
         if close_reason is None:
+            if (
+                not was_daily_halted
+                and self.account_risk_manager.daily_halted
+            ):
+                # Persist the sticky daily halt once when unrealized loss or
+                # incomplete cross-day attribution first trips the breaker.
+                self._persist_state(
+                    balance=self.balance,
+                    position=p,
+                    history=self.history,
+                    bankrupt=self.bankrupt,
+                )
             return None
 
         order_metadata = {}
