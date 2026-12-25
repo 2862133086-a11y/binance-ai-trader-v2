@@ -71,11 +71,16 @@ def test_explicit_retry_creates_new_attempt_and_preserves_original_failure(tmp_p
         log(event())
     original = log.list_events(delivery_status="failed")[0]
 
-    retried = log.retry_failed(original["id"])
+    retried = log.retry_failed(original["id"], actor="risk-operator")
 
     assert retried["status"] == "retried"
     assert retried["original_event_id"] == original["id"]
     assert retried["retry_event_id"] != original["id"]
+    assert retried["actor"] == "risk-operator"
+    operations = log.list_retry_operations(original["id"])
+    assert operations[0]["actor"] == "risk-operator"
+    assert operations[0]["status"] == "delivered"
+    assert operations[0]["retry_event_id"] == retried["retry_event_id"]
     rows = log.list_events()
     assert len(rows) == 2
     assert {row["delivery_status"] for row in rows} == {"failed", "delivered"}
