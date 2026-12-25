@@ -283,6 +283,9 @@ export default function App() {
   };
 
   const approveResearchJob = async (jobId) => {
+    if (!window.confirm("确认批准该研究作业进入样本外回测？此操作不会晋级策略、部署或下单。")) {
+      return;
+    }
     const form = researchForms[jobId] || {};
     const candidateVersion = Number(form.candidate_version);
     if (
@@ -352,6 +355,7 @@ export default function App() {
     setResearchJobs([]);
     setResearchForms({});
     setResearchError("");
+    setResearchLoading(false);
     setResearchBusyJob("");
     setAdminKey("");
     setReadKey("");
