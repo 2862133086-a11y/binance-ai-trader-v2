@@ -3,6 +3,7 @@ import pytest
 from backend.risk.tradfi_perpetual_risk import (
     build_conservative_tiers_from_contract_info,
     evaluate_tradfi_position_risk,
+    normalize_funding_info,
 )
 
 
@@ -30,6 +31,13 @@ def _risk(**overrides):
         "margin_tier_source": "sanitized_exchange_account_bracket_fixture",
         "fee_source": "explicit_paper_assumption",
         "funding_source": "official_funding_rate_snapshot",
+        "funding_info": {
+            "status": "success", "symbol": "NVDAUSDT",
+            "funding_rate_cap": 0.02, "funding_rate_floor": -0.02,
+            "funding_interval_hours": 8,
+            "source": "binance_public_funding_info",
+            "observed_at_ms": 1800000000000,
+        },
         "inputs_as_of_ms": 1800000000000,
     }
     values.update(overrides)
@@ -216,3 +224,50 @@ def test_public_contract_info_without_usdm_symbol_type_is_rejected():
     )
     assert result["status"] == "rejected"
     assert "USD-M" in result["reason"]
+
+
+def test_public_funding_info_normalizes_per_contract_cap_floor_and_interval():
+    result = normalize_funding_info(
+        [{
+            "symbol": "NVDAUSDT",
+            "adjustedFundingRateCap": "0.02",
+            "adjustedFundingRateFloor": "-0.02",
+            "fundingIntervalHours": 8,
+            "disclaimer": False,
+        }],
+        symbol="NVDAUSDT",
+        observed_at_ms=1800000000000,
+    )
+    assert result["status"] == "success"
+    assert result["funding_rate_cap"] == 0.02
+    assert result["funding_rate_floor"] == -0.02
+    assert result["funding_interval_hours"] == 8
+    assert result["source"] == "binance_public_funding_info"
+
+
+@pytest.mark.parametrize("payload", [
+    [{"symbol": "OTHERUSDT", "adjustedFundingRateCap": "0.02",
+      "adjustedFundingRateFloor": "-0.02", "fundingIntervalHours": 8}],
+    [{"symbol": "NVDAUSDT", "adjustedFundingRateCap": "0.02",
+      "adjustedFundingRateFloor": "-0.02", "fundingIntervalHours": 0}],
+    [{"symbol": "NVDAUSDT", "adjustedFundingRateCap": "-0.02",
+      "adjustedFundingRateFloor": "-0.02", "fundingIntervalHours": 8}],
+])
+def test_public_funding_info_invalid_records_fail_closed(payload):
+    result = normalize_funding_info(
+        payload, symbol="NVDAUSDT", observed_at_ms=1800000000000,
+    )
+    assert result["status"] == "rejected"
+    assert result["automatic_trading_allowed"] is False
+
+
+def test_risk_model_rejects_missing_stale_or_over_cap_funding_info():
+    assert _risk(funding_info=None)["status"] == "rejected"
+    stale = {
+        "status": "success", "symbol": "NVDAUSDT",
+        "funding_rate_cap": 0.02, "funding_rate_floor": -0.02,
+        "funding_interval_hours": 8, "source": "binance_public_funding_info",
+        "observed_at_ms": 1,
+    }
+    assert _risk(funding_info=stale)["status"] == "rejected"
+    assert _risk(funding_rate=0.03)["status"] == "rejected"
