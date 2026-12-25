@@ -89,3 +89,47 @@ def test_missing_or_invalid_source_and_risk_inputs_fail_closed(overrides):
     assert result["status"] == "rejected"
     assert result["allowed"] is False
     assert result["automatic_trading_allowed"] is False
+
+
+def test_official_funding_history_regular_and_special_events_are_accounted_separately():
+    events = [
+        {
+            "symbol": "NVDAUSDT", "fundingRate": "0.001",
+            "fundingTime": 1800000000000, "markPrice": "100",
+            "rateType": "Regular",
+        },
+        {
+            "symbol": "NVDAUSDT", "fundingRate": "-0.002",
+            "fundingTime": 1800000288000, "markPrice": "110",
+            "rateType": "Special",
+        },
+    ]
+    long = _risk(funding_events=events)
+    short = _risk(side="short", funding_events=events)
+    assert long["funding_method"] == "official_funding_rate_history_events"
+    assert long["funding_event_count"] == 2
+    assert long["funding_rate_type_counts"] == {"Regular": 1, "Special": 1}
+    assert long["funding_cash_flow_estimate"] > 0
+    assert short["funding_cash_flow_estimate"] < 0
+
+
+def test_official_funding_events_reject_wrong_symbol_order_and_unknown_rate_type():
+    wrong_symbol = [{
+        "symbol": "OTHERUSDT", "fundingRate": "0.001",
+        "fundingTime": 1800000000000, "markPrice": "100",
+        "rateType": "Regular",
+    }]
+    result = _risk(funding_events=wrong_symbol)
+    assert result["status"] == "rejected"
+    assert result["allowed"] is False
+    duplicate_time = [
+        {"symbol": "NVDAUSDT", "fundingRate": "0.001", "fundingTime": 1800000000000, "markPrice": "100", "rateType": "Regular"},
+        {"symbol": "NVDAUSDT", "fundingRate": "0.001", "fundingTime": 1800000000000, "markPrice": "100", "rateType": "Special"},
+    ]
+    assert _risk(funding_events=duplicate_time)["status"] == "rejected"
+    unknown_type = [{
+        "symbol": "NVDAUSDT", "fundingRate": "0.001",
+        "fundingTime": 1800000000000, "markPrice": "100",
+        "rateType": "Unexpected",
+    }]
+    assert _risk(funding_events=unknown_type)["status"] == "rejected"
