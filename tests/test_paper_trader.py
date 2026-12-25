@@ -1835,3 +1835,32 @@ def test_legacy_loss_state_without_prior_risk_fails_closed():
             entry_price=100, stop_loss=95,
         )
     assert trader.position is None
+
+
+def test_prior_trade_risk_survives_restart_and_blocks_risk_escalation(tmp_path):
+    store = PaperOrderStateStore(tmp_path / "prior-risk.sqlite3")
+    trader = PaperTrader(
+        initial_balance=200, fee_rate=0.001, slippage_rate=0.0005,
+        state_store=store, account_key="prior-risk",
+    )
+    trader.open_position(
+        symbol="BTCUSDT", side="long", quantity=0.1,
+        entry_price=100, stop_loss=95,
+    )
+    first_risk = trader.account_risk_manager.last_approved_trade_risk
+    assert first_risk is not None
+    trader.close_position(exit_price=94, reason="manual")
+
+    restored = PaperTrader(
+        initial_balance=200, fee_rate=0.001, slippage_rate=0.0005,
+        state_store=PaperOrderStateStore(store.database_path),
+        account_key="prior-risk",
+    )
+    assert restored.account_risk_manager.consecutive_losses == 1
+    assert restored.account_risk_manager.last_approved_trade_risk == pytest.approx(first_risk)
+    with pytest.raises(ValueError, match="连续亏损后的仓位风险限制"):
+        restored.open_position(
+            symbol="BTCUSDT", side="long", quantity=0.1,
+            entry_price=100, stop_loss=94,
+        )
+    assert restored.position is None
