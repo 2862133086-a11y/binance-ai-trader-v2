@@ -293,3 +293,47 @@ def test_equity_3x_is_only_allowed_when_all_risk_gates_pass():
     )
     assert result["allowed"] is True
 
+
+
+def test_canonical_us_equity_perpetual_asset_class_is_supported():
+    manager = UnifiedPortfolioRiskManager(
+        UnifiedPortfolioRiskLimits(
+            max_total_gross_exposure_fraction=0.6,
+            max_equity_gross_exposure_fraction=0.6,
+            max_total_stop_risk_fraction=0.02,
+            max_equity_stop_risk_fraction=0.02,
+        )
+    )
+    equity_perp = position(
+        "us_equity_perp", "NVDAUSDT", quote_currency="USDT",
+        notional_base=40, margin_required_base=40, stop_risk_base=1,
+    )
+    result = manager.evaluate(
+        [equity_perp], account_equity=100, available_buying_power_base=100,
+    )
+    assert result["allowed"] is True
+    assert result["positions"][0]["asset_class"] == "us_equity_perp"
+    assert result["metrics"]["equity_gross_exposure_base"] == 40
+
+
+def test_canonical_equity_perp_remains_mutually_exclusive_with_altcoins():
+    manager = UnifiedPortfolioRiskManager(
+        UnifiedPortfolioRiskLimits(
+            max_positions=2,
+            max_total_gross_exposure_fraction=0.6,
+            max_crypto_gross_exposure_fraction=0.3,
+            max_equity_gross_exposure_fraction=0.3,
+            max_total_stop_risk_fraction=0.02,
+            max_crypto_stop_risk_fraction=0.02,
+            max_equity_stop_risk_fraction=0.02,
+        )
+    )
+    result = manager.evaluate(
+        [
+            position("crypto", "DOGEUSDT", is_altcoin=True, notional_base=10, stop_risk_base=0.1),
+            position("us_equity_perp", "NVDAUSDT", quote_currency="USDT", notional_base=10, stop_risk_base=0.1),
+        ],
+        account_equity=100, available_buying_power_base=100,
+    )
+    assert "equity_altcoin_mutual_exclusion" in result["breaches"]
+    assert result["allowed"] is False
