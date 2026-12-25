@@ -621,3 +621,98 @@ def test_cash_flow_rejects_unknown_arbitrage_pair_reference(tmp_path):
     assert bridge.snapshot()["cash"]["USDT"]["balance"] == "200"
     with pytest.raises(ValueError, match="does not exist"):
         bridge.ledger.get_event("orphan-pair-funding")
+
+
+def test_pair_direction_metadata_is_durable_and_restored_with_fill_evidence(tmp_path):
+    bridge = make_bridge(tmp_path)
+    bridge.reserve_pair_entry(
+        reservation_event_id="direction-reserve",
+        pair_event_id="direction-create",
+        reservation_id="direction-order",
+        pair_id="direction-pair",
+        symbol="BTCUSDT",
+        amount="100",
+    )
+    recorded = bridge.set_pair_direction(
+        event_id="direction-meta",
+        pair_id="direction-pair",
+        strategy_direction="spot_long_perpetual_short",
+    )
+    assert recorded["status"] == "recorded"
+    assert recorded["spot_side"] == "BUY"
+    assert recorded["perpetual_side"] == "SELL"
+    bridge.record_leg_fill(
+        event_id="direction-spot-fill",
+        pair_id="direction-pair",
+        leg="spot",
+        fill_id="direction-spot-fill-id",
+        notional="50",
+        cash_consumption="50",
+        quantity="0.0005",
+        average_price="100000",
+    )
+
+    restarted = FundingArbitrageUnifiedLedger(
+        UnifiedPaperPortfolioLedger(tmp_path / "unified.sqlite3")
+    )
+    state = restarted.get_pair_state(pair_id="direction-pair")
+    assert state["pair_metadata"]["strategy_direction"] == "spot_long_perpetual_short"
+    assert state["pair_metadata"]["spot_side"] == "BUY"
+    assert state["pair_metadata"]["perpetual_side"] == "SELL"
+    assert state["fill_details"][0]["quantity"] == "0.0005"
+
+
+def test_pair_direction_metadata_rejects_invalid_or_late_direction(tmp_path):
+    bridge = make_bridge(tmp_path)
+    bridge.reserve_pair_entry(
+        reservation_event_id="late-reserve",
+        pair_event_id="late-create",
+        reservation_id="late-order",
+        pair_id="late-pair",
+        symbol="ETHUSDT",
+        amount="100",
+    )
+    with pytest.raises(ValueError, match="strategy_direction"):
+        bridge.set_pair_direction(
+            event_id="bad-direction",
+            pair_id="late-pair",
+            strategy_direction="long_both_legs",
+        )
+    bridge.record_leg_fill(
+        event_id="late-spot-fill",
+        pair_id="late-pair",
+        leg="spot",
+        fill_id="late-spot-fill-id",
+        notional="50",
+        cash_consumption="50",
+        quantity="0.025",
+        average_price="2000",
+    )
+    with pytest.raises(ValueError, match="before the first fill"):
+        bridge.set_pair_direction(
+            event_id="late-direction",
+            pair_id="late-pair",
+            strategy_direction="spot_short_perpetual_long",
+        )
+
+
+def test_pair_direction_metadata_is_immutable(tmp_path):
+    bridge = make_bridge(tmp_path)
+    bridge.reserve_pair_entry(
+        reservation_event_id="immutable-reserve",
+        pair_event_id="immutable-create",
+        reservation_id="immutable-order",
+        pair_id="immutable-pair",
+        symbol="BTCUSDT",
+        amount="100",
+    )
+    bridge.set_pair_direction(
+        event_id="immutable-meta",
+        pair_id="immutable-pair",
+        strategy_direction="spot_short_perpetual_long",
+    )
+    with bridge.ledger._connect() as db:
+        with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+            db.execute(
+                "UPDATE portfolio_arbitrage_pair_metadata SET spot_side='BUY' WHERE pair_id='immutable-pair'"
+            )
