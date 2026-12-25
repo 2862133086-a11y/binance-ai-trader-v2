@@ -143,3 +143,51 @@ def test_invalid_depth_order_and_numeric_values_are_rejected():
 def test_invalid_simulation_parameters_are_rejected(kwargs):
     result = simulate_market_order(book(), **kwargs)
     assert result["status"] == "rejected"
+
+
+
+def test_extreme_finite_prices_do_not_overflow_mid_price():
+    snapshot = {
+        "timestamp_ms": 10_000,
+        "bids": [[1.0e308, 1.0]],
+        "asks": [[1.1e308, 1.0]],
+    }
+    result = simulate_market_order(
+        snapshot,
+        side="BUY",
+        notional_usdt=1.0e307,
+        now_ms=10_001,
+        max_slippage_bps=500,
+    )
+    assert result["status"] == "filled"
+    assert result["mid_price"] == pytest.approx(1.05e308)
+    assert result["average_fill_price"] == pytest.approx(1.1e308)
+
+
+def test_unrepresentable_target_quantity_fails_closed():
+    snapshot = {
+        "timestamp_ms": 10_000,
+        "bids": [[0.5e-308, 1.0]],
+        "asks": [[1.0e-308, 1.0]],
+    }
+    result = simulate_market_order(
+        snapshot,
+        side="BUY",
+        notional_usdt=1.0e308,
+        now_ms=10_001,
+        max_slippage_bps=500,
+    )
+    assert result["status"] == "rejected"
+    assert "目标数量或价差" in result["reason"]
+
+
+def test_extremely_large_integer_slippage_cap_is_rejected_without_raising():
+    result = simulate_market_order(
+        book(),
+        side="BUY",
+        notional_usdt=50,
+        now_ms=10_001,
+        max_slippage_bps=10**1000,
+    )
+    assert result["status"] == "rejected"
+    assert "最大允许滑点" in result["reason"]

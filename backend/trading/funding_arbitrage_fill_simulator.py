@@ -65,11 +65,15 @@ def simulate_market_order(
         or not 1 <= max_levels <= 100
     ):
         return {"status": "rejected", "reason": "最大撮合档数必须在1到100之间"}
+    try:
+        slippage_cap = float(max_slippage_bps)
+    except (TypeError, ValueError, OverflowError):
+        slippage_cap = math.nan
     if (
         isinstance(max_slippage_bps, bool)
         or not isinstance(max_slippage_bps, (int, float))
-        or not math.isfinite(float(max_slippage_bps))
-        or not 0 <= max_slippage_bps <= 500
+        or not math.isfinite(slippage_cap)
+        or not 0 <= slippage_cap <= 500
     ):
         return {"status": "rejected", "reason": "最大允许滑点必须在0到500基点之间"}
     if not isinstance(order_book, dict):
@@ -93,9 +97,18 @@ def simulate_market_order(
     best_ask = asks[0][0]
     if best_bid >= best_ask:
         return {"status": "rejected", "reason": "订单簿交叉或锁定，无法安全模拟"}
-    mid_price = (best_bid + best_ask) / 2
+    # 分别除2，避免两个极大但有限的报价相加时溢出。
+    mid_price = best_bid / 2 + best_ask / 2
+    if not math.isfinite(mid_price) or mid_price <= 0:
+        return {"status": "rejected", "reason": "订单簿中间价超出可计算范围"}
     spread_bps = (best_ask - best_bid) / mid_price * 10_000
     target_quantity = float(notional_usdt) / mid_price
+    if (
+        not math.isfinite(spread_bps)
+        or not math.isfinite(target_quantity)
+        or target_quantity <= 0
+    ):
+        return {"status": "rejected", "reason": "目标数量或价差超出可计算范围"}
     remaining = target_quantity
     filled_quantity = 0.0
     filled_notional = 0.0
@@ -114,8 +127,15 @@ def simulate_market_order(
         take = min(remaining, available_quantity)
         if take <= 0:
             break
-        filled_quantity += take
-        filled_notional += take * price
+        level_notional = take * price
+        next_filled_quantity = filled_quantity + take
+        next_filled_notional = filled_notional + level_notional
+        if not all(math.isfinite(value) for value in (
+            level_notional, next_filled_quantity, next_filled_notional
+        )):
+            return {"status": "rejected", "reason": "逐档成交金额超出可计算范围"}
+        filled_quantity = next_filled_quantity
+        filled_notional = next_filled_notional
         remaining -= take
         levels_used += 1
         if remaining <= max(1e-14, target_quantity * 1e-12):
@@ -133,6 +153,13 @@ def simulate_market_order(
         if average_price is not None
         else None
     )
+    unfilled_notional = remaining * mid_price
+    if (
+        (average_price is not None and not math.isfinite(average_price))
+        or (impact_bps is not None and not math.isfinite(impact_bps))
+        or not math.isfinite(unfilled_notional)
+    ):
+        return {"status": "rejected", "reason": "模拟成交结果超出可计算范围"}
     status = (
         "filled"
         if remaining == 0
@@ -158,7 +185,7 @@ def simulate_market_order(
         "average_fill_price": average_price,
         "market_impact_bps": impact_bps,
         "unfilled_quantity": remaining,
-        "unfilled_notional_usdt": remaining * mid_price,
+        "unfilled_notional_usdt": unfilled_notional,
         "levels_used": levels_used,
         "max_slippage_bps": float(max_slippage_bps),
         "warning": "静态快照逐档吃单估算，不模拟排队位置、订单延迟、撤单竞态或真实撮合回报。",
