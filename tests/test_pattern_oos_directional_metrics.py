@@ -36,6 +36,10 @@ def test_directional_metrics_are_separate_from_large_move_event_metrics():
     assert directional["labeled_future_direction_count"] == 3
     assert directional["confusion"] == {"tp": 1, "fp": 1, "fn": 2}
     assert result["candidate_positive_net_r_rate"] == round(1 / 3, 8)
+    intervals = result["confidence_intervals_95_wilson"]
+    assert intervals["precision"][0] < result["precision"] < intervals["precision"][1]
+    assert intervals["false_breakout_rate"] is not None
+    assert directional["confidence_intervals_95_wilson"]["directional_precision"] is not None
 
 
 def test_walk_forward_keeps_direction_labels_for_oos_metrics():
