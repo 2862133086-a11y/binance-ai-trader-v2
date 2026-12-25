@@ -213,3 +213,10 @@ python -m backend.strategy.registry_cli rollback --strategy-id trend --version 1
 山寨币扫描CLI默认在扫描前读取一次公开exchangeInfo，要求合约为TRADING状态的USDT永续，且公开上线时间至少达到30天；未知上线时间、非交易状态和非USDT永续不会进入扫描候选。可通过 `--minimum-listing-age-days` 调整初始门槛。扫描结果会附带上市天数、合约状态和合约类型。
 
 该30天门槛是保守初始筛选参数，不是经独立样本校准的普适阈值。公开元数据不代表账户保证金/杠杆资格，也不能识别操纵、虚假流动性或大户行为。若exchangeInfo不可用，CLI扫描fail closed，不会绕过资格过滤继续扫描。
+
+
+## AggTrade主动订单流诊断
+
+`analyze_aggressive_order_flow`根据归一化公开aggTrade计算主动买入和主动卖出的名义金额、占比及有符号失衡。Binance `buyer_is_maker=true` 表示买方为被动方，因此卖方是主动成交方。可选 `price_change_pct` 只用于事后标记买压被吸收/卖压被承接等背景，传入后 `lookahead_safe=false`，不得当作决策时可用特征。
+
+该诊断不构成交易信号。公开aggTrade可能包含RPI成交，无法拆分RPI，也不包含完整订单簿增量、撤单、隐藏流动性或自身订单回报。当前尚未自动加入所有回测和实时策略报告。
