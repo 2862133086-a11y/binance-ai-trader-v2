@@ -10,6 +10,10 @@ import statistics
 import uuid
 
 from backend.backtest.strategy_lab import run_strategy_experiments
+from backend.backtest.market_regime import (
+    classify_market_regimes,
+    summarize_trades_by_regime,
+)
 from backend.market_data.data_validator import validate_kline
 from backend.market_data.kline_integrity_checker import KlineIntegrityChecker
 
@@ -59,6 +63,51 @@ def _aggregate_metrics(walk_forward_result):
     }
 
 
+
+def _collect_global_fold_trades(walk_forward_result):
+    """将每折局部entry_index映射回完整数据集索引。"""
+    if not isinstance(walk_forward_result, dict):
+        raise ValueError("Walk-forward结果格式无效")
+    folds = walk_forward_result.get("folds")
+    if not isinstance(folds, list):
+        raise ValueError("Walk-forward折列表无效")
+    collected = []
+    for fold_number, fold in enumerate(folds, start=1):
+        if not isinstance(fold, dict):
+            raise ValueError(f"第{fold_number}折格式无效")
+        warmup_start = fold.get("warmup_start")
+        test_end = fold.get("test_end")
+        fold_result = fold.get("result")
+        if (
+            isinstance(warmup_start, bool)
+            or not isinstance(warmup_start, int)
+            or warmup_start < 0
+            or isinstance(test_end, bool)
+            or not isinstance(test_end, int)
+            or test_end <= warmup_start
+            or not isinstance(fold_result, dict)
+            or not isinstance(fold_result.get("trades"), list)
+        ):
+            raise ValueError(f"第{fold_number}折交易窗口或结果无效")
+        fold_length = test_end - warmup_start
+        for trade_number, trade in enumerate(fold_result["trades"], start=1):
+            if not isinstance(trade, dict):
+                raise ValueError(f"第{fold_number}折第{trade_number}笔交易格式无效")
+            local_entry_index = trade.get("entry_index")
+            if (
+                isinstance(local_entry_index, bool)
+                or not isinstance(local_entry_index, int)
+                or not 0 <= local_entry_index < fold_length
+            ):
+                raise ValueError(
+                    f"第{fold_number}折第{trade_number}笔交易entry_index无效"
+                )
+            normalized = dict(trade)
+            normalized["entry_index"] = warmup_start + local_entry_index
+            normalized["walk_forward_fold"] = fold.get("fold", fold_number)
+            collected.append(normalized)
+    return collected
+
 def run_registered_strategy_experiments(
     *,
     registry,
@@ -73,6 +122,7 @@ def run_registered_strategy_experiments(
     step_candles=None,
     engine_config=None,
     minimum_folds=3,
+    regime_config=None,
 ):
     """对注册表中的多个不可变版本使用同一数据和切分执行样本外实验。"""
     if registry is None or not callable(getattr(registry, "get_version", None)):
@@ -124,6 +174,30 @@ def run_registered_strategy_experiments(
             if current["open_time"] <= previous["open_time"]:
                 raise ValueError("月K线开盘时间必须严格递增")
 
+    if regime_config is None:
+        regime_config = {}
+    if not isinstance(regime_config, dict):
+        raise ValueError("regime_config必须是字典")
+    allowed_regime_fields = {
+        "fast_period",
+        "slow_period",
+        "atr_period",
+        "volatility_lookback",
+        "trend_threshold",
+        "volatility_multiplier",
+    }
+    if set(regime_config) - allowed_regime_fields:
+        raise ValueError("regime_config包含未知参数")
+    regime_result = classify_market_regimes(prices, **regime_config)
+    regime_summary = {
+        "status": regime_result["status"],
+        "candles": regime_result["candles"],
+        "classified_candles": regime_result["classified_candles"],
+        "regime_counts": regime_result["regime_counts"],
+        "lookahead_safe": regime_result["lookahead_safe"],
+        "method": regime_result["method"],
+    }
+
     data_hash = _dataset_digest(prices, dataset_metadata)
     configs = {}
     factories = {}
@@ -162,6 +236,13 @@ def run_registered_strategy_experiments(
     for version in versions:
         name = f"version_{version}"
         metrics = _aggregate_metrics(result["experiments"][name])
+        attributed_trades = _collect_global_fold_trades(
+            result["experiments"][name]
+        )
+        regime_attribution = summarize_trades_by_regime(
+            {"trades": attributed_trades},
+            regime_result,
+        )
         comparison_summary = next(
             (
                 item for item in result["comparison"]["summaries"]
@@ -177,6 +258,10 @@ def run_registered_strategy_experiments(
             "strategy_version": version,
             "dataset_metadata": dataset_metadata,
             "comparison": comparison_summary,
+            "market_regime_summary": regime_summary,
+            "market_regime_method": regime_summary["method"],
+            "market_regime_attribution": regime_attribution,
+            "market_regime_attribution_scope": "walk_forward_fold_trade_observations",
             "selected_strategy": None,
             "deployment_authorized": False,
         })
@@ -199,6 +284,15 @@ def run_registered_strategy_experiments(
         "dataset_metadata": dataset_metadata,
         "experiments": result["experiments"],
         "comparison": result["comparison"],
+        "market_regime_summary": regime_summary,
+        "market_regime_attribution": {
+            f"version_{version}": next(
+                item["metrics"]["market_regime_attribution"]
+                for item in records
+                if item["version"] == version
+            )
+            for version in versions
+        },
         "registry_records": records,
         "selected_strategy": None,
         "deployment_authorized": False,
