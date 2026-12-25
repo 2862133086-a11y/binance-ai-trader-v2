@@ -696,3 +696,13 @@ def test_margin_provider_leaves_unborrowable_spot_short_for_risk_exit():
     assert context["spot_borrow_available"] is False
     assert "margin_assumptions" not in context
     assert context["margin_equity_usdt"] == pytest.approx(200.0)
+
+
+def test_production_arbitrage_runtime_refuses_legacy_isolated_account():
+    from backend.strategy.funding_arbitrage_paper_runtime import (
+        UnifiedLedgerExecutionNotIntegrated,
+        require_unified_arbitrage_execution,
+    )
+
+    with pytest.raises(UnifiedLedgerExecutionNotIntegrated, match="独立模拟账户"):
+        require_unified_arbitrage_execution()
