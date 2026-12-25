@@ -33,6 +33,8 @@ _SECRET_PATTERNS = (
     re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----[\s\S]*?-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
     re.compile(r"\b[A-Fa-f0-9]{64}\b"),
     re.compile(r"\b[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"),
+    re.compile(r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b"),
+    re.compile(r"(?<!\w)\+?\d[\d ().-]{7,}\d(?!\w)"),
 )
 _INJECTION_PATTERNS = (
     re.compile(r"(?i)ignore\s+(?:all\s+)?previous\s+instructions"),
