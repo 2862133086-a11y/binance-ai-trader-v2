@@ -16,7 +16,9 @@ def test_funding_history_archive_service_is_isolated_and_public_data_only():
     assert "Group=binance-funding-archive" in unit
     assert "StateDirectory=binance-funding-archive" in unit
     assert "StateDirectoryMode=0700" in unit
-    assert "UMask=0077" in unit
+    assert "UMask=0007" in unit
+    assert "SupplementaryGroups=binance-archive-coordination" in unit
+    assert "Environment=ARCHIVE_ACTIVITY_LOCK_DATABASE=/var/lib/binance-archive-coordination/archive_activity.sqlite3" in unit
     assert (
         "ExecStart=/opt/binance-ai-trader-v2/.venv/bin/python "
         "-m backend.market_data.funding_arbitrage_history_runtime"
@@ -27,7 +29,7 @@ def test_funding_history_archive_service_is_isolated_and_public_data_only():
     assert "ProtectSystem=strict" in unit
     assert "ProtectHome=true" in unit
     assert "CapabilityBoundingSet=" in unit
-    assert "ReadWritePaths=/var/lib/binance-funding-archive" in unit
+    assert "ReadWritePaths=/var/lib/binance-funding-archive /var/lib/binance-archive-coordination" in unit
     assert "BINANCE_API_KEY" not in unit
     assert "BINANCE_API_SECRET" not in unit
     assert "LIVE_TRADING_ENABLED" not in unit
