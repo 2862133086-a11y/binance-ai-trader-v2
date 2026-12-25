@@ -37,6 +37,8 @@ def _number(value, label):
 
 
 def _validate_grid(parameter_grid):
+    if parameter_grid is None:
+        parameter_grid = {}
     if not isinstance(parameter_grid, dict):
         raise ValueError("parameter_grid必须是对象")
     unknown = set(parameter_grid) - set(_PARAMETER_BOUNDS)
@@ -148,7 +150,7 @@ def run_funding_arbitrage_rolling_sensitivity(
         max_notional_percent=max_notional_percent,
         max_leg_mismatch_percent=max_leg_mismatch_percent,
     )
-    combinations = _validate_grid(parameter_grid or {})
+    combinations = _validate_grid(parameter_grid)
     windows = [
         (start, start + window_size)
         for start in range(0, len(signals) - window_size + 1, step_size)
