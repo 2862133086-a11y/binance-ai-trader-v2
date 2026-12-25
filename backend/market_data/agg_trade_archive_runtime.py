@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import signal
+import sys
 
 from backend.market_data.binance_agg_trade_websocket import BinanceAggTradeArchiveStream
 
@@ -29,6 +30,14 @@ def main(environ=None):
     try:
         stream = BinanceAggTradeArchiveStream(
             symbols, database_path=database_path,
+            on_gap=lambda event: print(
+                json.dumps({"type": "agg_trade_gap", **event}, ensure_ascii=False),
+                file=sys.stderr, flush=True,
+            ),
+            on_status=lambda status: print(
+                json.dumps({"type": "stream_status", **status}, ensure_ascii=False),
+                file=sys.stderr, flush=True,
+            ),
         )
     except Exception as error:
         print(json.dumps({"status": "error", "reason": str(error)}, ensure_ascii=False))
