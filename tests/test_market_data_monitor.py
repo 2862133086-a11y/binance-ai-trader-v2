@@ -302,3 +302,17 @@ def test_monitor_alert_dispatch_requires_valid_dispatcher():
     monitor = MarketDataMonitor()
     with pytest.raises(ValueError, match="dispatcher"):
         monitor.dispatch_alerts(object())
+
+
+def test_snapshot_exposes_source_and_receive_timestamp():
+    monitor = MarketDataMonitor(max_delay=30)
+    now_ms = int(time.time() * 1000)
+    assert monitor.check({
+        "symbol": "BTCUSDT", "price": 100,
+        "timestamp": now_ms, "source": "binance-usdm-rest",
+    })
+    snapshot = monitor.snapshot(now_ms=now_ms + 100)
+    data = snapshot["symbols"]["BTCUSDT"]
+    assert data["source"] == "binance-usdm-rest"
+    assert isinstance(data["received_at_ms"], int)
+    assert data["last_timestamp_ms"] == now_ms
