@@ -248,6 +248,8 @@ class FundingArbitrageHistoryStore:
                     inserted += 1
                 connection.execute("COMMIT")
                 transaction_started = False
+                if self.shared_group_access:
+                    self._ensure_shared_group_permissions()
             except Exception:
                 if transaction_started:
                     connection.execute("ROLLBACK")
@@ -312,6 +314,8 @@ class FundingArbitrageHistoryStore:
                     values,
                 )
                 connection.execute("COMMIT")
+                if self.shared_group_access:
+                    self._ensure_shared_group_permissions()
                 return {"status": "stored", "inserted": 1}
             except Exception:
                 if connection.in_transaction:
@@ -536,6 +540,8 @@ class FundingArbitrageHistoryStore:
                    VALUES (?, ?, ?, ?)""",
                 (symbol, evaluated_at_ms, target_funding_time_ms, payload_json),
             )
+            if self.shared_group_access:
+                self._ensure_shared_group_permissions()
         return {"status": "stored", "inserted": 1, "duplicate": False}
 
     def load_opportunity_snapshots(
@@ -594,6 +600,8 @@ class FundingArbitrageHistoryStore:
                     (cutoff_time_ms,),
                 ).rowcount
                 connection.execute("COMMIT")
+                if self.shared_group_access:
+                    self._ensure_shared_group_permissions()
             except Exception:
                 if connection.in_transaction:
                     connection.execute("ROLLBACK")
