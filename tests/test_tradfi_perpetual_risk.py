@@ -145,6 +145,7 @@ def _contract_info(**overrides):
         "s": "NVDAUSDT",
         "ct": "TRADIFI_PERPETUAL",
         "cs": "TRADING",
+        "st": 1,
         "bks": [
             {"bs": 1, "bnf": "0", "bnc": "5000", "mmr": "0.01", "mi": "1", "ma": "50", "cf": "ignored"},
             {"bs": 2, "bnf": "5000", "bnc": "10000", "mmr": "0.015", "mi": "1", "ma": "25", "cf": "ignored"},
@@ -204,3 +205,14 @@ def test_public_contract_info_rejects_overlapping_brackets():
         now_ms=1800000000100, max_age_ms=5000,
     )
     assert result["status"] == "rejected"
+
+
+def test_public_contract_info_without_usdm_symbol_type_is_rejected():
+    payload = _contract_info()
+    payload.pop("st")
+    result = build_conservative_tiers_from_contract_info(
+        payload, symbol="NVDAUSDT", notional=1000,
+        now_ms=1800000000100, max_age_ms=5000,
+    )
+    assert result["status"] == "rejected"
+    assert "USD-M" in result["reason"]
