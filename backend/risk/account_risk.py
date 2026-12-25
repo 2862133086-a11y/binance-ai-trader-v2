@@ -251,12 +251,19 @@ class AccountRiskManager:
         self.last_equity_timestamp_ms = last_equity_timestamp_ms
         self.daily_attribution_complete = daily_attribution_complete
 
-    def record_equity(self, account_equity, now=None, *, has_open_position=False):
+    def record_equity(
+        self, account_equity, now=None, *, has_open_position=False,
+        position_opened_now=False,
+    ):
         """记录含未实现盈亏和预计平仓成本的账户权益，按UTC日切分净值变化。"""
         if not _valid_number(account_equity):
             raise ValueError("账户权益必须是有限数字")
-        if not isinstance(has_open_position, bool):
-            raise ValueError("has_open_position必须是布尔值")
+        if not isinstance(has_open_position, bool) or not isinstance(
+            position_opened_now, bool
+        ):
+            raise ValueError("持仓盯市状态必须是布尔值")
+        if position_opened_now and not has_open_position:
+            raise ValueError("新开仓标记要求当前存在持仓")
         try:
             equity = float(account_equity)
             current_time = self._utc_now(now)
@@ -286,7 +293,9 @@ class AccountRiskManager:
                 self.daily_net_pnl = 0.0
             self.equity_tracking_enabled = True
             if has_open_position and (
-                not same_legacy_day or legacy_day_start is None
+                not position_opened_now
+                or not same_legacy_day
+                or legacy_day_start is None
             ):
                 self.daily_attribution_complete = False
                 self.daily_halted = True
