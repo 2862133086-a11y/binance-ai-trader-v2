@@ -377,7 +377,7 @@ export default function App() {
                       <span>{data.last_price == null ? "—" : formatNumber(data.last_price, 6)}</span>
                       <span className="symbol-meta">
                         <span>{formatNumber(data.age_ms, 0)} ms</span>
-                        <small>{data.source || "unknown"} · {data.timestamp_kind === "exchange" ? "交易所时间" : data.timestamp_kind === "local_received" ? "本地接收时间" : "时间来源未知"} · {formatTimestamp(data.last_timestamp_ms)}</small>
+                        <small>{data.source || "unknown"} · {data.timestamp_kind === "exchange" ? "交易所时间" : data.timestamp_kind === "local_received" ? "本地接收时间" : "时间来源未知"} · {formatTimestamp(data.last_timestamp_ms)} · 接收 {formatTimestamp(data.received_at_ms)}</small>
                       </span>
                       <StatusPill value={data.status} />
                     </div>
