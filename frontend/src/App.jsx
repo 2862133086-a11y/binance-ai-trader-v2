@@ -19,6 +19,11 @@ async function request(path, token, options = {}) {
   return payload;
 }
 
+function formatTimestamp(value) {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return "—";
+  return new Date(value).toLocaleString("zh-CN", { hour12: false });
+}
+
 function formatNumber(value, digits = 2) {
   if (typeof value !== "number" || !Number.isFinite(value)) return "—";
   return value.toLocaleString("en-US", {
@@ -369,7 +374,10 @@ export default function App() {
                     <div className="symbol-row" key={symbol}>
                       <strong>{symbol}</strong>
                       <span>{data.last_price == null ? "—" : formatNumber(data.last_price, 6)}</span>
-                      <span>{formatNumber(data.age_ms, 0)} ms</span>
+                      <span className="symbol-meta">
+                        <span>{formatNumber(data.age_ms, 0)} ms</span>
+                        <small>{data.source || "unknown"} · {formatTimestamp(data.last_timestamp_ms)}</small>
+                      </span>
                       <StatusPill value={data.status} />
                     </div>
                   ))}
