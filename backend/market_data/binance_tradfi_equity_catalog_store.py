@@ -85,8 +85,8 @@ class TradFiCatalogStore:
     ) -> dict:
         if not isinstance(snapshot, dict) or snapshot.get("source") != "binance_usdm_exchange_info":
             raise ValueError("snapshot source is not Binance USD-M exchangeInfo")
-        if snapshot.get("contract_type") != "TRADIFI_PERPETUAL":
-            raise ValueError("snapshot contract type is invalid")
+        if snapshot.get("contract_type") != "BINANCE_USDM_NON_COIN_CANDIDATES":
+            raise ValueError("snapshot candidate universe is invalid")
         if not isinstance(complete, bool) or not complete:
             raise ValueError("only a complete authoritative catalog snapshot can be appended")
         if isinstance(observed_at_ms, bool) or not isinstance(observed_at_ms, int) or observed_at_ms <= 0:
