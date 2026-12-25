@@ -1214,7 +1214,7 @@ def test_service_registers_and_applies_partial_open_fills_atomically(tmp_path):
     assert store.get_order(registered["order_id"]).filled_quantity == 0.01
 
     second = service.apply_open_fill(
-        registered["order_id"], 0.01, 102,
+        registered["order_id"], 0.01, 98,
         expected_order_version=first["order"].version,
         event_id="partial-open-fill-2",
         stop_loss=95,
@@ -1222,7 +1222,7 @@ def test_service_registers_and_applies_partial_open_fills_atomically(tmp_path):
     assert second["status"] == "filled"
     assert second["remaining_quantity"] == 0
     assert trader.position.quantity == 0.02
-    assert math.isclose(trader.position.entry_price, 101)
+    assert math.isclose(trader.position.entry_price, 99)
     assert store.get_order(registered["order_id"]).status == "FILLED"
 
 
@@ -1642,7 +1642,7 @@ def test_idempotent_replay_refreshes_stale_worker_before_next_fill(tmp_path):
     assert trader_b.position.quantity == pytest.approx(0.01)
 
     next_fill = service_b.apply_open_fill(
-        registered["order_id"], 0.01, 102,
+        registered["order_id"], 0.01, 98,
         expected_order_version=first["order"].version,
         event_id="stale-worker-second-fill",
     )
