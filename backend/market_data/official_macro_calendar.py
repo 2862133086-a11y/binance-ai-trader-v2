@@ -17,6 +17,7 @@ from backend.market_data.research_event_sources import (
 )
 
 FED_URL = "https://www.federalreserve.gov/json/calendar.json"
+FOMC_URL = "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"
 BLS_URL = "https://www.bls.gov/schedule/news_release/bls.ics"
 BEA_URL = "https://www.bea.gov/news/schedule/ics/online-calendar-subscription.ics"
 OFFICIAL_URLS = {
@@ -145,8 +146,63 @@ def parse_federal_reserve_calendar(payload, *, fetched_at_ms):
     return events
 
 
+def parse_fomc_calendar_html(html, *, start_ms, end_ms, published_at_ms):
+    """Parse official FOMC calendar; policy statement assumed 2 p.m. ET day two."""
+    if not isinstance(html, str) or len(html) > MAX_FEED_BYTES:
+        raise ValueError("FOMC calendar HTML is invalid or oversized")
+    text = re.sub(r"<[^>]+>", " ", html)
+    text = re.sub(r"\s+", " ", text)
+    text = text.replace("&ndash;", "-").replace("&mdash;", "-")
+    month_names = (
+        "January", "February", "March", "April", "May", "June",
+        "July", "August", "September", "October", "November", "December",
+    )
+    events = []
+    start_year = datetime.fromtimestamp(start_ms / 1000, UTC).year
+    end_year = datetime.fromtimestamp(end_ms / 1000, UTC).year
+    for year in range(start_year, end_year + 1):
+        section_match = re.search(
+            rf"{year} FOMC Meetings(.*?)(?:Note:|Last Update:|$)",
+            text, re.IGNORECASE,
+        )
+        if not section_match:
+            continue
+        section = section_match.group(1)
+        pattern = re.compile(
+            r"\b(" + "|".join(month_names) + r")\s+(\d{1,2})\s*-\s*(\d{1,2})\s*\*?",
+            re.IGNORECASE,
+        )
+        matches = list(pattern.finditer(section))
+        for index, match in enumerate(matches):
+            following = section[match.end():matches[index + 1].start() if index + 1 < len(matches) else len(section)]
+            if "strategy meeting" in following.lower():
+                continue
+            month = datetime.strptime(match.group(1), "%B").month
+            decision_day = int(match.group(3))
+            try:
+                scheduled = datetime(
+                    year, month, decision_day, 14, 0, tzinfo=EASTERN
+                )
+            except ValueError:
+                continue
+            event_time_ms = int(scheduled.timestamp() * 1000)
+            if start_ms <= event_time_ms <= end_ms:
+                events.append({
+                    "title": "FOMC monetary policy statement (scheduled; subject to change)",
+                    "event_type": "macro",
+                    "event_time_ms": event_time_ms,
+                    "published_at_ms": published_at_ms,
+                    "source_event_id": f"fomc:{year}:{month:02d}:{decision_day:02d}",
+                    "url": FOMC_URL,
+                    "severity": "critical",
+                    "market_wide": True,
+                    "symbols": [],
+                })
+    return events
+
+
 def _fetch_text(url, *, opener=urlopen, timeout=15):
-    if url not in {BLS_URL, BEA_URL}:
+    if url not in {BLS_URL, BEA_URL, FOMC_URL}:
         raise ValueError("calendar URL is not allowlisted")
     request = Request(url, headers={"User-Agent": "binance-ai-trader-research/1.0"})
     with opener(request, timeout=timeout) as response:
@@ -179,6 +235,11 @@ def fetch_official_macro_events(
             if source_id == "federal_reserve":
                 payload = fetch_json(url)
                 raw = parse_federal_reserve_calendar(payload, fetched_at_ms=now_ms)
+                fomc_html = fetch_text(FOMC_URL)
+                raw.extend(parse_fomc_calendar_html(
+                    fomc_html, start_ms=start_ms, end_ms=end_ms,
+                    published_at_ms=now_ms,
+                ))
             else:
                 feed = fetch_text(url)
                 raw = parse_ics_events(feed, source_id=source_id, fetched_at_ms=now_ms)
