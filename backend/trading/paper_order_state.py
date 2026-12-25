@@ -1564,10 +1564,11 @@ class PaperOrderStateStore:
                     or not math.isclose(unified_quantity, fill_qty, rel_tol=1e-9, abs_tol=1e-12)
                     or not math.isclose(unified_price, fill_price, rel_tol=1e-9, abs_tol=1e-12)):
                 raise ValueError("unified pyramid fill must match the paper fill event, quantity and price")
+        # The account snapshot is a result of the immutable fill event, not part
+        # of its identity; exclude it so post-commit crash replay remains idempotent.
         digest_payload = {
-            "account_key": key, "account_state": _load_strict_json(payload),
-            "order_id": order_id, "filled_quantity": fill_qty,
-            "average_fill_price": fill_price,
+            "account_key": key, "order_id": order_id,
+            "filled_quantity": fill_qty, "average_fill_price": fill_price,
             "unified_pyramid_fill": (
                 _load_strict_json(json.dumps(unified_pyramid_fill, sort_keys=True))
                 if unified_pyramid_fill is not None else None
