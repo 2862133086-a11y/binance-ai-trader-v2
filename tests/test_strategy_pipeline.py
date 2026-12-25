@@ -127,6 +127,36 @@ def test_registered_strategy_pipeline_rejects_bad_dataset_and_versions(tmp_path)
         )
 
 
+def test_directional_short_metrics_are_reported_separately_and_never_auto_approve(tmp_path):
+    registry = StrategyRegistry(str(tmp_path / "strategy.sqlite3"))
+    registry.register_candidate("trend", {}, created_by="researcher")
+    registry.register_candidate("trend", {"x": 1}, created_by="researcher")
+
+    result = run_registered_strategy_experiments(
+        registry=registry,
+        strategy_id="trend",
+        versions=[1, 2],
+        prices=candles(200),
+        dataset_metadata={
+            "market": "spot", "symbol": "BTCUSDT", "interval": "5m",
+        },
+        strategy_builder=lambda config: lambda history: "hold",
+        created_by="worker",
+        warmup_candles=10,
+        test_candles=10,
+        minimum_folds=3,
+    )
+
+    for version in ("version_1", "version_2"):
+        directional = result["directional_performance"][version]
+        short_readiness = result["short_side_readiness"][version]
+        assert directional["short"]["status"] == "no_trades"
+        assert directional["altcoin_short"]["status"] == "no_trades"
+        assert short_readiness["automatic_short_approval"] is False
+        assert short_readiness["automatic_execution"] is False
+        assert short_readiness["short"]["eligible_for_manual_paper_review"] is False
+
+
 def test_collect_fold_trades_maps_local_entry_indices_to_full_dataset():
     from backend.backtest.strategy_pipeline import _collect_global_fold_trades
 

@@ -49,6 +49,8 @@ def _build_report(result):
         "market_regime_summary": result["market_regime_summary"],
         "market_regime_attribution": result["market_regime_attribution"],
         "promotion_readiness": result["promotion_readiness"],
+        "directional_performance": result.get("directional_performance", {}),
+        "short_side_readiness": result.get("short_side_readiness", {}),
         "registry_records": result["registry_records"],
         "selected_strategy": None,
         "deployment_authorized": False,
@@ -120,7 +122,11 @@ def main(argv=None):
     )
     parser.add_argument(
         "--readiness-config-json",
-        help="可选人工复核门槛JSON",
+        help="可选整体策略人工复核门槛JSON",
+    )
+    parser.add_argument(
+        "--short-readiness-config-json",
+        help="可选短仓/山寨币短仓独立复核门槛JSON",
     )
     parser.add_argument("--output-json", help="可选：将完整实验报告原子写入JSON文件")
     args = parser.parse_args(argv)
@@ -141,6 +147,10 @@ def main(argv=None):
             _load_json(args.readiness_config_json, "readiness_config")
             if args.readiness_config_json else {}
         )
+        short_readiness_config = (
+            _load_json(args.short_readiness_config_json, "short_readiness_config")
+            if args.short_readiness_config_json else {}
+        )
         if not isinstance(prices, list) or not isinstance(metadata, dict):
             raise ValueError("prices必须是数组，metadata必须是对象")
         if not isinstance(engine_config, dict):
@@ -149,6 +159,8 @@ def main(argv=None):
             raise ValueError("regime_config必须是对象")
         if not isinstance(readiness_config, dict):
             raise ValueError("readiness_config必须是对象")
+        if not isinstance(short_readiness_config, dict):
+            raise ValueError("short_readiness_config必须是对象")
 
         registry = StrategyRegistry(args.registry)
         result = run_registered_strategy_experiments(
@@ -166,6 +178,7 @@ def main(argv=None):
             minimum_folds=args.minimum_folds,
             regime_config=regime_config,
             readiness_config=readiness_config,
+            short_readiness_config=short_readiness_config,
         )
     except (ValueError, RuntimeError) as error:
         print(json.dumps({"status": "error", "reason": str(error)}, ensure_ascii=False))
