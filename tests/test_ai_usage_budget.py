@@ -119,3 +119,10 @@ def test_usage_reports_overrun_when_actual_usage_exceeds_reserved_cap(tmp_path):
     usage = budget.monthly_usage(now=3)
     assert usage["over_budget"] is True
     assert usage["committed_micros"] > usage["budget_limit_micros"]
+
+
+
+def test_monthly_budget_hard_ceiling_cannot_be_overridden_by_environment(tmp_path):
+    budget = new_budget(tmp_path)
+    with pytest.raises(BudgetError, match="硬上限16.00 USD"):
+        reserve(budget, "too-large", monthly_budget="16.01")
