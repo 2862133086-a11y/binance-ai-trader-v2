@@ -51,3 +51,4 @@ def test_invalid_payload_and_query_are_rejected(tmp_path):
     bad=event(); bad["fingerprint"]="bad"
     with pytest.raises(AlertAuditError,match="fingerprint"): log(bad)
     with pytest.raises(AlertAuditError,match="limit"): log.list_events(limit=0)
+    with pytest.raises(AlertAuditError,match="delivery_status"): log.list_events(delivery_status=[])
