@@ -79,15 +79,48 @@ def test_equity_leverage_is_permitted_only_after_all_gates_and_within_risk_budge
     assert result["metrics"]["total_stressed_stop_risk_fraction"] == 0.015
 
 
-def test_crypto_leverage_remains_disabled_even_if_equity_gates_are_true():
+@pytest.mark.parametrize("leverage", [2.0, 3.0])
+def test_mainstream_crypto_2x_and_3x_are_allowed_only_when_all_gates_pass(leverage):
     manager = UnifiedPortfolioRiskManager()
     leveraged = position(
-        "crypto", "BTCUSDT", notional_base=40, margin_required_base=20,
+        "crypto", "BTCUSDT", notional_base=100 * leverage,
+        margin_required_base=100, stop_risk_base=0.2, gap_stress_loss_base=0.1,
         margin_model_ready=True, gap_stress_tested=True,
         liquidity_ok=True, margin_coverage_ok=True,
     )
     result = manager.evaluate([leveraged], account_equity=100, available_buying_power_base=100)
-    assert "crypto_leverage_disabled:crypto:BTCUSDT" in result["breaches"]
+    assert result["allowed"] is True
+    assert result["positions"][0]["leverage"] == leverage
+
+def test_mainstream_crypto_1x_does_not_require_leverage_gates():
+    result = UnifiedPortfolioRiskManager().evaluate(
+        [position("crypto", "BTCUSDT")], account_equity=100, available_buying_power_base=100,
+    )
+    assert result["allowed"] is True
+
+def test_altcoin_leverage_remains_disabled():
+    leveraged = position(
+        "crypto", "DOGEUSDT", is_altcoin=True, notional_base=40, margin_required_base=20,
+        margin_model_ready=True, gap_stress_tested=True,
+        liquidity_ok=True, margin_coverage_ok=True,
+    )
+    result = UnifiedPortfolioRiskManager().evaluate([leveraged], account_equity=100, available_buying_power_base=100)
+    assert "altcoin_leverage_disabled:crypto:DOGEUSDT" in result["breaches"]
+    assert result["allowed"] is False
+
+def test_mainstream_crypto_above_3x_is_blocked_and_requires_human_notification():
+    leveraged = position(
+        "crypto", "BTCUSDT", notional_base=120, margin_required_base=30,
+        stop_risk_base=0.2, gap_stress_loss_base=0.1,
+        margin_model_ready=True, gap_stress_tested=True,
+        liquidity_ok=True, margin_coverage_ok=True,
+    )
+    result = UnifiedPortfolioRiskManager().evaluate([leveraged], account_equity=100, available_buying_power_base=100)
+    assert "crypto_leverage_limit:crypto:BTCUSDT" in result["breaches"]
+    assert "human_approval_required:crypto_leverage_exceeds_3x:crypto:BTCUSDT" in result["breaches"]
+    assert result["human_notification_required"] is True
+    assert result["human_approval_required"] is True
+    assert result["allowed"] is False
 
 
 def test_stale_fx_and_unapproved_short_are_blocked():
