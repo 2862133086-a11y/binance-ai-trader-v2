@@ -111,7 +111,7 @@
 - [~] 决策引擎已增加只读形态上下文元数据接口：核心方向先独立计算，形态证据只附加审计信息，不能修改decision/reasons或获得订单权限；专项测试覆盖冲突方向与风险拦截。跨批次去重/冷却和结构持久化仍待完成。
 - [~] 新增 backend/backtest/pattern_oos_validation.py：按单一形态、时间顺序扩展窗口、embargo 评估 precision/recall/假突破率、净R分布及市场状态分层；输出保守研究门槛且永不启用执行。仍需将各检测器逐根历史重放生成完整候选全集/独立标签，接入真实两年数据集、成本模型、置信区间、多重检验和基线对照，完成后才能验收。
 - [~] 新增 backend/market_data/research_event_sources.py：建立 Binance/SEC/Federal Reserve/BLS/BEA/Treasury 等官方来源白名单、域名校验、来源评级、事件去重和初始影响窗口归一化。当前是可信事件规范化层，不等同于定时抓取/历史回补/市场事件过滤器生产联动；仍需逐个官方端点适配、发布时间点校验、历史事件影响窗口回测校准和快照失效演练。
-- [~] 新增 backend/backtest/independent_flow_research.py：提供链上/强平/主动成交特征的扩展窗口时间顺序样本外评估框架；当前仅接受已对齐的特征-未来收益数据，不接交易执行。仍需接入可审计的链上来源、Binance 强平公开流、aggTrade 历史数据，处理覆盖率/时间对齐/数据偏差，并完成成本后基线和分市场状态验证。
+- [~] 新增 backend/backtest/independent_flow_research.py：提供扩展窗口时间顺序样本外评估，并新增 Binance aggTrade 主动买卖量/名义金额/失衡度分桶特征聚合；新增 backend/market_data/binance_force_order_research.py：接入 Binance USD-M forceOrder 公开 WebSocket、SQLite 幂等归档和分桶强平名义金额统计。仍需连续运行采集、历史覆盖率诊断、成本后标签构造、分市场状态验证；链上数据尚无经审计来源接入，不能用交易所数据冒充链上行为。
 
 ### 4.4 风险控制与普通模拟交易
 - [x] Decimal 仓位计算、结构止损 + ATR 缓冲、费用/滑点、单仓位、每日/连续亏损熔断和止损后冷却。
@@ -363,3 +363,12 @@
 - 新增官方事件源策略：Binance、SEC EDGAR、Federal Reserve、BLS、BEA、Treasury、官方交易所公告域名白名单；对来源/事件类型/HTTPS 域名/发布时间/事件时间做校验，事件窗口为研究初值，不能直接视为已校准参数。
 - 新增独立订单流/链上/强平特征评估：以训练期中位数确定阈值，在后续时间窗口做样本外高低特征收益差异分析；输入必须由调用方保证特征时间早于完整未来收益窗口，收益需扣除费用、滑点和资金费。公开 aggTrade 不是完整订单簿，交易所强平流也不是全市场清算总量。
 - 上述三个模块均标记 execution_enabled=false；形态 standalone_entry_enabled=false。研究代码通过 CI 之前，不得将任务状态升级为完成。真实数据源接入和两年历史验证尚未完成，不能伪造精确率/召回率或声称已发现预测优势。
+
+
+### 2026-12-25 继续推进：强平与主动成交数据接入
+
+- [~] 新增 `backend/market_data/binance_force_order_research.py`：订阅 Binance USD-M `@forceOrder` 公开流，校验交易对、方向、数量、价格、事件/成交时间及接收延迟；SQLite 使用复合主键幂等去重，支持按时间桶聚合 BUY/SELL 强平名义金额。模块无账户/订单接口，`execution_enabled=false`。
+- [~] 强平数据边界：Binance forceOrder 是单一交易所公开、采样/合并后的强平订单流，不能解释为全市场完整清算数据；未采集期间的缺失不能填零，研究必须记录连接中断、静默时间和覆盖率。
+- [~] 新增 `aggregate_aggtrade_order_flow`：根据 Binance aggTrade 的 buyer-is-maker 标志区分主动买/主动卖，输出分桶成交笔数、数量、名义金额和 signed notional imbalance；明确它只是聚合成交方向估计，不包含完整订单簿撤单、排队和隐藏流动性。
+- [~] 以上数据特征仅进入研究层；需要先将实时归档/历史成交按时间对齐到K线和未来收益标签，扣除手续费、滑点和资金费，并按波动率/趋势/流动性状态开展扩展窗口 OOS、置信区间、基线对照及多重检验。
+- [ ] 链上行为数据源：尚未接入有可审计时间戳、历史覆盖、地址标签来源说明和修订记录的链上供应商。不得把交易所钱包净流入/净流出推断为已知大户身份或确定方向。
