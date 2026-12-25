@@ -770,6 +770,11 @@ def test_research_approval_routes_require_named_human_admin_and_ignore_claimed_a
     )
     assert listed.status_code == 200
     assert listed.json()["count"] == 1
+    oversized_list = client.get(
+        "/api/v1/research/jobs?limit=21",
+        headers=auth(OPERATOR_KEY),
+    )
+    assert oversized_list.status_code == 400
 
     approval = client.post(
         f"/api/v1/research/jobs/{'f' * 32}/approve",
