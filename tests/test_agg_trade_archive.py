@@ -186,10 +186,13 @@ def test_live_agg_trade_message_holds_activity_lease(tmp_path):
     observed = []
 
     def guarded(symbol):
-        with pytest.raises(RuntimeError, match="活动回测/研究任务"):
+        try:
             with retention_guard(coordination_db):
                 pass
-        observed.append(True)
+        except RuntimeError as error:
+            if "活动回测/研究任务" not in str(error):
+                raise
+            observed.append(True)
         return original(symbol)
 
     store.latest_trade_id = guarded
