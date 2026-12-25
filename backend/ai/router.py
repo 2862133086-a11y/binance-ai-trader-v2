@@ -141,6 +141,8 @@ def build_research_provider(environ=None, *, client_factory=None):
             if item is not None:
                 item.close()
         raise
+    if backup is None and shadow is None:
+        return primary
     chain = ResearchProviderChain(primary, backup)
     chain.shadow_reviewer_provider = shadow
     return chain
