@@ -60,6 +60,7 @@ def test_add_requires_profit_small_size_tightened_risk_and_portfolio_audit(tmp_p
     assert _add(store, quantity=0.3)["reason"] == "add_size_exceeds_small_add_limit"
     assert _add(store, proposed_stop_price=95.1)["reason"] == "combined_stop_risk_must_not_increase"
     assert _add(store, portfolio_audit=_audit(passed=False))["reason"] == "portfolio_risk_audit_not_passed"
+    assert _add(store, portfolio_audit=_audit(created_at_ms=1_800_000_000_000 - 5_001))["reason"] == "portfolio_risk_audit_not_passed"
     assert _add(store, portfolio_audit=_audit(projected_total_risk=11))["reason"] == "portfolio_risk_budget_exceeded"
     assert store.get_position("pos-1")["add_count"] == 0
 
