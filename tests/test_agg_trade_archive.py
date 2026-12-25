@@ -40,6 +40,22 @@ def test_backfill_clears_previously_unresolved_gap_marker(tmp_path):
     assert store.query_events("BTCUSDT")[-1]["gap_before"] is False
     assert store.verify_integrity()["valid"] is True
 
+
+def test_agg_trade_archive_refuses_to_write_when_disk_reserve_is_low(tmp_path, monkeypatch):
+    import shutil
+
+    store = AggTradeArchiveStore(
+        tmp_path / "trades.sqlite3", min_free_bytes=1024,
+    )
+    usage = shutil.disk_usage(tmp_path)
+    monkeypatch.setattr(
+        "backend.market_data.agg_trade_archive.shutil.disk_usage",
+        lambda path: type(usage)(usage.total, usage.used, 100),
+    )
+    with pytest.raises(OSError, match="磁盘空间不足"):
+        store.append_events([_event(1)])
+    assert store.latest_trade_id("BTCUSDT") is None
+
 def test_agg_trade_archive_rejects_conflicts_and_out_of_order_batch(tmp_path):
     store = AggTradeArchiveStore(tmp_path / "trades.sqlite3")
     store.append_events([_event(10)])
