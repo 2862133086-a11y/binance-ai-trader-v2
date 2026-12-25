@@ -172,6 +172,22 @@ class FundingArbitrageUnifiedLedger:
             position_id=position_id,
         )
 
+
+    def record_reserved_fee(
+        self, *, event_id: str, reservation_id: str, execution_id: str,
+        amount, order_id: str | None = None, position_id: str | None = None,
+    ):
+        """Debit an execution fee from the reserved fee buffer atomically."""
+        return self.ledger.apply_reserved_cash_flow(
+            self._identifier(event_id, "event_id"),
+            reservation_id=self._identifier(reservation_id, "reservation_id"),
+            amount=self._negative_amount(amount),
+            flow_type="trading_fee",
+            reference_id=self._identifier(execution_id, "execution_id"),
+            order_id=order_id,
+            position_id=position_id,
+        )
+
     def record_borrow_cost(
         self, *, event_id: str, borrow_interval_id: str, amount,
         position_id: str | None = None,
