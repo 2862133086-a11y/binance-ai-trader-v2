@@ -918,3 +918,12 @@
 - 当前AI复盘为确定性证据报告，未发现OpenAI/DeepSeek等LLM API配置；自主AI研究服务、模型权限隔离和候选代码沙箱仍需开发。
 - 统一账本全策略原子接入、旧schema迁移、并发/断线故障注入尚未验收；首期只允许行情观察/影子模式，禁止开启自动模拟开仓。
 - 本轮未购买服务器、未部署、未启动交易；大陆网络到首尔的延迟/丢包及Binance公共REST/WebSocket连续性仍须用实际网络测试。
+
+## 2026-12-25 AI 模型接入基础（第一阶段）
+
+- [x] 新增受限 OpenAI Responses API 研究文本适配器：默认关闭、固定官方 API 地址、无 tools/function calling、store=false、输入/输出/超时上限、错误正文不回显；返回结果明确标记 research_only、trading_authorized=false、automatic_strategy_update=false。
+- [x] 新增单元测试，使用 httpx.MockTransport，不调用真实模型、不产生 API 费用。
+- [x] 更新 .env.example，AI_ENABLED=false 且 AI_PROVIDER=disabled；API Key 只允许部署时从服务器密钥环境注入。
+- [x] 新增 docs/AI_MODEL_INTEGRATION.md，明确地区资格核验、数据最小化和后续生产组件。
+- [ ] 尚未实现持久化 AI 研究任务队列、费用/月度预算账本、敏感数据脱敏、审批沙箱与后台 worker；当前适配器不等于 24/7 AI 代理。
+- [ ] 未配置真实 API Key、未调用真实模型、未启用 AI；OpenAI 服务地区资格未确认前保持禁用。没有接入交易执行器，不改变 paper-only 和不连接实盘约束。
