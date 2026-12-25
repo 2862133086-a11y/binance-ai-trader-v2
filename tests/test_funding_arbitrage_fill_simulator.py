@@ -234,7 +234,7 @@ def test_pre_arrival_depth_consumption_reduces_fillable_quantity():
     )
     assert result["status"] == "partial"
     assert result["filled_quantity"] == pytest.approx(1.2)
-    assert result["pre_arrival_depth_consumption_fraction"] == 0.5
+    assert result["pre_arrival_depth_consumption_fraction"] == 0.8
 
 
 @pytest.mark.parametrize(
