@@ -927,3 +927,12 @@
 - [x] 新增 docs/AI_MODEL_INTEGRATION.md，明确地区资格核验、数据最小化和后续生产组件。
 - [ ] 尚未实现持久化 AI 研究任务队列、费用/月度预算账本、敏感数据脱敏、审批沙箱与后台 worker；当前适配器不等于 24/7 AI 代理。
 - [ ] 未配置真实 API Key、未调用真实模型、未启用 AI；OpenAI 服务地区资格未确认前保持禁用。没有接入交易执行器，不改变 paper-only 和不连接实盘约束。
+
+
+### AI 模型双供应商接入进度（2026-12-25）
+- [x] 新增 DeepSeek Chat Completions 研究文本适配器，固定官方 HTTPS 端点，不开放 tools/function calling，不获取交易权限；输出统一标记为 research_only。
+- [x] 新增 OpenAI 主模型 / DeepSeek 备用模型可配置路由，也支持反向配置；仅在超时、网络错误、HTTP 429/5xx 时切换；鉴权/参数/其他 4xx 不切换。
+- [x] 新增无真实 API 调用的 MockTransport 单元测试，覆盖 DeepSeek 请求、token usage、工具禁用、默认关闭、主备构建和 failover 规则。
+- [x] .env.example 与 AI 接入文档加入 DEEPSEEK_API_KEY、DEEPSEEK_MODEL、AI_PRIMARY_PROVIDER、AI_FALLBACK_PROVIDER。
+- [ ] 尚未接入持久化后台任务队列、费用归集/月度硬预算、敏感数据脱敏和研究 worker；主备接口实现不代表 24/7 服务已完成。
+- [ ] 未配置真实密钥、未调用真实模型、未启用 AI；地区资格/隐私条款须分别核实。AI 输出不得自动改策略或进入交易执行。
