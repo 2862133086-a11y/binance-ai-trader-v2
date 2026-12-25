@@ -246,3 +246,15 @@ def test_pricing_mode_must_match_regular_or_off_hours_session():
         index_mode_source="binance_official_tradfi_pricing_faq",
     )
     assert overnight_with_regular["allowed"] is False
+
+
+def test_trading_session_websocket_rejects_empty_or_reversed_session_window():
+    event = {
+        "e": "EquityUpdate", "E": 1800000000000,
+        "t": 1800000000000, "T": 1800000000000, "S": "REGULAR",
+    }
+    with pytest.raises(ValueError, match="end must be after"):
+        normalize_trading_session_ws(event)
+    event["T"] = event["t"] - 1
+    with pytest.raises(ValueError, match="end must be after"):
+        normalize_trading_session_ws(event)
