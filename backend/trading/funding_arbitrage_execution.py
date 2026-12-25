@@ -518,6 +518,12 @@ class FundingArbitrageExecutionCoordinator:
     ):
         """撮合双腿订单簿；单腿落后时只按新快照做有界修复，失败则撤退。"""
         if (
+            isinstance(timestamp_ms, bool)
+            or not isinstance(timestamp_ms, int)
+            or timestamp_ms <= 0
+        ):
+            return self._reject("模拟成交时间戳无效")
+        if (
             isinstance(max_repair_attempts, bool)
             or not isinstance(max_repair_attempts, int)
             or not 0 <= max_repair_attempts <= 3
@@ -528,17 +534,20 @@ class FundingArbitrageExecutionCoordinator:
         if (
             not isinstance(repair_order_books, list)
             or len(repair_order_books) > max_repair_attempts
-            or any(
+        ):
+            return self._reject("单腿修复快照必须是有序、有效的双腿快照列表")
+        previous_repair_timestamp = timestamp_ms
+        for item in repair_order_books:
+            if (
                 not isinstance(item, dict)
                 or isinstance(item.get("timestamp_ms"), bool)
                 or not isinstance(item.get("timestamp_ms"), int)
-                or item["timestamp_ms"] < timestamp_ms
+                or item["timestamp_ms"] < previous_repair_timestamp
                 or not isinstance(item.get("spot"), dict)
                 or not isinstance(item.get("perpetual"), dict)
-                for item in repair_order_books
-            )
-        ):
-            return self._reject("单腿修复快照必须是有序、有效的双腿快照列表")
+            ):
+                return self._reject("单腿修复快照必须是有序、有效的双腿快照列表")
+            previous_repair_timestamp = item["timestamp_ms"]
         if not isinstance(candidate, dict):
             return self._reject("套利候选数据格式无效")
         direction = candidate.get("direction")
