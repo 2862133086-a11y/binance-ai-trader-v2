@@ -95,7 +95,7 @@ def _validate_scenarios(signals, scenarios):
                 raise ValueError(f"场景{name}的单腿失败signal_index无效或重复")
             seen_indices.add(signal_index)
             failed_leg = case.get("failed_leg")
-            if failed_leg not in {"spot", "perpetual"}:
+            if not isinstance(failed_leg, str) or failed_leg not in {"spot", "perpetual"}:
                 raise ValueError(f"场景{name}的failed_leg必须是spot或perpetual")
             adverse_move = case.get("adverse_move_bps")
             if not _valid_number(adverse_move) or not 0 < adverse_move <= 5_000:
