@@ -951,7 +951,7 @@ def test_order_book_execution_passes_latency_and_depth_stress_assumptions():
     )
     assert result["spot_fill"]["arrival_latency_ms"] == 100
     assert result["perpetual_fill"]["pre_arrival_depth_consumption_fraction"] == 0.1
-    assert result["execution_source"] == "latency_aware_order_book_stress_simulation"
+    assert result["execution_source"] == "latency_aware_order_book_stress_simulation_with_bounded_repair"
 
 
 
