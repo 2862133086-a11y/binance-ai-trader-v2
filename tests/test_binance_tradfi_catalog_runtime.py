@@ -1,4 +1,6 @@
 import json
+
+import pytest
 from pathlib import Path
 
 from backend.market_data.binance_tradfi_catalog_runtime import (
