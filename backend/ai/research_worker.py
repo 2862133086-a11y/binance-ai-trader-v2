@@ -6,6 +6,7 @@ from typing import Any
 
 from backend.ai.provider import AIProviderError
 from backend.ai.usage_budget import AIUsageBudget, BudgetError
+from backend.ai.sanitizer import validate_safe_research_prompt
 
 
 class ResearchWorker:
@@ -73,11 +74,7 @@ class ResearchWorker:
 
     def _reserve_all(self, task):
         prompt_bytes = len(task.prompt.encode("utf-8"))
-        if not (
-            task.prompt.startswith("仅进行非交易研究。")
-            and "UNTRUSTED_MARKET_EVIDENCE_JSON:" in task.prompt
-            and "END_UNTRUSTED_MARKET_EVIDENCE" in task.prompt
-        ):
+        if not validate_safe_research_prompt(task.prompt):
             raise BudgetError("任务未通过安全研究提示格式校验")
         reservations = []
         try:
@@ -113,8 +110,10 @@ class ResearchWorker:
 
     def _settle_reservations(self, reservations, result=None, failover=False):
         used_provider = result.get("provider") if isinstance(result, dict) else None
+        known_providers = {item["provider"] for item in reservations}
+        unknown_provider = result is not None and used_provider not in known_providers
         for item in reservations:
-            if result is None or (failover and item["provider"] != used_provider):
+            if result is None or unknown_provider or (failover and item["provider"] != used_provider):
                 # 请求是否已计费或主模型失败时的实际usage未知，按完整预留入账。
                 self.budget.settle(
                     item["request_id"],
