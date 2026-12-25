@@ -117,6 +117,12 @@ class AccountRiskManager:
             self.day_start_balance = float(account_balance)
 
     def _update_halt_state(self):
+        if not self.daily_attribution_complete:
+            self.daily_halted = True
+            self.halt_reason = (
+                "跨日持仓盯市间隔超过5分钟，日内盈亏归属不完整，暂停新开仓"
+            )
+            return
         if self.consecutive_losses >= self.max_consecutive_losses:
             self.daily_halted = True
             self.halt_reason = (
