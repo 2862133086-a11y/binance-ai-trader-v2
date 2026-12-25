@@ -232,6 +232,10 @@ def test_retention_cli_preflights_all_selected_databases_before_deleting(monkeyp
         archive_retention_cli, "AggTradeArchiveStore",
         lambda path: FakeStore("agg_trades"),
     )
+    monkeypatch.setattr(
+        archive_retention_cli, "ResearchFlowArchiveStore",
+        lambda path: FakeStore("research_flows"),
+    )
 
     assert archive_retention_cli.main([
         "--only", "public-market", "--now-ms", "1700000000000",
@@ -239,8 +243,10 @@ def test_retention_cli_preflights_all_selected_databases_before_deleting(monkeyp
     assert events == [
         ("verify", "klines"),
         ("verify", "agg_trades"),
+        ("verify", "research_flows"),
         ("prune", "klines"),
         ("prune", "agg_trades"),
+        ("prune", "research_flows"),
     ]
     assert '"status": "success"' in capsys.readouterr().out
 
@@ -271,11 +277,18 @@ def test_retention_cli_blocks_every_delete_if_any_database_integrity_fails(monke
         archive_retention_cli, "AggTradeArchiveStore",
         lambda path: FakeStore("agg_trades", False),
     )
+    monkeypatch.setattr(
+        archive_retention_cli, "ResearchFlowArchiveStore",
+        lambda path: FakeStore("research_flows", True),
+    )
 
     assert archive_retention_cli.main([
         "--only", "public-market", "--now-ms", "1700000000000",
     ]) == 2
-    assert events == [("verify", "klines"), ("verify", "agg_trades")]
+    assert events == [
+        ("verify", "klines"), ("verify", "agg_trades"),
+        ("verify", "research_flows"),
+    ]
     output = capsys.readouterr().out
     assert '"status": "blocked"' in output
     assert "已阻止全部清理" in output
