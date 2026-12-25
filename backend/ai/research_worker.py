@@ -27,6 +27,7 @@ class ResearchWorker:
         monthly_budget_usd,
         price_table: dict[str, dict[str, dict[str, Any]]],
         latency_metrics=None,
+        shadow_reviewer=None,
     ):
         if not worker_id or len(worker_id) > 128:
             raise ValueError("worker_id无效")
@@ -37,6 +38,7 @@ class ResearchWorker:
         self.monthly_budget_usd = monthly_budget_usd
         self.price_table = price_table
         self.latency_metrics = latency_metrics
+        self.shadow_reviewer = shadow_reviewer
 
     @staticmethod
     def _providers(provider):
@@ -216,6 +218,21 @@ class ResearchWorker:
                 retryable=False, now=now,
             )
             return {"status": "rejected", "task_id": task.task_id}
+        if self.shadow_reviewer is not None:
+            try:
+                result["shadow_review"] = self.shadow_reviewer.review(
+                    task_id=task.task_id, prompt=task.prompt
+                )
+            except Exception as error:
+                # 影子审查故障不能改变主研究结果，也不能触发任何交易动作。
+                result["shadow_review"] = {
+                    "status": "failed",
+                    "reason": type(error).__name__,
+                    "research_only": True,
+                    "trading_authorized": False,
+                    "decision_authorized": False,
+                }
+
         completed = self.queue.complete(
             task.task_id, task.lease_token, result, now=now
         )
