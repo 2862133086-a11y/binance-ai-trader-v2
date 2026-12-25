@@ -2,7 +2,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from backend.risk.unified_portfolio_risk import UnifiedPortfolioRiskManager
+from backend.risk.unified_portfolio_risk import (\n    UnifiedPortfolioRiskLimits, UnifiedPortfolioRiskManager,\n)
 from backend.trading.unified_portfolio_ledger import UnifiedPaperPortfolioLedger
 from backend.trading.unified_pyramid_ledger import UnifiedPortfolioPyramidLedger
 
@@ -165,3 +165,44 @@ def test_partial_fills_share_one_intent_and_cumulative_size_cap(tmp_path):
         ).fetchone()
     assert intent["cumulative_notional"] == pytest.approx(23.0)
     assert intent["status"] == "completed"
+
+
+
+def test_add_recomputes_risk_across_every_attested_open_position(tmp_path):
+    clock = 1_800_000_000_000
+    ledger = UnifiedPaperPortfolioLedger(tmp_path / "multi.sqlite3",
+                                         clock_ms=lambda: clock)
+    risk_manager = UnifiedPortfolioRiskManager(
+        limits=UnifiedPortfolioRiskLimits(max_positions=2)
+    )
+    pyramid = UnifiedPortfolioPyramidLedger(
+        ledger, feature_enabled=True, risk_manager=risk_manager,
+        clock_ms=lambda: clock,
+    )
+    pyramid.register_position(
+        position_id="btc-position", risk_position=_risk_position(),
+        quantity=1, entry_price=100, mark_price=100, stop_price=99.5,
+    )
+    second_risk = _risk_position()
+    second_risk.update({
+        "symbol": "ETHUSDT", "notional_base": 50.0,
+        "margin_required_base": 50.0,
+    })
+    pyramid.register_position(
+        position_id="eth-position", risk_position=second_risk,
+        quantity=1, entry_price=50, mark_price=50, stop_price=49.5,
+    )
+    pyramid.attest_portfolio_snapshot(
+        snapshot_id="multi-snapshot",
+        expected_position_versions={"btc-position": 0, "eth-position": 0},
+        now_ms=clock,
+    )
+    blocked = pyramid.apply_add_fill(**_fill(
+        account_equity_base=150, portfolio_snapshot_id="multi-snapshot",
+    ))
+    assert blocked["reason"] == "unified_portfolio_risk_blocked"
+    allowed = pyramid.apply_add_fill(**_fill(
+        account_equity_base=200, portfolio_snapshot_id="multi-snapshot",
+    ))
+    assert allowed["status"] == "success"
+    assert len(allowed["risk_result"]["positions"]) == 2
