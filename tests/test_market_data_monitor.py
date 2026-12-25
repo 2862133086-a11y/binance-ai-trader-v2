@@ -273,9 +273,10 @@ def test_monitor_dispatches_stale_alerts_only_when_explicitly_requested():
     from backend.market_data.alert_dispatcher import MarketAlertDispatcher
 
     monitor = MarketDataMonitor(max_delay=1)
-    now_ms = 1_700_000_000_000
+    now = time.time()
+    now_ms = int(now * 1000)
     assert monitor.check({
-        "symbol": "BTCUSDT", "price": 100, "timestamp": now_ms - 500,
+        "symbol": "BTCUSDT", "price": 100, "timestamp": now - 0.5,
     })
     sent = []
     dispatcher = MarketAlertDispatcher(
