@@ -106,3 +106,21 @@ footer { margin-top: 26px; text-align: center; color: #61758e; font-size: 10px; 
 @media (max-width: 620px) {
   .review-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+
+.performance-chart { margin-top: 16px; padding: 14px; border: 1px solid var(--border); border-radius: 12px; background: #0e1929; }
+.chart-caption, .chart-footnote { display: flex; justify-content: space-between; align-items: center; gap: 12px; color: var(--muted); font-size: 11px; }
+.chart-caption strong { font: 600 14px "DM Mono", monospace; }
+.pnl-positive { color: #82e8c9; }
+.pnl-negative { color: #ff999f; }
+.performance-chart svg { display: block; width: 100%; height: 190px; margin-top: 8px; overflow: visible; }
+.chart-zero { stroke: #60738b; stroke-width: 1; stroke-dasharray: 4 5; }
+.chart-line { fill: none; stroke: #58d6b2; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.chart-point-positive { fill: #58d6b2; stroke: #0e1929; stroke-width: 1.5; }
+.chart-point-negative { fill: #ff858d; stroke: #0e1929; stroke-width: 1.5; }
+.chart-footnote { margin-top: 2px; font-size: 10px; }
+@media (max-width: 620px) {
+  .performance-chart { padding: 11px; }
+  .performance-chart svg { height: 155px; }
+  .chart-caption, .chart-footnote { font-size: 9px; }
+}
