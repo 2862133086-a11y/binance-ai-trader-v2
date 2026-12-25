@@ -1731,6 +1731,12 @@ class PaperTrader:
             raise ValueError("实时行情价格必须大于零")
 
         p = self.position
+        self.account_risk_manager.record_equity(
+            self._estimate_liquidation_equity(
+                self.balance, p, market_price,
+            ),
+            has_open_position=True,
+        )
 
         close_reason = None
         if p.side == "long":
