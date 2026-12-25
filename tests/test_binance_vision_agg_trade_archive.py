@@ -6,6 +6,8 @@ from urllib.error import HTTPError
 
 import pytest
 
+from backend.market_data.archive_activity_guard import retention_guard
+
 from backend.market_data.binance_vision_agg_trade_archive import (
     download_monthly_agg_trades,
     import_monthly_agg_trades_zip,
@@ -125,3 +127,15 @@ def test_vision_aggtrade_cli_reports_missing_month_and_limits_range(capsys):
             "--symbol", "BTCUSDT", "--start-month", "2010-01",
             "--end-month", "2025-01",
         ])
+
+
+def test_vision_aggtrade_import_refuses_to_overlap_retention(tmp_path):
+    coordination_db = str(tmp_path / "archive-activity.sqlite3")
+    payload = _zip_rows([_row(10)])
+    with retention_guard(coordination_db):
+        with pytest.raises(RuntimeError, match="历史数据正在清理"):
+            import_monthly_agg_trades_zip(
+                payload,
+                "BTCUSDT",
+                activity_lock_database=coordination_db,
+            )
