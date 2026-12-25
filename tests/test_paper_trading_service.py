@@ -4427,3 +4427,35 @@ def test_service_fails_closed_when_optional_spot_source_fails(monkeypatch):
     assert result["stage"] == "cross_source"
     assert "spot source unavailable" in result["reason"]
     assert trader.position is None
+
+
+def test_service_blocks_new_paper_entry_during_extreme_market_stress(monkeypatch):
+    calls = []
+    service, trader = make_service(
+        monkeypatch,
+        price_source=lambda symbol: calls.append(symbol),
+    )
+    extreme = make_trending_klines()
+    extreme[-1]["high"] = extreme[-1]["close"] * 1.25
+    monkeypatch.setattr(
+        service.kline_provider,
+        "fetch_and_cache",
+        lambda **kwargs: {
+            "status": "success",
+            "symbol": kwargs["symbol"],
+            "data": extreme,
+        },
+    )
+    monkeypatch.setattr(
+        service.trading_engine,
+        "analyze",
+        lambda **kwargs: {"status": "success", "decision": "LONG"},
+    )
+
+    result = service.evaluate_symbol("BTCUSDT", execute=True)
+
+    assert result["status"] == "rejected"
+    assert result["stage"] == "market_stress"
+    assert "extreme_candle_range" in result["market_stress"]["breaches"]
+    assert calls == []
+    assert trader.position is None
