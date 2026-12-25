@@ -129,10 +129,18 @@ class BinanceAggTradeArchiveStream:
                             "q": str(item["quantity"]),
                             "m": item["buyer_is_maker"],
                         } for item in history_events]
-                        self.store.append_events(
+                        backfill_archive = self.store.append_events(
                             raw_history, expected_symbol=symbol.upper(),
                             source="binance_public_aggTrade_rest_backfill",
                         )
+                        if backfill_archive["id_gap_count"] and self.on_gap:
+                            self.on_gap({
+                                "symbol": symbol.upper(),
+                                "source": "rest_backfill",
+                                "id_gap_count": backfill_archive["id_gap_count"],
+                                "id_gap_ranges": backfill_archive["id_gap_ranges"],
+                                "requires_rest_reconciliation": True,
+                            })
                 except Exception as backfill_error:
                     backfill = {"status": "error", "reason": str(backfill_error)}
             result = self.store.append_events(
