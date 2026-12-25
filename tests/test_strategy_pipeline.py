@@ -80,6 +80,7 @@ def test_registered_strategy_pipeline_uses_same_data_and_records_hashes(tmp_path
     assert all(
         item["deployment_authorized"] is False
         and item["strategy_promotion_authorized"] is False
+        and item["effective_trials_scope"] == "strategy_versions_in_current_pipeline_run_only"
         for item in result["deflated_sharpe_ratio"].values()
     )
     assert all(
@@ -89,10 +90,12 @@ def test_registered_strategy_pipeline_uses_same_data_and_records_hashes(tmp_path
     )
     assert all(
         item["family_wise_error_control"] is True
+        and item["family_scope"] == "all_strategy_versions_in_current_pipeline_run"
         for item in result["holm_multiple_testing"].values()
     )
     assert result["pbo_diagnostic"] is None or (
         result["pbo_diagnostic"]["deployment_authorized"] is False
+        and result["pbo_diagnostic"]["input_scope"] == "non_overlapping_walk_forward_oos_fold_returns"
     )
     assert result["market_regime_summary"]["lookahead_safe"] is True
     assert result["market_regime_summary"]["classified_candles"] > 0
