@@ -1244,7 +1244,7 @@ class UnifiedPaperPortfolioLedger:
                 "FROM portfolio_reservations ORDER BY reservation_id"
             ).fetchall()
             pair_rows = db.execute(
-                "SELECT pair_id,reservation_id,spot_filled,perpetual_filled,status "
+                "SELECT pair_id,reservation_id,max_leg_mismatch,spot_filled,perpetual_filled,status "
                 "FROM portfolio_arbitrage_pairs ORDER BY pair_id"
             ).fetchall()
             closure_rows = db.execute(
@@ -1491,7 +1491,7 @@ class UnifiedPaperPortfolioLedger:
                                     or closed_perp <= 0
                                 ):
                                     raise InvalidOperation
-                                tolerance = Decimal("0.05")
+                                tolerance = Decimal(item["max_leg_mismatch"])
                                 if (
                                     abs(closed_spot - spot) / spot > tolerance
                                     or abs(closed_perp - perpetual) / perpetual > tolerance
