@@ -9,6 +9,18 @@ import hashlib
 import json
 import sqlite3
 from pathlib import Path
+from urllib.parse import urlsplit
+
+
+ALLOWED_SOURCES = {
+    "binance_futures_force_order", "etherscan_v2", "tronscan",
+    "mempool_space", "glassnode", "whale_alert",
+    "binance_agg_trade", "binance_force_order", "etherscan_transaction",
+}
+ALLOWED_RECORD_TYPES = {
+    "onchain_transfer", "onchain_metric", "wallet_attribution",
+    "large_trade", "liquidation", "liquidation_snapshot",
+}
 
 
 class ResearchFlowObservationStore:
@@ -60,12 +72,22 @@ class ResearchFlowObservationStore:
         record_type = record.get("record_type", record.get("kind"))
         observed = record.get("observed_at_ms")
         event_time = record.get("event_time_ms", record.get("block_time_ms"))
-        if not isinstance(source_id, str) or not source_id.strip() or len(source_id) > 80:
-            raise ValueError("record source identifier is invalid")
+        if source_id not in ALLOWED_SOURCES:
+            raise ValueError("record source identifier is not allowlisted")
         if not isinstance(record_id, str) or not record_id.strip() or len(record_id) > 128:
             raise ValueError("record identifier is invalid")
-        if not isinstance(record_type, str) or not record_type.strip() or len(record_type) > 80:
-            raise ValueError("record type is invalid")
+        if record_type not in ALLOWED_RECORD_TYPES:
+            raise ValueError("record type is not allowlisted")
+        source_url = record.get("source_url")
+        source_domain = record.get("source_domain")
+        if not isinstance(source_url, str) or not isinstance(source_domain, str):
+            raise ValueError("record provenance is missing")
+        parsed = urlsplit(source_url)
+        host = (parsed.hostname or "").lower()
+        domain = source_domain.lower()
+        if (parsed.scheme != "https" or not host
+                or (host != domain and not host.endswith("." + domain))):
+            raise ValueError("record provenance host does not match normalized source domain")
         if isinstance(observed, bool) or not isinstance(observed, int) or observed <= 0:
             raise ValueError("record observation timestamp is invalid")
         if event_time is not None and (
