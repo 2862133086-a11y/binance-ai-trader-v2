@@ -41,3 +41,13 @@ def test_invalid_numeric_evidence_fails_closed(kwargs):
     args.update(kwargs)
     with pytest.raises(ValueError):
         evaluate_risk_increase(**args)
+
+
+def test_configured_loss_threshold_overrides_default_cooldown_count():
+    result = evaluate_risk_increase(
+        action="new_trade", current_notional=0, proposed_notional=20,
+        current_stop_risk=0, proposed_stop_risk=0.5,
+        consecutive_losses=4, max_consecutive_losses=10,
+        previous_trade_risk=1, proposed_trade_risk=0.5,
+    )
+    assert result["allowed"] is True
