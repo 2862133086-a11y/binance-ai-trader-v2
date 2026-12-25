@@ -26,6 +26,97 @@ def _finite(value, field, *, positive=False, nonnegative=False):
     return result
 
 
+def build_conservative_tiers_from_contract_info(
+    payload: dict, *, symbol: str, notional: float, now_ms: int,
+    max_age_ms: int,
+) -> dict:
+    """Build a conservative single-tier estimate from public !contractInfo bks.
+
+    Uses the current bracket's documented maximum leverage and the highest
+    maintenance ratio across all brackets. The undocumented auxiliary cf field
+    is deliberately ignored; maintenance amount is set to zero, which overstates
+    maintenance and produces earlier estimated liquidation. This is not an
+    exchange-equivalent liquidation model.
+    """
+    try:
+        if not isinstance(payload, dict):
+            raise ValueError("contractInfo payload must be an object")
+        if payload.get("e") != "contractInfo":
+            raise ValueError("payload is not a Binance contractInfo event")
+        if payload.get("s") != symbol or payload.get("ct") != "TRADIFI_PERPETUAL":
+            raise ValueError("contractInfo symbol or contract type mismatch")
+        if payload.get("cs") != "TRADING":
+            raise ValueError("contract is not in TRADING status")
+        event_time = payload.get("E")
+        if isinstance(event_time, bool) or not isinstance(event_time, int) or event_time <= 0:
+            raise ValueError("contractInfo event time is invalid")
+        if (
+            isinstance(now_ms, bool) or not isinstance(now_ms, int) or now_ms <= 0
+            or isinstance(max_age_ms, bool) or not isinstance(max_age_ms, int) or max_age_ms <= 0
+        ):
+            raise ValueError("contractInfo freshness parameters are invalid")
+        age = now_ms - event_time
+        if age < 0 or age > max_age_ms:
+            raise ValueError("contractInfo bracket data is stale or from the future")
+        value = _finite(notional, "notional", positive=True)
+        brackets = payload.get("bks")
+        if not isinstance(brackets, list) or not brackets:
+            raise ValueError("contractInfo has no public bracket update")
+        parsed = []
+        for item in brackets:
+            if not isinstance(item, dict):
+                raise ValueError("contractInfo bracket is invalid")
+            floor = _finite(item.get("bnf"), "bracket floor", nonnegative=True)
+            cap = _finite(item.get("bnc"), "bracket cap", positive=True)
+            mmr = _finite(item.get("mmr"), "maintenance ratio", positive=True)
+            max_leverage = _finite(item.get("ma"), "maximum leverage", positive=True)
+            min_leverage = _finite(item.get("mi"), "minimum leverage", positive=True)
+            if cap <= floor or mmr > 1 or max_leverage < 1 or min_leverage < 1:
+                raise ValueError("contractInfo bracket bounds or leverage values are invalid")
+            parsed.append({
+                "floor": floor, "cap": cap, "mmr": mmr,
+                "max_leverage": max_leverage, "min_leverage": min_leverage,
+            })
+        parsed.sort(key=lambda item: item["floor"])
+        for previous, current in zip(parsed, parsed[1:]):
+            if current["floor"] < previous["cap"]:
+                raise ValueError("contractInfo brackets overlap")
+        matching = [
+            item for item in parsed
+            if item["floor"] <= value <= item["cap"]
+        ]
+        if len(matching) != 1:
+            raise ValueError("notional does not map to exactly one public bracket")
+        current = matching[0]
+        conservative_mmr = max(item["mmr"] for item in parsed)
+        tier = {
+            "max_notional": None,
+            "initial_margin_rate": 1.0 / current["max_leverage"],
+            "maintenance_margin_rate": conservative_mmr,
+            "maintenance_amount": 0.0,
+        }
+        return {
+            "status": "success",
+            "symbol": symbol,
+            "notional": value,
+            "tiers": [tier],
+            "current_bracket_max_leverage": current["max_leverage"],
+            "conservative_maintenance_ratio": conservative_mmr,
+            "source": "binance_public_contract_info_ws_bks_conservative",
+            "source_event_time_ms": event_time,
+            "source_age_ms": age,
+            "auxiliary_cf_used": False,
+            "conservative_overstatement": "highest maintenance ratio across all brackets; zero deduction",
+            "automatic_trading_allowed": False,
+            "paper_only": True,
+        }
+    except (ValueError, TypeError, ArithmeticError, AttributeError, OverflowError) as error:
+        return {
+            "status": "rejected", "allowed": False, "reason": str(error),
+            "automatic_trading_allowed": False, "paper_only": True,
+        }
+
+
 def evaluate_tradfi_position_risk(
     *, symbol: str, side: str, quantity: float, entry_price: float,
     mark_price: float, isolated_margin: float, margin_tiers: list,
