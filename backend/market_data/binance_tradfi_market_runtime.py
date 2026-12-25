@@ -110,8 +110,9 @@ def collect_symbol_snapshot(
     funding_time = _integer(funding_row.get("fundingTime"), "fundingRate.fundingTime")
     funding_rate = _decimal(funding_row.get("fundingRate"), "fundingRate.fundingRate", positive=False)
     last_trade = trades[-1]
-    if not isinstance(last_trade, dict) or last_trade.get("s") != symbol:
-        raise TradFiMarketDataError("aggTrades symbol mismatch")
+    # Binance aggTrades rows omit the symbol because it is implicit in the request URL.
+    if not isinstance(last_trade, dict):
+        raise TradFiMarketDataError("malformed aggTrades row")
     _decimal(last_trade.get("p"), "aggTrades.price")
     _decimal(last_trade.get("q"), "aggTrades.quantity")
     _integer(last_trade.get("T"), "aggTrades.time")
