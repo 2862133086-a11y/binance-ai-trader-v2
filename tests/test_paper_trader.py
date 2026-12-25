@@ -10,7 +10,9 @@ from threading import Barrier
 from dataclasses import asdict
 
 from backend.trading.paper_order_state import PaperOrderStateStore
-from backend.trading.paper_trader import (\n    PaperTrader, Position, _reject_json_constant, _valid_number, _validate_json_values,\n)
+from backend.trading.paper_trader import (
+    PaperTrader, Position, _reject_json_constant, _valid_number, _validate_json_values,
+)
 
 
 def test_initial_balance():
