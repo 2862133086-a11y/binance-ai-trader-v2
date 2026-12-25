@@ -97,7 +97,6 @@ def fetch_usdm_depth_snapshot(
         f"{BASE_URL}{DEPTH_PATH}?{query}",
         timeout=REQUEST_TIMEOUT_SECONDS,
         opener=opener,
-        budget=None,
     )
 
 
