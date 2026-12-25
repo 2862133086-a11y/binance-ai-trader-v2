@@ -29,6 +29,7 @@ def _risk(**overrides):
         "adverse_gap_fraction": 0.1,
         "exit_slippage_fraction": 0.002,
         "liquidation_fee_rate": 0.01,
+        "margin_currency": "USDT",
         "settlement_currency": "USDT",
         "margin_tier_source": "binance_public_contract_info_ws_conservative",
         "margin_tier_as_of_ms": 1800000000000,
@@ -306,3 +307,10 @@ def test_margin_must_cover_the_declared_leverage_not_just_exchange_minimum():
     result = _risk(isolated_margin=20, leverage=2)
     assert result["status"] == "rejected"
     assert "below the amount required" in result["reason"]
+
+
+def test_risk_model_rejects_cross_currency_margin_and_settlement_without_fx():
+    result = _risk(margin_currency="USDT", settlement_currency="USDC")
+    assert result["status"] == "rejected"
+    assert "cross-currency" in result["reason"]
+    assert result["automatic_trading_allowed"] is False
