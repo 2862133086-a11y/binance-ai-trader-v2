@@ -96,10 +96,16 @@ def run(args):
             "last_close_time_ms": klines[-1]["close_time"],
             "coverage_days": round(coverage_ms / 86_400_000, 2),
         }
-        result["label_definition"] = (
-            "future high/low expands at least 1 ATR from decision close in either direction; "
-            "this measures large-move event coverage, not directional accuracy"
-        )
+        result["label_definition"] = {
+            "event_detection": (
+                "future high/low expands at least 1 ATR from decision close in either direction; "
+                "precision/recall here measure large-move event coverage, not direction prediction"
+            ),
+            "directional": (
+                "future horizon close displacement of at least 1 ATR up/down; "
+                "directional precision/recall are reported separately and neutral outcomes are excluded"
+            ),
+        }
         result["cost_assumptions"] = {
             "round_trip_cost_bps": args.round_trip_cost_bps,
             "funding_cost_r_per_trade": args.funding_cost_r,
