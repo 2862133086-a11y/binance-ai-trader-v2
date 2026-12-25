@@ -29,16 +29,15 @@ def test_channel_warmup_does_not_emit_signal():
 def test_rising_and_falling_channel_classification():
     rising = analyze_price_channel(_candles(direction=1), left=1, right=1, atr_period=10)
     falling = analyze_price_channel(_candles(direction=-1), left=1, right=1, atr_period=10)
-    assert rising["status"] in {"confirmed", "forming", "no_channel"}
-    assert falling["status"] in {"confirmed", "forming", "no_channel"}
-    if rising["status"] == "confirmed":
-        assert rising["channel_type"] == "rising"
-        assert rising["lookahead_safe"] is True
-        assert rising["executable_signal"] is False
-    if falling["status"] == "confirmed":
-        assert falling["channel_type"] == "falling"
-        assert falling["lookahead_safe"] is True
-        assert falling["executable_signal"] is False
+    assert rising["status"] == "confirmed"
+    assert falling["status"] == "confirmed"
+    assert rising["channel_type"] == "rising"
+    assert falling["channel_type"] == "falling"
+    for result in (rising, falling):
+        assert result["lookahead_safe"] is True
+        assert result["executable_signal"] is False
+        assert all(index < 79 for index in result["pivot_confirmed_at"]["highs"])
+        assert all(index < 79 for index in result["pivot_confirmed_at"]["lows"])
 
 
 def test_invalid_candle_is_rejected():
@@ -46,3 +45,8 @@ def test_invalid_candle_is_rejected():
     candles[-1]["high"] = 1
     with pytest.raises(ValueError):
         analyze_price_channel(candles, left=1, right=1, atr_period=10)
+
+
+def test_invalid_parameters_are_rejected_before_warmup():
+    with pytest.raises(ValueError, match="atr_period"):
+        analyze_price_channel(_candles(10), atr_period=0)
