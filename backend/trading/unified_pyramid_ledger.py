@@ -665,10 +665,17 @@ class UnifiedPortfolioPyramidLedger:
             )
             success_payload = {"risk_result": risk_result, "risk_snapshot_hash": risk_hash}
             position_row = db.execute(
-                "SELECT * FROM portfolio_risk_positions WHERE position_id=?",
+                """SELECT p.*,s.add_count,s.base_notional,s.current_notional
+                   FROM portfolio_risk_positions p
+                   JOIN portfolio_trend_pyramid_state s USING(position_id)
+                   WHERE position_id=?""",
                 (position_id,),
             ).fetchone()
             position_snapshot = dict(position_row) if position_row else None
+            if position_snapshot is not None:
+                position_snapshot["risk_position"] = json.loads(
+                    position_snapshot.pop("risk_payload_json")
+                )
         return {"status": "success", "idempotent": False,
                 "position": position_snapshot, **success_payload,
                 "order_submission_enabled": False, "trading_authorized": False,
