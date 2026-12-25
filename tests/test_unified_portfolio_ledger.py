@@ -83,11 +83,11 @@ def test_reservations_are_asset_tagged_and_reduce_shared_available_cash(tmp_path
     account = ledger(tmp_path)
     account.reserve_cash(
         "reserve-1", reservation_id="order-1",
-        asset_class="us_equity", currency="USDT", amount="80",
+        asset_class="us_equity_perp", currency="USDT", amount="80",
     )
     state = account.snapshot()
     assert state["cash"]["USDT"]["available"] == "120"
-    assert state["reservations"][0]["asset_class"] == "us_equity"
+    assert state["reservations"][0]["asset_class"] == "us_equity_perp"
     with pytest.raises(ValueError, match="insufficient"):
         account.reserve_cash(
             "reserve-2", reservation_id="order-2",
@@ -158,7 +158,7 @@ def test_full_release_replay_is_idempotent_after_reservation_closes(tmp_path):
     account = ledger(tmp_path)
     account.reserve_cash(
         "reserve-1", reservation_id="order-1",
-        asset_class="us_equity", currency="USDT", amount="40",
+        asset_class="us_equity_perp", currency="USDT", amount="40",
     )
     assert account.release_cash(
         "release-all", reservation_id="order-1"
@@ -171,7 +171,7 @@ def test_full_release_replay_is_idempotent_after_reservation_closes(tmp_path):
 def test_fill_consumes_reserved_cash_atomically_and_idempotently(tmp_path):
     ledger = UnifiedPaperPortfolioLedger(tmp_path / "portfolio.db")
     ledger.reserve_cash(
-        "reserve-1", reservation_id="order-1", asset_class="us_equity",
+        "reserve-1", reservation_id="order-1", asset_class="us_equity_perp",
         currency="USDT", amount="80",
     )
     first = ledger.consume_reserved_cash(
@@ -216,7 +216,7 @@ def test_same_fill_id_cannot_consume_cash_twice_with_new_event_id(tmp_path):
     account = ledger(tmp_path)
     account.reserve_cash(
         "reserve-fill-unique", reservation_id="order-fill-unique",
-        asset_class="us_equity", currency="USDT", amount="60",
+        asset_class="us_equity_perp", currency="USDT", amount="60",
     )
     account.consume_reserved_cash(
         "fill-event-unique-1", reservation_id="order-fill-unique",
