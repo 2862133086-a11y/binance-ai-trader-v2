@@ -149,3 +149,14 @@ def test_walk_forward_rejects_invalid_strategy_factory():
             warmup_candles=5,
             test_candles=5,
         )
+
+
+def test_walk_forward_rejects_overlapping_out_of_sample_windows():
+    with pytest.raises(ValueError, match="测试窗口重叠"):
+        run_walk_forward(
+            make_prices(40),
+            lambda: lambda history: "hold",
+            warmup_candles=5,
+            test_candles=10,
+            step_candles=5,
+        )
