@@ -191,6 +191,7 @@ export default function App() {
   }, [connected, readKey, loadDashboard]);
 
   const accountPosition = account?.position;
+  const scanResults = Array.isArray(runtime?.results) ? runtime.results : [];
   const marketSymbols = useMemo(
     () => Object.entries(health?.symbols || {}),
     [health],
@@ -315,6 +316,33 @@ export default function App() {
               <em>{health?.accepted_count ?? 0} 条有效更新 · {health?.rejected_count ?? 0} 条拒绝</em>
             </div>
           </div>
+
+          <Panel title="最近策略扫描" className="review-panel">
+            {scanResults.length ? (
+              <div className="table-wrap">
+                <table>
+                  <thead><tr><th>交易对</th><th>策略判断</th><th>分析状态</th><th>执行权限</th></tr></thead>
+                  <tbody>
+                    {scanResults.map((item, index) => (
+                      <tr key={`${item.symbol || "symbol"}-${index}`}>
+                        <td>{item.symbol || "—"}</td>
+                        <td><StatusPill value={item.decision || "HOLD"} /></td>
+                        <td><StatusPill value={item.status || "unknown"} /></td>
+                        <td>
+                          {item.execution_blocked
+                            ? <><StatusPill value="observe_only" /><span className="hint">{item.execution_block_reason || "新开仓已暂停"}</span></>
+                            : runtime?.execute_enabled
+                              ? <StatusPill value="paper_execution_enabled" />
+                              : <StatusPill value="analysis_only" />}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : <p className="empty">等待模拟运行器完成首轮扫描；扫描结果只展示分析判断，不构成收益保证。</p>}
+            <p className="hint">扫描轮次 {runtime?.cycles ?? 0} · 累计扫描 {runtime?.scanned_symbol_count ?? 0} 个交易对</p>
+          </Panel>
 
           <div className="content-grid">
             <Panel title="账户与持仓">

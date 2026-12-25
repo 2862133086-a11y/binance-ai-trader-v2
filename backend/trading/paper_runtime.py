@@ -10,6 +10,7 @@ import logging
 import os
 import signal
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping, Sequence
@@ -265,6 +266,27 @@ class PaperTradingRuntime:
         )
         self._threads: list[threading.Thread] = []
         self._background_error: str | None = None
+        self._status_lock = threading.RLock()
+        self._runtime_status = "starting"
+        self._cycles = 0
+        self._scanned_symbol_count = 0
+        self._last_scan_at_ms = None
+        self._last_scan_results: list[dict] = []
+
+    def status_snapshot(self) -> dict:
+        """返回可供API轮询的线程安全运行快照，不暴露可变内部对象。"""
+        with self._status_lock:
+            return {
+                "status": self._runtime_status,
+                "mode": "paper_only",
+                "account_key": self.config.account_key,
+                "execute_enabled": self.config.execute,
+                "active_strategy": self.active_strategy,
+                "cycles": self._cycles,
+                "scanned_symbol_count": self._scanned_symbol_count,
+                "last_scan_at_ms": self._last_scan_at_ms,
+                "results": [dict(item) for item in self._last_scan_results],
+            }
 
     def _run_background(self, name: str, target) -> None:
         try:
@@ -317,6 +339,9 @@ class PaperTradingRuntime:
                 self.logger.error("账户需要人工对账，停止本轮及后续策略扫描")
                 self.stop_event.set()
                 break
+        with self._status_lock:
+            self._last_scan_results = [dict(item) for item in results]
+            self._last_scan_at_ms = int(time.time() * 1000)
         return results
 
     def _shutdown(self) -> bool:
@@ -355,6 +380,8 @@ class PaperTradingRuntime:
         cycles = 0
         scanned_symbol_count = 0
         last_cycle_results: list[dict] = []
+        with self._status_lock:
+            self._runtime_status = "starting"
         initial_status = None
         run_error = None
         try:
@@ -366,6 +393,8 @@ class PaperTradingRuntime:
                     "reason": readiness.get("reason", "账户尚未通过执行就绪检查"),
                 }
             else:
+                with self._status_lock:
+                    self._runtime_status = "running"
                 self.service.start_position_guard(
                     interval_seconds=float(self.config.position_guard_seconds)
                 )
@@ -378,6 +407,9 @@ class PaperTradingRuntime:
                     last_cycle_results = self._scan_once()
                     scanned_symbol_count += len(last_cycle_results)
                     cycles += 1
+                    with self._status_lock:
+                        self._cycles = cycles
+                        self._scanned_symbol_count = scanned_symbol_count
                     if max_cycles is not None and cycles >= max_cycles:
                         break
                     self.stop_event.wait(self.config.scan_interval_seconds)
@@ -391,6 +423,8 @@ class PaperTradingRuntime:
             clean = self._shutdown()
 
         if initial_status is not None:
+            with self._status_lock:
+                self._runtime_status = initial_status["status"]
             return {
                 **initial_status,
                 "shutdown_clean": clean,
@@ -400,6 +434,8 @@ class PaperTradingRuntime:
             status = "background_error"
         elif run_error is not None and clean:
             status = "runtime_error"
+        with self._status_lock:
+            self._runtime_status = status
         health_getter = getattr(self.service, "get_market_data_health", None)
         market_data_health = (
             health_getter() if callable(health_getter) else None
