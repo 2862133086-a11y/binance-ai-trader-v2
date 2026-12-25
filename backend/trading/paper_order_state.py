@@ -2025,6 +2025,7 @@ class PaperOrderStateStore:
             "order_id": order_id,
             "fill_quantity": increment,
             "fill_price": price,
+            "unified_pyramid_fill": unified_pyramid_fill,
         }, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
         with self._connect() as db:
             # 同一只读事务保证账户快照和订单来自同一个SQLite一致性视图。
