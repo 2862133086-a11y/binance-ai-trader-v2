@@ -87,6 +87,9 @@ def _summarize(result):
         "return_percent": result["return_percent"],
         "max_drawdown_percent": result["max_drawdown_percent"],
         "closed_trades": result["closed_trades"],
+        "winning_trades": sum(
+            1 for trade in result["trades"] if trade["net_pnl_usdt"] > 0
+        ),
         "skipped_signals": result["skipped_signals"],
         "win_rate_percent": result["win_rate_percent"],
     }
@@ -176,6 +179,8 @@ def run_funding_arbitrage_walk_forward_sensitivity(
 
     if not windows:
         raise ValueError("信号数量不足以形成一个训练/样本外测试窗口")
+    if len(combinations) * len(windows) > 2_000:
+        raise ValueError("参数组合与Walk-forward折数乘积不能超过2000组评估")
 
     fold_results = []
     summary_rows = []
@@ -226,20 +231,7 @@ def run_funding_arbitrage_walk_forward_sensitivity(
             item["out_of_sample"]["closed_trades"] for item in rows
         )
         total_wins = sum(
-            sum(1 for trade in run_funding_arbitrage_backtest(
-                _apply_parameters(
-                    signals[
-                        item["test_start_index"]:item["test_end_index"]
-                    ],
-                    combination["parameters"],
-                ),
-                initial_balance=initial_balance,
-                fee_rate=combination["parameters"]["fee_rate"],
-                slippage_rate=combination["parameters"]["slippage_rate"],
-                max_notional_percent=combination["parameters"]["max_notional_percent"],
-                max_leg_mismatch_percent=combination["parameters"]["max_leg_mismatch_percent"],
-            )["trades"] if trade["net_pnl_usdt"] > 0)
-            for item in rows
+            item["out_of_sample"]["winning_trades"] for item in rows
         )
         summary_rows.append({
             "parameter_id": combination["parameter_id"],
