@@ -130,7 +130,7 @@ class BinanceForceOrderResearchStream:
             raise ValueError("invalid callback")
         self.symbols=tuple(normalized); self.store=store or ForceOrderResearchStore(database_path)
         self.on_event=on_event; self.factory=websocket_app_factory or websocket.WebSocketApp
-        self.sleeper=sleeper; self.stop_event=threading.Event()
+        self.sleeper=sleeper; self.stop_event=threading.Event(); self._app=None
         self.stats={"connected":False,"received":0,"inserted":0,"duplicates":0,"invalid":0,"last_event_time_ms":None}
     @property
     def url(self):
@@ -152,8 +152,14 @@ class BinanceForceOrderResearchStream:
                 on_message=self._on_message,
                 on_close=lambda ws,*args:self.stats.update(connected=False),
                 on_error=lambda ws,error:self.stats.update(connected=False))
+            self._app = app
             app.run_forever(ping_interval=20,ping_timeout=10)
+            self._app = None
             self.stats["connected"]=False
             if not self.stop_event.is_set():
                 self.sleeper(delay); delay=min(delay*2,30.0)
-    def stop(self): self.stop_event.set()
+    def stop(self):
+        self.stop_event.set()
+        app = self._app
+        if app is not None:
+            app.close()
