@@ -219,3 +219,27 @@ def test_registry_without_approver_credentials_fails_closed(tmp_path):
             "trend", 1, approved_by="operator",
             expected_active_version=None, reason="reviewed",
         )
+
+
+def test_registry_reader_can_explicitly_avoid_loading_environment_approval_secrets(
+    tmp_path, monkeypatch,
+):
+    monkeypatch.setenv(
+        "PAPER_STRATEGY_APPROVER_KEYS",
+        '{"operator":"' + "s" * 40 + '"}',
+    )
+    registry = StrategyRegistry(
+        tmp_path / "reader.sqlite3",
+        approver_keys={},
+    )
+    assert registry.approver_keys == {}
+    candidate = registry.register_candidate(
+        "trend", {"ema_period": 20}, created_by="research-worker",
+    )
+    with pytest.raises(ValueError, match="未配置该审批人的独立密钥"):
+        registry.create_approval_signature(
+            "promote", "trend", candidate["version"],
+            approved_by="operator",
+            expected_active_version=None,
+            reason="must be signed by separate human process",
+        )
