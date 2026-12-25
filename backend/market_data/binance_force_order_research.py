@@ -171,7 +171,8 @@ class BinanceForceOrderResearchStream:
             self._app = None
             self.stats["connected"]=False
             if not self.stop_event.is_set():
-                self.sleeper(delay); delay=min(delay*2,30.0)
+                self.sleeper(delay)
+                delay = min(delay * 2, 30.0)
     def stop(self):
         self.stop_event.set()
         app = self._app
