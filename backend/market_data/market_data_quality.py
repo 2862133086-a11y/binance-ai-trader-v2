@@ -1,0 +1,307 @@
+"""历史市场数据质量监控与异常报告；只读，不自动修复或填补数据。"""
+
+import argparse
+import json
+import sqlite3
+import time
+
+from backend.market_data.borrow_rate_history_store import BorrowRateHistoryStore
+from backend.market_data.funding_arbitrage_history_store import (
+    FundingArbitrageHistoryStore,
+)
+from backend.market_data.kline_archive import KlineArchiveStore
+from backend.market_data.synchronized_funding_dataset import (
+    SynchronizedFundingDatasetStore,
+)
+
+
+def _positive_int(value, label):
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise ValueError(f"{label}必须是正整数")
+
+
+def build_market_data_quality_report(
+    kline_store,
+    funding_store,
+    borrow_store,
+    dataset_store,
+    *,
+    symbol,
+    interval,
+    start_time_ms,
+    end_time_ms,
+    now_ms=None,
+    max_kline_age_ms=900_000,
+    max_funding_event_age_ms=86_400_000,
+    max_borrow_rate_age_ms=86_400_000,
+    limit=100_000,
+):
+    """检查K线连续性、跨市场对齐、资金费/借币覆盖和数据集版本。"""
+    if (
+        not isinstance(symbol, str) or not symbol
+        or symbol != symbol.strip().upper()
+        or not symbol.isalnum() or len(symbol) > 30
+    ):
+        raise ValueError("symbol必须是规范化交易对")
+    if not isinstance(interval, str) or not interval:
+        raise ValueError("interval无效")
+    _positive_int(start_time_ms, "start_time_ms")
+    _positive_int(end_time_ms, "end_time_ms")
+    if start_time_ms > end_time_ms:
+        raise ValueError("start_time_ms不能晚于end_time_ms")
+    if now_ms is None:
+        now_ms = int(time.time() * 1000)
+    _positive_int(now_ms, "now_ms")
+    for value, name in (
+        (max_kline_age_ms, "max_kline_age_ms"),
+        (max_funding_event_age_ms, "max_funding_event_age_ms"),
+        (max_borrow_rate_age_ms, "max_borrow_rate_age_ms"),
+        (limit, "limit"),
+    ):
+        _positive_int(value, name)
+    if limit > 100_000:
+        raise ValueError("limit不能超过100000")
+
+    alerts = []
+    market_rows = {}
+    market_gaps = {}
+    for market in ("spot", "futures"):
+        coverage = kline_store.coverage(market, symbol, interval)
+        if not coverage:
+            alerts.append({
+                "severity": "error",
+                "code": "KLINE_ARCHIVE_MISSING",
+                "market": market,
+                "message": f"{market}没有该交易对/周期的K线归档",
+            })
+            market_rows[market] = []
+            market_gaps[market] = []
+            continue
+        rows = kline_store.query_klines(
+            market, symbol, interval,
+            start_time_ms=start_time_ms,
+            end_time_ms=end_time_ms,
+            limit=limit,
+        )
+        rows = [
+            row for row in rows
+            if row.get("close_time", end_time_ms + 1) <= end_time_ms
+        ]
+        if len(rows) >= limit:
+            alerts.append({
+                "severity": "warning",
+                "code": "KLINE_QUERY_LIMIT_REACHED",
+                "market": market,
+                "message": "K线查询达到limit上限，结果可能被截断",
+            })
+        gaps = [
+            gap for gap in kline_store.find_gaps(
+                market, symbol, interval, max_gaps=100_000,
+            )
+            if start_time_ms <= gap <= end_time_ms
+        ]
+        if gaps:
+            alerts.append({
+                "severity": "error",
+                "code": "KLINE_GAPS",
+                "market": market,
+                "count": len(gaps),
+                "first_missing_open_time_ms": gaps[0],
+                "last_missing_open_time_ms": gaps[-1],
+            })
+        if not rows:
+            alerts.append({
+                "severity": "error",
+                "code": "KLINE_RANGE_EMPTY",
+                "market": market,
+                "message": "查询区间没有完整已归档K线",
+            })
+        market_rows[market] = rows
+        market_gaps[market] = gaps
+
+    spot = market_rows["spot"]
+    futures = market_rows["futures"]
+    spot_times = [row.get("open_time") for row in spot]
+    futures_times = [row.get("open_time") for row in futures]
+    aligned = bool(spot and futures) and spot_times == futures_times
+    if spot and futures and not aligned:
+        alerts.append({
+            "severity": "error",
+            "code": "SPOT_FUTURES_MISALIGNED",
+            "spot_candles": len(spot),
+            "perpetual_candles": len(futures),
+            "message": "现货与永续开盘时间序列不完全一致；没有进行补值",
+        })
+    if aligned and any(
+        left.get("close_time") != right.get("close_time")
+        for left, right in zip(spot, futures)
+    ):
+        aligned = False
+        alerts.append({
+            "severity": "error",
+            "code": "SPOT_FUTURES_CLOSE_BOUNDARY_MISMATCH",
+            "message": "现货与永续K线收盘边界不一致",
+        })
+
+    last_close_times = [
+        rows[-1]["close_time"]
+        for rows in (spot, futures)
+        if rows
+    ]
+    latest_common_close = min(last_close_times) if len(last_close_times) == 2 else None
+    if latest_common_close is not None and now_ms - latest_common_close > max_kline_age_ms:
+        alerts.append({
+            "severity": "warning",
+            "code": "KLINE_DATA_STALE",
+            "age_ms": now_ms - latest_common_close,
+            "threshold_ms": max_kline_age_ms,
+        })
+
+    funding_events = funding_store.load_settlement_events(
+        symbol,
+        start_time_ms=start_time_ms,
+        end_time_ms=end_time_ms,
+    )
+    if not funding_events:
+        alerts.append({
+            "severity": "warning",
+            "code": "FUNDING_EVENTS_MISSING",
+            "message": "查询区间没有历史资金费结算事件",
+        })
+    latest_funding = funding_events[-1] if funding_events else None
+    if latest_funding and now_ms - latest_funding["timestamp_ms"] > max_funding_event_age_ms:
+        alerts.append({
+            "severity": "warning",
+            "code": "FUNDING_HISTORY_STALE",
+            "age_ms": now_ms - latest_funding["timestamp_ms"],
+            "threshold_ms": max_funding_event_age_ms,
+        })
+
+    borrow_coverage = borrow_store.coverage(symbol) if borrow_store else []
+    latest_borrow = (
+        borrow_store.latest_as_of(
+            symbol,
+            as_of_timestamp_ms=now_ms,
+            max_age_ms=max_borrow_rate_age_ms,
+        )
+        if borrow_store else None
+    )
+    if not borrow_coverage:
+        alerts.append({
+            "severity": "warning",
+            "code": "BORROW_RATE_HISTORY_MISSING",
+            "message": "没有历史借币利率/可借额度快照；不得假设借币成本为零",
+        })
+    elif latest_borrow is None:
+        alerts.append({
+            "severity": "warning",
+            "code": "BORROW_RATE_STALE",
+            "message": "最近借币利率快照已过期",
+            "threshold_ms": max_borrow_rate_age_ms,
+        })
+
+    versions = (
+        dataset_store.list_versions(symbol, interval, limit=100)
+        if dataset_store else []
+    )
+    latest_dataset = None
+    if not versions:
+        alerts.append({
+            "severity": "warning",
+            "code": "SYNCHRONIZED_DATASET_MISSING",
+            "message": "没有已保存的同步资金费率数据集版本",
+        })
+    else:
+        try:
+            latest_dataset = dataset_store.load(versions[0]["dataset_sha256"])
+            if latest_dataset is None:
+                raise ValueError("最新数据集版本不存在")
+        except (ValueError, sqlite3.Error) as error:
+            alerts.append({
+                "severity": "error",
+                "code": "DATASET_HASH_INVALID",
+                "message": str(error),
+            })
+
+    status = (
+        "error" if any(item["severity"] == "error" for item in alerts)
+        else "warning" if alerts else "healthy"
+    )
+    return {
+        "status": status,
+        "mode": "read_only_market_data_quality",
+        "symbol": symbol,
+        "interval": interval,
+        "requested_range": {
+            "start_time_ms": start_time_ms,
+            "end_time_ms": end_time_ms,
+        },
+        "summary": {
+            "spot_candles": len(spot),
+            "perpetual_candles": len(futures),
+            "exactly_aligned": aligned,
+            "spot_gap_count": len(market_gaps["spot"]),
+            "perpetual_gap_count": len(market_gaps["futures"]),
+            "funding_event_count": len(funding_events),
+            "borrow_rate_snapshot_count": (
+                borrow_coverage[0]["snapshots"] if borrow_coverage else 0
+            ),
+            "latest_borrow_rate_available": latest_borrow is not None,
+            "dataset_version_count": len(versions),
+            "latest_dataset_sha256": (
+                versions[0]["dataset_sha256"] if versions else None
+            ),
+            "latest_common_kline_close_time_ms": latest_common_close,
+        },
+        "alerts": alerts,
+        "automatic_repair": False,
+        "missing_data_filled": False,
+    }
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="历史市场数据质量检查")
+    parser.add_argument("--symbol", required=True)
+    parser.add_argument("--interval", required=True)
+    parser.add_argument("--start-time-ms", type=int, required=True)
+    parser.add_argument("--end-time-ms", type=int, required=True)
+    parser.add_argument("--kline-db", default="data/market_history.sqlite3")
+    parser.add_argument("--funding-db", default="data/funding_arbitrage_history.sqlite3")
+    parser.add_argument("--borrow-db", default="data/borrow_rate_history.sqlite3")
+    parser.add_argument("--dataset-db", default="data/funding_datasets.sqlite3")
+    parser.add_argument("--max-kline-age-ms", type=int, default=900_000)
+    parser.add_argument("--max-funding-event-age-ms", type=int, default=86_400_000)
+    parser.add_argument("--max-borrow-rate-age-ms", type=int, default=86_400_000)
+    args = parser.parse_args(argv)
+
+    funding_store = None
+    try:
+        report = build_market_data_quality_report(
+            KlineArchiveStore(args.kline_db),
+            FundingArbitrageHistoryStore(args.funding_db),
+            BorrowRateHistoryStore(args.borrow_db),
+            SynchronizedFundingDatasetStore(args.dataset_db),
+            symbol=args.symbol.strip().upper(),
+            interval=args.interval,
+            start_time_ms=args.start_time_ms,
+            end_time_ms=args.end_time_ms,
+            max_kline_age_ms=args.max_kline_age_ms,
+            max_funding_event_age_ms=args.max_funding_event_age_ms,
+            max_borrow_rate_age_ms=args.max_borrow_rate_age_ms,
+        )
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return 1 if report["status"] == "error" else 0
+    except (ValueError, RuntimeError, OSError, sqlite3.Error) as error:
+        print(json.dumps({
+            "status": "error",
+            "mode": "read_only_market_data_quality",
+            "message": str(error),
+        }, ensure_ascii=False))
+        return 1
+    finally:
+        if funding_store is not None:
+            funding_store.close()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
