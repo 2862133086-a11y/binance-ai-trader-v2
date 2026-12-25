@@ -843,7 +843,7 @@
 - [x] 新增UTC日历两年截止时间计算，正确处理闰日和非法时间戳。
 - [x] K线、公开aggTrade、资金费结算/预测/机会快照、借币利率快照均新增事务化过期清理方法；清理边界采用严格小于截止时间，保留截止点数据。
 - [x] aggTrade清理后重置每个交易对首条保留记录的前置缺口标记；官方来源文件SHA-256清单不随行情行删除。
-- [x] 新增按服务账户拆分的清理CLI和每日systemd timer：行情/借币库由binance-trader维护，资金费历史库由binance-funding-archive维护，避免跨服务账户越权访问。
+- [x] 新增按服务账户拆分的清理CLI和每日systemd timer：K线/aggTrade由binance-market-archive维护，借币历史由binance-trader维护，资金费历史由binance-funding-archive维护。
 - [x] 明确不清理模拟账户、订单、风险/告警审计、策略审批和实验注册表；清理前必须确认没有活动研究任务依赖两年前数据。
 - [~] 最新完整CI已通过（2330 passed）；systemd模板尚未在真实服务器安装启用，不能声称服务器已开始自动清理。
 
@@ -860,3 +860,11 @@
 - [x] 生产模拟运行与API systemd模板强制启用PAPER_REQUIRE_ACCOUNT_LEASE=true，防止同机同SQLite账户多实例并发接管；不支持跨主机分布式锁。
 
 - [x] API运行器构造/启动失败路径增加账户租约释放测试；run #51731129595自动化测试2333 passed，基础静态检查、覆盖率门槛、pip-audit、SBOM及容器安全门禁通过。
+
+
+### 2026-12-25 Linux服务账户与数据目录隔离
+- [x] K线与aggTrade公开归档改用binance-market-archive专用Unix账户和独立数据目录，不再与模拟账户共享binance-trader可写状态目录。
+- [x] 资金费率研究服务改用binance-funding-research专用账户/目录；Paper API通过SupplementaryGroups访问研究数据库，研究服务不能直接访问模拟账户目录。
+- [x] 公开行情与资金费率研究环境文件独立，模板不含私有API、账户或管理员凭证。
+- [x] 两年清理拆分为市场行情、借币历史和资金费历史三个权限隔离的每日systemd timer。
+- [~] 新Unix账户创建、现有SQLite库备份迁移、文件组权限设置和真实服务器启用仍需部署方执行；仓库模板与CI静态测试不等于生产部署。
