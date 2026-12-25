@@ -12,6 +12,7 @@ WorkingDirectory=/opt/binance-ai-trader-v2
 EnvironmentFile=/etc/binance-ai-trader/paper-runtime.env
 Environment=PAPER_RUNTIME_DB_PATH=/var/lib/binance-ai-trader/paper_orders.sqlite3
 Environment=FUNDING_RESEARCH_DB_PATH=/var/lib/binance-funding-research/funding_arbitrage_history.sqlite3
+Environment=FUNDING_RESEARCH_SHARED_GROUP_ACCESS=true
 Environment=PAPER_REQUIRE_ACCOUNT_LEASE=true
 Environment=PYTHONUNBUFFERED=1
 Environment=PYTHONDONTWRITEBYTECODE=1
