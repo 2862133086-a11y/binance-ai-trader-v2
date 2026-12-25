@@ -76,6 +76,14 @@ class FundingArbitrageUnifiedLedger:
             cash_consumption=cash_consumption,
         )
 
+    def cancel_pair(self, *, event_id: str, pair_id: str, reason: str):
+        """Cancel an incomplete pair and release only unfilled shared cash."""
+        return self.ledger.cancel_arbitrage_pair(
+            self._identifier(event_id, "event_id"),
+            pair_id=self._identifier(pair_id, "pair_id"),
+            reason=self._identifier(reason, "reason"),
+        )
+
     def record_funding(self, *, event_id: str, funding_event_id: str, amount):
         """Record a settled funding payment; negative values represent payments."""
         return self._cash_flow(
