@@ -83,7 +83,10 @@ def test_order_book_drops_events_older_than_snapshot_before_bridge():
         depth_event(first=90, final=95, previous=89),
     ) is True
     assert book.buffer_event(
-        depth_event(first=99, final=101, previous=98),
+        depth_event(first=96, final=100, previous=95),
+    ) is True
+    assert book.buffer_event(
+        depth_event(first=101, final=101, previous=100, b=[], a=[]),
     ) is True
     assert book.apply_snapshot(snapshot(100)) is True
     assert book.snapshot()["last_update_id"] == 101
