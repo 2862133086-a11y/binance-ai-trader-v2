@@ -26,16 +26,29 @@ def _timestamp(value: Any, field: str) -> int:
     return value
 
 
-def _decimal_text(value: Any, field: str, *, positive: bool = True) -> str:
+def _decimal_text(
+    value: Any, field: str, *, allow_negative: bool = False,
+    allow_zero: bool = False,
+) -> str:
     if isinstance(value, bool):
         raise ValueError(f"{field} is invalid")
     try:
         number = Decimal(str(value))
     except (InvalidOperation, TypeError, ValueError):
         raise ValueError(f"{field} is invalid") from None
-    if not number.is_finite() or (number <= 0 if positive else False):
+    if (
+        not number.is_finite()
+        or (number < 0 and not allow_negative)
+        or (number == 0 and not allow_zero)
+    ):
         raise ValueError(f"{field} is outside the allowed range")
     return format(number, "f")
+
+
+def _require_um(payload: dict) -> None:
+    symbol_type = payload.get("st")
+    if isinstance(symbol_type, bool) or symbol_type != 1:
+        raise ValueError("event is not verified as a USD-M (UM) contract")
 
 
 def _symbol(value: Any) -> str:
@@ -82,15 +95,14 @@ def normalize_mark_price_event(payload: dict, *, allowed_symbols: set[str]) -> d
     symbol = _symbol(payload.get("s"))
     if symbol not in allowed_symbols:
         raise ValueError("symbol is not in the verified subscription allowlist")
-    if payload.get("st") != 1:
-        raise ValueError("event is not verified as a USD-M (UM) contract")
+    _require_um(payload)
     return {
         "source": "binance_usdm_premium_index",
         "symbol": symbol,
         "time": _timestamp(payload.get("E"), "E"),
         "markPrice": _decimal_text(payload.get("p"), "markPrice"),
         "indexPrice": _decimal_text(payload.get("i"), "indexPrice"),
-        "fundingRate": _decimal_text(payload.get("r"), "fundingRate", positive=False),
+        "fundingRate": _decimal_text(payload.get("r"), "fundingRate", allow_negative=True, allow_zero=True),
         "nextFundingTime": _timestamp(payload.get("T"), "T"),
         "symbol_type": payload["st"],
     }
@@ -119,9 +131,9 @@ def normalize_book_ticker_event(payload: dict, *, allowed_symbols: set[str]) -> 
         "transaction_time": _timestamp(payload.get("T"), "T"),
         "update_id": update_id,
         "bidPrice": format(bid, "f"),
-        "bidQty": _decimal_text(payload.get("B"), "bidQty", positive=False),
+        "bidQty": _decimal_text(payload.get("B"), "bidQty", allow_zero=True),
         "askPrice": format(ask, "f"),
-        "askQty": _decimal_text(payload.get("A"), "askQty", positive=False),
+        "askQty": _decimal_text(payload.get("A"), "askQty", allow_zero=True),
         "symbol_type": payload["st"],
     }
 
