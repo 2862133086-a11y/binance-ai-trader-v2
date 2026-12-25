@@ -26,14 +26,14 @@ def reserve(budget, request_id, *, now=1, monthly_budget="1.00", tokens=100):
 
 def test_reservation_is_idempotent_and_counts_against_monthly_cap(tmp_path):
     budget = new_budget(tmp_path)
-    first = reserve(budget, "r1")
-    again = reserve(budget, "r1")
+    first = reserve(budget, "r1", monthly_budget="0.0002")
+    again = reserve(budget, "r1", monthly_budget="0.0002")
     assert first == again
     assert first["status"] == "reserved"
     usage = budget.monthly_usage(now=2)
     assert usage["reserved_micros"] == 150
     with pytest.raises(BudgetError, match="预算不足"):
-        reserve(budget, "r2", monthly_budget="0.0001")
+        reserve(budget, "r2", monthly_budget="0.0002")
 
 
 def test_settlement_reconciles_actual_usage_and_is_idempotent(tmp_path):
@@ -98,3 +98,11 @@ def test_concurrent_reservations_cannot_exceed_budget(tmp_path):
     for thread in threads:
         thread.join()
     assert sorted(outcomes) == ["rejected", "reserved"]
+
+
+
+def test_monthly_budget_cannot_be_raised_per_request(tmp_path):
+    budget = new_budget(tmp_path)
+    reserve(budget, "r1", monthly_budget="0.0002", tokens=10)
+    with pytest.raises(BudgetError, match="预算上限已锁定"):
+        reserve(budget, "r2", monthly_budget="100")
