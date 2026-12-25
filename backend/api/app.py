@@ -136,8 +136,12 @@ def create_app(
         raise ValueError("PAPER_API_KEYS与PAPER_ADMIN_KEYS必须使用不同密钥")
 
     if operator_keys is not None:
-        if not isinstance(operator_keys, dict) or not operator_keys:
-            raise ValueError("operator_keys必须是非空的操作员ID到密钥映射")
+        if (
+            not isinstance(operator_keys, dict)
+            or not operator_keys
+            or len(operator_keys) > 100
+        ):
+            raise ValueError("operator_keys必须是1到100个操作员ID到密钥映射")
         seen_operator_secrets = set()
         for operator_id, operator_secret in operator_keys.items():
             if (
@@ -233,9 +237,13 @@ def create_app(
     ):
         if not operator_keys:
             raise HTTPException(status_code=503, detail="告警操作员凭据未配置")
+        matched_operator = None
+        # 遍历完整映射，避免因匹配项位置不同而暴露操作员密钥顺序。
         for operator_id, operator_secret in operator_keys.items():
             if _bearer_matches(authorization, operator_secret):
-                return operator_id
+                matched_operator = operator_id
+        if matched_operator is not None:
+            return matched_operator
         raise HTTPException(status_code=401, detail="操作员认证失败")
 
     def require_service():
