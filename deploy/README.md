@@ -45,6 +45,31 @@ sudo systemctl status binance-paper-api.service
 
 systemd通过`StateDirectory=binance-ai-trader`提供`/var/lib/binance-ai-trader`可写目录。SQLite数据库、归档文件和备份应放在该目录或明确配置的受控路径中。
 
+## 历史归档活动任务跨进程协调
+
+历史清理、回测和研究必须共享同一个SQLite协调库，不能各自使用私有目录中的默认锁文件。代码默认读取环境变量`ARCHIVE_ACTIVITY_LOCK_DATABASE`；systemd模板统一指向：
+
+`/var/lib/binance-archive-coordination/archive_activity.sqlite3`
+
+在创建好`binance-market-archive`、`binance-funding-archive`、`binance-trader`和`binance-funding-research`服务账户后，以root运行一次：
+
+```bash
+sudo bash deploy/setup_archive_coordination.sh
+```
+
+脚本创建专用共享组和受限目录，将四个服务账户加入共享组，并设置协调数据库为组可读写。相关systemd模板已配置相同数据库路径、SupplementaryGroups和ReadWritePaths；执行后需要重新加载并重启相关服务：
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl restart binance-market-data-retention.service
+sudo systemctl restart binance-funding-history-retention.service
+sudo systemctl restart binance-borrow-history-retention.service
+sudo systemctl restart binance-funding-research.service
+sudo systemctl restart binance-paper-api.service
+```
+
+手动运行的回测/研究CLI也必须使用同一路径，例如设置`ARCHIVE_ACTIVITY_LOCK_DATABASE`环境变量。已接入的Walk-forward、同步资金费数据集构建、资金费套利回测信号构建和已存预测准确率评估会自动登记活动租约。其他未接入入口不会自动受到保护，不能因为服务共享了数据库就认为所有任务已登记。SQLite租约只适用于单机本地文件系统，不可放在NFS/SMB等共享网络文件系统，也不是跨主机分布式锁。
+
 ## 前端与Nginx
 
 1. 在项目目录执行`cd frontend && npm install && npm run build`。
