@@ -1,5 +1,9 @@
 import json
 
+import pytest
+
+from backend.market_data.archive_activity_guard import retention_guard
+
 from backend.market_data import funding_arbitrage_history_cli as cli
 from backend.market_data.funding_arbitrage_history_store import (
     FundingArbitrageHistoryStore,
@@ -156,3 +160,31 @@ def test_history_cli_treats_empty_continuation_page_as_complete(tmp_path, monkey
     assert output["downloaded_events"] == 0
     assert output["inserted_events"] == 0
 
+
+
+def test_history_cli_refuses_to_write_during_retention(tmp_path, monkeypatch, capsys):
+    coordination_db = tmp_path / "archive-activity.sqlite3"
+    database = tmp_path / "funding.sqlite3"
+    monkeypatch.setattr(
+        cli,
+        "get_historical_funding_settlement_events_paginated",
+        lambda symbol, **kwargs: {
+            "status": "success",
+            "data": [sample_event(kwargs["end_time_ms"])],
+        },
+    )
+    with retention_guard(coordination_db):
+        result = cli.main([
+            "--symbol", "BTCUSDT",
+            "--start-time-ms", "1000",
+            "--end-time-ms", "2000",
+            "--database", str(database),
+            "--activity-lock-database", str(coordination_db),
+        ])
+    output = json.loads(capsys.readouterr().out)
+    assert result == 1
+    assert "历史数据正在清理" in output["message"]
+    with FundingArbitrageHistoryStore(str(database)) as store:
+        assert store.load_settlement_events(
+            "BTCUSDT", start_time_ms=1000, end_time_ms=2000,
+        ) == []
