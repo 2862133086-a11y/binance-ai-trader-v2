@@ -9,6 +9,19 @@ from backend.market_data.borrow_rate_history_store import BorrowRateHistoryStore
 from backend.market_data.funding_arbitrage_history_store import FundingArbitrageHistoryStore
 
 
+def _selected_stores(args):
+    """先打开本次清理范围内的数据库，供统一完整性预检。"""
+    stores = {}
+    if args.only in {"all", "market", "public-market"}:
+        stores["klines"] = KlineArchiveStore(args.kline_database)
+        stores["agg_trades"] = AggTradeArchiveStore(args.agg_trade_database)
+    if args.only in {"all", "market", "borrow"}:
+        stores["borrow_rate_history"] = BorrowRateHistoryStore(args.borrow_database)
+    if args.only in {"all", "funding"}:
+        stores["funding_history"] = FundingArbitrageHistoryStore(args.funding_database)
+    return stores
+
+
 def main(argv=None):
     from backend.security.redaction import install_secret_redaction
     install_secret_redaction()
@@ -22,35 +35,46 @@ def main(argv=None):
     args = parser.parse_args(argv)
     cutoff = two_year_cutoff_ms(args.now_ms)
 
+    stores = _selected_stores(args)
     report = {
         "status": "success",
         "retention_years": 2,
         "cutoff_time_ms": cutoff,
+        "integrity_preflight": {},
     }
-    if args.only in {"all", "market", "public-market"}:
-        kline = KlineArchiveStore(args.kline_database)
-        agg_trade = AggTradeArchiveStore(args.agg_trade_database)
-        report.update({
-            "klines": kline.prune_before(cutoff),
-            "agg_trades": agg_trade.prune_before(cutoff),
-        })
-    if args.only in {"all", "market", "borrow"}:
-        borrow = BorrowRateHistoryStore(args.borrow_database)
-        report["borrow_rate_history"] = borrow.prune_before(cutoff)
-    if args.only in {"all", "funding"}:
-        funding = FundingArbitrageHistoryStore(args.funding_database)
-        try:
-            report["funding_history"] = funding.prune_before(cutoff)
-        finally:
-            funding.close()
-    report["preserved"] = [
-        "paper trading account and order ledgers",
-        "risk and alert audit records",
-        "strategy approvals and experiment registry",
-        "immutable aggTrade source-file manifests",
-    ]
-    print(json.dumps(report, ensure_ascii=False, indent=2))
-    return 0
+    try:
+        # 所有目标库必须先通过完整性检查，才允许对任一库执行删除，
+        # 避免某个库已损坏时其他库先被部分清理。
+        for name, store in stores.items():
+            result = store.verify_integrity()
+            report["integrity_preflight"][name] = result
+            if not isinstance(result, dict) or result.get("valid") is not True:
+                report["status"] = "blocked"
+                report["reason"] = f"{name}完整性预检未通过，已阻止全部清理"
+                print(json.dumps(report, ensure_ascii=False, indent=2))
+                return 2
+
+        if "klines" in stores:
+            report["klines"] = stores["klines"].prune_before(cutoff)
+        if "agg_trades" in stores:
+            report["agg_trades"] = stores["agg_trades"].prune_before(cutoff)
+        if "borrow_rate_history" in stores:
+            report["borrow_rate_history"] = stores["borrow_rate_history"].prune_before(cutoff)
+        if "funding_history" in stores:
+            report["funding_history"] = stores["funding_history"].prune_before(cutoff)
+
+        report["preserved"] = [
+            "paper trading account and order ledgers",
+            "risk and alert audit records",
+            "strategy approvals and experiment registry",
+            "immutable aggTrade source-file manifests",
+        ]
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return 0
+    finally:
+        funding_store = stores.get("funding_history")
+        if funding_store is not None:
+            funding_store.close()
 
 
 if __name__ == "__main__":
