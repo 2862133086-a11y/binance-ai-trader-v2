@@ -258,3 +258,23 @@ def test_runtime_ignores_wrong_channel_invalid_json_and_unknown_events():
     assert runtime._dispatch_message("public", dumps({"data": mark_event()})) is False
     with pytest.raises(ValueError):
         runtime._url("private")
+
+
+def test_late_depth_snapshot_cannot_restore_state_after_disconnect_and_reconnect():
+    state = TradFiMarketDataState(["NVDAUSDT"])
+    state.set_connected("public", True)
+    generation = state.public_generation
+    state.set_connected("public", False)
+    state.set_connected("public", True)
+
+    accepted = state.apply_depth_snapshot(
+        "NVDAUSDT",
+        {
+            "lastUpdateId": 100,
+            "bids": [["100.00", "2"]],
+            "asks": [["101.00", "3"]],
+        },
+        expected_generation=generation,
+    )
+    assert accepted is False
+    assert state.snapshot("NVDAUSDT")["depth"]["ready"] is False
