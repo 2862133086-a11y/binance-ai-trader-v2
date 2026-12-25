@@ -21,7 +21,7 @@ def test_research_flow_archive_cli_imports_only_normalized_jsonl(tmp_path, capsy
         "--activity-lock-database", str(tmp_path / "activity.sqlite3"),
     ])
     report = json.loads(capsys.readouterr().out)
-    assert result == 0
+    assert result == 0, report
     assert report["inserted"] == 1
     assert report["duplicates"] == 1
     assert report["network_access"] is False
