@@ -84,10 +84,10 @@ def _metrics(rows, positive_r_threshold):
             if predicted_direction == future_direction:
                 directional_tp += 1
                 directional_correct += 1
-            elif predicted_direction in {"up", "down"}:
-                directional_fp += 1
             else:
                 directional_fn += 1
+                if predicted_direction in {"up", "down"}:
+                    directional_fp += 1
         if candidate and future_direction in {"up", "down"}:
             directional_candidates += 1
         if candidate:
