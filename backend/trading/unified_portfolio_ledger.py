@@ -236,7 +236,10 @@ class UnifiedPaperPortfolioLedger:
                         (SELECT COUNT(*) FROM portfolio_reservations) +
                         (SELECT COUNT(*) FROM portfolio_events) +
                         (SELECT COUNT(*) FROM portfolio_fills) +
-                        (SELECT COUNT(*) FROM portfolio_arbitrage_pairs)
+                        (SELECT COUNT(*) FROM portfolio_arbitrage_pairs) +
+                        (SELECT COUNT(*) FROM portfolio_arbitrage_pair_metadata) +
+                        (SELECT COUNT(*) FROM portfolio_arbitrage_leg_fill_details) +
+                        (SELECT COUNT(*) FROM portfolio_arbitrage_closures_v2)
                 """).fetchone()[0]
                 if existing_financial_rows:
                     raise ValueError(
