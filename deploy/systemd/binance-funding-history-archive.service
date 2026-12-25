@@ -1,0 +1,46 @@
+[Unit]
+Description=Binance AI Trader - Public Funding Settlement History Archive
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=3600
+StartLimitBurst=3
+
+[Service]
+Type=simple
+User=binance-funding-archive
+Group=binance-funding-archive
+WorkingDirectory=/opt/binance-ai-trader-v2
+EnvironmentFile=/etc/binance-ai-trader/funding-history-archive.env
+Environment=FUNDING_HISTORY_ARCHIVE_DB_PATH=/var/lib/binance-funding-archive/funding_arbitrage_history.sqlite3
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+StateDirectory=binance-funding-archive
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/opt/binance-ai-trader-v2/.venv/bin/python -m backend.market_data.funding_arbitrage_history_runtime
+Restart=on-failure
+RestartSec=60
+TimeoutStopSec=30
+KillSignal=SIGTERM
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectKernelLogs=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+AmbientCapabilities=
+ReadWritePaths=/var/lib/binance-funding-archive
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
