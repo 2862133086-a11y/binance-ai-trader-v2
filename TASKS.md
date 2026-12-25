@@ -625,12 +625,12 @@
 
 
 ### Binance 股票永续官方产品规则补充（2026-12-25 核验）
-- Binance Academy 股票永续专页（2026-04-23 更新）明确：股票永续合约 24/7 交易；当前股票永续 USDT 结算；资金费每 8 小时结算，利率上限/下限 ±2%；官方最大杠杆 10x（项目策略仍必须使用自己的更低风险上限，不能直接照搬交易所最大值）。
-- 同一官方专页明确：自 2026-05-16 起，equity-based TradFi Perps 使用 Orderbook EWMA 模式；指数使用订单簿 Impact Mid Price 并经 EWMA 平滑。行情守卫要求明确的 ORDERBOOK_EWMA 来源证据，不自行用普通 top-of-book 或最后成交价重建指数。
+- Binance Academy 股票永续专页（2026-04-23 更新）明确：股票永续合约 24/7 交易；当前股票永续 USDT 结算；该专页列出 8 小时结算、±2% 上下限；但 2026-10 更新的通用 TradFi FAQ 明确合约周期可为 4/8 小时、股票相关资金费上限随合约在 0.5%–2% 之间变化，因此实现必须逐合约读取 fundingInfo；官方股票永续最大杠杆 10x（项目策略仍必须使用自己的更低风险上限，不能直接照搬交易所最大值）。
+- 同一官方专页明确：自 2026-05-16 起，equity-based TradFi Perps 的非交易时段采用 Orderbook EWMA：指数使用订单簿 Impact Mid Price 并经 EWMA 平滑；较新的 TradFi FAQ 同时明确正常时段标记价采用 Price 1/Price 2/合约价中位数。行情守卫按 underlying session 区分 REGULAR_MEDIAN_MARK 与 OFF_HOURS_ORDERBOOK_EWMA，不自行用普通 top-of-book 或最后成交价重建指数。
 - 股票永续 24/7 合约交易与 underlying equity session 必须分开：NO_TRADING 表示底层股票市场不交易，不代表 Binance 永续合约本身暂停。当前策略守卫默认只允许 REGULAR 新开仓；其他时段必须显式启用、具备最新 EWMA 指数证据并额外通过跳空压力评估。
 - 官方 USD-M exchangeInfo 通用示例的 contractType=PERPETUAL、underlyingType=COIN、underlyingSubType=[STORAGE]；该示例不能证明股票产品的实际 contractType/underlyingType/subtype 值。目录捕获器因此兼容记录 PERPETUAL 与 TRADIFI_PERPETUAL 的非 COIN 候选，但股票分类仍只作为未验证候选，必须等待真实股票 API 响应 fixture 才能验收。
 - 官方 stock-specific 页面说当前股票永续 USDT 结算；Binance 通用 TradFi FAQ 又提及非 USDT stablecoin 产品（如 USDC/USD1）。因此不能把通用 TradFi 规则套到股票合约，也不能把股票 USDT 规则套到所有 TradFi 合约；本项目仍逐合约读取明确结算资产，缺失即阻断。
-- 官方 fundingInfo 的 adjustedFundingRateCap/adjustedFundingRateFloor/fundingIntervalHours 已接入风险模型；股票永续要求 8 小时和 ±2% 上下限，且 Regular/Special 资金费分别记账，Special 是股票股息附加资金费。
+- 官方 fundingInfo 的 adjustedFundingRateCap/adjustedFundingRateFloor/fundingIntervalHours 已接入风险模型；接受每份合约公布的 4/8 小时周期与不超过 ±2% 的上下限，不再把 8 小时写死；Regular/Special 资金费分别记账，Special 是股票股息附加资金费。
 - 新提交：0298a09（EQUITY 候选分类）、8d4e460（分类测试）、145767e（runtime fixture）、d5b7503（非 COIN 候选目录）、336f1a6（快照存储）、5ace2dd（存储测试）、152e5a7（分类测试）、c3f52ad（资金费信息归一化）、8255e34（资金费来源时间戳）、626bd4f（资金费测试）、3ff4f17（8h/±2% 约束）、2c4410b（24/7 与底层交易时段分离）、79d5f35（时段测试）、c1f9649（风险测试）、9e69807（资金费测试）。
 - 官方来源：Binance Academy《How to Trade Stock Perpetual Contracts on Binance?》https://www.binance.com/en/academy/articles/how-to-trade-stock-perpetual-contracts-on-binance；Binance Support《What Is TradFi Perp and How to Trade on Binance?》https://www.binance.com/en/support/faq/detail/1b88e951ee42414396b0c3a86ba4be4f；USD-M REST API 文档 https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/market-data。
 
@@ -707,3 +707,11 @@
 - 目录快照和 live fixture 捕获现在要求完整 exchangeInfo 顶层元数据：serverTime、timezone、rateLimits、exchangeFilters、assets、symbols；不接受只含 symbols 的局部响应，防止把截断响应误当作完整目录并产生假下架事件。
 - 新提交：22ce3d0（完整响应校验）、9479bd0（测试）、3127fe4（sanitizer fixture 测试数据）。
 - CI run 51793629202（提交 11b9d3a）测试、Docker、PWA、Git 历史密钥扫描全部 success；完整响应校验与最新 fixture 测试待新 CI。
+
+
+### 2026-12-25 — 采用较新 TradFi FAQ 的定价/资金费规则
+- Binance Support 2026-10-16 FAQ 明确：TradFi Perps 24/7；资金费周期为 4h 或 8h，股票相关资金费上限范围为 0.5%–2.0%；合约最大杠杆因产品而异（5x–75x）；正常时段 mark price 采用 Price 1/Price 2/合约价中位数，底层休市时 index price 使用 Impact Mid Price + EWMA；市场单价格保护通常约 ±3%；地区资格基于 verified location 与当地法规。
+- 风险模型已调整为 fundingInfo 接受 4h/8h，逐合约读取 cap/floor，保留不超过 ±2% 的上限；不再假设所有 TradFi 合约都是 8h。
+- 市场守卫改为 session-aware：REGULAR 必须使用 REGULAR_MEDIAN_MARK，PRE_MARKET/AFTER_MARKET/OVERNIGHT/NO_TRADING 必须使用 OFF_HOURS_ORDERBOOK_EWMA；NO_TRADING 仍不代表永续合约停牌，默认策略只在 REGULAR 开新仓。
+- 新提交：bb86201（资金周期）、f951e84（周期测试）、f7821d5（时段价格模型）、c059d53（时段测试）、fb3c331（模式匹配测试）、a2dc546（测试 helper）。
+- 官方来源：Binance Support《What Is TradFi Perp and How to Trade on Binance?》（2026-10-16）https://www.binance.com/en/support/faq/detail/1b88e951ee42414396b0c3a86ba4be4f；Binance Academy 股票永续专页 https://www.binance.com/en/academy/articles/how-to-trade-stock-perpetual-contracts-on-binance。
