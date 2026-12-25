@@ -1069,6 +1069,7 @@ class PaperTrader:
                     new_balance, new_position, reference_price,
                 ),
                 has_open_position=True,
+                position_opened_now=current is None,
             )
             result = self._persist_state(
                 balance=new_balance, position=new_position,
@@ -1572,6 +1573,7 @@ class PaperTrader:
                     new_balance, position, entry_price,
                 ),
                 has_open_position=True,
+                position_opened_now=True,
             )
             self._persist_state(
                 balance=new_balance,
