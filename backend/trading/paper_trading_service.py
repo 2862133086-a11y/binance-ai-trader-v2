@@ -509,8 +509,10 @@ class PaperTradingService:
             if (
                 not isinstance(ledger_report, dict)
                 or ledger_report.get("status") != "healthy"
+                or ledger_report.get("new_entries_allowed") is not True
                 or not isinstance(reference_report, dict)
                 or reference_report.get("status") != "healthy"
+                or reference_report.get("new_entries_allowed") is not True
             ):
                 return {
                     "status": "reconciliation_required",
