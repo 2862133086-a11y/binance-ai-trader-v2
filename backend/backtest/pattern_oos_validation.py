@@ -166,6 +166,12 @@ def evaluate_pattern_walk_forward(
         false_breakout = source.get("false_breakout", False)
         if not isinstance(false_breakout, bool) or (false_breakout and not candidate):
             raise ValueError(f"row {index} false_breakout is invalid")
+        future_direction = source.get("future_direction", "neutral")
+        predicted_direction = source.get("predicted_direction")
+        if future_direction not in {"up", "down", "neutral"}:
+            raise ValueError(f"row {index} future_direction is invalid")
+        if predicted_direction not in {None, "up", "down"}:
+            raise ValueError(f"row {index} predicted_direction is invalid")
         realized_r = None
         if candidate:
             if "realized_r" not in source:
@@ -175,6 +181,8 @@ def evaluate_pattern_walk_forward(
             "timestamp_ms": ts, "candidate": candidate,
             "actual_positive": source["actual_positive"],
             "false_breakout": false_breakout, "regime": regime.strip(),
+            "predicted_direction": predicted_direction,
+            "future_direction": future_direction,
             "realized_r": realized_r,
         })
         previous_ts = ts
