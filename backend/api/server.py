@@ -1,5 +1,6 @@
 """将PaperTradingRuntime与FastAPI控制面绑定的单进程入口。"""
 
+import logging
 import os
 import threading
 import time
@@ -21,6 +22,9 @@ from backend.market_data.synchronized_funding_dataset import (
 from backend.strategy.registry import StrategyRegistry
 from backend.strategy.research_queue import StrategyResearchQueue
 from backend.market_data.alpaca_stocks import AlpacaStockDataProvider
+LOGGER = logging.getLogger("backend.api.server")
+
+
 from backend.trading.paper_runtime import (
     PaperRuntimeConfig, PaperTradingRuntime, runtime_exit_code,
 )
@@ -107,7 +111,11 @@ def main():
         try:
             runtime_result.update(runtime.run())
         except Exception as error:
-            runtime_error["error"] = str(error)
+            # Keep exception details in the redacted server log only; the
+            # authenticated status API must never echo exception text that may
+            # contain request URLs, credentials, or provider response bodies.
+            LOGGER.exception("Paper runtime线程异常")
+            runtime_error["error_code"] = type(error).__name__
 
     runtime_thread = threading.Thread(
         target=run_runtime,
@@ -120,7 +128,7 @@ def main():
             return {
                 "status": "runtime_error",
                 "mode": "paper_only",
-                "error": runtime_error["error"],
+                "error_code": runtime_error["error_code"],
                 "active_strategy": runtime.active_strategy,
             }
         if runtime_result:
