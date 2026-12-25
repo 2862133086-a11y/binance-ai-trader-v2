@@ -63,6 +63,15 @@ class SQLiteAlertAuditLog:
                 created_at REAL NOT NULL
             )""")
             db.execute("CREATE INDEX IF NOT EXISTS idx_alert_audit_reviews_event ON alert_audit_reviews(event_id, id DESC)")
+            db.execute("""CREATE TABLE IF NOT EXISTS alert_audit_retries (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                event_id INTEGER NOT NULL REFERENCES alert_audit_events(id) ON DELETE CASCADE,
+                retry_event_id INTEGER REFERENCES alert_audit_events(id) ON DELETE SET NULL,
+                actor TEXT NOT NULL,
+                status TEXT NOT NULL CHECK(status IN ('delivered', 'failed')),
+                created_at REAL NOT NULL
+            )""")
+            db.execute("CREATE INDEX IF NOT EXISTS idx_alert_audit_retries_event ON alert_audit_retries(event_id, id DESC)")
 
     def __call__(self, event: dict) -> dict:
         if not isinstance(event, dict):
@@ -145,10 +154,15 @@ class SQLiteAlertAuditLog:
             result.append(item)
         return result
 
-    def retry_failed(self, event_id: int) -> dict:
+    def retry_failed(self, event_id: int, *, actor: str | None = None) -> dict:
         """显式重试一条失败告警；创建新的审计尝试，不覆盖原失败记录。"""
         if isinstance(event_id, bool) or not isinstance(event_id, int) or event_id < 1:
             raise AlertAuditError("event_id必须是正整数")
+        if actor is not None and (
+            not isinstance(actor, str)
+            or re.fullmatch(r"[A-Za-z0-9_.@-]{1,64}", actor) is None
+        ):
+            raise AlertAuditError("actor必须是1到64位安全标识")
         if self._notifier is None:
             raise AlertAuditError("未配置notifier，不能重试外部通知")
         with self._connect() as db:
@@ -161,13 +175,52 @@ class SQLiteAlertAuditLog:
         if row["delivery_status"] != "failed":
             raise AlertAuditError("仅允许重试failed状态的审计事件")
         payload = json.loads(row["payload_json"])
-        result = self(payload)
+        retry_event_id = None
+        status = "failed"
+        try:
+            result = self(payload)
+            retry_event_id = result["event_id"]
+            status = "delivered" if result["status"] == "delivered" else "failed"
+            if status != "delivered":
+                raise AlertAuditError("重试未完成外部通知投递")
+        except Exception:
+            if actor is not None:
+                with self._connect() as db:
+                    db.execute(
+                        "INSERT INTO alert_audit_retries "
+                        "(event_id, retry_event_id, actor, status, created_at) "
+                        "VALUES (?, ?, ?, 'failed', ?)",
+                        (event_id, retry_event_id, actor, float(self._clock())),
+                    )
+            raise
+        if actor is not None:
+            with self._connect() as db:
+                db.execute(
+                    "INSERT INTO alert_audit_retries "
+                    "(event_id, retry_event_id, actor, status, created_at) "
+                    "VALUES (?, ?, ?, 'delivered', ?)",
+                    (event_id, retry_event_id, actor, float(self._clock())),
+                )
         return {
             "status": "retried",
             "original_event_id": event_id,
-            "retry_event_id": result["event_id"],
+            "retry_event_id": retry_event_id,
             "delivery_status": result["status"],
+            "actor": actor,
         }
+
+    def list_retry_operations(self, event_id: int, *, limit: int = 100) -> list[dict]:
+        if isinstance(event_id, bool) or not isinstance(event_id, int) or event_id < 1:
+            raise AlertAuditError("event_id必须是正整数")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
+            raise AlertAuditError("limit必须在1到1000之间")
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT id, event_id, retry_event_id, actor, status, created_at "
+                "FROM alert_audit_retries WHERE event_id=? ORDER BY id DESC LIMIT ?",
+                (event_id, limit),
+            ).fetchall()
+        return [dict(row) for row in rows]
 
     def _record_review(self, event_id: int, action: str, actor: str, note: str) -> dict:
         if isinstance(event_id, bool) or not isinstance(event_id, int) or event_id < 1:
