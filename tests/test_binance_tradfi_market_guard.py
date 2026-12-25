@@ -53,7 +53,7 @@ def _evaluate(now, mark, book, session):
         max_spread_fraction="0.01",
         contract_status="TRADING",
         index_mode="ORDERBOOK_EWMA",
-        index_mode_source="binance_official_equity_contract_specification",
+        index_mode_source="binance_official_stock_perpetual_product_guide",
     )
 
 
@@ -84,7 +84,7 @@ def test_premarket_and_overnight_require_explicit_configuration():
         max_session_age_ms=5000, max_mark_index_deviation_fraction="0.02",
         max_spread_fraction="0.01", allowed_entry_sessions=("REGULAR", "OVERNIGHT"),
         contract_status="TRADING", index_mode="ORDERBOOK_EWMA",
-        index_mode_source="binance_official_equity_contract_specification",
+        index_mode_source="binance_official_stock_perpetual_product_guide",
     )
     assert result["entry_allowed"] is True
 
@@ -186,7 +186,7 @@ def test_no_trading_underlying_session_can_still_trade_24x7_contract_with_verifi
         max_session_age_ms=5000, max_mark_index_deviation_fraction="0.02",
         max_spread_fraction="0.01", allowed_entry_sessions=("NO_TRADING",),
         contract_status="TRADING", index_mode="ORDERBOOK_EWMA",
-        index_mode_source="binance_official_equity_contract_specification",
+        index_mode_source="binance_official_stock_perpetual_product_guide",
     )
     assert result["entry_allowed"] is True
     assert result["perpetual_contract_trades_24x7"] is True
@@ -215,7 +215,7 @@ def test_paused_perpetual_contract_is_blocked_even_if_underlying_session_is_regu
         max_session_age_ms=5000, max_mark_index_deviation_fraction="0.02",
         max_spread_fraction="0.01", contract_status="PAUSED",
         index_mode="ORDERBOOK_EWMA",
-        index_mode_source="binance_official_equity_contract_specification",
+        index_mode_source="binance_official_stock_perpetual_product_guide",
     )
     assert result["allowed"] is False
     assert result["valuation_allowed"] is False
