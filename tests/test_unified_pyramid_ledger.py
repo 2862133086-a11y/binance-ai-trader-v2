@@ -626,7 +626,7 @@ def test_failed_pyramid_risk_check_rolls_back_paper_order_and_account_fill(tmp_p
         event_id="paper-pyramid-blocked", fill_id="paper-pyramid-blocked",
         portfolio_snapshot_id="missing-snapshot",
     )
-    with pytest.raises(RuntimeError, match="统一组合金字塔成交未通过风控"):
+    with pytest.raises(RuntimeError, match="unified portfolio pyramid fill rejected"):
         store.commit_account_partial_fill(
             "paper-main",
             {"balance": 199.99, "position": {"position_id": "btc-position",
