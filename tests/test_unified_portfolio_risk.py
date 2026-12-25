@@ -117,13 +117,11 @@ def test_position_count_and_invalid_asset_class_are_rejected():
     manager = UnifiedPortfolioRiskManager()
     with pytest.raises(ValueError, match="asset_class"):
         manager.evaluate([position("stock", "SPY")], account_equity=100)
-    with pytest.raises(ValueError, match="position_count_limit"):
-        result = manager.evaluate(
-            [position("crypto", "BTCUSDT"), position("us_equity", "SPY")],
-            account_equity=100,
-        )
-        if result["allowed"]:
-            pytest.fail("default single-position policy must reject two positions")
+    result = manager.evaluate(
+        [position("crypto", "BTCUSDT"), position("us_equity", "SPY")],
+        account_equity=100,
+    )
+    assert "position_count_limit" in result["breaches"]
 
 
 def test_missing_required_boolean_is_rejected():
