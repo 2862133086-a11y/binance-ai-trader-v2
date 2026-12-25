@@ -48,6 +48,14 @@ def _event_id(value: Any) -> str:
     return value.strip()
 
 
+def _optional_reference(value: Any, field: str) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.strip() or len(value) > 128:
+        raise ValueError(f"{field} must be a non-empty string of at most 128 chars")
+    return value.strip()
+
+
 class UnifiedPaperPortfolioLedger:
     """One account identity, currency cash sub-ledgers and atomic reservations."""
 
@@ -267,6 +275,25 @@ class UnifiedPaperPortfolioLedger:
                 "fills": [dict(fill) for fill in fills],
                 "paper_only": True,
             }
+
+    def get_event(self, event_id: str) -> dict:
+        """Return one immutable cash/order audit event for reconciliation."""
+        event_id = _event_id(event_id)
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT event_id,event_type,payload_hash,payload_json,created_at_ms "
+                "FROM portfolio_events WHERE event_id=?",
+                (event_id,),
+            ).fetchone()
+        if row is None:
+            raise ValueError("portfolio event does not exist")
+        result = dict(row)
+        try:
+            result["payload"] = json.loads(result.pop("payload_json"))
+        except (TypeError, json.JSONDecodeError):
+            raise ValueError("portfolio event payload is invalid") from None
+        result["paper_only"] = True
+        return result
 
     def snapshot(self) -> dict:
         with self._connect() as db:
@@ -652,6 +679,8 @@ class UnifiedPaperPortfolioLedger:
         amount: str | int | Decimal,
         flow_type: str,
         reference_id: str,
+        order_id: str | None = None,
+        position_id: str | None = None,
     ) -> dict:
         """Apply an audited funding, fee, or realized-PnL cash flow exactly once.
 
@@ -670,6 +699,8 @@ class UnifiedPaperPortfolioLedger:
         if not isinstance(reference_id, str) or not reference_id.strip() or len(reference_id) > 128:
             raise ValueError("reference_id is invalid")
         reference_id = reference_id.strip()
+        order_id = _optional_reference(order_id, "order_id")
+        position_id = _optional_reference(position_id, "position_id")
         request_payload = {
             "asset_class": asset_class,
             "currency": currency,
@@ -677,6 +708,12 @@ class UnifiedPaperPortfolioLedger:
             "flow_type": flow_type,
             "reference_id": reference_id,
         }
+        # Omit absent fields to preserve idempotent replay compatibility with
+        # events written before explicit order/position correlation was added.
+        if order_id is not None:
+            request_payload["order_id"] = order_id
+        if position_id is not None:
+            request_payload["position_id"] = position_id
         with self._transaction() as db:
             if self._existing_event_matches(db, event_id, request_payload):
                 return {"status": "duplicate", "event_id": event_id, "paper_only": True}
