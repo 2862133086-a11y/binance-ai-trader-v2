@@ -13,8 +13,7 @@ from backend.market_data.research_flow_sources import source_catalog
 from backend.market_data.archive_activity_guard import (
     DEFAULT_ACTIVITY_LOCK_DATABASE, activity_lease, retention_guard,
 )
-
-RETENTION_MS = 2 * 365 * 24 * 60 * 60 * 1000
+from backend.market_data.archive_retention import two_year_cutoff_ms
 _RECORD_TYPES = {
     "onchain_transfer", "onchain_metric", "wallet_attribution",
     "liquidation_snapshot",
