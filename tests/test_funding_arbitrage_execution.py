@@ -114,7 +114,7 @@ def test_order_book_depth_simulation_opens_with_actual_vwaps():
     )
 
     assert result["status"] == "opened"
-    assert result["execution_source"] == "static_order_book_depth_simulation"
+    assert result["execution_source"] == "latency_aware_order_book_stress_simulation"
     assert result["spot_fill"]["side"] == "BUY"
     assert result["perpetual_fill"]["side"] == "SELL"
     assert trader.position["spot_entry_price"] == 100_100
@@ -930,3 +930,25 @@ def test_execution_recovery_inspection_distinguishes_pending_and_completed():
         assert completed["automatic_replay_allowed"] is True
     finally:
         store.close()
+
+
+
+def test_order_book_execution_passes_latency_and_depth_stress_assumptions():
+    coordinator, _ = make_coordinator()
+    now = int(time.time() * 1000)
+    candidate = make_candidate(notional=20)
+    candidate["spot_notional_usdt"] = 20
+    candidate["perpetual_notional_usdt"] = 20
+    result = coordinator.execute_from_order_books(
+        candidate,
+        timestamp_ms=now,
+        spot_order_book=depth_book(timestamp_ms=now, ask_quantity=1.0, bid_quantity=1.0),
+        perpetual_order_book=depth_book(timestamp_ms=now, ask_quantity=1.0, bid_quantity=1.0),
+        max_slippage_bps=50,
+        arrival_latency_ms=100,
+        latency_slippage_bps_per_100ms=1.0,
+        pre_arrival_depth_consumption_fraction=0.1,
+    )
+    assert result["spot_fill"]["arrival_latency_ms"] == 100
+    assert result["perpetual_fill"]["pre_arrival_depth_consumption_fraction"] == 0.1
+    assert result["execution_source"] == "latency_aware_order_book_stress_simulation"
