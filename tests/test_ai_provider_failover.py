@@ -164,3 +164,20 @@ def test_kimi_does_not_fail_over_on_auth_error():
             pytest.fail("backup must not be called")
     with pytest.raises(AIProviderError):
         ResearchProviderChain(Primary(), Backup()).analyze("research")
+
+
+
+def test_factory_allows_kimi_as_backup():
+    chain = build_research_provider({
+        "AI_ENABLED": "true",
+        "AI_PRIMARY_PROVIDER": "openai",
+        "AI_FALLBACK_PROVIDER": "kimi",
+        "OPENAI_API_KEY": "openai-test",
+        "OPENAI_MODEL": "openai-model",
+        "MOONSHOT_API_KEY": "kimi-test-key",
+    })
+    assert isinstance(chain, ResearchProviderChain)
+    assert chain.primary._config.model == "openai-model"
+    assert isinstance(chain.backup, KimiResearchProvider)
+    assert chain.backup._config.model == "kimi-k3.1-pro"
+    chain.close()
