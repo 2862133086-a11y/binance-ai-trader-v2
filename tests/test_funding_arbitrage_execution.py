@@ -114,7 +114,7 @@ def test_order_book_depth_simulation_opens_with_actual_vwaps():
     )
 
     assert result["status"] == "opened"
-    assert result["execution_source"] == "static_order_book_depth_simulation"
+    assert result["execution_source"] == "latency_aware_order_book_stress_simulation"
     assert result["spot_fill"]["side"] == "BUY"
     assert result["perpetual_fill"]["side"] == "SELL"
     assert trader.position["spot_entry_price"] == 100_100
