@@ -82,7 +82,7 @@ sudo systemctl status binance-kline-archive.service
 1. 创建专用非登录系统用户：
 
 ```bash
-sudo useradd --system --home /var/lib/binance-funding-archive --shell /usr/sbin/nologin binance-funding-archive
+sudo useradd --system --user-group --home /var/lib/binance-funding-archive --shell /usr/sbin/nologin binance-funding-archive
 sudo install -d -m 0700 /etc/binance-ai-trader
 ```
 
