@@ -300,7 +300,10 @@ class AccountRiskManager:
             )
         if self.day_start_balance is None:
             self.day_start_balance = equity
-        daily_net_pnl = math.fsum((equity, -self.day_start_balance))
+        try:
+            daily_net_pnl = math.fsum((equity, -self.day_start_balance))
+        except (OverflowError, ValueError):
+            raise ValueError("账户当日盯市盈亏计算异常") from None
         if not math.isfinite(daily_net_pnl):
             raise ValueError("账户当日盯市盈亏计算结果无效")
 
