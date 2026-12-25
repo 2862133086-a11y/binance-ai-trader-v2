@@ -48,6 +48,16 @@ class AggTradeArchiveStore:
                 );
                 CREATE INDEX IF NOT EXISTS idx_archived_agg_trades_time
                     ON archived_agg_trades(symbol, timestamp_ms, trade_id);
+                CREATE TABLE IF NOT EXISTS agg_trade_archive_files (
+                    symbol TEXT NOT NULL,
+                    source_file TEXT NOT NULL,
+                    source_sha256 TEXT NOT NULL,
+                    row_count INTEGER NOT NULL,
+                    first_trade_id INTEGER,
+                    last_trade_id INTEGER,
+                    archived_at REAL NOT NULL,
+                    PRIMARY KEY(symbol, source_file)
+                );
             """)
 
     @contextmanager
@@ -193,6 +203,90 @@ class AggTradeArchiveStore:
             {**json.loads(row["payload_json"]), "gap_before": bool(row["gap_before"])}
             for row in rows
         ]
+
+
+    def record_source_file(
+        self, symbol, source_file, source_sha256, row_count, *,
+        first_trade_id=None, last_trade_id=None, archived_at=None,
+    ):
+        """记录已完整导入的官方归档文件；同名不同哈希拒绝覆盖。"""
+        if not isinstance(symbol, str) or not symbol.strip().isalnum():
+            raise ValueError("symbol无效")
+        symbol = symbol.strip().upper()
+        if (
+            not isinstance(source_file, str) or not source_file
+            or source_file != source_file.strip()
+            or "/" in source_file or "\\\\" in source_file
+            or len(source_file) > 255
+        ):
+            raise ValueError("source_file必须是安全文件名")
+        if (
+            not isinstance(source_sha256, str) or len(source_sha256) != 64
+            or any(char not in "0123456789abcdef" for char in source_sha256.lower())
+        ):
+            raise ValueError("source_sha256必须是64位十六进制SHA-256")
+        if isinstance(row_count, bool) or not isinstance(row_count, int) or row_count < 0:
+            raise ValueError("row_count必须是非负整数")
+        for name, value in (("first_trade_id", first_trade_id), ("last_trade_id", last_trade_id)):
+            if value is not None and (
+                isinstance(value, bool) or not isinstance(value, int) or value < 0
+            ):
+                raise ValueError(f"{name}必须是非负整数或None")
+        if (first_trade_id is None) != (last_trade_id is None):
+            raise ValueError("首尾成交ID必须同时提供或同时为空")
+        if first_trade_id is not None and (
+            first_trade_id > last_trade_id or row_count == 0
+        ):
+            raise ValueError("归档文件成交ID范围无效")
+        if row_count > 0 and first_trade_id is None:
+            raise ValueError("非空归档文件必须提供首尾成交ID")
+        if archived_at is None:
+            archived_at = time.time()
+        if (
+            isinstance(archived_at, bool) or not isinstance(archived_at, (int, float))
+            or not 0 <= float(archived_at) < float("inf")
+        ):
+            raise ValueError("archived_at无效")
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute(
+                """SELECT source_sha256, row_count, first_trade_id, last_trade_id
+                   FROM agg_trade_archive_files WHERE symbol=? AND source_file=?""",
+                (symbol, source_file),
+            ).fetchone()
+            expected = (source_sha256.lower(), row_count, first_trade_id, last_trade_id)
+            if existing is not None:
+                actual = (
+                    existing["source_sha256"], existing["row_count"],
+                    existing["first_trade_id"], existing["last_trade_id"],
+                )
+                if actual != expected:
+                    raise ValueError("同名历史归档文件的SHA-256或元数据冲突")
+                db.commit()
+                return {"status": "duplicate", "symbol": symbol, "source_file": source_file}
+            db.execute(
+                """INSERT INTO agg_trade_archive_files
+                   (symbol, source_file, source_sha256, row_count,
+                    first_trade_id, last_trade_id, archived_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (symbol, source_file, source_sha256.lower(), row_count,
+                 first_trade_id, last_trade_id, float(archived_at)),
+            )
+            db.commit()
+        return {"status": "recorded", "symbol": symbol, "source_file": source_file}
+
+    def source_files(self, symbol):
+        if not isinstance(symbol, str) or not symbol.strip().isalnum():
+            raise ValueError("symbol无效")
+        with self._connect() as db:
+            rows = db.execute(
+                """SELECT source_file, source_sha256, row_count,
+                          first_trade_id, last_trade_id, archived_at
+                   FROM agg_trade_archive_files WHERE symbol=?
+                   ORDER BY source_file""",
+                (symbol.strip().upper(),),
+            ).fetchall()
+        return [dict(row) for row in rows]
 
     def verify_integrity(self):
         checked = 0
