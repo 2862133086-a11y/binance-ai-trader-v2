@@ -277,7 +277,7 @@ class StrategyResearchQueue:
         with self._connect() as db:
             if status is None:
                 rows = db.execute(
-                    "SELECT * FROM strategy_research_jobs ORDER BY created_at DESC LIMIT ?",
+                    "SELECT * FROM strategy_research_jobs ORDER BY created_at DESC, job_id DESC LIMIT ?",
                     (limit,),
                 ).fetchall()
             else:
@@ -405,7 +405,7 @@ class StrategyResearchQueue:
                 """SELECT * FROM strategy_research_jobs
                    WHERE status='approved'
                       OR (status='running' AND lease_expires_at<=?)
-                   ORDER BY created_at ASC LIMIT 1""",
+                   ORDER BY created_at ASC, job_id ASC LIMIT 1""",
                 (now,),
             ).fetchone()
             if row is None:
@@ -570,7 +570,7 @@ class StrategyResearchQueue:
         with self._connect() as db:
             rows = db.execute(
                 """SELECT * FROM strategy_research_events
-                   WHERE job_id=? ORDER BY created_at, event_id""",
+                   WHERE job_id=? ORDER BY rowid ASC""",
                 (job_id,),
             ).fetchall()
         return [dict(row) for row in rows]
