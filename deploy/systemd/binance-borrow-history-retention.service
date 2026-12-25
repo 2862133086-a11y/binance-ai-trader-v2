@@ -1,0 +1,26 @@
+[Unit]
+Description=Binance AI Trader - Two-year borrow-rate history retention cleanup
+After=local-fs.target
+
+[Service]
+Type=oneshot
+User=binance-trader
+Group=binance-trader
+WorkingDirectory=/opt/binance-ai-trader-v2
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+StateDirectory=binance-ai-trader
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/opt/binance-ai-trader-v2/.venv/bin/python -m backend.market_data.archive_retention_cli --only borrow --borrow-database /var/lib/binance-ai-trader/borrow_rate_history.sqlite3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX
+ReadWritePaths=/var/lib/binance-ai-trader
