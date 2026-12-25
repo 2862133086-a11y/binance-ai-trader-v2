@@ -4,6 +4,7 @@
 保留期清理必须持有 retention_guard。两者共享同一个本地 SQLite 协调库。
 该机制面向单机本地文件系统，不是跨主机分布式锁。
 """
+import os
 import sqlite3
 import threading
 import time
@@ -14,6 +15,9 @@ from pathlib import Path
 
 _DEFAULT_TTL_SECONDS = 120
 _MIN_TTL_SECONDS = 15
+DEFAULT_ACTIVITY_LOCK_DATABASE = os.environ.get(
+    "ARCHIVE_ACTIVITY_LOCK_DATABASE", "data/archive_activity.sqlite3",
+)
 
 
 def _connect(database_path):
