@@ -1,5 +1,6 @@
 import pytest
 
+from backend.backtest.candidate_universe import freeze_candidate_universe
 from backend.backtest.funding_arbitrage_sensitivity import (
     run_funding_arbitrage_walk_forward_sensitivity,
 )
@@ -160,4 +161,68 @@ def test_sensitivity_rejects_unrepresentable_integer_parameter():
             parameter_grid={"fee_rate": [10 ** 1000]},
             train_signal_count=1,
             test_signal_count=1,
+        )
+
+
+def test_sensitivity_binds_signals_to_frozen_candidate_universe():
+    candidate_ids = ["BTCUSDT", "ETHUSDT", "DELISTEDUSDT"]
+    dataset_hash = "a" * 64
+    snapshot = freeze_candidate_universe(
+        candidate_ids,
+        dataset_sha256=dataset_hash,
+        as_of_utc="2026-12-25T00:00:00Z",
+        source="point-in-time exchange metadata archive",
+        inclusion_rule="all USDT perpetual instruments active or historically listed as of snapshot",
+        excluded_candidate_ids=["UNSUPPORTEDUSDT"],
+    )
+    result = run_funding_arbitrage_walk_forward_sensitivity(
+        [signal(i) for i in range(5)],
+        train_signal_count=2,
+        test_signal_count=2,
+        step_signal_count=1,
+        candidate_universe_snapshot=snapshot,
+        candidate_universe_ids=candidate_ids,
+        candidate_universe_dataset_sha256=dataset_hash,
+        require_candidate_universe=True,
+    )
+    assert result["candidate_universe"]["status"] == "validated"
+    assert result["candidate_universe"]["validation"]["survivorship_bias_corrected"] is False
+    assert result["candidate_universe"]["signal_symbols"] == ["BTCUSDT"]
+    assert result["candidate_universe"]["snapshot"]["candidate_ids"] == candidate_ids
+
+
+def test_sensitivity_fails_closed_for_required_or_mismatched_candidate_universe():
+    with pytest.raises(ValueError, match="要求提供冻结候选池"):
+        run_funding_arbitrage_walk_forward_sensitivity(
+            [signal(i) for i in range(5)],
+            train_signal_count=2,
+            test_signal_count=2,
+            require_candidate_universe=True,
+        )
+
+    snapshot = freeze_candidate_universe(
+        ["ETHUSDT"],
+        dataset_sha256="b" * 64,
+        as_of_utc="2026-12-25T00:00:00Z",
+        source="historical exchange metadata",
+        inclusion_rule="all eligible assets",
+    )
+    with pytest.raises(ValueError, match="不属于冻结候选池"):
+        run_funding_arbitrage_walk_forward_sensitivity(
+            [signal(i) for i in range(5)],
+            train_signal_count=2,
+            test_signal_count=2,
+            candidate_universe_snapshot=snapshot,
+            candidate_universe_ids=["ETHUSDT"],
+            candidate_universe_dataset_sha256="b" * 64,
+        )
+
+    with pytest.raises(ValueError, match="数据集哈希"):
+        run_funding_arbitrage_walk_forward_sensitivity(
+            [signal(i) for i in range(5)],
+            train_signal_count=2,
+            test_signal_count=2,
+            candidate_universe_snapshot=snapshot,
+            candidate_universe_ids=["ETHUSDT"],
+            candidate_universe_dataset_sha256="c" * 64,
         )
