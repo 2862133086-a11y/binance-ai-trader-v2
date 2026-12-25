@@ -5,6 +5,9 @@ sleeps, loops forever, or performs any trading/account operation.
 """
 from __future__ import annotations
 
+import math
+import re
+
 from backend.security.redaction import redact_sensitive_data
 
 
@@ -17,7 +20,7 @@ class AlertRetryWorker:
         ):
             raise ValueError("audit_log不支持持久化告警重试")
         if (not isinstance(actor, str)
-                or __import__("re").fullmatch(r"[A-Za-z0-9_.@-]{1,64}", actor) is None):
+                or re.fullmatch(r"[A-Za-z0-9_.@-]{1,64}", actor) is None):
             raise ValueError("actor必须是1到64位安全标识")
         for value, name, lower, upper in (
             (lease_seconds, "lease_seconds", 1, 3600),
@@ -25,7 +28,7 @@ class AlertRetryWorker:
             (maximum_delay_seconds, "maximum_delay_seconds", 1, 86400),
         ):
             if (isinstance(value, bool) or not isinstance(value, (int, float))
-                    or not __import__("math").isfinite(float(value))
+                    or not math.isfinite(float(value))
                     or not lower <= float(value) <= upper):
                 raise ValueError(f"{name}参数无效")
         if float(maximum_delay_seconds) < float(base_delay_seconds):
