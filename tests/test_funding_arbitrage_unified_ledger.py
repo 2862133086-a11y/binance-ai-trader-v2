@@ -302,3 +302,42 @@ def test_restart_recovery_pair_list_validates_limit(tmp_path):
         bridge.list_open_pairs(limit=0)
     with pytest.raises(ValueError, match="limit"):
         bridge.list_open_pairs(limit=True)
+
+
+def test_adapter_atomic_pair_entry_uses_unified_readiness_gate(tmp_path):
+    bridge = make_bridge(tmp_path)
+    result = bridge.reserve_pair_entry(
+        reservation_event_id="adapter-atomic-reserve",
+        pair_event_id="adapter-atomic-pair",
+        reservation_id="adapter-atomic-reservation",
+        pair_id="adapter-atomic-pair-id",
+        symbol="BTCUSDT",
+        amount="75",
+    )
+    assert result["status"] == "opening"
+    assert bridge.snapshot()["cash"]["USDT"]["reserved"] == "75"
+    assert bridge.get_pair_state(pair_id="adapter-atomic-pair-id")["status"] == "opening"
+
+
+def test_adapter_atomic_pair_entry_fails_closed_on_unhealthy_ledger(tmp_path, monkeypatch):
+    bridge = make_bridge(tmp_path)
+    monkeypatch.setattr(
+        bridge.ledger,
+        "audit_integrity",
+        lambda: {
+            "status": "reconciliation_required",
+            "new_entries_allowed": False,
+            "issues": [{"code": "audit_blocked"}],
+        },
+    )
+    before = bridge.snapshot()
+    with pytest.raises(RuntimeError, match="reconciliation required"):
+        bridge.reserve_pair_entry(
+            reservation_event_id="adapter-blocked-reserve",
+            pair_event_id="adapter-blocked-pair",
+            reservation_id="adapter-blocked-reservation",
+            pair_id="adapter-blocked-pair-id",
+            symbol="BTCUSDT",
+            amount="75",
+        )
+    assert bridge.snapshot() == before
