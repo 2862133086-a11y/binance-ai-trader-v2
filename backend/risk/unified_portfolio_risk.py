@@ -37,7 +37,8 @@ class UnifiedPortfolioRiskLimits:
     max_equity_stop_risk_fraction: float = 0.005
     max_altcoin_exposure_fraction: float = 0.65
     max_altcoin_stop_risk_fraction: float = 0.0025
-    # Equities may use modest leverage only after all independent safety gates pass.
+    # Mainstream crypto and equities have separate 3x hard caps; altcoins remain unleveraged.
+    max_crypto_leverage: float = 3.0
     max_equity_leverage: float = 3.0
 
     def __post_init__(self):
@@ -60,9 +61,10 @@ class UnifiedPortfolioRiskLimits:
             } else 1.0
             if value > ceiling:
                 raise ValueError(f"{field} cannot exceed {ceiling}")
-        leverage_cap = _number(self.max_equity_leverage, "max_equity_leverage", positive=True)
-        if leverage_cap < 1 or leverage_cap > 5:
-            raise ValueError("max_equity_leverage must be between 1x and 5x")
+        for field in ("max_crypto_leverage", "max_equity_leverage"):
+            leverage_cap = _number(getattr(self, field), field, positive=True)
+            if leverage_cap < 1 or leverage_cap > 3:
+                raise ValueError(f"{field} must be between 1x and 3x")
 
 
 class UnifiedPortfolioRiskManager:
@@ -181,16 +183,19 @@ class UnifiedPortfolioRiskManager:
             if item["side"] == "short" and not item["short_approved"]:
                 breaches.append(f"short_not_approved:{label}")
             if item["leverage"] > 1:
-                if item["asset_class"] == "crypto":
-                    breaches.append(f"crypto_leverage_disabled:{label}")
-                elif item["leverage"] > limits.max_equity_leverage:
-                    breaches.append(f"human_approval_required:equity_leverage_exceeds_3x:{label}")
-                    breaches.append(f"equity_leverage_limit:{label}")
-                elif not all((
-                    item["margin_model_ready"], item["gap_stress_tested"],
-                    item["liquidity_ok"], item["margin_coverage_ok"],
-                )):
-                    breaches.append(f"equity_leverage_gates_incomplete:{label}")
+                if item["asset_class"] == "crypto" and item["is_altcoin"]:
+                    breaches.append(f"altcoin_leverage_disabled:{label}")
+                else:
+                    cap = limits.max_crypto_leverage if item["asset_class"] == "crypto" else limits.max_equity_leverage
+                    asset_label = "crypto" if item["asset_class"] == "crypto" else "equity"
+                    if item["leverage"] > cap:
+                        breaches.append(f"human_approval_required:{asset_label}_leverage_exceeds_3x:{label}")
+                        breaches.append(f"{asset_label}_leverage_limit:{label}")
+                    elif not all((
+                        item["margin_model_ready"], item["gap_stress_tested"],
+                        item["liquidity_ok"], item["margin_coverage_ok"],
+                    )):
+                        breaches.append(f"{asset_label}_leverage_gates_incomplete:{label}")
         unique_breaches = sorted(set(breaches))
         human_notification_required = any(
             item.startswith("human_approval_required:") for item in unique_breaches
@@ -225,6 +230,7 @@ class UnifiedPortfolioRiskManager:
                 "max_total_stop_risk_fraction": limits.max_total_stop_risk_fraction,
                 "max_crypto_stop_risk_fraction": limits.max_crypto_stop_risk_fraction,
                 "max_equity_stop_risk_fraction": limits.max_equity_stop_risk_fraction,
+                "max_crypto_leverage": limits.max_crypto_leverage,
                 "max_equity_leverage": limits.max_equity_leverage,
             },
             "order_submitted": False,
