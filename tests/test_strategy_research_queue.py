@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import sqlite3
 
 import pytest
 
@@ -143,6 +144,15 @@ def test_human_approval_claim_and_completion_never_promote_or_deploy(tmp_path):
     assert claimed["job_id"] == job_id
     assert len(claimed["lease_token"]) >= 32
     assert "lease_token_sha256" not in claimed
+    with sqlite3.connect(queue.database_path) as db:
+        stored_digest = db.execute(
+            "SELECT lease_token_sha256 FROM strategy_research_jobs WHERE job_id=?",
+            (job_id,),
+        ).fetchone()[0]
+    assert stored_digest == hashlib.sha256(
+        claimed["lease_token"].encode("utf-8")
+    ).hexdigest()
+    assert stored_digest != claimed["lease_token"]
     assert claimed["status"] == "running"
     with pytest.raises(ValueError, match="有效租约"):
         queue.complete(
@@ -171,6 +181,12 @@ def test_human_approval_claim_and_completion_never_promote_or_deploy(tmp_path):
     )
 
     assert result["status"] == "completed"
+    with sqlite3.connect(queue.database_path) as db:
+        cleared_digest = db.execute(
+            "SELECT lease_token_sha256 FROM strategy_research_jobs WHERE job_id=?",
+            (job_id,),
+        ).fetchone()[0]
+    assert cleared_digest is None
     assert result["result"]["automatic_strategy_update"] is False
     assert result["result"]["deployment_authorized"] is False
     assert [item["action"] for item in queue.list_events(job_id)] == [
@@ -330,3 +346,20 @@ def test_human_can_reject_proposed_research_job_with_audited_reason(tmp_path):
     assert result["failure_reason"] == "证据样本不足，不进入回测"
     assert queue.list_jobs(status="rejected")[0]["job_id"] == job_id
     assert queue.verify_integrity()["valid"] is True
+
+
+def test_queue_migrates_legacy_schema_with_running_worker_leases(tmp_path):
+    path = tmp_path / "legacy-queue.sqlite3"
+    StrategyResearchQueue(str(path))
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "ALTER TABLE strategy_research_jobs DROP COLUMN lease_token_sha256"
+        )
+    StrategyResearchQueue(str(path))
+    with sqlite3.connect(path) as db:
+        columns = {
+            row[1] for row in db.execute(
+                "PRAGMA table_info(strategy_research_jobs)"
+            ).fetchall()
+        }
+    assert "lease_token_sha256" in columns
