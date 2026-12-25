@@ -8,6 +8,7 @@ WORKDIR /app
 COPY requirements.txt /app/requirements.txt
 RUN python -m pip install --no-cache-dir --upgrade pip \
     && python -m pip install --no-cache-dir -r /app/requirements.txt \
+    && python -m pip uninstall --yes setuptools pip \
     && mkdir -p /app/data \
     && chown -R 10001:10001 /app
 

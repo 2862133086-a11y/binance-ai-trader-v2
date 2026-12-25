@@ -111,4 +111,24 @@ jobs:
             --tmpfs /tmp:rw,noexec,nosuid,size=64m \
             --tmpfs /app/data:rw,size=16m,mode=1777 \
             --entrypoint python binance-ai-trader-v2:ci \
-            -c "import os; assert os.getuid() == 10001; from backend.strategy.altcoin_monitor import run_monitor; print('container smoke test passed')"
+            -c "import os, importlib.metadata as md; assert os.getuid() == 10001; assert not any(d.metadata.get('Name', '').lower() in {'setuptools', 'pip'} for d in md.distributions()); from backend.strategy.altcoin_monitor import run_monitor; print('container smoke test passed')"
+
+      - name: 扫描容器镜像高危漏洞（先报告、不阻断）
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: binance-ai-trader-v2:ci
+          format: sarif
+          output: trivy-results.sarif
+          severity: CRITICAL,HIGH
+          vuln-type: os,library
+          ignore-unfixed: true
+          exit-code: '0'
+
+      - name: 上传容器漏洞扫描报告
+        if: always() && hashFiles('trivy-results.sarif') != ''
+        uses: actions/upload-artifact@v6
+        with:
+          name: container-vulnerability-scan
+          path: trivy-results.sarif
+          if-no-files-found: error
+          retention-days: 30
