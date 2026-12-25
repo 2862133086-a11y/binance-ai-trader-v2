@@ -271,7 +271,7 @@
 - [x] 动态目录解析器初版：仅接受明确交易状态、个股分类和完整关键字段；未知/缺失字段 fail closed；自动交易默认关闭。
 - [!] 官方字段名已核对，但个股分类值尚未从真实完整 API 响应验证：官方 schema 只列出 underlyingType/underlyingSubType 字段，不枚举 STOCK 等值；仓库内 fixture 仅是官方文档的通用 COIN/STORAGE 示例，不得冒充个股真实响应。当前 EQUITY/STOCK 解析仅为候选识别，自动交易仍关闭。
 - [~] 动态目录只读刷新 runtime 与 15 分钟 systemd timer 模板已提交；SQLite 快照版本、哈希、不可变差异审计、暂停/非交易、目录缺失隔离和恢复事件已有实现。尚未在部署主机启用或连续运行。
-- [~] 已按合约保留 quoteAsset、marginAsset 和显式 settlementAsset；官方 exchangeInfo schema 明确 marginAsset，但未列出独立 settleAsset 字段，故不再把 symbol 后缀或 marginAsset 自动当成结算币种。结算币种缺失时阻止保证金授权；USDT/USDC 余额独立核算，不换汇、不跨币种相加。
+- [~] 已按合约保留 quoteAsset、marginAsset 和显式 settlementAsset；官方 exchangeInfo schema 明确 marginAsset，但未列出独立 settleAsset 字段；对 USD-M PERPETUAL/TRADIFI_PERPETUAL，按官方 USD-M 结算语义将 marginAsset 作为该合约结算币种并记录来源；若响应提供独立结算字段则优先使用。绝不按 symbol 后缀推断；不同 margin/settlement currency 必须分别有真实余额，不换汇、不跨币种相加。
 - [~] 专用市场数据守卫已支持 premiumIndex markPrice/indexPrice、bookTicker 买卖价/数量/时间、官方 EquityUpdate 时段 WS 与 tradingSchedule REST；非交易时段不使用陈旧成交价代替指数，数据过期/偏差/价差异常 fail closed。尚缺真实股票永续行情样本与阈值校准。
 - [~] 专用风险研究模型已纳入逐笔/预测资金费、Regular/Special 资金费类型、taker 费用、维持保证金档位、逐仓强平估算、滑点与跳空压力；档位/费用/资金费必须提供来源和时间戳。尚未接入真实账户级保证金规则，不能代替 Binance 实际清算机制。
 - [~] 地区资格守卫只接受 Binance 账户验证结果和当前适用条款证据；缺失/不明确即不合格。不读取 IP 地理位置，不使用 VPN 或其他规避方式。当前只有纯函数和测试，没有用户账户资格证据。
@@ -319,7 +319,7 @@
 ### P1 — Binance TradFi 个股永续目录与数据链
 - [!] 核实官方真实 API 响应中的个股分类字段和值，建立脱敏/可复现 fixture。官方文档确认字段名，但不公开枚举值；必须取得真实完整 /fapi/v1/exchangeInfo 个股响应后才可验收。
 - [~] 动态目录刷新、快照版本、变更差异、暂停/下架和恢复审计已有代码及 systemd timer 模板；待部署运行验证。
-- [~] 逐合约读取 marginAsset，settleAsset/settlementAsset 仅在响应明确提供时使用；不凭 ticker suffix 推断，不自动换汇，不把 USDT/USDC 余额相加；缺少结算币种时 fail closed。
+- [~] 逐合约读取 marginAsset；USD-M 永续按官方结算语义以 marginAsset 作为结算币种，若有明确 settlement 字段则优先；不凭 ticker suffix 推断，不自动换汇，不把 USDT/USDC 余额相加；缺少余额时 fail closed。
 - [~] 专用行情/标记价/交易时段/非交易时段指数规则与数据质量守卫已实现初版，待真实股票永续行情和时段数据校验。
 - [~] 专用资金费、费用、保证金/维持保证金/强平与跳空压力模型已有研究实现；仍缺经核实的合约档位、账户费用和真实清算规则。
 - [~] 账户地区资格只依据 Binance 账户验证信息和适用条款；不使用 VPN 或其他方式规避限制。实际账户证据未提供，资格保持未知/关闭。
@@ -662,3 +662,9 @@
 - 专用股票永续风险模型新增检查：独立保证金必须覆盖按声明杠杆计算的最低初始保证金，并再次核对由保证金/名义金额反推的实际杠杆不得超过项目 3x 或合约档位上限；仅满足交易所初始保证金率不代表满足项目杠杆政策。
 - 增加保证金不足与杠杆不匹配测试。上一轮 CI run 51792191193（提交 e3e52b5）自动化测试、Docker、PWA、Git 历史密钥扫描全部 success；本轮保证金一致性修复待新 CI 验收。
 - 新提交：20eba08（风险模型）、a12b22e（保证金/杠杆测试）。
+
+
+### 2026-12-25 — 结算币种证据语义修正
+- 官方 USD-M exchangeInfo 明确提供 marginAsset，但通用 schema 未列出独立 settleAsset 字段。对 USD-M PERPETUAL/TRADIFI_PERPETUAL，已将 marginAsset 作为逐合约结算币种来源（binance_usdm_marginAsset_semantics）；若实际响应含独立 settlementAsset/settleAsset，则显式字段优先。
+- 资金授权分别校验 margin currency 与 settlement currency；两者不同时，必须在统一账户中各自存在真实正余额。USDT 不能替代 USDC，不能按交易对后缀推断，也不做自动换汇。
+- 新提交：c7b30f3（币种守卫）、16b4add（不同结算币余额测试）。
