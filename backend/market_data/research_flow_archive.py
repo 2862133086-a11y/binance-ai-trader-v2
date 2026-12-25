@@ -25,6 +25,22 @@ _ALLOWED_RECORD_SOURCES = {
     "wallet_attribution": {"whale_alert"},
     "liquidation_snapshot": {"binance_futures_force_order"},
 }
+_SECRET_FIELDS = {
+    "api_key", "apikey", "api_secret", "secret", "authorization",
+    "access_token", "refresh_token", "password",
+}
+
+
+def _contains_secret_field(value):
+    if isinstance(value, dict):
+        return any(
+            str(key).strip().lower() in _SECRET_FIELDS
+            or _contains_secret_field(item)
+            for key, item in value.items()
+        )
+    if isinstance(value, list):
+        return any(_contains_secret_field(item) for item in value)
+    return False
 
 
 class ResearchFlowArchiveStore:
@@ -89,6 +105,8 @@ class ResearchFlowArchiveStore:
             raise ValueError("unsupported research record type")
         if record.get("research_only") is not True or record.get("trading_authorized") is not False:
             raise ValueError("only explicitly research-only records may be archived")
+        if _contains_secret_field(record):
+            raise ValueError("secret-like fields are forbidden in research archives")
         record_id = record.get("record_id")
         source_id = record.get("source_id")
         event_time = self._event_time(record)
