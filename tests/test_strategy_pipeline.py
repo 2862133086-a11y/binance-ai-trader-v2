@@ -53,11 +53,6 @@ def test_registered_strategy_pipeline_uses_same_data_and_records_hashes(tmp_path
             approved_by="operator", expected_active_version=None,
             reason="baseline",
         ),
-        approval_signature=registry.create_approval_signature(
-            "promote", "trend", first["version"],
-            approved_by="operator", expected_active_version=None,
-            reason="baseline",
-        ),
     )
 
     result = run_registered_strategy_experiments(
