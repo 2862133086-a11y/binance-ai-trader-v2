@@ -7,16 +7,19 @@ import sys
 
 from backend.ai.router import build_research_provider
 from backend.ai.research_worker import ResearchWorker
+from backend.ai.shadow_cross_review import ShadowCrossReviewer
 from backend.ai.task_queue import ResearchTaskQueue
 from backend.ai.usage_budget import AIUsageBudget
 from backend.market_data.latency_metrics import LatencyMetrics
 
 
-def _price_table(env, primary, fallback):
+def _price_table(env, primary, fallback, shadow=None):
     table = {}
     names = {primary}
     if fallback:
         names.add(fallback)
+    if shadow:
+        names.add(shadow)
     model_names = {
         "openai": str(env.get("OPENAI_MODEL", "")).strip(),
         "deepseek": str(env.get("DEEPSEEK_MODEL", "deepseek-flash")).strip(),
@@ -53,6 +56,7 @@ def main() -> int:
             env.get("AI_PRIMARY_PROVIDER", env.get("AI_PROVIDER", "disabled"))
         ).strip().lower()
         fallback = str(env.get("AI_FALLBACK_PROVIDER", "")).strip().lower()
+        shadow = str(env.get("AI_SHADOW_PROVIDER", "")).strip().lower()
         database = str(
             env.get("AI_RESEARCH_DB_PATH", "/var/lib/binance-ai-research/research.sqlite3")
         ).strip()
@@ -62,14 +66,30 @@ def main() -> int:
         queue = ResearchTaskQueue(database)
         budget = AIUsageBudget(database)
         latency_metrics = LatencyMetrics()
+        price_table = _price_table(env, primary, fallback, shadow)
+        shadow_provider = getattr(provider, "shadow_reviewer_provider", None)
+        shadow_reviewer = None
+        if shadow_provider is not None:
+            try:
+                every_n = int(env.get("AI_SHADOW_REVIEW_EVERY_N", "10"))
+            except (TypeError, ValueError):
+                raise RuntimeError("AI_SHADOW_REVIEW_EVERY_N必须是整数") from None
+            shadow_reviewer = ShadowCrossReviewer(
+                provider=shadow_provider,
+                budget=budget,
+                monthly_budget_usd=monthly_budget,
+                price_table=price_table,
+                every_n_tasks=every_n,
+            )
         worker = ResearchWorker(
             queue=queue,
             budget=budget,
             provider=provider,
             worker_id=str(env.get("AI_WORKER_ID", "ai-research-worker")),
             monthly_budget_usd=monthly_budget,
-            price_table=_price_table(env, primary, fallback),
+            price_table=price_table,
             latency_metrics=latency_metrics,
+            shadow_reviewer=shadow_reviewer,
         )
         outcomes = []
         max_tasks = int(env.get("AI_WORKER_MAX_TASKS_PER_RUN", "3"))
