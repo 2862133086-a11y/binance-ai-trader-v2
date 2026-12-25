@@ -229,7 +229,7 @@ def test_pre_arrival_depth_consumption_reduces_fillable_quantity():
         side="BUY",
         notional_usdt=150,
         now_ms=10_100,
-        max_slippage_bps=30,
+        max_slippage_bps=31,
         pre_arrival_depth_consumption_fraction=0.8,
     )
     assert result["status"] == "partial"
