@@ -13,9 +13,12 @@ def test_force_order_normalization_and_scope():
     assert event["research_only"] is True
 
 def test_force_order_rejects_stale_and_invalid_values():
-    with pytest.raises(ValueError): normalize_force_order(_payload(1),received_at_ms=1_000_100)
-    bad=_payload(); bad["data"]["o"]["q"]="nan"
-    with pytest.raises(ValueError): normalize_force_order(bad,received_at_ms=1_000_100)
+    with pytest.raises(ValueError):
+        normalize_force_order(_payload(1), received_at_ms=1_000_100)
+    bad = _payload()
+    bad["data"]["o"]["q"] = "nan"
+    with pytest.raises(ValueError):
+        normalize_force_order(bad, received_at_ms=1_000_100)
 
 def test_force_order_store_idempotency_and_aggregation(tmp_path):
     store=ForceOrderResearchStore(tmp_path/"force.sqlite3")
