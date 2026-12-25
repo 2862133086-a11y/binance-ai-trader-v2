@@ -1680,13 +1680,13 @@ def test_unrealized_daily_risk_halt_is_persisted_before_process_restart(tmp_path
     trader.open_position(
         symbol="BTCUSDT",
         side="long",
-        quantity=1,
+        quantity=0.39,
         entry_price=100,
-        stop_loss=90,
+        stop_loss=80,
     )
 
     # This loss exceeds the 2% daily equity limit but does not hit the stop.
-    trader.update_price("BTCUSDT", 95)
+    trader.update_price("BTCUSDT", 88)
     saved = store.load_account_snapshot("paper-main")
     assert saved is not None
     risk = saved["state"]["account_risk"]
