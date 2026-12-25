@@ -10,6 +10,8 @@ import sqlite3
 import time
 from typing import Any
 
+from backend.ai.sanitizer import build_safe_research_prompt
+
 
 @dataclass(frozen=True)
 class ResearchTask:
@@ -161,6 +163,21 @@ class ResearchTaskQueue:
             if row["prompt_sha256"] != digest:
                 raise ValueError("task_id已被不同提示词占用")
             return self._task(row)
+
+    def enqueue_research(
+        self,
+        question: str,
+        evidence: dict[str, Any],
+        *,
+        task_id: str,
+        now: float | None = None,
+        max_attempts: int = 3,
+    ) -> ResearchTask:
+        """先做白名单脱敏，再将研究任务持久化。"""
+        prompt = build_safe_research_prompt(question, evidence)
+        return self.enqueue(
+            prompt, task_id=task_id, now=now, max_attempts=max_attempts
+        )
 
     def claim(
         self,
