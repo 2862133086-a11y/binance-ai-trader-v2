@@ -404,6 +404,7 @@ class UnifiedPaperPortfolioLedger:
             raise ValueError("paper_order_store lacks account-scoped read methods")
 
         issues = []
+        integration_issues = []
         store_path = getattr(paper_order_store, "database_path", None)
         same_database_file = (
             isinstance(store_path, (str, Path))
@@ -412,12 +413,13 @@ class UnifiedPaperPortfolioLedger:
             and os.path.realpath(str(store_path)) == os.path.realpath(self.database_path)
         )
         if not same_database_file:
-            issues.append({
+            integration_issues.append({
                 "code": "paper_and_portfolio_ledgers_use_different_database_files",
                 "reference": account_key.strip(),
             })
-        if self.account_id != account_key.strip():
-            issues.append({
+        account_identity_matches = self.account_id == account_key.strip()
+        if not account_identity_matches:
+            integration_issues.append({
                 "code": "paper_and_portfolio_account_identity_mismatch",
                 "reference": account_key.strip(),
             })
@@ -426,7 +428,8 @@ class UnifiedPaperPortfolioLedger:
         # do not yet update the unified strategy-position registry in their
         # account/order transaction. Keep entry permission closed until that
         # write path is integrated and independently tested.
-        issues.append({
+        atomic_position_integration = False
+        integration_issues.append({
             "code": "atomic_strategy_position_integration_missing",
             "reference": account_key.strip(),
         })
@@ -516,11 +519,12 @@ class UnifiedPaperPortfolioLedger:
             "issues": issues,
             "read_only": True,
             "same_database_file": same_database_file,
-            "account_identity_matches": self.account_id == account_key.strip(),
-            "atomic_strategy_position_integration": False,
+            "account_identity_matches": account_identity_matches,
+            "atomic_strategy_position_integration": atomic_position_integration,
+            "integration_issues": integration_issues,
             "cross_database_atomicity": False,
             "paper_only": True,
-            "new_entries_allowed": False,
+            "new_entries_allowed": not issues and not integration_issues,
         }
 
     def snapshot(self) -> dict:
