@@ -269,6 +269,7 @@ class PaperTradingRuntime:
         self._background_error: str | None = None
         self._status_lock = threading.RLock()
         self._runtime_status = "starting"
+        self._run_started = False
         self._cycles = 0
         self._scanned_symbol_count = 0
         self._last_scan_at_ms = None
@@ -372,6 +373,18 @@ class PaperTradingRuntime:
             return False
         return True
 
+    def shutdown_before_start(self) -> bool:
+        """在run线程尚未启动时释放WebSocket与账户租约资源。"""
+        with self._status_lock:
+            if self._run_started or self._threads:
+                raise RuntimeError("运行器已启动，不能使用启动前关闭路径")
+            self._run_started = True
+            self.stop_event.set()
+        clean = self._shutdown()
+        with self._status_lock:
+            self._runtime_status = "stopped" if clean else "shutdown_blocked"
+        return clean
+
     def run(self, *, max_cycles: int | None = None) -> dict:
         if max_cycles is not None and (
             isinstance(max_cycles, bool) or not isinstance(max_cycles, int) or max_cycles <= 0
@@ -382,6 +395,9 @@ class PaperTradingRuntime:
         scanned_symbol_count = 0
         last_cycle_results: list[dict] = []
         with self._status_lock:
+            if self._run_started:
+                raise RuntimeError("PaperTradingRuntime只能启动或关闭一次")
+            self._run_started = True
             self._runtime_status = "starting"
         initial_status = None
         run_error = None
