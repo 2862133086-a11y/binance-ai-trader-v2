@@ -26,6 +26,43 @@ def _finite(value, field, *, positive=False, nonnegative=False):
     return result
 
 
+def normalize_funding_info(payload, *, symbol: str) -> dict:
+    """Validate the public /fapi/v1/fundingInfo record for one exact contract."""
+    try:
+        records = payload if isinstance(payload, list) else [payload]
+        matches = [
+            item for item in records
+            if isinstance(item, dict) and item.get("symbol") == symbol
+        ]
+        if len(matches) != 1:
+            raise ValueError("fundingInfo must contain exactly one matching symbol")
+        record = matches[0]
+        cap = _finite(record.get("adjustedFundingRateCap"), "adjustedFundingRateCap", positive=True)
+        floor = _finite(record.get("adjustedFundingRateFloor"), "adjustedFundingRateFloor")
+        interval = record.get("fundingIntervalHours")
+        if (
+            floor >= 0 or floor < -1 or cap > 1
+            or isinstance(interval, bool) or not isinstance(interval, int)
+            or not 1 <= interval <= 24
+        ):
+            raise ValueError("fundingInfo cap, floor or interval is invalid")
+        return {
+            "status": "success",
+            "symbol": symbol,
+            "funding_rate_cap": cap,
+            "funding_rate_floor": floor,
+            "funding_interval_hours": interval,
+            "source": "binance_public_funding_info",
+            "automatic_trading_allowed": False,
+            "paper_only": True,
+        }
+    except (ValueError, TypeError, ArithmeticError, AttributeError, OverflowError) as error:
+        return {
+            "status": "rejected", "allowed": False, "reason": str(error),
+            "automatic_trading_allowed": False, "paper_only": True,
+        }
+
+
 def build_conservative_tiers_from_contract_info(
     payload: dict, *, symbol: str, notional: float, now_ms: int,
     max_age_ms: int,
@@ -126,6 +163,7 @@ def evaluate_tradfi_position_risk(
     taker_fee_rate: float, funding_rate: float, funding_periods: int,
     adverse_gap_fraction: float, exit_slippage_fraction: float,
     funding_events: list | None = None,
+    funding_info: dict | None = None,
     liquidation_fee_rate: float, settlement_currency: str,
     margin_tier_source: str, fee_source: str, funding_source: str,
     inputs_as_of_ms: int,
@@ -157,6 +195,20 @@ def evaluate_tradfi_position_risk(
         funding = _finite(funding_rate, "funding_rate")
         if abs(funding) > 1:
             raise ValueError("funding_rate magnitude cannot exceed 100% per interval")
+        if not isinstance(funding_info, dict) or funding_info.get("status") != "success" or funding_info.get("symbol") != symbol:
+            raise ValueError("verified per-contract fundingInfo is required")
+        funding_cap = _finite(funding_info.get("funding_rate_cap"), "funding_rate_cap", positive=True)
+        funding_floor = _finite(funding_info.get("funding_rate_floor"), "funding_rate_floor")
+        funding_interval_hours = funding_info.get("funding_interval_hours")
+        if (
+            funding_floor >= 0 or funding_floor < -1 or funding_cap > 1
+            or isinstance(funding_interval_hours, bool)
+            or not isinstance(funding_interval_hours, int)
+            or not 1 <= funding_interval_hours <= 24
+        ):
+            raise ValueError("verified fundingInfo fields are invalid")
+        if not funding_floor <= funding <= funding_cap:
+            raise ValueError("projected funding rate exceeds the contract funding cap/floor")
         gap = _finite(adverse_gap_fraction, "adverse_gap_fraction", nonnegative=True)
         slip = _finite(exit_slippage_fraction, "exit_slippage_fraction", nonnegative=True)
         liq_fee = _finite(liquidation_fee_rate, "liquidation_fee_rate", nonnegative=True)
@@ -196,6 +248,8 @@ def evaluate_tradfi_position_risk(
                     raise ValueError("funding event rateType is unknown")
                 if abs(rate) > 1:
                     raise ValueError("funding event rate magnitude cannot exceed 100%")
+                if rate_type == "Regular" and not funding_floor <= rate <= funding_cap:
+                    raise ValueError("regular funding event exceeds the contract funding cap/floor")
                 previous_funding_time = event_time
                 funding_type_counts[rate_type] += 1
                 funding_event_count += 1
@@ -263,6 +317,9 @@ def evaluate_tradfi_position_risk(
             "funding_debit_reserve": funding_debit_reserve,
             "funding_method": funding_method,
             "funding_event_count": funding_event_count,
+            "funding_interval_hours": funding_interval_hours,
+            "funding_rate_cap": funding_cap,
+            "funding_rate_floor": funding_floor,
             "funding_rate_type_counts": funding_type_counts,
             "unrealized_pnl": unrealized,
             "adverse_gap_loss": gap_loss,
