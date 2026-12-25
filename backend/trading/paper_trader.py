@@ -1529,6 +1529,7 @@ class PaperTrader:
                 current_stop_risk=0.0,
                 proposed_stop_risk=risk_amount,
                 consecutive_losses=self.account_risk_manager.consecutive_losses,
+                max_consecutive_losses=self.account_risk_manager.max_consecutive_losses,
                 previous_trade_risk=self.account_risk_manager.last_approved_trade_risk,
                 proposed_trade_risk=risk_amount,
             )
