@@ -5,7 +5,7 @@ from backend.backtest.agg_trade_execution_research import (
 )
 
 
-def event(trade_id, *, price="100", quantity="2", maker=True, timestamp=None):
+def event(trade_id, *, price="100", quantity="1", maker=True, timestamp=None):
     return {
         "s": "BTCUSDT",
         "a": trade_id,
@@ -34,7 +34,7 @@ def test_queue_sensitivity_reports_lower_fill_for_larger_queue():
         [sample()], queue_ahead_multipliers=[0, 1, 2]
     )
     scenarios = report["samples"][0]["scenarios"]
-    assert [item["fill_ratio"] for item in scenarios] == [1.0, 1.0, 0.0]
+    assert [item["fill_ratio"] for item in scenarios] == [1.0, 0.5, 0.0]
     assert report["execution_enabled"] is False
     assert report["automatic_strategy_selection"] is False
     assert "不是实测成交率" in report["warning"]
