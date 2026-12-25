@@ -116,7 +116,7 @@
 - 账户只有一个身份、一个净值、一个资金池、一个回撤/暂停/破产状态和一套组合风险预算。
 - 只支持两类 Binance 资产：`crypto`（含普通加密策略和资金费率套利）与 `us_equity_perp`（官方目录中当前可交易的 Binance TradFi 个股永续）。
 - 资金费率套利属于 crypto 策略，不是第三类资产，不得拥有独立可用本金或独立 NAV。
-- 初始模拟本金严格为 200 USDT；股票永续按官方合约以 USDT 结算，不创建 USD 子账户、不虚构美元余额、不自动换汇。
+- 初始模拟本金严格为 200 USDT；TradFi 个股永续的 marginAsset 与结算资产必须逐合约从官方数据明确读取。当前统一账户只有 200 USDT；若合约要求 USDC 或其他币种，而统一账本没有该币种的独立可用余额，则拒绝开仓。不创建独立账户、不虚构余额、不自动换汇、不跨币种相加。
 - 订单、持仓、成交、费用和资金事件必须标记资产类别、Binance 合约/交易对、币种及可追溯事件 ID；市场专属的精度、交易时段、资金费、保证金和撮合规则仍分开实现。
 - 任何策略不能直接改写余额；所有资金预留、释放、成交、费用、资金费和已实现盈亏都必须通过统一账本的原子、幂等事件处理。
 
@@ -134,7 +134,7 @@
 ### TradFi 个股永续启用门槛
 
 - 只接受 Binance 官方目录明确标记为当前可交易的个股永续；bStocks、股票现货、ETF、指数、商品、外汇、Pre-IPO、未上线/暂停/下架/资格不明产品全部排除。
-- 必须核验合约标识、底层股票代码、USDT 结算资产、价格/数量/名义价值过滤器、资金费时间表、标记/指数价格、交易时段和地区资格。
+- 必须核验合约标识、底层股票代码、逐合约结算资产与保证金币种、价格/数量/名义价值过滤器、资金费时间表、标记/指数价格、交易时段和地区资格。
 - 必须完成非交易时段定价、流动性/价差、保证金层级、维持保证金、强平顺序、跳空压力、费用和模拟撮合模型。
 - 任何合约字段缺失、来源不可信或资格不明确时禁止增加风险；不得通过 VPN、地区伪装或身份信息变造规避产品限制。
 - 旧的普通美股行情适配器或旧的 `us_equity` 风险模型不能代替 Binance TradFi 个股永续行情/标记价/保证金模型；现有 `unified_portfolio_risk.py` 尚未接入运行时且资产类别标签需与 `us_equity_perp` 对齐后重新验收。
@@ -615,3 +615,10 @@
 - 补充测试覆盖完整目录快照、未知分类保留、显式结算币种缺失阻断、官方时段 REST/WS payload、Regular/Special 资金费事件、股票永续风险资产类别。
 - 新提交：fb19a75、aaff2f4、5ebcd8c、05de13b、1bf99a9、9728e5a、9c5ffd1、1f89630、840cf64、a979797、a71806d、d172e7b。
 - 最新测试 CI run 51790138745 已触发，当前 queued；不得提前报告通过。目录定时器未部署，真实个股分类值和账户资格仍待外部证据。
+
+
+### TradFi 官方私有接口边界补充
+- 官方 /fapi/v1/leverageBracket（Notional and Leverage Brackets）和 /fapi/v1/commissionRate（User Commission Rate）均属于签名 USER_DATA 接口，需要 API Key；项目现阶段禁止连接真实账户私有接口，因此不调用它们、不获取账户级真实杠杆档位/费率。
+- 公共 !contractInfo WS 的 bks[] 文档字段包含 bnf/bnc/mmr/mi/ma/cf；其中 cf 只被官方描述为 quick-calculation auxiliary number，不能擅自解释为 maintenance deduction。研究模型新增保守归一化：当前 notional 档位按 ma 推算初始保证金率，维护保证金率取所有档位最高 mmr，maintenance deduction 置零以保守高估；该结果不是 Binance 实际清算模型，也不启用开仓。
+- contractInfo 只在 listing/settlement/bracket 更新时推送，且 bks 只在 bracket 更新时出现；没有最新 bks、USD-M st=1 标识或档位覆盖当前 notional 时 fail closed。
+- 官方资金费历史 /fapi/v1/fundingRate 是公开市场数据，响应含 fundingRate/fundingTime/markPrice/rateType；rateType=Special 表示股票股息产生的额外资金费。风险模型已按逐笔 markPrice 和 Regular/Special 分别计算方向现金流。
