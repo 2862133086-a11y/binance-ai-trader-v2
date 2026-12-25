@@ -1,0 +1,120 @@
+"""Paper-only adapter from funding-arbitrage events to the unified portfolio ledger.
+
+This adapter centralizes cash reservations and cash-flow events. It does not
+claim to own the two-leg order state machine or atomically commit position
+snapshots; those integrations remain fail-closed until separately implemented.
+"""
+from __future__ import annotations
+
+from backend.trading.unified_portfolio_ledger import UnifiedPaperPortfolioLedger
+
+
+class FundingArbitrageUnifiedLedger:
+    """Route funding-arbitrage cash events into the one shared paper account."""
+
+    ASSET_CLASS = "crypto"
+
+    def __init__(self, ledger: UnifiedPaperPortfolioLedger, *, currency: str = "USDT"):
+        if not isinstance(ledger, UnifiedPaperPortfolioLedger):
+            raise ValueError("ledger must be a UnifiedPaperPortfolioLedger")
+        if not isinstance(currency, str) or not currency or currency != currency.upper():
+            raise ValueError("currency must be a non-empty uppercase code")
+        self.ledger = ledger
+        self.currency = currency
+
+    @staticmethod
+    def _identifier(value: str, field: str) -> str:
+        if not isinstance(value, str) or not value.strip() or len(value.strip()) > 128:
+            raise ValueError(f"{field} must be a non-empty string of at most 128 chars")
+        return value.strip()
+
+    def reserve_entry(self, *, event_id: str, reservation_id: str, amount):
+        """Reserve shared account cash before either simulated leg is submitted."""
+        return self.ledger.reserve_cash(
+            self._identifier(event_id, "event_id"),
+            reservation_id=self._identifier(reservation_id, "reservation_id"),
+            asset_class=self.ASSET_CLASS,
+            currency=self.currency,
+            amount=amount,
+        )
+
+    def consume_fill(self, *, event_id: str, reservation_id: str, fill_id: str, amount):
+        """Consume a simulated leg fill exactly once from the shared reservation."""
+        return self.ledger.consume_reserved_cash(
+            self._identifier(event_id, "event_id"),
+            reservation_id=self._identifier(reservation_id, "reservation_id"),
+            fill_id=self._identifier(fill_id, "fill_id"),
+            amount=amount,
+        )
+
+    def release_unfilled(self, *, event_id: str, reservation_id: str, amount=None):
+        """Release unused reserved cash after a cancel/reject/reconciliation."""
+        return self.ledger.release_cash(
+            self._identifier(event_id, "event_id"),
+            reservation_id=self._identifier(reservation_id, "reservation_id"),
+            amount=amount,
+        )
+
+    def record_funding(self, *, event_id: str, funding_event_id: str, amount):
+        """Record a settled funding payment; negative values represent payments."""
+        return self._cash_flow(
+            event_id=event_id,
+            reference_id=funding_event_id,
+            amount=amount,
+            flow_type="funding_income",
+        )
+
+    def record_fee(self, *, event_id: str, execution_id: str, amount):
+        """Record a fee as a negative cash flow."""
+        return self._cash_flow(
+            event_id=event_id,
+            reference_id=execution_id,
+            amount=self._negative_amount(amount),
+            flow_type="trading_fee",
+        )
+
+    def record_borrow_cost(self, *, event_id: str, borrow_interval_id: str, amount):
+        """Record a borrow cost as a negative cash flow."""
+        return self._cash_flow(
+            event_id=event_id,
+            reference_id=borrow_interval_id,
+            amount=self._negative_amount(amount),
+            flow_type="borrow_cost",
+        )
+
+    def record_realized_pnl(self, *, event_id: str, close_id: str, amount):
+        """Record signed realized PnL from the paired-leg close."""
+        return self._cash_flow(
+            event_id=event_id,
+            reference_id=close_id,
+            amount=amount,
+            flow_type="realized_pnl",
+        )
+
+    @staticmethod
+    def _negative_amount(amount):
+        from decimal import Decimal, InvalidOperation
+
+        if isinstance(amount, bool) or not isinstance(amount, (str, int, Decimal)):
+            raise ValueError("amount must be a decimal string, integer or Decimal")
+        try:
+            value = Decimal(str(amount))
+        except (InvalidOperation, ValueError):
+            raise ValueError("amount must be a finite decimal") from None
+        if not value.is_finite() or value < 0:
+            raise ValueError("cost amount must be finite and nonnegative")
+        return str(-value)
+
+    def _cash_flow(self, *, event_id, reference_id, amount, flow_type):
+        return self.ledger.apply_cash_flow(
+            self._identifier(event_id, "event_id"),
+            asset_class=self.ASSET_CLASS,
+            currency=self.currency,
+            amount=amount,
+            flow_type=flow_type,
+            reference_id=self._identifier(reference_id, "reference_id"),
+        )
+
+    def snapshot(self):
+        """Return the unified account snapshot; no shadow strategy balance exists."""
+        return self.ledger.snapshot()
