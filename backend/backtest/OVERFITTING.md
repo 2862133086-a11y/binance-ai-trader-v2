@@ -32,3 +32,21 @@ ties at the median contribute one half.
 - The function never chooses a strategy, changes risk limits, promotes a
   candidate, or authorizes deployment. Promotion remains a separate manually
   governed process.
+
+
+## Frozen candidate-universe evidence
+
+Use `backend.backtest.candidate_universe.freeze_candidate_universe` to create a
+deterministic snapshot before comparing or tuning candidates. The snapshot
+binds the sorted candidate IDs and explicit exclusions to a dataset SHA-256,
+UTC timestamp, source description, and inclusion rule. Persist the returned
+snapshot with the experiment record. Before reusing it, call
+`validate_candidate_universe` with the exact candidate IDs and dataset hash;
+any drift or tampering is rejected.
+
+This is a process control, not a statistical correction. The caller must build
+the source universe point-in-time and include instruments that later delisted,
+were suspended, removed, or became inactive. The snapshot explicitly reports
+`survivorship_bias_corrected=false`; it cannot prove that the upstream source
+was complete and is not integrated automatically into every research entry
+point yet.
