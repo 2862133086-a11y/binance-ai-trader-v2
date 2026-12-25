@@ -49,6 +49,7 @@ SOURCE_CATALOG = {
     },
 }
 
+MIN_CHAIN_CONFIRMATIONS = 12
 _HASH_RE = re.compile(r"^(0x[a-fA-F0-9]{64}|[a-fA-F0-9]{64})$")
 _ADDRESS_RE = re.compile(r"^[A-Za-z0-9:_-]{12,128}$")
 
@@ -84,8 +85,7 @@ def _source(source_id, url, expected_kind):
     return policy
 
 
-def normalize_chain_transfer(source_id, payload, *, source_url, observed_at_ms,
-                             minimum_confirmations=12):
+def normalize_chain_transfer(source_id, payload, *, source_url, observed_at_ms):
     """Normalize one chain transfer; never infer exchange intent from an address."""
     if not isinstance(payload, dict):
         raise ValueError("transfer payload must be an object")
@@ -125,8 +125,6 @@ def normalize_chain_transfer(source_id, payload, *, source_url, observed_at_ms,
         or not re.fullmatch(r"(0x)?[a-fA-F0-9]{64}", block_hash)
     ):
         raise ValueError("provisional transfer block hash invalid")
-    if isinstance(minimum_confirmations, bool) or not isinstance(minimum_confirmations, int) or minimum_confirmations < 1:
-        raise ValueError("minimum_confirmations must be positive")
     decimals = payload.get("token_decimals", 0)
     if isinstance(decimals, bool) or not isinstance(decimals, int) or not 0 <= decimals <= 36:
         raise ValueError("token_decimals invalid")
@@ -148,7 +146,7 @@ def normalize_chain_transfer(source_id, payload, *, source_url, observed_at_ms,
         "transfer_index": transfer_index,
         "block_time_ms": block_time, "observed_at_ms": observed,
         "confirmations": confirmations,
-        "finality_status": "finalized" if confirmations >= minimum_confirmations else "provisional",
+        "finality_status": "finalized" if confirmations >= MIN_CHAIN_CONFIRMATIONS else "provisional",
         "from_address": sender, "to_address": recipient,
         "asset_symbol": asset.strip().upper(), "amount": str(amount),
         "raw_amount": str(raw_amount), "amount_is_base_units": amount_is_base_units,
