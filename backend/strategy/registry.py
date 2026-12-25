@@ -27,7 +27,10 @@ _PROTECTED_RISK_KEYS = {
     "maxriskpertrade", "maxriskpercent", "maxpositionratio",
     "maxpositionpercent", "maxleverage", "leverage",
     "positionsize", "positionratio", "allowshort", "shortenabled",
-    "shortapproval", "initialbalance", "accountbalance",
+    "shortapproval", "shortapproved", "initialbalance", "accountbalance",
+    "stoploss", "stoplossdistance", "stoplosspct", "maxdrawdown",
+    "maxdaily_loss", "maxdailyloss", "maxconsecutivelosses",
+    "maxpositions", "maxpositioncount", "maxgross_exposure",
 }
 
 
