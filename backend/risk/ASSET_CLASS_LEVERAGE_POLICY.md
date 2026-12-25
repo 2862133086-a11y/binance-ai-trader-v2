@@ -39,3 +39,8 @@ The risk engine should reduce equity leverage as volatility, spreads, market imp
 - Report both notional leverage and stop-defined worst-case loss; do not use leverage alone as a risk metric.
 - Keep equity paper execution disabled until the unified portfolio ledger and equity-specific execution/margin model pass acceptance.
 - Never connect Alpaca Broker/Trading API or any real brokerage order endpoint as part of this work.
+
+
+## Initial code foundation
+
+`backend/risk/unified_portfolio_risk.py` adds a pure cross-asset risk gate. It aggregates crypto and US-equity gross exposure and stop-plus-gap stress loss in a common reporting-currency basis, checks per-asset-class and total limits, requires fresh FX marks, checks shared available buying power, keeps crypto leverage disabled, and allows an equity leverage candidate only when margin-model, gap-stress, liquidity and margin-coverage flags are all explicitly true. It does not source FX marks, calculate broker-specific margin, or submit orders. It is not yet wired into the live paper runtime; equity order execution remains disabled.
