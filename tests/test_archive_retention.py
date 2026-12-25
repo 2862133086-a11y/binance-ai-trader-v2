@@ -34,7 +34,7 @@ def test_two_year_cutoff_uses_utc_calendar_and_handles_leap_day():
     assert (cutoff.year, cutoff.month, cutoff.day) == (2022, 2, 28)
 
 
-@pytest.mark.parametrize("value", [True, 0, -1, 1.5, "123"])
+@pytest.mark.parametrize("value", [True, 0, -1, 1.5, "123", 9_223_372_036_854_775_807])
 def test_two_year_cutoff_rejects_invalid_timestamp(value):
     with pytest.raises(ValueError):
         two_year_cutoff_ms(value)
@@ -125,3 +125,26 @@ def test_funding_history_pruning_covers_settlements_forecasts_and_opportunities(
     assert connection.execute("SELECT COUNT(*) FROM funding_forecasts").fetchone()[0] == 1
     assert connection.execute("SELECT COUNT(*) FROM funding_opportunity_snapshots").fetchone()[0] == 1
     store.close()
+
+
+def test_retention_systemd_timers_are_daily_and_services_are_network_isolated():
+    from pathlib import Path
+
+    market_service = Path("deploy/systemd/binance-market-data-retention.service").read_text()
+    funding_service = Path("deploy/systemd/binance-funding-history-retention.service").read_text()
+    market_timer = Path("deploy/systemd/binance-market-data-retention.timer").read_text()
+    funding_timer = Path("deploy/systemd/binance-funding-history-retention.timer").read_text()
+
+    assert "User=binance-trader" in market_service
+    assert "ReadWritePaths=/var/lib/binance-ai-trader" in market_service
+    assert "--only market" in market_service
+    assert "User=binance-funding-archive" in funding_service
+    assert "ReadWritePaths=/var/lib/binance-funding-archive" in funding_service
+    assert "--only funding" in funding_service
+    for service in (market_service, funding_service):
+        assert "ProtectSystem=strict" in service
+        assert "NoNewPrivileges=true" in service
+        assert "RestrictAddressFamilies=AF_UNIX" in service
+    for timer in (market_timer, funding_timer):
+        assert "OnCalendar=*-*-*" in timer
+        assert "Persistent=true" in timer
