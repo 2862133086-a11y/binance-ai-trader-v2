@@ -3,6 +3,8 @@ Description=Binance AI Trader - Two-year public market data retention cleanup
 After=local-fs.target
 
 [Service]
+SupplementaryGroups=binance-archive-coordination
+Environment=ARCHIVE_ACTIVITY_LOCK_DATABASE=/var/lib/binance-archive-coordination/archive_activity.sqlite3
 Type=oneshot
 User=binance-market-archive
 Group=binance-market-archive
@@ -11,7 +13,7 @@ Environment=PYTHONUNBUFFERED=1
 Environment=PYTHONDONTWRITEBYTECODE=1
 StateDirectory=binance-market-archive
 StateDirectoryMode=0700
-UMask=0077
+UMask=0007
 ExecStart=/opt/binance-ai-trader-v2/.venv/bin/python -m backend.market_data.archive_retention_cli --kline-database /var/lib/binance-market-archive/market_history.sqlite3 --agg-trade-database /var/lib/binance-market-archive/agg_trade_history.sqlite3 --only public-market
 NoNewPrivileges=true
 PrivateTmp=true
@@ -23,4 +25,4 @@ ProtectControlGroups=true
 RestrictSUIDSGID=true
 LockPersonality=true
 RestrictAddressFamilies=AF_UNIX
-ReadWritePaths=/var/lib/binance-market-archive
+ReadWritePaths=/var/lib/binance-market-archive /var/lib/binance-archive-coordination
