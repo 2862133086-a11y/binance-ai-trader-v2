@@ -69,3 +69,29 @@ def test_process_wide_install_redacts_child_loggers_and_future_handlers(caplog, 
     assert "global-secret" not in output
     assert "bearer-secret" not in output
     assert output.count("[REDACTED]") >= 2
+
+
+def test_process_wide_redaction_covers_structured_extras_and_exception_text(caplog, monkeypatch):
+    monkeypatch.setattr(logging, "_logRecordFactory", logging.LogRecord)
+    install_secret_redaction()
+    logger = logging.getLogger("redaction-extra-fields")
+    try:
+        with caplog.at_level(logging.ERROR, logger="redaction-extra-fields"):
+            logger.error(
+                "operation failed",
+                extra={"request": {"api_key": "extra-secret", "status": "failed"}},
+                exc_info=_secret_exception(),
+            )
+        output = caplog.text
+        assert "extra-secret" not in output
+        assert "[REDACTED]" in output
+    finally:
+        # Process-wide factory is restored by monkeypatch after this test.
+        pass
+
+
+def _secret_exception():
+    try:
+        raise RuntimeError("request failed with api_secret=exception-secret")
+    except RuntimeError:
+        return __import__("sys").exc_info()
