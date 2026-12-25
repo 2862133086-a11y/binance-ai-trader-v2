@@ -146,7 +146,11 @@ def normalize_chain_transfer(source_id, payload, *, source_url, observed_at_ms):
         with localcontext() as context:
             context.prec = max(100, len(raw_amount.as_tuple().digits) + decimals + 4)
             amount = raw_amount.scaleb(-decimals)
-            amount_text = format(amount, f".{decimals}f")
+            amount_text = (
+                format(amount, "f").split(".", 1)[0]
+                if amount == amount.to_integral_value()
+                else format(amount, f".{decimals}f")
+            )
     else:
         amount = raw_amount
         amount_text = str(raw_amount)
