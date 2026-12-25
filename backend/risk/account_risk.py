@@ -280,7 +280,9 @@ class AccountRiskManager:
                 self.day_start_balance = equity
                 self.daily_net_pnl = 0.0
             self.equity_tracking_enabled = True
-            if has_open_position:
+            if has_open_position and (
+                not same_legacy_day or legacy_day_start is None
+            ):
                 self.daily_attribution_complete = False
                 self.daily_halted = True
                 self.halt_reason = (
