@@ -804,6 +804,8 @@ class UnifiedPaperPortfolioLedger:
         fill_id: str,
         notional: str | int | Decimal,
         cash_consumption: str | int | Decimal,
+        quantity: str | int | Decimal | None = None,
+        average_price: str | int | Decimal | None = None,
     ) -> dict:
         """Atomically audit one leg fill, consume shared reserve, and update pair balance."""
         event_id = _event_id(event_id)
@@ -815,10 +817,23 @@ class UnifiedPaperPortfolioLedger:
             raise ValueError("leg must be spot or perpetual")
         filled_notional = _decimal(notional, "notional", positive=True)
         consumed = _decimal(cash_consumption, "cash_consumption", positive=True)
+        if (quantity is None) != (average_price is None):
+            raise ValueError("quantity and average_price must be provided together")
+        fill_quantity = _decimal(quantity, "quantity", positive=True) if quantity is not None else None
+        fill_price = _decimal(average_price, "average_price", positive=True) if average_price is not None else None
+        if fill_quantity is not None:
+            calculated_notional = fill_quantity * fill_price
+            if abs(calculated_notional - filled_notional) > max(
+                Decimal("0.00000001"), filled_notional * Decimal("0.00000001")
+            ):
+                raise ValueError("fill quantity and average price do not match notional")
         payload = {
             "pair_id": pair_id, "leg": leg, "fill_id": fill_id,
             "notional": str(filled_notional), "cash_consumption": str(consumed),
         }
+        if fill_quantity is not None:
+            payload["quantity"] = str(fill_quantity)
+            payload["average_price"] = str(fill_price)
         with self._transaction() as db:
             if self._existing_event_matches(db, event_id, payload):
                 return {"status": "duplicate", "pair_id": pair_id, "paper_only": True}
@@ -854,6 +869,11 @@ class UnifiedPaperPortfolioLedger:
                 "INSERT INTO portfolio_fills(fill_id,event_id,payload_hash,reservation_id,created_at_ms) VALUES(?,?,?,?,?)",
                 (fill_id, event_id, fill_hash, pair["reservation_id"], self._now()),
             )
+            if fill_quantity is not None:
+                db.execute(
+                    "INSERT INTO portfolio_arbitrage_leg_fill_details(fill_id,pair_id,leg,quantity,average_price,notional,event_id,created_at_ms) VALUES(?,?,?,?,?,?,?,?)",
+                    (fill_id, pair_id, leg, str(fill_quantity), str(fill_price), str(filled_notional), event_id, self._now()),
+                )
             balance, reserved = self._cash_row(db, reservation["currency"])
             if consumed > balance or consumed > reserved:
                 raise ValueError("reserved cash invariant violated")
