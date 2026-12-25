@@ -116,6 +116,16 @@ class FundingArbitrageUnifiedLedger:
             max_leg_mismatch=max_leg_mismatch,
         )
 
+    def set_pair_direction(
+        self, *, event_id: str, pair_id: str, strategy_direction: str,
+    ):
+        """Persist the actual spot/perpetual sides before recording fills."""
+        return self.ledger.set_arbitrage_pair_metadata(
+            self._identifier(event_id, "event_id"),
+            pair_id=self._identifier(pair_id, "pair_id"),
+            strategy_direction=strategy_direction,
+        )
+
     def record_leg_fill(
         self, *, event_id: str, pair_id: str, leg: str, fill_id: str,
         notional, cash_consumption, quantity=None, average_price=None,
