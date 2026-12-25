@@ -2,6 +2,8 @@
 
 import pytest
 
+from backend.market_data.archive_activity_guard import retention_guard
+
 from backend.market_data.kline_archive_runtime import (
     KlineArchiveConfig,
     KlineArchiveScheduler,
@@ -103,3 +105,33 @@ def test_scheduler_continues_other_feeds_after_one_provider_failure(tmp_path):
         "error", "success",
     ]
     assert result["reports"][1]["inserted"] == 2
+
+
+def test_kline_archive_cycle_holds_activity_lease(tmp_path, monkeypatch):
+    import backend.market_data.kline_archive_runtime as runtime_module
+
+    coordination_db = str(tmp_path / "archive-activity.sqlite3")
+    monkeypatch.setattr(runtime_module, "DEFAULT_ACTIVITY_LOCK_DATABASE", coordination_db)
+    config = KlineArchiveConfig(
+        symbols=("BTCUSDT",), markets=("spot",), intervals=("5m",),
+        start_time_ms=0, database_path=str(tmp_path / "archive.sqlite3"),
+    )
+    scheduler = KlineArchiveScheduler(
+        config,
+        providers={"spot": FakeProvider([])},
+        clock=lambda: 599_999,
+    )
+    original = scheduler.store.coverage
+    observed = []
+
+    def guarded(*args, **kwargs):
+        with pytest.raises(RuntimeError, match="活动回测/研究任务"):
+            with retention_guard(coordination_db):
+                pass
+        observed.append(True)
+        return original(*args, **kwargs)
+
+    scheduler.store.coverage = guarded
+    result = scheduler.run_once()
+    assert result["status"] == "success"
+    assert observed == [True]
