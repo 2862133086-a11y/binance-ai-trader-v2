@@ -73,3 +73,13 @@ def test_readiness_gate_rejects_missing_bankruptcy_state():
     invalid["folds"][0]["result"] = {}
     with pytest.raises(ValueError, match="破产状态"):
         evaluate_strategy_readiness(invalid)
+
+
+def test_bankrupt_fold_with_over_100_percent_drawdown_is_blocked_not_discarded():
+    result = evaluate_strategy_readiness(
+        sample_result(bankrupt=True, drawdown=150.0)
+    )
+
+    assert result["decision"] == "not_ready"
+    assert "no_bankrupt_folds" in result["failed_checks"]
+    assert result["summary"]["worst_fold_drawdown_pct"] == 150.0
