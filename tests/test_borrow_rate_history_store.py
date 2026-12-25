@@ -100,3 +100,11 @@ def test_borrow_rate_store_integrity_detects_payload_tampering(tmp_path):
     result = store.verify_integrity()
     assert result["valid"] is False
     assert result["errors"][0].startswith("checksum:BTCUSDT/")
+
+
+def test_rejects_borrow_snapshot_for_another_symbol(tmp_path):
+    store = BorrowRateHistoryStore(str(tmp_path / "borrow.sqlite3"))
+    with pytest.raises(ValueError, match="交易对不匹配"):
+        store.record_snapshots("BTCUSDT", [
+            snapshot(1_700_000_000_000, symbol="ETHUSDT"),
+        ])
