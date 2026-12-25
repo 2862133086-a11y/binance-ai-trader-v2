@@ -94,7 +94,6 @@ def capture_sanitized_live_fixture(
         BASE_URL + EXCHANGE_INFO_PATH,
         timeout=REQUEST_TIMEOUT_SECONDS,
         opener=opener,
-        budget=None,
     )
     fixture = build_sanitized_live_fixture(
         payload, symbols=symbols, captured_at_ms=now,
@@ -128,7 +127,7 @@ def refresh_tradfi_catalog(
         raise ValueError("clock_ms must return a positive integer")
     url = BASE_URL + EXCHANGE_INFO_PATH
     payload = request_json(
-        url, timeout=REQUEST_TIMEOUT_SECONDS, opener=opener, budget=None,
+        url, timeout=REQUEST_TIMEOUT_SECONDS, opener=opener,
     )
     _validate_full_exchange_info(payload)
     snapshot = build_catalog_snapshot(payload, observed_at_ms=now)
