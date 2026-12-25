@@ -34,6 +34,8 @@ def _load_object(path, label):
 
 
 def main(argv=None):
+    from backend.security.redaction import install_secret_redaction
+    install_secret_redaction()
     parser = argparse.ArgumentParser(description="人工审批策略版本注册表")
     parser.add_argument(
         "--database", default="data/strategy_registry.sqlite3",
