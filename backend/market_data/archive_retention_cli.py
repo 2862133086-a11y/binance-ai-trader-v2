@@ -3,7 +3,10 @@ import argparse
 import json
 import sqlite3
 
-from backend.market_data.archive_activity_guard import retention_guard
+from backend.market_data.archive_activity_guard import (
+    DEFAULT_ACTIVITY_LOCK_DATABASE,
+    retention_guard,
+)
 from backend.market_data.archive_retention import two_year_cutoff_ms
 from backend.market_data.kline_archive import KlineArchiveStore
 from backend.market_data.agg_trade_archive import AggTradeArchiveStore
@@ -36,7 +39,7 @@ def main(argv=None):
     parser.add_argument("--borrow-database", default="data/borrow_rate_history.sqlite3")
     parser.add_argument(
         "--activity-lock-database",
-        default="data/archive_activity.sqlite3",
+        default=DEFAULT_ACTIVITY_LOCK_DATABASE,
         help="必须与回测/研究任务共享的单机SQLite活动租约库",
     )
     args = parser.parse_args(argv)
