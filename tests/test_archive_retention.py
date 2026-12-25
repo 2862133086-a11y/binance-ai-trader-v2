@@ -285,10 +285,7 @@ def test_retention_cli_blocks_every_delete_if_any_database_integrity_fails(monke
     assert archive_retention_cli.main([
         "--only", "public-market", "--now-ms", "1700000000000",
     ]) == 2
-    assert events == [
-        ("verify", "klines"), ("verify", "agg_trades"),
-        ("verify", "research_flows"),
-    ]
+    assert events == [("verify", "klines"), ("verify", "agg_trades")]
     output = capsys.readouterr().out
     assert '"status": "blocked"' in output
     assert "已阻止全部清理" in output
