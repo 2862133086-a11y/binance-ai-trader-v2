@@ -299,3 +299,15 @@ def test_snapshot_rejects_stale_marks_and_refresh_is_idempotent(tmp_path):
         now_ms=later,
     )
     assert snapshot["position_count"] == 1
+
+
+
+def test_mark_refresh_cannot_reuse_a_cash_or_fill_event_id(tmp_path):
+    clock = 1_800_000_000_000
+    ledger, pyramid = _setup(tmp_path, enabled=True, clock=clock)
+    pyramid.apply_add_fill(**_fill())
+    with pytest.raises(ValueError, match="already used"):
+        pyramid.refresh_position_mark(
+            position_id="btc-position", event_id="pyr-event-1",
+            mark_price=111, mark_time_ms=clock, expected_version=1, now_ms=clock,
+        )
