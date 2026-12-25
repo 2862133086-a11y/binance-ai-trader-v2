@@ -1285,6 +1285,9 @@ class PaperTrader:
             total_entry_slippage = realized_entry_slippage
             total_exit_slippage = realized_exit_slippage
             history_item = {
+                "position_id": p.position_id,
+                "entry_order_id": p.entry_order_id,
+                "close_order_id": p.close_order_id,
                 "symbol": p.symbol,
                 "side": p.side,
                 "quantity": p.quantity + p.realized_quantity,
