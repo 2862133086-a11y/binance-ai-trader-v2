@@ -5,7 +5,7 @@ from backend.strategy.head_shoulders_pattern import analyze_head_shoulders_break
 
 def _series(inverse=False, breakout=True, volume=240):
     candles = []
-    values = [100.0] * 40
+    values = ([94.0] * 40) if inverse else ([106.0] * 40)
     points = [110, 103, 115, 103, 110]
     if inverse:
         points = [90, 97, 85, 97, 90]
@@ -16,10 +16,12 @@ def _series(inverse=False, breakout=True, volume=240):
             "open": close, "high": close + 0.2, "low": close - 0.2,
             "close": close, "volume": 100.0,
         })
-    close = (99.0 if not inverse else 101.0) if breakout else 100.0
+    close = (101.0 if inverse else 99.0) if breakout else (94.0 if inverse else 106.0)
     candles.append({
-        "open": 100.0, "high": max(100.2, close + 0.2),
-        "low": min(99.8, close - 0.2), "close": close, "volume": volume,
+        "open": (94.0 if inverse else 106.0),
+        "high": max((94.2 if inverse else 106.2), close + 0.2),
+        "low": min((93.8 if inverse else 105.8), close - 0.2),
+        "close": close, "volume": volume,
     })
     return candles
 
