@@ -37,10 +37,14 @@ def extract_live_stock_contracts(*, opener=urlopen, clock_ms=None) -> dict:
     for item in contracts:
         rows.append({
             "symbol": item.symbol,
+            "pair": item.pair,
             "underlying_asset": item.base_asset,
             "quote_asset": item.quote_asset,
             "margin_asset": item.margin_asset,
             "settlement_asset": item.settlement_asset,
+            "settlement_asset_source": item.settlement_asset_source,
+            "liquidation_fee_rate": item.liquidation_fee_rate,
+            "market_take_bound": item.market_take_bound,
             "status": item.status,
             "tradable": item.tradable,
             "contract_type": item.contract_type,
@@ -58,6 +62,8 @@ def extract_live_stock_contracts(*, opener=urlopen, clock_ms=None) -> dict:
         "source": "binance_public_usdm_exchange_info",
         "endpoint": EXCHANGE_INFO_PATH,
         "captured_at_ms": captured_at_ms,
+        "exchange_server_time_ms": payload["serverTime"],
+        "exchange_timezone": payload["timezone"],
         "authenticated": False,
         "read_only": True,
         "scope": {
