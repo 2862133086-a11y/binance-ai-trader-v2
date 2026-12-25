@@ -9,6 +9,12 @@ import math
 import statistics
 import uuid
 
+from backend.backtest.data_snooping import (
+    apply_holm_bonferroni,
+    evaluate_deflated_sharpe_ratio,
+)
+from backend.backtest.overfitting import evaluate_probability_of_backtest_overfitting
+
 from backend.backtest.strategy_lab import run_strategy_experiments
 from backend.backtest.market_regime import (
     classify_market_regimes,
@@ -253,6 +259,39 @@ def run_registered_strategy_experiments(
     if len(fold_counts) != 1 or next(iter(fold_counts)) < minimum_folds:
         raise ValueError("Walk-forward样本外折数不足或各版本切分不一致")
 
+    # Use non-overlapping walk-forward OOS folds as periodic samples.
+    # These diagnostics never select, promote, or deploy a strategy.
+    fold_returns = {}
+    dsr_results = {}
+    for version in versions:
+        name = f"version_{version}"
+        folds = result["experiments"][name]["folds"]
+        returns = [float(fold["metrics"]["total_return"]) for fold in folds]
+        fold_returns[name] = returns
+        dsr_results[name] = evaluate_deflated_sharpe_ratio(
+            returns, effective_trials=len(versions),
+        )
+
+    holm_result = apply_holm_bonferroni([
+        1.0 - dsr_results[f"version_{version}"]["deflated_sharpe_probability"]
+        for version in versions
+    ])
+    multiple_testing = {
+        f"version_{version}": holm_result["results"][index]
+        for index, version in enumerate(versions)
+    }
+
+    pbo_result = None
+    reference_returns = next(iter(fold_returns.values()))
+    if 4 <= len(reference_returns) <= 16 and len(reference_returns) % 2 == 0:
+        pbo_result = evaluate_probability_of_backtest_overfitting([
+            {
+                "strategy_id": f"version_{version}",
+                "slice_returns": fold_returns[f"version_{version}"],
+            }
+            for version in versions
+        ])
+
     run_id = uuid.uuid4().hex
     records = []
     regime_attributions = {}
@@ -304,6 +343,9 @@ def run_registered_strategy_experiments(
             "promotion_readiness": readiness,
             "directional_performance": directional_performance,
             "short_side_readiness": short_readiness,
+            "deflated_sharpe_ratio": dsr_results[name],
+            "holm_multiple_testing": multiple_testing[name],
+            "pbo_diagnostic": pbo_result,
             "selected_strategy": None,
             "deployment_authorized": False,
         })
@@ -335,6 +377,9 @@ def run_registered_strategy_experiments(
         "promotion_readiness": readiness_results,
         "directional_performance": directional_results,
         "short_side_readiness": short_readiness_results,
+        "deflated_sharpe_ratio": dsr_results,
+        "holm_multiple_testing": multiple_testing,
+        "pbo_diagnostic": pbo_result,
         "registry_records": records,
         "selected_strategy": None,
         "deployment_authorized": False,
