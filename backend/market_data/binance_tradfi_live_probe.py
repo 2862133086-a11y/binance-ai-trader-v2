@@ -43,7 +43,14 @@ def build_live_probe_report(payload: dict, *, observed_at_ms: int) -> dict:
             "classification_evidence": item["classification_evidence"],
         }
         for item in snapshot["symbols"]
-        if item["classification_candidate"]
+        if (
+            item["classification_candidate"]
+            and item["contract_type"] in {"TRADIFI_PERPETUAL", "PERPETUAL"}
+            and item["symbol"].endswith("USDT")
+            and item["quote_asset"] == "USDT"
+            and item["margin_asset"] == "USDT"
+            and item["settlement_asset"] == "USDT"
+        )
     ]
     canonical = json.dumps(
         candidates, sort_keys=True, separators=(",", ":"), ensure_ascii=True,
@@ -58,7 +65,8 @@ def build_live_probe_report(payload: dict, *, observed_at_ms: int) -> dict:
         "source_endpoint": EXCHANGE_INFO_PATH,
         "server_time_ms": payload["serverTime"],
         "observed_at_ms": observed_at_ms,
-        "full_symbol_count": snapshot["count"],
+        "exchange_info_symbol_count": len(payload["symbols"]),
+        "non_coin_symbol_count": snapshot["count"],
         "equity_candidate_count": len(candidates),
         "underlying_subtype_counts": dict(sorted(subtype_counts.items())),
         "equity_candidates": candidates,
@@ -103,7 +111,8 @@ def main(argv=None) -> int:
         "status": "captured",
         "output": str(path),
         "server_time_ms": report["server_time_ms"],
-        "full_symbol_count": report["full_symbol_count"],
+        "exchange_info_symbol_count": report["exchange_info_symbol_count"],
+        "non_coin_symbol_count": report["non_coin_symbol_count"],
         "equity_candidate_count": report["equity_candidate_count"],
         "underlying_subtype_counts": report["underlying_subtype_counts"],
         "candidate_report_sha256": report["candidate_report_sha256"],
