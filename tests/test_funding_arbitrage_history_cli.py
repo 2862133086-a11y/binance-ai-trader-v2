@@ -182,7 +182,8 @@ def test_history_cli_refuses_to_write_during_retention(tmp_path, monkeypatch, ca
             "--activity-lock-database", str(coordination_db),
         ])
     output = json.loads(capsys.readouterr().out)
-    assert result == 1
+    assert result == 2
+    assert output["status"] == "blocked"
     assert "历史数据正在清理" in output["message"]
     with FundingArbitrageHistoryStore(str(database)) as store:
         assert store.load_settlement_events(
