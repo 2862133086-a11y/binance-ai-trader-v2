@@ -24,7 +24,7 @@ def _contract(symbol="NVDAUSDT", status="TRADING", tick="0.01"):
 def _snapshot(*contracts):
     return {
         "source": "binance_usdm_exchange_info",
-        "contract_type": "TRADIFI_PERPETUAL",
+        "contract_type": "BINANCE_USDM_NON_COIN_CANDIDATES",
         "symbols": list(contracts),
         "automatic_trading_allowed": False,
     }
