@@ -331,7 +331,7 @@ class UnifiedPaperPortfolioLedger:
         with self._connect() as db:
             rows = db.execute(
                 "SELECT event_id,payload_json FROM portfolio_events "
-                "WHERE event_type='cash_flow' ORDER BY created_at_ms,event_id LIMIT ?",
+                "WHERE event_type IN ('cash_flow','cash_flow_reserved') ORDER BY created_at_ms,event_id LIMIT ?",
                 (limit,),
             ).fetchall()
         try:
@@ -949,6 +949,79 @@ class UnifiedPaperPortfolioLedger:
             self._write_cash(db, currency, new_balance, reserved)
         return {"status": "applied", "event_id": event_id, **payload, "paper_only": True}
 
+
+    def apply_reserved_cash_flow(
+        self,
+        event_id: str,
+        *,
+        reservation_id: str,
+        amount: str | int | Decimal,
+        flow_type: str,
+        reference_id: str,
+        order_id: str | None = None,
+        position_id: str | None = None,
+    ) -> dict:
+        """Debit a fee/cost from its own reservation without touching free cash."""
+        event_id = _event_id(event_id)
+        if not isinstance(reservation_id, str) or not reservation_id.strip() or len(reservation_id) > 128:
+            raise ValueError("reservation_id is invalid")
+        reservation_id = reservation_id.strip()
+        value = _decimal(amount, "amount")
+        if value >= 0:
+            raise ValueError("reserved cash flow must be a negative debit")
+        if flow_type not in {"trading_fee", "borrow_cost"}:
+            raise ValueError("reserved cash flow supports only trading_fee or borrow_cost")
+        if not isinstance(reference_id, str) or not reference_id.strip() or len(reference_id) > 128:
+            raise ValueError("reference_id is invalid")
+        reference_id = reference_id.strip()
+        order_id = _optional_reference(order_id, "order_id")
+        position_id = _optional_reference(position_id, "position_id")
+        request_payload = {
+            "reservation_id": reservation_id,
+            "amount": str(value),
+            "flow_type": flow_type,
+            "reference_id": reference_id,
+        }
+        if order_id is not None:
+            request_payload["order_id"] = order_id
+        if position_id is not None:
+            request_payload["position_id"] = position_id
+        with self._transaction() as db:
+            if self._existing_event_matches(db, event_id, request_payload):
+                return {"status": "duplicate", "event_id": event_id, "paper_only": True}
+            reservation = db.execute(
+                "SELECT asset_class,currency,remaining,status FROM portfolio_reservations WHERE reservation_id=?",
+                (reservation_id,),
+            ).fetchone()
+            if reservation is None or reservation["status"] != "open":
+                raise ValueError("reserved cash flow requires an open reservation")
+            debit = -value
+            remaining = Decimal(reservation["remaining"])
+            balance, reserved = self._cash_row(db, reservation["currency"])
+            if debit > remaining or debit > reserved or debit > balance:
+                raise ValueError("reserved cash flow exceeds reservation")
+            new_remaining = remaining - debit
+            payload = {
+                **request_payload,
+                "asset_class": reservation["asset_class"],
+                "currency": reservation["currency"],
+                "balance_before": str(balance),
+                "balance_after": str(balance - debit),
+            }
+            if not self._claim_event(
+                db, event_id, "cash_flow_reserved", request_payload,
+                audit_payload=payload,
+            ):
+                return {"status": "duplicate", "event_id": event_id, "paper_only": True}
+            self._write_cash(
+                db, reservation["currency"], balance - debit, reserved - debit,
+            )
+            db.execute(
+                "UPDATE portfolio_reservations SET remaining=?,status=? WHERE reservation_id=?",
+                (str(new_remaining), "consumed" if new_remaining == 0 else "open", reservation_id),
+            )
+        return {"status": "applied", "event_id": event_id, **payload, "paper_only": True}
+
     def release_cash(
         self,
         event_id: str,
@@ -1053,11 +1126,14 @@ class UnifiedPaperPortfolioLedger:
                     reference_id = payload.get("reference_id")
                     if not isinstance(reference_id, str) or not reference_id.strip() or len(reference_id) > 128:
                         raise ValueError("invalid reference")
-                    for field_name in ("order_id", "position_id"):
+                    for field_name in ("order_id", "position_id", "reservation_id"):
                         if field_name in payload:
                             reference = payload[field_name]
                             if not isinstance(reference, str) or not reference.strip() or len(reference) > 128:
                                 raise ValueError(f"invalid {field_name}")
+                    if row["event_id"] and payload.get("reservation_id") is not None:
+                        if payload.get("flow_type") not in {"trading_fee", "borrow_cost"}:
+                            raise ValueError("reserved cash flow type is invalid")
                 except (ValueError, TypeError, KeyError, InvalidOperation, json.JSONDecodeError):
                     issues.append({
                         "code": "cash_flow_event_payload_invalid",
