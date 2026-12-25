@@ -29,6 +29,9 @@ def _risk(**overrides):
         "adverse_gap_fraction": 0.1,
         "exit_slippage_fraction": 0.002,
         "liquidation_fee_rate": 0.01,
+        "market_take_bound": 0.3,
+        "contract_rules_source": "binance_usdm_exchange_info",
+        "contract_rules_as_of_ms": 1800000000000,
         "margin_currency": "USDT",
         "settlement_currency": "USDT",
         "margin_tier_source": "binance_public_contract_info_ws_conservative",
@@ -93,6 +96,8 @@ def test_fee_and_funding_reserves_can_exhaust_margin_and_block():
 
 @pytest.mark.parametrize("overrides", [
     {"margin_tier_source": "private_account_endpoint"},
+    {"contract_rules_source": "private_account_endpoint"},
+    {"contract_rules_as_of_ms": 1},
     {"fee_source": ""},
     {"funding_source": "private_account_endpoint"},
     {"margin_tier_as_of_ms": 1},
@@ -314,3 +319,9 @@ def test_risk_model_rejects_cross_currency_margin_and_settlement_without_fx():
     assert result["status"] == "rejected"
     assert "cross-currency" in result["reason"]
     assert result["automatic_trading_allowed"] is False
+
+
+def test_market_take_bound_limits_stressed_taker_exit_slippage():
+    result = _risk(exit_slippage_fraction=0.31, market_take_bound=0.3)
+    assert result["status"] == "rejected"
+    assert "marketTakeBound" in result["reason"]
