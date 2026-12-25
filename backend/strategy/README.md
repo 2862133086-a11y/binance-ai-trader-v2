@@ -206,3 +206,10 @@ python -m backend.strategy.registry_cli rollback --strategy-id trend --version 1
 作业初始状态为`proposed`，只有具名人工审批者才能批准进入回测。审批时必须引用已存在且哈希有效的StrategyRegistry策略版本，以及已保存且哈希校验通过的同步数据集版本；同时明确选择spot或perpetual价格序列。Worker通过有期限租约领取作业，过期租约可被其他worker重新领取；失败作业只能由具名人员重新排队。所有状态变化写入带payload哈希的审计事件。
 
 完成回测时，结果必须匹配审批的策略ID/版本/配置哈希、数据集哈希和行情市场，并显式声明`automatic_strategy_update=false`、`deployment_authorized=false`。该队列提供可审计的研究工作流基础，但当前不内置通用策略构建器或自动回测worker；回测执行仍由受控调用方完成。它不会修改策略注册表、晋级策略或连接交易账户。
+
+
+## 山寨币扫描合约资格预筛
+
+山寨币扫描CLI默认在扫描前读取一次公开exchangeInfo，要求合约为TRADING状态的USDT永续，且公开上线时间至少达到30天；未知上线时间、非交易状态和非USDT永续不会进入扫描候选。可通过 `--minimum-listing-age-days` 调整初始门槛。扫描结果会附带上市天数、合约状态和合约类型。
+
+该30天门槛是保守初始筛选参数，不是经独立样本校准的普适阈值。公开元数据不代表账户保证金/杠杆资格，也不能识别操纵、虚假流动性或大户行为。若exchangeInfo不可用，CLI扫描fail closed，不会绕过资格过滤继续扫描。
