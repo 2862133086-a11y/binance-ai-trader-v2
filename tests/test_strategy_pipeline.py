@@ -71,6 +71,10 @@ def test_registered_strategy_pipeline_uses_same_data_and_records_hashes(tmp_path
     assert result["market_regime_summary"]["classified_candles"] > 0
     assert set(result["market_regime_attribution"]) == {"version_1", "version_2"}
     assert all(
+        item["attribution"] == "signal_candle_regime"
+        for item in result["market_regime_attribution"].values()
+    )
+    assert all(
         item["trade_count"] > 0
         for item in result["market_regime_attribution"].values()
     )
@@ -144,6 +148,8 @@ def test_collect_fold_trades_maps_local_entry_indices_to_full_dataset():
     })
 
     assert [item["entry_index"] for item in result] == [22, 42]
+    assert [item["execution_entry_index"] for item in result] == [22, 42]
+    assert [item["regime_index"] for item in result] == [21, 41]
     assert [item["walk_forward_fold"] for item in result] == [1, 2]
 
 
