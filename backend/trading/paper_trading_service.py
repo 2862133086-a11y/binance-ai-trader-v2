@@ -467,6 +467,78 @@ class PaperTradingService:
             now_ms=now_ms,
         )
 
+    def dispatch_account_risk_alerts(self, dispatcher):
+        """显式分发模拟账户风险状态；只读检查，不改变风控或交易状态。"""
+        dispatch = getattr(dispatcher, "dispatch", None)
+        if not callable(dispatch):
+            raise ValueError("dispatcher必须提供dispatch方法")
+
+        trader = self.trading_engine.paper_trader
+        risk = trader.account_risk_manager.snapshot()
+        if not isinstance(risk, dict):
+            raise ValueError("账户风险快照格式无效")
+
+        control = self.order_state_store.get_account_control(self.account_key)
+        if not isinstance(control, dict) or not isinstance(control.get("paused"), bool):
+            raise RuntimeError("模拟账户控制状态不可读取或格式无效")
+
+        events = []
+        position = trader.position
+        symbol = position.symbol if position is not None else None
+
+        if trader.bankrupt:
+            events.append({
+                "category": "account_bankrupt",
+                "severity": "critical",
+                "symbol": symbol,
+                "message": "模拟账户已进入破产状态，禁止继续开仓",
+                "details": {"account_key": self.account_key, "balance": trader.balance},
+            })
+
+        if control["paused"]:
+            events.append({
+                "category": "account_trading_paused",
+                "severity": "warning",
+                "symbol": symbol,
+                "message": "模拟账户已暂停新开仓",
+                "details": {
+                    "account_key": self.account_key,
+                    "reason": control.get("reason") or "未提供暂停原因",
+                    "control_version": control.get("version"),
+                },
+            })
+
+        if risk.get("consecutive_losses", 0) >= trader.max_consecutive_losses:
+            events.append({
+                "category": "consecutive_loss_limit",
+                "severity": "critical",
+                "symbol": symbol,
+                "message": "模拟账户连续亏损达到风控上限，已暂停新开仓",
+                "details": {
+                    "account_key": self.account_key,
+                    "consecutive_losses": risk["consecutive_losses"],
+                    "limit": trader.max_consecutive_losses,
+                },
+            })
+
+        if risk.get("daily_halted") and (
+            risk.get("consecutive_losses", 0) < trader.max_consecutive_losses
+        ):
+            events.append({
+                "category": "daily_loss_limit",
+                "severity": "critical",
+                "symbol": symbol,
+                "message": "模拟账户当日累计亏损达到风控上限，已暂停新开仓",
+                "details": {
+                    "account_key": self.account_key,
+                    "daily_net_pnl": risk.get("daily_net_pnl"),
+                    "day_start_balance": risk.get("day_start_balance"),
+                    "halt_reason": risk.get("halt_reason"),
+                },
+            })
+
+        return [dispatch(event) for event in events]
+
     def close(self):
         """先封闭服务生命周期，再停止持仓保护和租约心跳；不修改账户或订单。"""
         with self._position_guard_lock:
