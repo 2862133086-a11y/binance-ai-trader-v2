@@ -317,6 +317,10 @@ class UnifiedPortfolioPyramidLedger:
                 (intent_id,),
             ).fetchone()
             if intent is None:
+                active_intent = db.execute("""SELECT intent_id FROM portfolio_trend_pyramid_intents
+                    WHERE position_id=? AND status='open' LIMIT 1""", (position_id,)).fetchone()
+                if active_intent is not None:
+                    return {"status": "blocked", "reason": "another_pyramid_intent_is_open", **blocked}
                 if row["add_count"] >= self.max_add_count:
                     return {"status": "blocked", "reason": "maximum_add_count_reached", **blocked}
                 intent_base_notional = row["current_notional"]
