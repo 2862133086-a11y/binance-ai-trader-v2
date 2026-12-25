@@ -23,7 +23,7 @@ def _parameter_combinations(parameter_grid, defaults):
         raise ValueError("parameter_grid必须是字典")
     bounds = {
         "basis_risk_buffer_rate": (0.0, 0.02, True),
-        "funding_haircut": (0.0, 1.0, True),
+        "funding_haircut": (0.0, 1.0, False),
         "fee_rate": (0.0, 0.01, True),
         "slippage_rate": (0.0, 0.02, True),
         "max_notional_percent": (0.0, 0.5, False),
