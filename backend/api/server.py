@@ -91,6 +91,9 @@ def main():
         funding_history_store=funding_history_store,
         allowed_hosts=hosts,
         cors_origins=origins,
+        rate_limit_requests_per_window=int(os.getenv("PAPER_API_RATE_LIMIT_REQUESTS", "120")),
+        rate_limit_window_seconds=float(os.getenv("PAPER_API_RATE_LIMIT_WINDOW_SECONDS", "60")),
+        rate_limit_max_clients=int(os.getenv("PAPER_API_RATE_LIMIT_MAX_CLIENTS", "10000")),
     )
 
     server = uvicorn.Server(uvicorn.Config(
