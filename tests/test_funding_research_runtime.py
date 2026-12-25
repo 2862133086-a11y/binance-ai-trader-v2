@@ -115,6 +115,13 @@ def test_funding_research_config_requires_explicit_enable_and_valid_symbols():
     with pytest.raises(ValueError, match="symbols"):
         FundingResearchConfig(symbols=(), database_path="data/test.sqlite3")
 
+    shared = FundingResearchConfig.from_env({
+        "FUNDING_RESEARCH_ENABLED": "true",
+        "FUNDING_RESEARCH_SYMBOLS": "BTCUSDT",
+        "FUNDING_RESEARCH_SHARED_GROUP_ACCESS": "true",
+    })
+    assert shared.shared_group_access is True
+
 
 def test_funding_research_runtime_rejects_stale_or_wrong_symbol_snapshot(tmp_path):
     now_ms = 1_800_000_000_000
