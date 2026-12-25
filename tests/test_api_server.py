@@ -7,7 +7,7 @@ from backend.api import server
 
 
 def test_invalid_server_config_does_not_start_runtime_and_closes_store(tmp_path, monkeypatch):
-    state = {"runtime_started": False, "store_closed": False}
+    state = {"runtime_started": False, "runtime_closed": False, "store_closed": False}
 
     class Runtime:
         def __init__(self, _config):
@@ -21,6 +21,10 @@ def test_invalid_server_config_does_not_start_runtime_and_closes_store(tmp_path,
 
         def status_snapshot(self):
             return {"status": "running"}
+
+        def shutdown_before_start(self):
+            state["runtime_closed"] = True
+            return True
 
     class Store:
         def __init__(self, _path):
@@ -44,4 +48,5 @@ def test_invalid_server_config_does_not_start_runtime_and_closes_store(tmp_path,
         server.main()
 
     assert state["runtime_started"] is False
+    assert state["runtime_closed"] is True
     assert state["store_closed"] is True
