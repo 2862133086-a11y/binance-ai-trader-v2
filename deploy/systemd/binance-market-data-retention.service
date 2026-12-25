@@ -4,15 +4,15 @@ After=local-fs.target
 
 [Service]
 Type=oneshot
-User=binance-trader
-Group=binance-trader
+User=binance-market-archive
+Group=binance-market-archive
 WorkingDirectory=/opt/binance-ai-trader-v2
 Environment=PYTHONUNBUFFERED=1
 Environment=PYTHONDONTWRITEBYTECODE=1
-StateDirectory=binance-ai-trader
+StateDirectory=binance-market-archive
 StateDirectoryMode=0700
 UMask=0077
-ExecStart=/opt/binance-ai-trader-v2/.venv/bin/python -m backend.market_data.archive_retention_cli --kline-database /var/lib/binance-ai-trader/market_history.sqlite3 --agg-trade-database /var/lib/binance-ai-trader/agg_trade_history.sqlite3 --funding-database /var/lib/binance-ai-trader/funding_arbitrage_history.sqlite3 --borrow-database /var/lib/binance-ai-trader/borrow_rate_history.sqlite3 --only market
+ExecStart=/opt/binance-ai-trader-v2/.venv/bin/python -m backend.market_data.archive_retention_cli --kline-database /var/lib/binance-market-archive/market_history.sqlite3 --agg-trade-database /var/lib/binance-market-archive/agg_trade_history.sqlite3 --funding-database /var/lib/binance-ai-trader/funding_arbitrage_history.sqlite3 --borrow-database /var/lib/binance-ai-trader/borrow_rate_history.sqlite3 --only public-market
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
@@ -23,4 +23,4 @@ ProtectControlGroups=true
 RestrictSUIDSGID=true
 LockPersonality=true
 RestrictAddressFamilies=AF_UNIX
-ReadWritePaths=/var/lib/binance-ai-trader
+ReadWritePaths=/var/lib/binance-market-archive
