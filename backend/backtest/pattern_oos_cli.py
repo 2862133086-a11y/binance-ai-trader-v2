@@ -1,0 +1,136 @@
+"""Run chronological chart-pattern OOS reports from the local 2-year Kline archive.
+
+This CLI reads only archived public candles. It never fetches credentials,
+creates orders, or promotes patterns into executable strategy signals.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+
+from backend.backtest.pattern_oos_validation import (
+    SUPPORTED_PATTERNS,
+    build_pattern_evaluation_rows,
+    evaluate_pattern_walk_forward,
+)
+from backend.market_data.kline_archive import KlineArchiveStore
+from backend.strategy.box_pattern import analyze_box_breakout
+from backend.strategy.double_top_bottom_pattern import analyze_double_top_bottom
+from backend.strategy.flag_pattern import analyze_flag_breakout
+from backend.strategy.head_shoulders_pattern import analyze_head_shoulders_breakout
+from backend.strategy.triangle_pattern import analyze_triangle_breakout
+from backend.strategy.wedge_pattern import analyze_wedge_breakout
+
+DETECTORS = {
+    "bull_flag": analyze_flag_breakout,
+    "bear_flag": analyze_flag_breakout,
+    "symmetrical_triangle": analyze_triangle_breakout,
+    "ascending_triangle": analyze_triangle_breakout,
+    "descending_triangle": analyze_triangle_breakout,
+    "horizontal_box": analyze_box_breakout,
+    "rising_wedge": analyze_wedge_breakout,
+    "falling_wedge": analyze_wedge_breakout,
+    "head_shoulders_top": analyze_head_shoulders_breakout,
+    "inverse_head_shoulders": analyze_head_shoulders_breakout,
+    "double_top": analyze_double_top_bottom,
+    "double_bottom": analyze_double_top_bottom,
+}
+TWO_YEARS_MS = 730 * 24 * 60 * 60 * 1000
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(
+        description="按形态运行独立时间顺序样本外研究报告"
+    )
+    parser.add_argument("--market", choices=("spot", "futures"), default="futures")
+    parser.add_argument("--symbol", required=True)
+    parser.add_argument("--interval", required=True)
+    parser.add_argument("--database", default="data/market_history.sqlite3")
+    parser.add_argument("--pattern", choices=tuple(sorted(SUPPORTED_PATTERNS)) + ("all",), default="all")
+    parser.add_argument("--lookahead-bars", type=int, default=12)
+    parser.add_argument("--min-train", type=int, default=500)
+    parser.add_argument("--test-size", type=int, default=100)
+    parser.add_argument("--embargo-bars", type=int, default=12)
+    parser.add_argument("--round-trip-cost-bps", type=float, required=True)
+    parser.add_argument("--funding-cost-r", type=float, default=0.0)
+    parser.add_argument("--limit", type=int, default=100_000)
+    return parser
+
+
+def run(args):
+    symbol = args.symbol.strip().upper()
+    store = KlineArchiveStore(args.database)
+    klines = store.query_klines(
+        args.market, symbol, args.interval, limit=args.limit
+    )
+    if len(klines) < args.min_train + args.lookahead_bars + 50:
+        raise ValueError("本地归档样本不足，无法进行可靠的时间顺序样本外验证")
+    coverage_ms = klines[-1]["close_time"] - klines[0]["open_time"]
+    if coverage_ms < TWO_YEARS_MS:
+        raise ValueError("本地K线归档不足最近两年，拒绝生成正式验证报告")
+    patterns = sorted(SUPPORTED_PATTERNS) if args.pattern == "all" else [args.pattern]
+    reports = []
+    for pattern in patterns:
+        rows = build_pattern_evaluation_rows(
+            klines,
+            pattern=pattern,
+            detector=DETECTORS[pattern],
+            lookahead_bars=args.lookahead_bars,
+            round_trip_cost_bps=args.round_trip_cost_bps,
+            funding_cost_r=args.funding_cost_r,
+        )
+        result = evaluate_pattern_walk_forward(
+            rows,
+            pattern=pattern,
+            min_train=args.min_train,
+            test_size=args.test_size,
+            embargo_bars=max(args.embargo_bars, args.lookahead_bars),
+        )
+        result["dataset"] = {
+            "market": args.market,
+            "symbol": symbol,
+            "interval": args.interval,
+            "candle_count": len(klines),
+            "first_open_time_ms": klines[0]["open_time"],
+            "last_close_time_ms": klines[-1]["close_time"],
+            "coverage_days": round(coverage_ms / 86_400_000, 2),
+        }
+        result["label_definition"] = (
+            "future high/low expands at least 1 ATR from decision close in either direction; "
+            "this measures large-move event coverage, not directional accuracy"
+        )
+        result["cost_assumptions"] = {
+            "round_trip_cost_bps": args.round_trip_cost_bps,
+            "funding_cost_r_per_trade": args.funding_cost_r,
+            "warning": (
+                "fixed cost proxy only; replace with point-in-time fee tier, "
+                "historical spread/slippage and actual funding events before acceptance"
+            ),
+        }
+        result["execution_enabled"] = False
+        result["standalone_entry_enabled"] = False
+        reports.append(result)
+    return {
+        "status": "research_only",
+        "market": args.market,
+        "symbol": symbol,
+        "interval": args.interval,
+        "pattern_reports": reports,
+        "acceptance": "not_accepted_until_real_costs_confidence_intervals_baselines_and_multiple_testing",
+    }
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+    try:
+        result = run(args)
+    except (ValueError, OSError, RuntimeError) as error:
+        print(json.dumps({"status": "blocked", "reason": str(error)}, ensure_ascii=False))
+        return 2
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
