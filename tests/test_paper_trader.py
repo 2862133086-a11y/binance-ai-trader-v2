@@ -1799,6 +1799,7 @@ def test_trend_pyramid_fails_closed_when_order_event_store_is_configured(tmp_pat
 
 def test_new_trade_cannot_increase_risk_after_a_loss():
     trader = PaperTrader(initial_balance=200)
+    trader.account_risk_manager.can_open(trader.balance)
     trader.account_risk_manager.consecutive_losses = 1
     trader.account_risk_manager.last_approved_trade_risk = 0.2
     with pytest.raises(ValueError, match="连续亏损后的仓位风险限制"):
@@ -1812,6 +1813,7 @@ def test_new_trade_cannot_increase_risk_after_a_loss():
 
 def test_new_trade_after_loss_may_keep_or_reduce_prior_risk():
     trader = PaperTrader(initial_balance=200)
+    trader.account_risk_manager.can_open(trader.balance)
     trader.account_risk_manager.consecutive_losses = 1
     trader.account_risk_manager.last_approved_trade_risk = 1.0
     position = trader.open_position(
@@ -1824,6 +1826,7 @@ def test_new_trade_after_loss_may_keep_or_reduce_prior_risk():
 
 def test_legacy_loss_state_without_prior_risk_fails_closed():
     trader = PaperTrader(initial_balance=200)
+    trader.account_risk_manager.can_open(trader.balance)
     trader.account_risk_manager.consecutive_losses = 1
     trader.account_risk_manager.last_approved_trade_risk = None
     with pytest.raises(ValueError, match="missing_post_loss_risk_evidence"):
