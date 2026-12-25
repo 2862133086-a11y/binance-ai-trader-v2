@@ -299,31 +299,38 @@ class BorrowRateHistoryStore:
         return {"deleted": deleted, "cutoff_time_ms": cutoff_time_ms}
 
     def verify_integrity(self):
+        """以有界内存校验SQLite结构和借币历史内容哈希。"""
         errors = []
+        row_count = 0
         with self._connect() as db:
             integrity = db.execute("PRAGMA integrity_check").fetchone()[0]
             if integrity != "ok":
                 errors.append(f"sqlite_integrity:{integrity}")
-            rows = db.execute(
+            cursor = db.execute(
                 """SELECT symbol, timestamp_ms, rate_per_hour, available,
                           available_notional_usdt, source, payload_sha256
                    FROM borrow_rate_snapshots"""
-            ).fetchall()
-        for row in rows:
-            item = {
-                "symbol": row["symbol"],
-                "timestamp_ms": row["timestamp_ms"],
-                "rate_per_hour": row["rate_per_hour"],
-                "available": bool(row["available"]),
-                "available_notional_usdt": row["available_notional_usdt"],
-                "source": row["source"],
-            }
-            if _payload_hash(item) != row["payload_sha256"]:
-                errors.append(
-                    f"checksum:{row['symbol']}/{row['timestamp_ms']}"
-                )
+            )
+            while True:
+                rows = cursor.fetchmany(1000)
+                if not rows:
+                    break
+                for row in rows:
+                    row_count += 1
+                    item = {
+                        "symbol": row["symbol"],
+                        "timestamp_ms": row["timestamp_ms"],
+                        "rate_per_hour": row["rate_per_hour"],
+                        "available": bool(row["available"]),
+                        "available_notional_usdt": row["available_notional_usdt"],
+                        "source": row["source"],
+                    }
+                    if _payload_hash(item) != row["payload_sha256"]:
+                        errors.append(
+                            f"checksum:{row['symbol']}/{row['timestamp_ms']}"
+                        )
         return {
             "valid": not errors,
-            "row_count": len(rows),
+            "row_count": row_count,
             "errors": errors,
         }
