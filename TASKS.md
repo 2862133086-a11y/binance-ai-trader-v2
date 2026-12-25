@@ -695,3 +695,9 @@
 - 当前环境无法访问 Binance 公共 endpoint，因此没有执行真实捕获；CLI 与 sanitizer 只经过 mock 响应测试，不能把测试样例称为 live fixture。
 - 新提交：09a7c98（fixture CLI）、32121ab（换行修复）、8984d5c（实时捕获文件测试）。
 - CI run 51793325583（提交 e79ec6a）Docker、PWA、密钥扫描 success，自动化测试仍 in_progress；后续 fixture CLI 提交等待新 CI。
+
+
+### 2026-12-25 — 指数模式证据标签修正
+- Orderbook EWMA 证据源标签统一改为 Binance 官方股票永续产品指南（binance_official_stock_perpetual_product_guide），不再误称为 API contract specification。
+- 新提交：0acea29（市场守卫）、4d99a84（测试）。
+- CI run 51793325583（提交 e79ec6a）测试、Docker、PWA、密钥扫描全部 success；本次 fixture CLI 与证据标签修改待新 CI。
