@@ -19,6 +19,7 @@ def _price_table(env, primary, fallback):
     model_names = {
         "openai": str(env.get("OPENAI_MODEL", "")).strip(),
         "deepseek": str(env.get("DEEPSEEK_MODEL", "deepseek-flash")).strip(),
+        "kimi": str(env.get("MOONSHOT_MODEL", "kimi-k3.1-pro")).strip(),
     }
     for name in names:
         model = model_names.get(name, "")
