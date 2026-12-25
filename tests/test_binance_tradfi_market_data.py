@@ -1,0 +1,175 @@
+import pytest
+
+from backend.market_data.binance_tradfi_market_data import (
+    TradFiMarketDataState,
+    build_tradfi_stream_plan,
+    normalize_book_ticker_event,
+    normalize_mark_price_event,
+)
+
+
+def mark_event(**changes):
+    payload = {
+        "e": "markPriceUpdate",
+        "E": 1800000000000,
+        "s": "NVDAUSDT",
+        "p": "100.10",
+        "i": "100.00",
+        "r": "-0.0001",
+        "T": 1800003600000,
+        "st": 1,
+    }
+    payload.update(changes)
+    return payload
+
+
+def book_event(**changes):
+    payload = {
+        "e": "bookTicker",
+        "u": 100,
+        "E": 1800000000000,
+        "T": 1800000000000,
+        "s": "NVDAUSDT",
+        "b": "100.00",
+        "B": "10",
+        "a": "100.10",
+        "A": "12",
+        "st": 1,
+    }
+    payload.update(changes)
+    return payload
+
+
+def session_event(**changes):
+    payload = {
+        "e": "EquityUpdate",
+        "E": 1800000000000,
+        "t": 1799999940000,
+        "T": 1800003600000,
+        "S": "REGULAR",
+    }
+    payload.update(changes)
+    return payload
+
+
+def test_stream_plan_uses_separate_routed_market_and_public_endpoints():
+    plan = build_tradfi_stream_plan(["NVDAUSDT", "MSTRUSDT"])
+    assert plan["market"]["url"] == "wss://fstream.binance.com/market/stream"
+    assert plan["public"]["url"] == "wss://fstream.binance.com/public/stream"
+    assert plan["market"]["streams"] == [
+        "tradingsession", "mstrusdt@markPrice@1s", "nvdausdt@markPrice@1s",
+    ]
+    assert plan["public"]["streams"] == [
+        "mstrusdt@bookTicker", "nvdausdt@bookTicker",
+    ]
+    assert plan["authenticated"] is False
+    assert plan["trading_authorized"] is False
+
+
+def test_stream_plan_rejects_empty_or_non_usdt_symbols():
+    for symbols in ([], ["BTCUSD"], ["nvdausdt"], ["NVDAUSDT", ""]):
+        with pytest.raises(ValueError):
+            build_tradfi_stream_plan(symbols)
+
+
+def test_mark_price_event_normalizes_official_fields_and_negative_funding():
+    normalized = normalize_mark_price_event(
+        mark_event(), allowed_symbols={"NVDAUSDT"},
+    )
+    assert normalized["source"] == "binance_usdm_premium_index"
+    assert normalized["markPrice"] == "100.10"
+    assert normalized["indexPrice"] == "100.00"
+    assert normalized["fundingRate"] == "-0.0001"
+
+
+@pytest.mark.parametrize("changes", [
+    {"e": "unknown"},
+    {"s": "BTCUSDT"},
+    {"st": 2},
+    {"st": True},
+    {"p": "NaN"},
+    {"i": "0"},
+    {"E": True},
+])
+def test_invalid_or_unverified_mark_event_fails_closed(changes):
+    with pytest.raises(ValueError):
+        normalize_mark_price_event(
+            mark_event(**changes), allowed_symbols={"NVDAUSDT"},
+        )
+
+
+def test_book_ticker_normalizes_and_rejects_crossed_or_unverified_book():
+    normalized = normalize_book_ticker_event(
+        book_event(), allowed_symbols={"NVDAUSDT"},
+    )
+    assert normalized["source"] == "binance_usdm_book_ticker"
+    assert normalized["update_id"] == 100
+    assert normalized["bidPrice"] == "100.00"
+    assert normalized["askQty"] == "12"
+
+    with pytest.raises(ValueError, match="below bid"):
+        normalize_book_ticker_event(
+            book_event(a="99.00"), allowed_symbols={"NVDAUSDT"},
+        )
+    with pytest.raises(ValueError):
+        normalize_book_ticker_event(
+            book_event(st=2), allowed_symbols={"NVDAUSDT"},
+        )
+    with pytest.raises(ValueError):
+        normalize_book_ticker_event(
+            book_event(B="-1"), allowed_symbols={"NVDAUSDT"},
+        )
+
+
+def test_state_requires_both_channels_and_all_three_fresh_event_types():
+    state = TradFiMarketDataState(["NVDAUSDT"])
+    state.set_connected("market", True)
+    state.set_connected("public", True)
+    assert state.snapshot("NVDAUSDT")["ready"] is False
+
+    assert state.ingest_mark_price(mark_event()) is True
+    assert state.ingest_book_ticker(book_event()) is True
+    assert state.snapshot("NVDAUSDT")["ready"] is False
+
+    assert state.ingest_trading_session(session_event()) is True
+    snapshot = state.snapshot("NVDAUSDT")
+    assert snapshot["ready"] is True
+    assert snapshot["mark"]["markPrice"] == "100.10"
+    assert snapshot["book"]["update_id"] == 100
+    assert snapshot["session"]["S"] == "REGULAR"
+    assert snapshot["automatic_trading_allowed"] is False
+    assert snapshot["paper_only"] is True
+
+
+def test_state_rejects_out_of_order_events_and_duplicate_book_updates():
+    state = TradFiMarketDataState(["NVDAUSDT"])
+    assert state.ingest_mark_price(mark_event(E=1800000000002)) is True
+    assert state.ingest_mark_price(mark_event(E=1800000000001)) is False
+    assert state.ingest_book_ticker(book_event(u=101)) is True
+    assert state.ingest_book_ticker(book_event(u=101, b="99.00")) is False
+    assert state.snapshot("NVDAUSDT")["book"]["bidPrice"] == "100.00"
+
+
+def test_disconnect_quarantines_channel_state_until_repopulation():
+    state = TradFiMarketDataState(["NVDAUSDT"])
+    state.set_connected("market", True)
+    state.set_connected("public", True)
+    state.ingest_mark_price(mark_event())
+    state.ingest_book_ticker(book_event())
+    state.ingest_trading_session(session_event())
+    assert state.snapshot("NVDAUSDT")["ready"] is True
+
+    state.set_connected("market", False)
+    snapshot = state.snapshot("NVDAUSDT")
+    assert snapshot["ready"] is False
+    assert snapshot["mark"] is None
+    assert snapshot["session"] is None
+    assert snapshot["book"] is not None
+
+
+def test_state_rejects_symbols_outside_explicit_allowlist():
+    state = TradFiMarketDataState(["NVDAUSDT"])
+    with pytest.raises(ValueError):
+        state.snapshot("MSTRUSDT")
+    with pytest.raises(ValueError):
+        state.ingest_mark_price(mark_event(s="MSTRUSDT"))
