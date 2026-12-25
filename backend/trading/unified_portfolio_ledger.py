@@ -346,6 +346,60 @@ class UnifiedPaperPortfolioLedger:
             )
         return {"status": "reserved", "event_id": event_id, **payload, "paper_only": True}
 
+    def consume_reserved_cash(
+        self,
+        event_id: str,
+        *,
+        reservation_id: str,
+        amount: str | int | Decimal,
+        fill_id: str,
+    ) -> dict:
+        """Settle a simulated fill from a reservation, atomically and idempotently."""
+        event_id = _event_id(event_id)
+        if not isinstance(reservation_id, str) or not reservation_id.strip() or len(reservation_id) > 128:
+            raise ValueError("reservation_id is invalid")
+        if not isinstance(fill_id, str) or not fill_id.strip() or len(fill_id) > 128:
+            raise ValueError("fill_id is invalid")
+        reservation_id = reservation_id.strip()
+        fill_id = fill_id.strip()
+        value = _decimal(amount, "amount", positive=True)
+        request_payload = {
+            "reservation_id": reservation_id,
+            "amount": str(value),
+            "fill_id": fill_id,
+        }
+        with self._transaction() as db:
+            if self._existing_event_matches(db, event_id, request_payload):
+                return {"status": "duplicate", "event_id": event_id, "paper_only": True}
+            row = db.execute(
+                "SELECT asset_class,currency,remaining,status FROM portfolio_reservations WHERE reservation_id=?",
+                (reservation_id,),
+            ).fetchone()
+            if row is None:
+                raise ValueError("reservation does not exist")
+            remaining = Decimal(row["remaining"])
+            if row["status"] != "open" or value > remaining:
+                raise ValueError("reservation is not open or fill exceeds remaining amount")
+            payload = {
+                **request_payload,
+                "asset_class": row["asset_class"],
+                "currency": row["currency"],
+            }
+            if not self._claim_event(
+                db, event_id, "cash_consumption", request_payload, audit_payload=payload,
+            ):
+                return {"status": "duplicate", "event_id": event_id, "paper_only": True}
+            balance, reserved = self._cash_row(db, row["currency"])
+            if value > reserved or value > balance:
+                raise ValueError("reserved cash invariant violated")
+            new_remaining = remaining - value
+            self._write_cash(db, row["currency"], balance - value, reserved - value)
+            db.execute(
+                "UPDATE portfolio_reservations SET remaining=?,status=? WHERE reservation_id=?",
+                (str(new_remaining), "consumed" if new_remaining == 0 else "open", reservation_id),
+            )
+        return {"status": "consumed", "event_id": event_id, **payload, "paper_only": True}
+
     def release_cash(
         self,
         event_id: str,
