@@ -95,3 +95,49 @@ def test_explicit_retry_rejects_unknown_nonfailed_and_missing_notifier(tmp_path)
         sent.retry_failed(delivered["event_id"])
     with pytest.raises(AlertAuditError, match="不存在"):
         sent.retry_failed(999999)
+
+
+
+def test_alert_review_acknowledgement_and_resolution_are_append_only(tmp_path):
+    log = SQLiteAlertAuditLog(tmp_path / "alerts.sqlite3", clock=lambda: 200.0)
+    event_id = log(event())["event_id"]
+
+    assert log.review_status(event_id) == "unreviewed"
+    ack = log.acknowledge(event_id, actor="ops.user", note="Investigating risk event")
+    assert ack["action"] == "acknowledged"
+    assert log.review_status(event_id) == "acknowledged"
+    resolved = log.resolve(event_id, actor="ops.user", note="Checked paper account and orders")
+    assert resolved["action"] == "resolved"
+    assert log.review_status(event_id) == "resolved"
+    assert [item["action"] for item in log.list_reviews(event_id)] == [
+        "resolved", "acknowledged",
+    ]
+
+
+def test_alert_review_requires_valid_state_actor_and_event(tmp_path):
+    log = SQLiteAlertAuditLog(tmp_path / "alerts.sqlite3")
+    event_id = log(event())["event_id"]
+    with pytest.raises(AlertAuditError, match="先确认"):
+        log.resolve(event_id, actor="operator", note="not yet acknowledged")
+    log.acknowledge(event_id, actor="operator")
+    with pytest.raises(AlertAuditError, match="不能重复确认"):
+        log.acknowledge(event_id, actor="operator")
+    log.resolve(event_id, actor="operator", note="done")
+    with pytest.raises(AlertAuditError, match="不能重复确认"):
+        log.acknowledge(event_id, actor="operator")
+    with pytest.raises(AlertAuditError, match="actor"):
+        log.acknowledge(event_id + 100, actor="bad actor")
+    with pytest.raises(AlertAuditError, match="不存在"):
+        log.review_status(999999)
+
+
+def test_alert_review_persists_across_reopen_and_is_removed_with_retention(tmp_path):
+    path = tmp_path / "alerts.sqlite3"
+    log = SQLiteAlertAuditLog(path, max_rows=1)
+    first = log(event("first"))["event_id"]
+    log.acknowledge(first, actor="operator", note="seen")
+    reopened = SQLiteAlertAuditLog(path, max_rows=1)
+    assert reopened.review_status(first) == "acknowledged"
+    second = reopened(event("second"))["event_id"]
+    assert reopened.review_status(second) == "unreviewed"
+    assert reopened.list_reviews(first) == []
