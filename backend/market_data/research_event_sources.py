@@ -91,3 +91,34 @@ def rank_event_sources(events):
     return [{"source": source, "trust": SOURCE_POLICY[source]["trust"],
              "event_count": count}
             for source, count in sorted(counts.items())]
+
+
+def to_market_event_filter_payload(event):
+    """Convert a normalized event into the existing fail-closed risk-filter schema."""
+    if not isinstance(event, dict) or event.get("source") not in SOURCE_POLICY:
+        raise ValueError("normalized trusted event required")
+    event_type = event.get("event_type")
+    if event_type == "issuer_filing":
+        event_type = "regulatory"
+    if event_type not in {"macro", "exchange_announcement", "security_incident",
+                          "token_unlock", "regulatory", "other"}:
+        raise ValueError("event type cannot be passed to the market risk filter")
+    start = event.get("impact_start_ms")
+    end = event.get("impact_end_ms")
+    if any(isinstance(value, bool) or not isinstance(value, int) or value < 0
+           for value in (start, end)) or end < start:
+        raise ValueError("normalized impact window is invalid")
+    symbols = event.get("symbols", ())
+    if not isinstance(symbols, (tuple, list)) or len(symbols) > 100:
+        raise ValueError("invalid symbol scope")
+    return {
+        "event_id": event["event_id"],
+        "event_type": event_type,
+        "severity": "high" if event["source_trust"] >= 0.95 else "medium",
+        "title": event["title"],
+        "start_time_ms": start,
+        "end_time_ms": end,
+        "symbols": list(symbols),
+        "market_wide": bool(event.get("market_wide", False)),
+        "source": event["source"],
+    }
