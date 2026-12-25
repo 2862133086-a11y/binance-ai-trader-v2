@@ -451,7 +451,10 @@ class UnifiedPortfolioPyramidLedger:
             if stop_risk > float(risk["stop_risk_base"]) + 1e-9:
                 return {"status": "blocked", "reason": "combined_stop_risk_must_not_increase", **blocked}
             new_risk = dict(risk)
-            new_risk["notional_base"] = float(risk["notional_base"]) + add_notional_base
+            new_risk["notional_base"] = max(
+                float(risk["notional_base"]) + add_notional_base,
+                new_qty * mark * float(risk["quote_to_base_rate"]),
+            )
             new_risk["margin_required_base"] = float(risk["margin_required_base"]) + margin_increment
             new_risk["stop_risk_base"] = stop_risk
             minimum_margin_increment = (
@@ -460,9 +463,28 @@ class UnifiedPortfolioPyramidLedger:
             )
             if margin_increment + 1e-9 < minimum_margin_increment:
                 return {"status": "blocked", "reason": "incremental_margin_below_leverage_cap", **blocked}
-            risk_rows = db.execute("""SELECT position_id,risk_payload_json FROM portfolio_risk_positions
+            risk_rows = db.execute("""SELECT position_id,risk_payload_json,quantity,
+                    average_entry_price,mark_price,stop_price,mark_time_ms
+                FROM portfolio_risk_positions
                 WHERE status='open' AND position_id<>? ORDER BY position_id""", (position_id,)).fetchall()
-            all_positions = [json.loads(item["risk_payload_json"]) for item in risk_rows] + [new_risk]
+            all_positions = []
+            for item in risk_rows:
+                other = json.loads(item["risk_payload_json"])
+                if (item["mark_time_ms"] <= 0 or item["mark_time_ms"] > now
+                        or now - item["mark_time_ms"] > 5_000):
+                    return {"status": "blocked", "reason": "stale_or_missing_portfolio_position_mark", **blocked}
+                other_rate = float(other["quote_to_base_rate"])
+                other["notional_base"] = max(
+                    float(other["notional_base"]),
+                    float(item["quantity"]) * float(item["mark_price"]) * other_rate,
+                )
+                other["stop_risk_base"] = max(
+                    float(other["stop_risk_base"]),
+                    abs(float(item["average_entry_price"]) - float(item["stop_price"]))
+                    * float(item["quantity"]) * other_rate,
+                )
+                all_positions.append(other)
+            all_positions.append(new_risk)
             all_positions.sort(key=lambda item: (item["asset_class"], item["symbol"], item["side"]))
             risk_result = self.risk_manager.evaluate(
                 all_positions, equity,
