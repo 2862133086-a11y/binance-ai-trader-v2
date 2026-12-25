@@ -59,6 +59,8 @@ def _normalize_borrow_rates(symbol, snapshots):
         timestamp = item.get("timestamp_ms")
         rate = item.get("rate_per_hour")
         source = item.get("source")
+        available = item.get("available")
+        available_notional = item.get("available_notional_usdt")
         if (
             item.get("symbol", symbol) != symbol
             or not _timestamp(timestamp)
@@ -67,12 +69,27 @@ def _normalize_borrow_rates(symbol, snapshots):
             or rate < 0
             or not isinstance(source, str)
             or not source.strip()
+            or (available is not None and not isinstance(available, bool))
+            or (
+                available_notional is not None
+                and (
+                    not _finite(available_notional)
+                    or available_notional < 0
+                    or (available is True and available_notional <= 0)
+                    or (available is False and available_notional > 0)
+                )
+            )
         ):
             raise ValueError(f"第{index + 1}条借币利率快照无效或未按时间排序")
         result.append({
             "symbol": symbol,
             "timestamp_ms": timestamp,
             "rate_per_hour": float(rate),
+            "available": available,
+            "available_notional_usdt": (
+                None if available_notional is None
+                else float(available_notional)
+            ),
             "source": source.strip(),
         })
         previous = timestamp
@@ -191,6 +208,10 @@ def build_synchronized_funding_dataset(
             "borrow_rate_per_hour": borrow["rate_per_hour"] if borrow else None,
             "borrow_rate_timestamp_ms": borrow["timestamp_ms"] if borrow else None,
             "borrow_rate_source": borrow["source"] if borrow else None,
+            "borrow_available": borrow["available"] if borrow else None,
+            "borrow_available_notional_usdt": (
+                borrow["available_notional_usdt"] if borrow else None
+            ),
             "funding_events": [],
         })
         basis_values.append(basis["close_rate"])
@@ -236,6 +257,10 @@ def build_synchronized_funding_dataset(
             "borrow_rate_per_hour": borrow["rate_per_hour"] if borrow else None,
             "borrow_rate_timestamp_ms": borrow["timestamp_ms"] if borrow else None,
             "borrow_rate_source": borrow["source"] if borrow else None,
+            "borrow_available": borrow["available"] if borrow else None,
+            "borrow_available_notional_usdt": (
+                borrow["available_notional_usdt"] if borrow else None
+            ),
         }
         synchronized[candle_index]["funding_events"].append(event_row)
         event_times.append(timestamp)
@@ -259,6 +284,9 @@ def build_synchronized_funding_dataset(
         "borrow_rate_coverage_candles": candle_borrow_coverage,
         "borrow_rate_coverage_percent": round(
             candle_borrow_coverage / len(synchronized) * 100, 6
+        ),
+        "borrow_availability_coverage_candles": sum(
+            row["borrow_available"] is not None for row in synchronized
         ),
         "funding_event_borrow_rate_coverage": event_borrow_covered,
         "basis_close_summary": {
