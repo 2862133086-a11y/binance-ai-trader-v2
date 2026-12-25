@@ -103,3 +103,45 @@ def test_bridge_persists_paired_leg_state_in_the_shared_ledger(tmp_path):
     state = bridge.snapshot()
     assert state["cash"]["USDT"]["balance"] == "140"
     assert state["cash"]["USDT"]["reserved"] == "40"
+
+
+def test_incomplete_pair_cancel_releases_only_unfilled_shared_cash_and_is_idempotent(tmp_path):
+    bridge = make_bridge(tmp_path)
+    bridge.reserve_entry(event_id="cancel-reserve", reservation_id="cancel-order", amount="100")
+    bridge.create_pair(event_id="cancel-create", pair_id="cancel-pair",
+                       reservation_id="cancel-order", symbol="BTCUSDT")
+    bridge.record_leg_fill(event_id="cancel-spot-fill", pair_id="cancel-pair",
+                           leg="spot", fill_id="cancel-spot-1",
+                           notional="50", cash_consumption="40")
+
+    cancelled = bridge.cancel_pair(event_id="cancel-event", pair_id="cancel-pair",
+                                   reason="perpetual_leg_rejected")
+    assert cancelled["status"] == "cancelled"
+    assert cancelled["released_amount"] == "60"
+    snapshot = bridge.snapshot()
+    assert snapshot["cash"]["USDT"]["balance"] == "160"
+    assert snapshot["cash"]["USDT"]["reserved"] == "0"
+    assert snapshot["cash"]["USDT"]["available"] == "160"
+    assert snapshot["reservations"][0]["status"] == "released"
+
+    replay = bridge.cancel_pair(event_id="cancel-event", pair_id="cancel-pair",
+                                reason="perpetual_leg_rejected")
+    assert replay["status"] == "duplicate"
+    assert bridge.snapshot() == snapshot
+
+
+def test_pair_cancel_rejects_balanced_pair_and_preserves_reservation(tmp_path):
+    bridge = make_bridge(tmp_path)
+    bridge.reserve_entry(event_id="balanced-reserve", reservation_id="balanced-order", amount="100")
+    bridge.create_pair(event_id="balanced-create", pair_id="balanced-pair",
+                       reservation_id="balanced-order", symbol="BTCUSDT")
+    bridge.record_leg_fill(event_id="balanced-spot", pair_id="balanced-pair",
+                           leg="spot", fill_id="balanced-spot-fill",
+                           notional="50", cash_consumption="40")
+    bridge.record_leg_fill(event_id="balanced-perp", pair_id="balanced-pair",
+                           leg="perpetual", fill_id="balanced-perp-fill",
+                           notional="50", cash_consumption="40")
+    with pytest.raises(ValueError, match="incomplete or imbalanced"):
+        bridge.cancel_pair(event_id="invalid-balanced-cancel", pair_id="balanced-pair",
+                           reason="should_not_cancel_balanced_pair")
+    assert bridge.snapshot()["cash"]["USDT"]["reserved"] == "20"
