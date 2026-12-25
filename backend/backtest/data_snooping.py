@@ -95,3 +95,56 @@ def evaluate_deflated_sharpe_ratio(returns, *, effective_trials, risk_free_rate=
             "收益必须扣除手续费、资金费、借贷和滑点。短样本、非平稳市场、候选池遗漏和试验次数估计错误会使结果失真。"
             "该概率不是未来盈利概率，也不自动晋级或部署策略。"),
     }
+
+
+def apply_holm_bonferroni(p_values, *, alpha=0.05):
+    """Apply Holm step-down family-wise error correction to a fixed test family."""
+    if not isinstance(p_values, (list, tuple)) or not 1 <= len(p_values) <= 100_000:
+        raise ValueError("p_values必须包含1到100000个检验结果")
+    if isinstance(alpha, bool) or not isinstance(alpha, (int, float)):
+        raise ValueError("alpha必须是0到1之间的有限数")
+    try:
+        alpha_value = float(alpha)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("alpha必须是0到1之间的有限数") from None
+    if not math.isfinite(alpha_value) or not 0 < alpha_value < 1:
+        raise ValueError("alpha必须是0到1之间的有限数")
+    values = []
+    for index, value in enumerate(p_values):
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError(f"p_values[{index}]必须是有限数")
+        try:
+            numeric = float(value)
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError(f"p_values[{index}]必须是有限数") from None
+        if not math.isfinite(numeric) or not 0 <= numeric <= 1:
+            raise ValueError(f"p_values[{index}]必须在0到1之间")
+        values.append(numeric)
+    family_size = len(values)
+    ordered = sorted(enumerate(values), key=lambda item: (item[1], item[0]))
+    adjusted = [0.0] * family_size
+    running_max = 0.0
+    rejected = [False] * family_size
+    for rank, (original_index, p_value) in enumerate(ordered, start=1):
+        candidate = min(1.0, (family_size - rank + 1) * p_value)
+        running_max = max(running_max, candidate)
+        adjusted[original_index] = running_max
+        rejected[original_index] = running_max <= alpha_value
+    return {
+        "status": "success", "method": "holm_bonferroni",
+        "family_size": family_size, "alpha": alpha_value,
+        "results": [
+            {"original_index": index, "p_value": values[index],
+             "adjusted_p_value": adjusted[index], "reject_null": rejected[index]}
+            for index in range(family_size)
+        ],
+        "family_wise_error_control": True,
+        "automatic_strategy_selection": False,
+        "strategy_promotion_authorized": False,
+        "deployment_authorized": False,
+        "warning": (
+            "Holm校正只能控制已明确纳入同一检验家族的多重假设检验错误率；"
+            "未记录的尝试、候选池遗漏、非独立样本和事后挑选检验家族仍会造成数据挖掘偏差。"
+            "显著性不等于经济收益或未来盈利概率。"
+        ),
+    }
