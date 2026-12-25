@@ -251,6 +251,7 @@ def run_registered_strategy_experiments(
     run_id = uuid.uuid4().hex
     records = []
     regime_attributions = {}
+    readiness_results = {}
     for version in versions:
         name = f"version_{version}"
         metrics = _aggregate_metrics(result["experiments"][name])
@@ -290,6 +291,7 @@ def run_registered_strategy_experiments(
             "deployment_authorized": False,
         })
         regime_attributions[name] = regime_attribution
+        readiness_results[name] = readiness
         stored = registry.record_experiment(
             strategy_id,
             version,
@@ -311,14 +313,7 @@ def run_registered_strategy_experiments(
         "comparison": result["comparison"],
         "market_regime_summary": regime_summary,
         "market_regime_attribution": regime_attributions,
-        "promotion_readiness": {
-            f"version_{version}": next(
-                item["metrics"]["promotion_readiness"]
-                for item in records
-                if item["version"] == version
-            )
-            for version in versions
-        },
+        "promotion_readiness": readiness_results,
         "registry_records": records,
         "selected_strategy": None,
         "deployment_authorized": False,
