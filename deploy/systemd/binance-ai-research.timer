@@ -1,0 +1,11 @@
+[Unit]
+Description=Run one bounded AI research batch every 10 minutes
+
+[Timer]
+OnCalendar=*-*-* *:0/10:00 UTC
+Persistent=true
+RandomizedDelaySec=60
+Unit=binance-ai-research.service
+
+[Install]
+WantedBy=timers.target
