@@ -270,3 +270,10 @@
 - Service Worker只缓存静态应用外壳及静态资源；API、健康检查、带Authorization/Cookie请求和非GET请求明确绕过缓存，避免将账户/订单/凭证写入Cache Storage。
 - PWA离线时仅提供静态壳，不展示伪造的行情、账户或订单数据。
 - GitHub Actions新增前端生产构建检查；真实iOS设备安装、图标兼容、HTTPS、CSP和反向代理仍需部署验收。
+
+
+## 2026-12-25 行情来源与时间戳透明度
+
+- USD-M REST价格响应优先使用交易所time字段，并独立记录本地接收时间；缺失或异常时标记local_received。
+- MarketDataMonitor和React控制台显示source、timestamp_kind、来源时间、本地接收时间、行情年龄及健康状态。
+- 不能把来源时间与接收时间之差直接称为纯网络延迟，因为其中可能包含交易所/本机时钟偏差；真正RTT和跨源时钟偏差仍需单独测量。
