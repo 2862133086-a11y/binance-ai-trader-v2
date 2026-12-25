@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily two-year funding history retention cleanup
+
+[Timer]
+OnCalendar=*-*-* 03:25:00 UTC
+Persistent=true
+RandomizedDelaySec=10m
+Unit=binance-funding-history-retention.service
+
+[Install]
+WantedBy=timers.target
