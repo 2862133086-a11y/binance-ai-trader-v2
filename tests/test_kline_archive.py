@@ -5,6 +5,8 @@ from datetime import datetime, timezone
 
 import pytest
 
+from backend.market_data.archive_activity_guard import retention_guard
+
 from backend.market_data.kline_archive import KlineArchiveStore
 
 
@@ -107,3 +109,45 @@ def test_archive_supports_natural_month_intervals(tmp_path):
     )
     assert result["inserted"] == 2
     assert store.find_gaps("spot", "BTCUSDT", "1M") == []
+
+
+def test_kline_archive_cli_refuses_to_write_during_retention(tmp_path, monkeypatch, capsys):
+    import backend.market_data.kline_archive_cli as cli
+
+    coordination_db = tmp_path / "archive-activity.sqlite3"
+    database = tmp_path / "market.sqlite3"
+
+    class Provider:
+        def fetch_klines_range(self, *args, **kwargs):
+            return {
+                "status": "success",
+                "pages": 1,
+                "data": [{
+                    "open_time": 0, "close_time": 299_999,
+                    "open": 100, "high": 101, "low": 99,
+                    "close": 100, "volume": 10,
+                }],
+            }
+
+    monkeypatch.setattr(cli, "BinanceSpotKlineProvider", Provider)
+    with retention_guard(coordination_db):
+        result = cli.main([
+            "--market", "spot",
+            "--symbol", "BTCUSDT",
+            "--interval", "5m",
+            "--start-time-ms", "0",
+            "--end-time-ms", "299999",
+            "--database", str(database),
+            "--activity-lock-database", str(coordination_db),
+        ])
+    output = json.loads(capsys.readouterr().out)
+    assert result == 2
+    assert output["status"] == "blocked"
+    assert "历史数据正在清理" in output["reason"]
+    if database.exists():
+        from backend.market_data.kline_archive import KlineArchiveStore
+        with KlineArchiveStore(database) as store:
+            assert store.query_klines(
+                "spot", "BTCUSDT", "5m",
+                start_time_ms=0, end_time_ms=299_999,
+            ) == []
