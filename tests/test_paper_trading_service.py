@@ -4111,3 +4111,135 @@ def test_account_risk_alert_sink_failure_does_not_change_account_state(tmp_path)
 
     assert trader.account_risk_manager.snapshot() == before
     assert trader.position is None
+
+
+
+def _register_alert_test_order(service, order_id, *, created_at=None):
+    timestamp = time.time() if created_at is None else created_at
+    intent = {
+        "intent_type": "OPEN",
+        "symbol": "BTCUSDT",
+        "side": "long",
+        "quantity": 0.01,
+        "stop_loss": 95.0,
+        "take_profit": 110.0,
+        "is_altcoin": False,
+        "short_approved": False,
+    }
+    return service.order_state_store.register_order_with_intent(
+        order_id,
+        "BTCUSDT",
+        "BUY",
+        0.01,
+        account_key=service.account_key,
+        intent=intent,
+        created_at=timestamp,
+    )
+
+
+def test_order_execution_alerts_report_rejected_and_expired_orders(monkeypatch):
+    service, _ = make_service(monkeypatch)
+    rejected = _register_alert_test_order(service, "rejected-order")
+    service.order_state_store.apply_event(
+        rejected.order_id,
+        event_id="rejected-order-event",
+        status="REJECTED",
+        rejection_reason="paper execution rejected",
+        expected_version=rejected.version,
+        account_key=service.account_key,
+    )
+    expired = _register_alert_test_order(service, "expired-order")
+    service.order_state_store.apply_event(
+        expired.order_id,
+        event_id="expired-order-event",
+        status="EXPIRED",
+        expected_version=expired.version,
+        account_key=service.account_key,
+    )
+    sent = []
+
+    results = service.dispatch_order_execution_alerts(
+        MarketAlertDispatcher(sent.append, cooldown_seconds=0)
+    )
+
+    assert len(results) == 2
+    assert {event["category"] for event in sent} == {
+        "paper_order_rejected",
+        "paper_order_expired",
+    }
+    assert all(event["severity"] == "critical" for event in sent)
+    rejected_event = next(
+        event for event in sent if event["category"] == "paper_order_rejected"
+    )
+    assert rejected_event["details"]["rejection_reason"] == "paper execution rejected"
+
+
+def test_order_execution_alerts_report_stale_pending_orders_read_only(monkeypatch):
+    service, _ = make_service(monkeypatch)
+    now = time.time()
+    order = _register_alert_test_order(
+        service, "stale-order", created_at=now - 120,
+    )
+    before = service.order_state_store.get_order(order.order_id)
+    sent = []
+
+    service.dispatch_order_execution_alerts(
+        MarketAlertDispatcher(sent.append, cooldown_seconds=0),
+        now=now,
+        max_pending_seconds=60,
+    )
+
+    after = service.order_state_store.get_order(order.order_id)
+    assert len(sent) == 1
+    assert sent[0]["category"] == "paper_order_stale"
+    assert sent[0]["details"]["order_id"] == "stale-order"
+    assert sent[0]["details"]["age_seconds"] >= 120
+    assert after == before
+
+
+def test_order_execution_alerts_ignore_fresh_and_filled_orders(monkeypatch):
+    service, _ = make_service(monkeypatch)
+    fresh = _register_alert_test_order(service, "fresh-order")
+    filled = _register_alert_test_order(service, "filled-order")
+    service.order_state_store.apply_event(
+        filled.order_id,
+        event_id="filled-order-event",
+        status="SUBMITTED",
+        expected_version=filled.version,
+        account_key=service.account_key,
+    )
+    submitted = service.order_state_store.get_order(filled.order_id)
+    service.order_state_store.apply_event(
+        filled.order_id,
+        event_id="filled-order-filled-event",
+        status="FILLED",
+        filled_quantity=submitted.quantity,
+        average_fill_price=100.0,
+        expected_version=submitted.version,
+        account_key=service.account_key,
+    )
+    sent = []
+
+    service.dispatch_order_execution_alerts(
+        MarketAlertDispatcher(sent.append, cooldown_seconds=0),
+        now=time.time(),
+        max_pending_seconds=60,
+    )
+
+    assert sent == []
+
+
+def test_order_execution_alerts_validate_inputs_and_dispatcher(monkeypatch):
+    service, _ = make_service(monkeypatch)
+    with pytest.raises(ValueError, match="dispatcher必须提供dispatch方法"):
+        service.dispatch_order_execution_alerts(object())
+    with pytest.raises(ValueError, match="max_pending_seconds"):
+        service.dispatch_order_execution_alerts(
+            MarketAlertDispatcher(lambda event: None),
+            max_pending_seconds=0,
+        )
+    with pytest.raises(ValueError, match="now必须"):
+        service.dispatch_order_execution_alerts(
+            MarketAlertDispatcher(lambda event: None),
+            now=float("nan"),
+        )
