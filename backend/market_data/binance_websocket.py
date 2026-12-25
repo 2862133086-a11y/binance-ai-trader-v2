@@ -34,6 +34,7 @@ class BinanceFuturesWebSocket:
         anomaly_candidate_timeout=DEFAULT_ANOMALY_CANDIDATE_TIMEOUT,
         on_gap=None,
         max_event_gap_ms=15_000,
+        latency_metrics=None,
     ):
         selected_symbols = SYMBOLS if symbols is None else symbols
 
@@ -88,6 +89,7 @@ class BinanceFuturesWebSocket:
             raise ValueError("on_gap必须是可调用对象")
 
         self.on_price = on_price
+        self.latency_metrics = latency_metrics
         self.on_gap = on_gap
         self.max_event_gap_ms = max_event_gap_ms
         self.anomaly_threshold_pct = anomaly_threshold_pct
@@ -153,6 +155,12 @@ class BinanceFuturesWebSocket:
 
             if not validate_price(price):
                 return
+
+            if self.latency_metrics is not None and isinstance(timestamp, (int, float)) and not isinstance(timestamp, bool):
+                try:
+                    self.latency_metrics.record_market_data(symbol, timestamp)
+                except ValueError:
+                    pass
 
             if not validate_timestamp(timestamp, max_delay=30):
                 return
