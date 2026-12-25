@@ -4315,6 +4315,7 @@ def test_service_blocks_cross_source_basis_deviation_before_order_book(monkeypat
             "price": 100,
         },
         order_book_source=lambda symbol: calls.append("order_book"),
+        account_key=f"cross-source-{time.time_ns()}",
     )
 
     result = service.evaluate_symbol("BTCUSDT", execute=True)
