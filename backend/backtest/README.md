@@ -186,7 +186,7 @@
 
 注册策略版本样本外实验
 
-`backend.backtest.strategy_pipeline.run_registered_strategy_experiments`读取StrategyRegistry中的多个不可变版本，对同一份已验证K线数据使用完全相同的Walk-forward时间切分和回测引擎配置执行比较。数据集元信息与K线内容规范化后计算SHA-256，每个版本的折数、交易数、收益、回撤、胜率、费用和比较汇总绑定到该数据集哈希并写回注册表。流程要求至少多个样本外折，结果只登记实验，不自动选赢家、不晋级、不部署。
+`backend.backtest.strategy_pipeline.run_registered_strategy_experiments`读取StrategyRegistry中的多个不可变版本，对同一份已验证K线数据使用完全相同的Walk-forward时间切分和回测引擎配置执行比较。数据集元信息与K线内容规范化后计算SHA-256，每个版本的折数、交易数、收益、回撤、胜率、费用和比较汇总绑定到该数据集哈希并写回注册表。流水线现在同时运行lookahead-safe市场环境分类，并将每折局部entry_index映射回完整数据集，只按样本外开仓K线的市场环境汇总交易数、胜率、净盈亏、费用和盈利因子。结果写入每个版本的实验指标并在CLI返回；`--regime-config-json`可配置fast_period、slow_period、atr_period、volatility_lookback、trend_threshold和volatility_multiplier。若Walk-forward测试窗口重叠，归因统计的是折内交易观察值，同一时间段可能在不同折重复出现，不能当作去重后的独立交易数。流程要求至少多个样本外折，结果只登记实验，不自动选赢家、不晋级、不部署。
 
 CLI：
 
