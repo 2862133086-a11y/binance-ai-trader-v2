@@ -184,10 +184,13 @@ class TrendPyramidStateStore:
         proposed_stop = _positive(proposed_stop_price, "proposed_stop_price")
         if isinstance(expected_version, bool) or not isinstance(expected_version, int) or expected_version < 0:
             raise ValueError("expected_version invalid")
+        now = self.clock_ms() if now_ms is None else now_ms
+        if isinstance(now, bool) or not isinstance(now, int) or now <= 0:
+            raise ValueError("now_ms invalid")
         if not isinstance(portfolio_audit, dict):
             raise ValueError("portfolio_audit required")
         required = ("audit_id", "version", "status", "passed", "max_total_risk",
-                    "projected_total_risk", "risk_budget_hash")
+                    "projected_total_risk", "risk_budget_hash", "created_at_ms")
         if any(key not in portfolio_audit for key in required):
             raise ValueError("portfolio audit evidence incomplete")
         if (portfolio_audit["status"] != "success" or portfolio_audit["passed"] is not True
@@ -197,7 +200,11 @@ class TrendPyramidStateStore:
                 or not isinstance(portfolio_audit["version"], int)
                 or portfolio_audit["version"] < 0
                 or not isinstance(portfolio_audit["risk_budget_hash"], str)
-                or not portfolio_audit["risk_budget_hash"].strip()):
+                or not portfolio_audit["risk_budget_hash"].strip()
+                or isinstance(portfolio_audit["created_at_ms"], bool)
+                or not isinstance(portfolio_audit["created_at_ms"], int)
+                or portfolio_audit["created_at_ms"] > now
+                or now - portfolio_audit["created_at_ms"] > 5_000):
             return {"status": "blocked", "reason": "portfolio_risk_audit_not_passed",
                     "order_submission_enabled": False, "trading_authorized": False}
         max_risk = _positive(portfolio_audit["max_total_risk"], "max_total_risk")
@@ -205,15 +212,13 @@ class TrendPyramidStateStore:
         if projected_risk > max_risk:
             return {"status": "blocked", "reason": "portfolio_risk_budget_exceeded",
                     "order_submission_enabled": False, "trading_authorized": False}
-        now = self.clock_ms() if now_ms is None else now_ms
-        if isinstance(now, bool) or not isinstance(now, int) or now <= 0:
-            raise ValueError("now_ms invalid")
         audit_payload = {
             "audit_id": portfolio_audit["audit_id"],
             "version": portfolio_audit["version"],
             "risk_budget_hash": portfolio_audit["risk_budget_hash"],
             "projected_total_risk": projected_risk,
             "max_total_risk": max_risk,
+            "created_at_ms": portfolio_audit["created_at_ms"],
         }
         audit_hash = hashlib.sha256(json.dumps(audit_payload, sort_keys=True).encode()).hexdigest()
         payload = {
