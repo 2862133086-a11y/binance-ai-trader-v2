@@ -335,3 +335,53 @@ def test_make_decision_rejects_non_nearest_sell_target():
 
     assert result["decision"] == "HOLD"
     assert "最近" in result["reasons"][0]
+
+
+def test_chart_pattern_evidence_cannot_change_core_decision():
+    inputs = make_inputs()
+    baseline = make_decision(*inputs)
+    advisory = make_decision(
+        *inputs,
+        pattern_evidence={
+            "pattern": "bear_flag",
+            "status": "confirmed",
+            "direction": "bearish",
+            "signal": "bearish_breakout",
+            "reason": "deliberately conflicting pattern evidence",
+            "executable_signal": True,
+        },
+    )
+    assert advisory["decision"] == baseline["decision"] == "LONG"
+    assert advisory["reasons"] == baseline["reasons"]
+    assert advisory["pattern_context"]["role"] == "advisory_only"
+    assert advisory["pattern_context"]["used_for_direction"] is False
+    assert advisory["pattern_context"]["used_for_order_authority"] is False
+    assert advisory["pattern_context"]["candidates"][0]["pattern"] == "bear_flag"
+    assert "executable_signal" not in advisory["pattern_context"]["candidates"][0]
+
+
+def test_chart_pattern_evidence_cannot_override_hold_or_risk_checks():
+    inputs = make_inputs()
+    inputs[1]["atr_ratio"] = 0.06
+    result = make_decision(
+        *inputs,
+        pattern_evidence={
+            "pattern": "bull_flag",
+            "status": "confirmed",
+            "direction": "bullish",
+            "signal": "bullish_breakout",
+        },
+    )
+    assert result["decision"] == "HOLD"
+    assert "ATR" in result["reasons"][0]
+
+
+def test_invalid_or_excessive_pattern_evidence_is_non_blocking():
+    inputs = make_inputs()
+    baseline = make_decision(*inputs)
+    invalid = make_decision(*inputs, pattern_evidence="not-an-evidence-object")
+    excessive = make_decision(*inputs, pattern_evidence=[{}] * 9)
+    assert invalid["decision"] == baseline["decision"]
+    assert excessive["decision"] == baseline["decision"]
+    assert invalid["pattern_context"]["candidates"] == []
+    assert excessive["pattern_context"]["candidates"] == []
