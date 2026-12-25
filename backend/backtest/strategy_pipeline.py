@@ -272,20 +272,30 @@ def run_registered_strategy_experiments(
             dsr_results[name] = {
                 "status": "insufficient_data",
                 "reason": "walk_forward_folds_below_three",
+                "effective_trials_scope": "strategy_versions_in_current_pipeline_run_only",
                 "deployment_authorized": False,
                 "strategy_promotion_authorized": False,
             }
             continue
         try:
-            dsr_results[name] = evaluate_deflated_sharpe_ratio(
+            dsr_result = evaluate_deflated_sharpe_ratio(
                 returns, effective_trials=len(versions),
             )
+            dsr_result["effective_trials_scope"] = (
+                "strategy_versions_in_current_pipeline_run_only"
+            )
+            dsr_result["warning"] += (
+                " 本流水线的effective_trials目前只按本次提交的版本数估计，"
+                "未包含此前未登记/未提交的调参尝试；它不是完整研究历史的试验总数。"
+            )
+            dsr_results[name] = dsr_result
         except ValueError as error:
             # Constant/degenerate fold returns cannot produce a valid Sharpe.
             # Keep the research run available and report the diagnostic gap.
             dsr_results[name] = {
                 "status": "insufficient_data",
                 "reason": str(error),
+                "effective_trials_scope": "strategy_versions_in_current_pipeline_run_only",
                 "deployment_authorized": False,
                 "strategy_promotion_authorized": False,
             }
@@ -301,6 +311,7 @@ def run_registered_strategy_experiments(
                 "status": holm_result["status"],
                 "family_wise_error_control": holm_result["family_wise_error_control"],
                 "family_size": holm_result["family_size"],
+                "family_scope": "all_strategy_versions_in_current_pipeline_run",
                 "automatic_strategy_selection": False,
                 "strategy_promotion_authorized": False,
                 "deployment_authorized": False,
@@ -314,6 +325,7 @@ def run_registered_strategy_experiments(
                 "status": "insufficient_data",
                 "reason": "incomplete_dsr_family",
                 "family_wise_error_control": False,
+                "family_scope": "all_strategy_versions_in_current_pipeline_run",
             }
             for version in versions
         }
@@ -328,6 +340,7 @@ def run_registered_strategy_experiments(
             }
             for version in versions
         ])
+        pbo_result["input_scope"] = "non_overlapping_walk_forward_oos_fold_returns"
 
     run_id = uuid.uuid4().hex
     records = []
