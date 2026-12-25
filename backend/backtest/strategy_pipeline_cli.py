@@ -66,11 +66,11 @@ def _write_report_atomic(path, report):
     try:
         payload = json.dumps(
             report, ensure_ascii=False, indent=2, allow_nan=False,
-        ) + "\\n"
+        ) + "\n"
         with tempfile.NamedTemporaryFile(
             mode="w",
             encoding="utf-8",
-            newline="\\n",
+            newline="\n",
             dir=parent,
             prefix=f".{destination.name}.",
             suffix=".tmp",
@@ -122,6 +122,7 @@ def main(argv=None):
         "--readiness-config-json",
         help="可选人工复核门槛JSON",
     )
+    parser.add_argument("--output-json", help="可选：将完整实验报告原子写入JSON文件")
     args = parser.parse_args(argv)
 
     try:
