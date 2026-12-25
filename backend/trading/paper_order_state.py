@@ -314,6 +314,55 @@ class PaperOrderStateStore:
         symbol = intent.get("symbol")
         if not isinstance(symbol, str) or not symbol or symbol != symbol.upper():
             raise ValueError("intent symbol必须是大写交易对")
+        asset_class = intent.get("asset_class", "crypto")
+        if asset_class not in {"crypto", "us_equity_perp"}:
+            raise ValueError("intent asset_class无效")
+        if asset_class == "us_equity_perp":
+            # Stock-perpetual orders are enabled only after the exact contract
+            # has been verified from a sanitized live Binance exchangeInfo capture.
+            if intent.get("contract_type") not in {"TRADIFI_PERPETUAL", "PERPETUAL"}:
+                raise ValueError("美股永续必须是Binance正式上线的永续合约")
+            if intent.get("underlying_type") not in {"EQUITY", "STOCK"}:
+                raise ValueError("标的必须由Binance元数据明确标记为个股")
+            subtypes = intent.get("underlying_subtype")
+            if not isinstance(subtypes, list) or not subtypes or any(
+                not isinstance(item, str) or not item or item != item.upper()
+                for item in subtypes
+            ):
+                raise ValueError("美股永续缺少经过验证的underlying_subtype")
+            excluded = {"ETF", "ETN", "INDEX", "COMMODITY", "FOREX", "FX", "FUND"}
+            if excluded.intersection(subtypes):
+                raise ValueError("ETF、指数、外汇、大宗商品或基金合约不在允许范围")
+            if intent.get("classification_evidence") != "binance_live_exchange_info_verified":
+                raise ValueError("股票合约分类尚未通过Binance实时exchangeInfo验证")
+            if intent.get("contract_status") != "TRADING":
+                raise ValueError("股票永续合约当前不可交易")
+            if intent.get("margin_asset") != "USDT" or intent.get("settlement_asset") != "USDT":
+                raise ValueError("当前仅允许USDT保证金及USDT结算的美股永续")
+            if not symbol.endswith("USDT"):
+                raise ValueError("美股永续交易对必须以USDT结算")
+            for field in ("leverage", "project_max_leverage", "exchange_max_leverage"):
+                _number(intent.get(field), field)
+            if intent["leverage"] > min(
+                intent["project_max_leverage"], intent["exchange_max_leverage"]
+            ):
+                raise ValueError("请求杠杆超过人工策略上限或Binance合约档位")
+            for name, gate in (("market_gate", intent.get("market_gate")),
+                               ("risk_gate", intent.get("risk_gate"))):
+                if (
+                    not isinstance(gate, dict)
+                    or gate.get("status") != "success"
+                    or gate.get("allowed") is not True
+                    or gate.get("paper_only") is not True
+                    or gate.get("automatic_trading_allowed") is not False
+                ):
+                    raise ValueError(f"美股永续缺少有效的{name}通过证据")
+            for field in ("market_snapshot_sha256", "risk_snapshot_sha256"):
+                value = intent.get(field)
+                if not isinstance(value, str) or len(value) != 64 or any(
+                    char not in "0123456789abcdef" for char in value
+                ):
+                    raise ValueError(f"美股永续缺少有效的{field}")
         side = intent.get("side")
         if side not in ({"long", "short"} if kind == "OPEN" else {"long", "short"}):
             raise ValueError("intent side无效")
