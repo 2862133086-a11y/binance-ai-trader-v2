@@ -6,6 +6,8 @@ StartLimitIntervalSec=3600
 StartLimitBurst=3
 
 [Service]
+SupplementaryGroups=binance-archive-coordination
+Environment=ARCHIVE_ACTIVITY_LOCK_DATABASE=/var/lib/binance-archive-coordination/archive_activity.sqlite3
 Type=simple
 User=binance-funding-archive
 Group=binance-funding-archive
@@ -16,7 +18,7 @@ Environment=PYTHONUNBUFFERED=1
 Environment=PYTHONDONTWRITEBYTECODE=1
 StateDirectory=binance-funding-archive
 StateDirectoryMode=0700
-UMask=0077
+UMask=0007
 ExecStart=/opt/binance-ai-trader-v2/.venv/bin/python -m backend.market_data.funding_arbitrage_history_runtime
 Restart=on-failure
 RestartSec=60
@@ -38,7 +40,7 @@ LockPersonality=true
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 CapabilityBoundingSet=
 AmbientCapabilities=
-ReadWritePaths=/var/lib/binance-funding-archive
+ReadWritePaths=/var/lib/binance-funding-archive /var/lib/binance-archive-coordination
 StandardOutput=journal
 StandardError=journal
 
