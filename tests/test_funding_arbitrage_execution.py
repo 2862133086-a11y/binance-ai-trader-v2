@@ -1017,3 +1017,30 @@ def test_order_book_repair_rejects_unbounded_retry_configuration():
     assert result["status"] == "rejected"
     assert "0到3次" in result["reason"]
     assert trader.position is None
+
+
+
+def test_order_book_single_leg_repair_rejects_out_of_order_snapshot_timestamps():
+    coordinator, trader = make_coordinator()
+    result = coordinator.execute_from_order_books(
+        make_candidate(),
+        timestamp_ms=1_001,
+        spot_order_book=depth_book(),
+        perpetual_order_book=depth_book(),
+        repair_order_books=[
+            {
+                "timestamp_ms": 1_003,
+                "spot": depth_book(timestamp_ms=1_003),
+                "perpetual": depth_book(timestamp_ms=1_003),
+            },
+            {
+                "timestamp_ms": 1_002,
+                "spot": depth_book(timestamp_ms=1_002),
+                "perpetual": depth_book(timestamp_ms=1_002),
+            },
+        ],
+        max_repair_attempts=2,
+    )
+    assert result["status"] == "rejected"
+    assert "有序" in result["reason"]
+    assert trader.position is None
