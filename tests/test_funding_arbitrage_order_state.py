@@ -412,3 +412,27 @@ def test_late_fill_reconciliation_is_deferred_while_execution_is_processing():
     )
     assert retried["status"] == "accepted"
     assert machine.get_state()["execution"]["status"] == "pending"
+
+
+
+def test_out_of_order_fill_during_cancel_pending_is_reconciled_without_clearing_cancel():
+    machine = make_machine()
+    update(machine, "spot", "SUBMITTED", 0, None, 1_001)
+    update(machine, "perpetual", "SUBMITTED", 0, None, 1_002)
+    update(machine, "spot", "CANCEL_PENDING", 0, None, 1_005)
+
+    reconciled = machine.reconcile_late_fill(
+        "spot",
+        filled_quantity=0.0002,
+        average_fill_price=100_000,
+        exchange_timestamp_ms=1_004,
+        received_at_ms=1_006,
+    )
+    assert reconciled["status"] == "accepted"
+    assert reconciled["order_status"] == "CANCEL_PENDING"
+
+    cancelled = update(
+        machine, "spot", "CANCELLED", 0.0002, 100_000, 1_007, "cancel ack"
+    )
+    assert cancelled["status"] == "accepted"
+    assert machine.get_state()["aggregate_status"] == "EMERGENCY_UNWIND_REQUIRED"
