@@ -10,6 +10,10 @@ account safeguard, not yet the final unified multi-asset portfolio gate.
   PnL evidence is missing, zero, or negative, or aggregate stop risk increases.
 - Persistent PaperTrader accounts save the last approved trade-risk amount in
   the same account-risk snapshot as balance and position state.
+- Partial-fill OPEN orders are checked against the risk of the full submitted
+  quantity, not just the first small fill. Later fills cannot push aggregate
+  stop risk beyond that persisted order cap; the completed trade's actual
+  stop risk replaces the temporary cap when the position is fully closed.
 - After one or two consecutive losing trades, a new trade cannot exceed the
   previous approved trade-risk amount. Missing prior-risk evidence (including
   legacy loss snapshots) fails closed.
