@@ -30,9 +30,11 @@ def _risk(**overrides):
         "exit_slippage_fraction": 0.002,
         "liquidation_fee_rate": 0.01,
         "settlement_currency": "USDT",
-        "margin_tier_source": "sanitized_exchange_account_bracket_fixture",
-        "fee_source": "explicit_paper_assumption",
-        "funding_source": "official_funding_rate_snapshot",
+        "margin_tier_source": "binance_public_contract_info_ws_conservative",
+        "margin_tier_as_of_ms": 1800000000000,
+        "fee_source": "explicit_conservative_paper_assumption",
+        "fee_as_of_ms": 1800000000000,
+        "funding_source": "binance_public_funding_rate_history",
         "funding_info": {
             "status": "success", "symbol": "NVDAUSDT",
             "funding_rate_cap": 0.02, "funding_rate_floor": -0.02,
@@ -89,9 +91,11 @@ def test_fee_and_funding_reserves_can_exhaust_margin_and_block():
 
 
 @pytest.mark.parametrize("overrides", [
-    {"margin_tier_source": ""},
+    {"margin_tier_source": "private_account_endpoint"},
     {"fee_source": ""},
-    {"funding_source": ""},
+    {"funding_source": "private_account_endpoint"},
+    {"margin_tier_as_of_ms": 1},
+    {"fee_as_of_ms": 1},
     {"inputs_as_of_ms": 0},
     {"settlement_currency": "usdt"},
     {"funding_periods": -1},
