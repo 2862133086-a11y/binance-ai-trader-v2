@@ -404,6 +404,8 @@ def test_atomic_full_close_books_both_legs_cash_flows_and_releases_reserve(tmp_p
     assert recovered_pair["status"] == "closed"
     assert recovered_pair["closure"]["event_id"] == "close-pair-event-final"
     assert len(recovered_pair["closure"]["cash_flows"]) == 4
+    assert len(recovered_pair["fill_details"]) == 2
+    assert {item["leg"] for item in recovered_pair["fill_details"]} == {"spot", "perpetual"}
     assert bridge.ledger.audit_integrity()["status"] == "healthy"
     with sqlite3.connect(tmp_path / "unified.sqlite3") as db:
         with pytest.raises(sqlite3.IntegrityError, match="immutable"):
