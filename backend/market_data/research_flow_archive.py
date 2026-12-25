@@ -195,11 +195,12 @@ class ResearchFlowArchiveStore:
                 continue
             record_type = payload.get("record_type")
             source_id = payload.get("source_id")
-            policy = source_catalog().get(source_id)
+            policy = source_catalog().get(source_id) if isinstance(source_id, str) else None
             source_url = payload.get("source_url")
             parts = urlsplit(source_url) if isinstance(source_url, str) else None
             provenance_valid = (
-                record_type in _RECORD_TYPES
+                isinstance(record_type, str) and record_type in _RECORD_TYPES
+                and isinstance(source_id, str)
                 and source_id in _ALLOWED_RECORD_SOURCES.get(record_type, set())
                 and policy is not None
                 and payload.get("source_domain") == policy["domain"]
