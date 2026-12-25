@@ -99,14 +99,22 @@ def evaluate_probability_of_backtest_overfitting(strategies):
             index for index in range(slice_count)
             if index not in in_sample
         ]
-        in_scores = [
-            math.fsum(row[index] for index in in_sample_tuple) / half
-            for row in matrix
-        ]
-        out_scores = [
-            math.fsum(row[index] for index in out_sample) / half
-            for row in matrix
-        ]
+        try:
+            in_scores = [
+                math.fsum(row[index] for index in in_sample_tuple) / half
+                for row in matrix
+            ]
+            out_scores = [
+                math.fsum(row[index] for index in out_sample) / half
+                for row in matrix
+            ]
+        except OverflowError:
+            raise ValueError("时间切片收益汇总溢出") from None
+        if any(
+            not math.isfinite(value)
+            for value in (*in_scores, *out_scores)
+        ):
+            raise ValueError("时间切片收益汇总必须是有限数")
         best_score = max(in_scores)
         selected = [
             index for index, score in enumerate(in_scores)
