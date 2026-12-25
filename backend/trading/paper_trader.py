@@ -879,7 +879,6 @@ class PaperTrader:
         }
 
     @_synchronized
-    @_synchronized
     def _restore_replayed_account_snapshot(self, replay):
         """将幂等成交对应的一致性账户快照同步到当前PaperTrader worker。"""
         version = replay.get("account_version")
@@ -1297,6 +1296,7 @@ class PaperTrader:
             "trade": history_item,
         }
 
+    @_synchronized
     def open_position(
         self,
         symbol,
