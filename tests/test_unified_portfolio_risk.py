@@ -133,6 +133,13 @@ def test_stale_fx_and_unapproved_short_are_blocked():
     assert "short_not_approved:us_equity:SPY" in result["breaches"]
 
 
+def test_crypto_directional_short_is_blocked_even_with_approval_flag():
+    result = UnifiedPortfolioRiskManager().evaluate(
+        [position("crypto", "BTCUSDT", side="short", short_approved=True)],
+        account_equity=100, available_buying_power_base=100,
+    )
+    assert "crypto_directional_short_disabled:crypto:BTCUSDT" in result["breaches"]
+    assert result["allowed"] is False
 def test_altcoin_gets_stricter_exposure_and_stop_risk_limits():
     manager = UnifiedPortfolioRiskManager()
     result = manager.evaluate(
