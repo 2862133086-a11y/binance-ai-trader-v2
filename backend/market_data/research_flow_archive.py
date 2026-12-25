@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 
 from backend.market_data.research_flow_sources import source_catalog
 from backend.market_data.archive_activity_guard import (
-    DEFAULT_ACTIVITY_LOCK_DATABASE, activity_lease,
+    DEFAULT_ACTIVITY_LOCK_DATABASE, activity_lease, retention_guard,
 )
 
 RETENTION_MS = 2 * 365 * 24 * 60 * 60 * 1000
@@ -172,12 +172,16 @@ class ResearchFlowArchiveStore:
         cutoff = self.clock_ms() - RETENTION_MS if cutoff_ms is None else cutoff_ms
         if isinstance(cutoff, bool) or not isinstance(cutoff, int) or cutoff < 0:
             raise ValueError("cutoff_ms invalid")
-        with self._connect() as db:
-            cursor = db.execute(
-                "DELETE FROM research_flow_records WHERE event_time_ms < ?",
-                (cutoff,),
-            )
-            return cursor.rowcount
+        with retention_guard(self.activity_lock_database):
+            with self._connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                cursor = db.execute(
+                    "DELETE FROM research_flow_records WHERE event_time_ms < ?",
+                    (cutoff,),
+                )
+                deleted = cursor.rowcount
+                db.commit()
+        return deleted
 
     def verify_integrity(self):
         errors = []
