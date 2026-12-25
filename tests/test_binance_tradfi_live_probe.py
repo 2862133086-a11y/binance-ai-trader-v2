@@ -40,7 +40,8 @@ def test_live_probe_report_only_reports_public_equity_candidates_without_authori
     report = build_live_probe_report(
         payload, observed_at_ms=1800000000100,
     )
-    assert report["full_symbol_count"] == 1
+    assert report["exchange_info_symbol_count"] == 2
+    assert report["non_coin_symbol_count"] == 1
     assert report["equity_candidate_count"] == 1
     candidate = report["equity_candidates"][0]
     assert candidate["symbol"] == "NVDAUSDT"
