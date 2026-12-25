@@ -295,6 +295,114 @@ class UnifiedPaperPortfolioLedger:
         result["paper_only"] = True
         return result
 
+    def audit_paper_references(
+        self, paper_order_store, *, account_key: str, limit: int = 5000,
+    ) -> dict:
+        """Read-only cross-store audit for cash-flow order/position references.
+
+        The paper order store remains a separate SQLite database. This method
+        deliberately reports a reconciliation snapshot rather than claiming
+        cross-database atomicity.
+        """
+        if not isinstance(account_key, str) or not account_key.strip() or len(account_key.strip()) > 128:
+            raise ValueError("account_key must be 1 to 128 characters")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 5000:
+            raise ValueError("limit must be between 1 and 5000")
+        required = ("get_order_for_account", "load_account_snapshot")
+        if any(not callable(getattr(paper_order_store, name, None)) for name in required):
+            raise ValueError("paper_order_store lacks account-scoped read methods")
+
+        issues = []
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT event_id,payload_json FROM portfolio_events "
+                "WHERE event_type='cash_flow' ORDER BY created_at_ms,event_id LIMIT ?",
+                (limit,),
+            ).fetchall()
+        try:
+            account_snapshot = paper_order_store.load_account_snapshot(account_key.strip())
+        except Exception as error:
+            account_snapshot = None
+            issues.append({
+                "code": "paper_account_snapshot_unavailable",
+                "reference": type(error).__name__,
+            })
+        if account_snapshot is None and not any(
+            issue["code"] == "paper_account_snapshot_unavailable" for issue in issues
+        ):
+            issues.append({
+                "code": "paper_account_snapshot_missing",
+                "reference": account_key.strip(),
+            })
+
+        known_positions = set()
+        if isinstance(account_snapshot, dict):
+            state = account_snapshot.get("state")
+            if not isinstance(state, dict):
+                issues.append({
+                    "code": "paper_account_snapshot_invalid",
+                    "reference": account_key.strip(),
+                })
+            else:
+                active = state.get("position")
+                if isinstance(active, dict) and isinstance(active.get("position_id"), str):
+                    known_positions.add(active["position_id"])
+                history = state.get("history", [])
+                if not isinstance(history, list):
+                    issues.append({
+                        "code": "paper_account_history_invalid",
+                        "reference": account_key.strip(),
+                    })
+                else:
+                    for item in history:
+                        if isinstance(item, dict) and isinstance(item.get("position_id"), str):
+                            known_positions.add(item["position_id"])
+
+        checked = 0
+        for row in rows:
+            try:
+                payload = json.loads(row["payload_json"])
+                if not isinstance(payload, dict):
+                    raise ValueError("cash flow payload must be an object")
+            except (TypeError, ValueError, json.JSONDecodeError):
+                issues.append({
+                    "code": "cash_flow_event_payload_invalid",
+                    "reference": row["event_id"],
+                })
+                continue
+            checked += 1
+            order_id = payload.get("order_id")
+            if order_id is not None:
+                try:
+                    order = paper_order_store.get_order_for_account(account_key.strip(), order_id)
+                except Exception:
+                    order = None
+                if order is None:
+                    issues.append({
+                        "code": "cash_flow_order_reference_missing",
+                        "reference": row["event_id"],
+                        "order_id": order_id,
+                    })
+            position_id = payload.get("position_id")
+            if position_id is not None and position_id not in known_positions:
+                issues.append({
+                    "code": "cash_flow_position_reference_missing",
+                    "reference": row["event_id"],
+                    "position_id": position_id,
+                })
+
+        return {
+            "status": "healthy" if not issues else "reconciliation_required",
+            "account_key": account_key.strip(),
+            "cash_flow_events_checked": checked,
+            "issue_count": len(issues),
+            "issues": issues,
+            "read_only": True,
+            "cross_database_atomicity": False,
+            "paper_only": True,
+            "new_entries_allowed": not issues,
+        }
+
     def snapshot(self) -> dict:
         with self._connect() as db:
             identity = db.execute(
