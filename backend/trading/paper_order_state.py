@@ -2011,7 +2011,7 @@ class PaperOrderStateStore:
 
     def get_fill_event_replay(
         self, account_key: str, order_id: str, fill_quantity: float,
-        fill_price: float, event_id: str,
+        fill_price: float, event_id: str, unified_pyramid_fill: dict[str, Any] | None = None,
     ) -> dict[str, Any] | None:
         """检查增量成交事件是否已提交，并原子读取对应账户快照。"""
         key = self._account_key(account_key)
