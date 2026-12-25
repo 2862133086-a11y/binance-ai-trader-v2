@@ -8,6 +8,8 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
+from datetime import datetime, timezone
 
 from backend.backtest.pattern_oos_validation import (
     SUPPORTED_PATTERNS,
@@ -15,7 +17,9 @@ from backend.backtest.pattern_oos_validation import (
     evaluate_pattern_walk_forward,
 )
 from backend.market_data.kline_archive import KlineArchiveStore
-from backend.market_data.kline_integrity_checker import KlineIntegrityChecker
+from backend.market_data.kline_integrity_checker import (
+    ALIGNMENT_OFFSET_MS, KlineIntegrityChecker,
+)
 from backend.strategy.box_pattern import analyze_box_breakout
 from backend.strategy.double_top_bottom_pattern import analyze_double_top_bottom
 from backend.strategy.flag_pattern import analyze_flag_breakout
@@ -105,10 +109,36 @@ def run(args):
         raise ValueError("本地归档没有该市场/交易对/周期的数据")
     coverage = coverage_rows[0]
     final_close_time = coverage["last_close_time"]
+    now_ms = int(time.time() * 1000)
+    interval_slack_ms = (
+        31 * 24 * 60 * 60 * 1000 if args.interval == "1M"
+        else KlineIntegrityChecker(args.interval).interval_ms
+    )
+    if final_close_time > now_ms or now_ms - final_close_time > interval_slack_ms * 2:
+        raise ValueError("本地K线归档末端过旧或时间异常，不能代表最近两年")
     available_coverage_ms = final_close_time - coverage["first_open_time"]
     if available_coverage_ms < TWO_YEARS_MS:
         raise ValueError("本地K线归档不足最近两年，拒绝生成正式验证报告")
     window_start_ms = final_close_time - TWO_YEARS_MS
+    if args.interval == "1M":
+        start_dt = datetime.fromtimestamp(window_start_ms / 1000, tz=timezone.utc)
+        if (start_dt.day == 1 and start_dt.hour == 0 and start_dt.minute == 0
+                and start_dt.second == 0 and start_dt.microsecond == 0):
+            expected_first_open = window_start_ms
+        elif start_dt.month == 12:
+            expected_first_open = int(datetime(
+                start_dt.year + 1, 1, 1, tzinfo=timezone.utc
+            ).timestamp() * 1000)
+        else:
+            expected_first_open = int(datetime(
+                start_dt.year, start_dt.month + 1, 1, tzinfo=timezone.utc
+            ).timestamp() * 1000)
+    else:
+        offset = ALIGNMENT_OFFSET_MS.get(args.interval, 0)
+        step = KlineIntegrityChecker(args.interval).interval_ms
+        expected_first_open = (
+            ((window_start_ms - offset + step - 1) // step) * step + offset
+        )
     cursor = max(coverage["first_open_time"], window_start_ms)
     klines = []
     while cursor <= final_close_time:
@@ -130,6 +160,8 @@ def run(args):
             break
     if len(klines) < args.min_train + args.lookahead_bars + 50:
         raise ValueError("本地归档样本不足，无法进行可靠的时间顺序样本外验证")
+    if klines[0]["open_time"] != expected_first_open:
+        raise ValueError("最近两年窗口起点缺少应有的第一根K线，拒绝生成正式验证报告")
     coverage_ms = klines[-1]["close_time"] - klines[0]["open_time"]
     interval_slack_ms = (
         31 * 24 * 60 * 60 * 1000 if args.interval == "1M"
