@@ -89,3 +89,14 @@ def test_validation_detects_snapshot_tampering():
         validate_candidate_universe(
             snapshot, ["BTCUSDT"], dataset_sha256=DATASET_HASH
         )
+
+
+def test_validation_rejects_tampered_candidate_counts():
+    snapshot = _snapshot()
+    snapshot["candidate_count"] = 999
+    with pytest.raises(ValueError, match="计数"):
+        validate_candidate_universe(
+            snapshot,
+            ["BTCUSDT", "ETHUSDT", "DELISTEDUSDT"],
+            dataset_sha256=DATASET_HASH,
+        )
