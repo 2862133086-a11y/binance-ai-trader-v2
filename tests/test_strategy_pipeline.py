@@ -20,6 +20,20 @@ def candles(count=50):
     return result
 
 
+
+
+def one_long_strategy(_config):
+    state = {"sent": False}
+
+    def strategy(_history):
+        if not state["sent"]:
+            state["sent"] = True
+            return {"signal": "long"}
+        return "hold"
+
+    return strategy
+
+
 def test_registered_strategy_pipeline_uses_same_data_and_records_hashes(tmp_path):
     registry = StrategyRegistry(str(tmp_path / "strategy.sqlite3"))
     first = registry.register_candidate(
@@ -41,7 +55,7 @@ def test_registered_strategy_pipeline_uses_same_data_and_records_hashes(tmp_path
         dataset_metadata={
             "market": "spot", "symbol": "BTCUSDT", "interval": "5m",
         },
-        strategy_builder=lambda config: (lambda history: "hold"),
+        strategy_builder=one_long_strategy,
         created_by="backtest-worker",
         warmup_candles=10,
         test_candles=10,
@@ -57,7 +71,7 @@ def test_registered_strategy_pipeline_uses_same_data_and_records_hashes(tmp_path
     assert result["market_regime_summary"]["classified_candles"] > 0
     assert set(result["market_regime_attribution"]) == {"version_1", "version_2"}
     assert all(
-        item["trade_count"] == 0
+        item["trade_count"] > 0
         for item in result["market_regime_attribution"].values()
     )
     assert len(result["registry_records"]) == 2
