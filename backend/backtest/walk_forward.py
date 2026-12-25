@@ -2,7 +2,10 @@
 
 from backend.backtest.backtest_engine import BacktestEngine
 from backend.backtest.backtest_metrics import calculate_backtest_metrics
-from backend.market_data.archive_activity_guard import activity_lease
+from backend.market_data.archive_activity_guard import (
+    DEFAULT_ACTIVITY_LOCK_DATABASE,
+    activity_lease,
+)
 
 
 def _run_walk_forward(
@@ -130,7 +133,7 @@ def run_walk_forward(
     test_candles=500,
     step_candles=None,
     engine_config=None,
-    activity_lock_database="data/archive_activity.sqlite3",
+    activity_lock_database=DEFAULT_ACTIVITY_LOCK_DATABASE,
 ):
     """在跨进程活动租约保护下执行Walk-forward回测。
 
