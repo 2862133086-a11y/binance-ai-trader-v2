@@ -114,39 +114,60 @@ def discover_listed_equity_perpetuals(payload: dict[str, Any]) -> tuple[EquityPe
 
 
 def build_catalog_snapshot(payload: dict[str, Any], *, observed_at_ms: int) -> dict[str, Any]:
+    """Capture the complete TradFi perpetual directory, not only stock candidates."""
     if isinstance(observed_at_ms, bool) or not isinstance(observed_at_ms, int) or observed_at_ms <= 0:
         raise ValueError("observed_at_ms must be a positive integer")
-    contracts = discover_listed_equity_perpetuals(payload)
+    if not isinstance(payload, dict) or not isinstance(payload.get("symbols"), list):
+        raise ValueError("Binance exchangeInfo payload is missing symbols")
+    catalog = []
+    seen = set()
+    for item in payload["symbols"]:
+        if not isinstance(item, dict) or _text(item.get("contractType")) != "TRADIFI_PERPETUAL":
+            continue
+        symbol = _text(item.get("symbol"))
+        if not symbol or symbol in seen:
+            continue
+        seen.add(symbol)
+        underlying_type = _text(item.get("underlyingType"))
+        subtypes = list(_subtypes(item.get("underlyingSubType")))
+        candidate = _is_individual_equity(item)
+        filters = item.get("filters")
+        safe_filters = [dict(value) for value in filters if isinstance(value, dict)] if isinstance(filters, list) else []
+        catalog.append({
+            "symbol": symbol,
+            "pair": _text(item.get("pair")) or None,
+            "base_asset": _text(item.get("baseAsset")) or None,
+            "quote_asset": _text(item.get("quoteAsset")) or None,
+            "margin_asset": _text(item.get("marginAsset")) or None,
+            "settlement_asset": _text(item.get("settleAsset") or item.get("settlementAsset")) or None,
+            "settlement_asset_verified": bool(_text(item.get("settleAsset") or item.get("settlementAsset"))),
+            "status": _text(item.get("status")) or "UNKNOWN",
+            "tradable": _text(item.get("status")) == "TRADING",
+            "contract_type": "TRADIFI_PERPETUAL",
+            "underlying_type": underlying_type or None,
+            "underlying_subtype": subtypes,
+            "classification_candidate": candidate,
+            "classification_evidence": (
+                "candidate_only_live_value_unverified" if candidate
+                else "not_confirmed_individual_stock"
+            ),
+            "onboard_date_ms": _positive_int(item.get("onboardDate")),
+            "filters": safe_filters,
+        })
+    catalog.sort(key=lambda value: value["symbol"])
+    candidate_count = sum(bool(item["classification_candidate"]) for item in catalog)
     return {
         "source": "binance_usdm_exchange_info",
         "contract_type": "TRADIFI_PERPETUAL",
         "observed_at_ms": observed_at_ms,
-        "count": len(contracts),
-        "symbols": [
-            {
-                "symbol": c.symbol,
-                "pair": c.pair,
-                "base_asset": c.base_asset,
-                "quote_asset": c.quote_asset,
-                "margin_asset": c.margin_asset,
-                "settlement_asset": c.settlement_asset,
-                "settlement_asset_verified": c.settlement_asset is not None,
-                "status": c.status,
-                "tradable": c.tradable,
-                "classification_evidence": c.classification_evidence,
-                "underlying_type": c.underlying_type,
-                "underlying_subtype": list(c.underlying_subtype),
-                "onboard_date_ms": c.onboard_date_ms,
-                "filters": list(c.raw_filters),
-            }
-            for c in contracts
-        ],
+        "count": len(catalog),
+        "candidate_count": candidate_count,
+        "symbols": catalog,
         "classification_values_verified": False,
         "automatic_trading_allowed": False,
         "reason": (
-            "Candidate discovery only. Official Binance schema documents underlyingType/"
-            "underlyingSubType field names but does not enumerate individual-stock values; "
-            "a sanitized live exchangeInfo response is still required. Contract-specific "
-            "rules and account-region eligibility also require separate validation."
+            "Complete TradFi perpetual directory snapshot. Individual-stock classification "
+            "values are not enumerated in the public schema; STOCK is only a candidate label "
+            "until a sanitized live exchangeInfo response is captured. No contract is enabled."
         ),
     }
