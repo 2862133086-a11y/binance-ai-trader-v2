@@ -5,6 +5,8 @@
 """
 import math
 import sqlite3
+
+from backend.market_data.archive_activity_guard import activity_lease
 from collections import defaultdict
 
 
@@ -191,7 +193,7 @@ def evaluate_funding_forecast_accuracy(forecast_snapshots, actual_settlements):
         ),
     }
 
-def evaluate_stored_funding_forecast_accuracy(
+def _evaluate_stored_funding_forecast_accuracy(
     history_store,
     symbol,
     *,
@@ -228,3 +230,25 @@ def evaluate_stored_funding_forecast_accuracy(
         return {"status": "error", "reason": str(exc)}
     return evaluate_funding_forecast_accuracy(forecasts, actuals)
 
+
+
+
+def evaluate_stored_funding_forecast_accuracy(
+    history_store,
+    symbol,
+    *,
+    start_time_ms,
+    end_time_ms,
+    activity_lock_database="data/archive_activity.sqlite3",
+):
+    """在读取预测与实际结算记录期间登记跨进程研究租约。"""
+    with activity_lease(
+        activity_lock_database,
+        "funding-forecast-accuracy-research",
+    ):
+        return _evaluate_stored_funding_forecast_accuracy(
+            history_store,
+            symbol,
+            start_time_ms=start_time_ms,
+            end_time_ms=end_time_ms,
+        )
