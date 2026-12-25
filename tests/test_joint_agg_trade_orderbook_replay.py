@@ -59,11 +59,11 @@ def test_joint_replay_fails_closed_on_invalid_book_path(mutate):
         build_joint_agg_trade_orderbook_replay_report([sample])
 
 
-def test_joint_replay_rejects_bad_trade_sequence_and_missing_snapshots():
+def test_joint_replay_reports_trade_id_gaps_and_rejects_missing_snapshots():
     sample = _sample()
     sample["events"][1]["a"] = 4
-    with pytest.raises(ValueError):
-        build_joint_agg_trade_orderbook_replay_report([sample])
+    result = build_joint_agg_trade_orderbook_replay_report([sample])
+    assert result["samples"][0]["agg_trade_id_contiguous"] is False
     sample = _sample()
     sample["book_snapshots"] = []
     with pytest.raises(ValueError):
