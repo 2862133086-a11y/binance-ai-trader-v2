@@ -6,6 +6,7 @@ import hashlib
 import json
 import sqlite3
 import time
+import shutil
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -17,10 +18,19 @@ _MAX_BATCH = 10_000
 class AggTradeArchiveStore:
     """按交易对和聚合成交ID幂等保存公开成交事件。"""
 
-    def __init__(self, database_path="data/market_history.sqlite3"):
+    def __init__(
+        self, database_path="data/agg_trade_history.sqlite3", *,
+        min_free_bytes=512 * 1024 * 1024,
+    ):
         if not isinstance(database_path, (str, Path)) or not str(database_path).strip():
             raise ValueError("database_path不能为空")
+        if (
+            isinstance(min_free_bytes, bool) or not isinstance(min_free_bytes, int)
+            or min_free_bytes < 0
+        ):
+            raise ValueError("min_free_bytes必须是非负整数")
         self.database_path = str(Path(database_path).expanduser())
+        self.min_free_bytes = min_free_bytes
         Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
@@ -73,6 +83,12 @@ class AggTradeArchiveStore:
             raise ValueError("events必须是1到10000条的非空列表")
         if not isinstance(source, str) or not source.strip() or len(source) > 128:
             raise ValueError("source无效")
+        free_bytes = shutil.disk_usage(Path(self.database_path).parent).free
+        if free_bytes < self.min_free_bytes:
+            raise OSError(
+                f"历史成交数据库磁盘空间不足：剩余{free_bytes}字节，"
+                f"最低保留{self.min_free_bytes}字节"
+            )
         batch = validate_agg_trade_batch(events, expected_symbol=expected_symbol)
         symbol = batch[0]["symbol"]
         now = time.time()
