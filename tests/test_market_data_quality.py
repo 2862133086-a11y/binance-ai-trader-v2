@@ -222,6 +222,14 @@ def test_quality_report_holds_activity_lease_during_archive_checks(tmp_path, mon
         return original()
 
     stores[0].verify_integrity = guarded
-    result = report(stores)
+    result = build_market_data_quality_report(
+        *stores,
+        symbol="BTCUSDT",
+        interval="5m",
+        start_time_ms=BASE,
+        end_time_ms=END,
+        now_ms=NOW,
+        activity_lock_database=coordination_db,
+    )
     assert result["status"] == "healthy"
     assert observed == [True]
