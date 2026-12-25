@@ -167,6 +167,14 @@ class UnifiedPaperPortfolioLedger:
                     cash_flows_json TEXT NOT NULL,
                     created_at_ms INTEGER NOT NULL
                 );
+                CREATE TRIGGER IF NOT EXISTS portfolio_arbitrage_closures_no_update
+                BEFORE UPDATE ON portfolio_arbitrage_closures BEGIN
+                    SELECT RAISE(ABORT, 'arbitrage closure records are immutable');
+                END;
+                CREATE TRIGGER IF NOT EXISTS portfolio_arbitrage_closures_no_delete
+                BEFORE DELETE ON portfolio_arbitrage_closures BEGIN
+                    SELECT RAISE(ABORT, 'arbitrage closure records are immutable');
+                END;
                 CREATE TRIGGER IF NOT EXISTS portfolio_events_no_update
                 BEFORE UPDATE ON portfolio_events BEGIN
                     SELECT RAISE(ABORT, 'portfolio events are immutable');
@@ -1260,8 +1268,9 @@ class UnifiedPaperPortfolioLedger:
                 "FROM portfolio_arbitrage_pairs ORDER BY pair_id"
             ).fetchall()
             closure_rows = db.execute(
-                "SELECT pair_id,event_id,spot_closed_notional,perpetual_closed_notional "
-                "FROM portfolio_arbitrage_closures ORDER BY pair_id"
+                "SELECT c.pair_id,c.event_id,c.spot_closed_notional,c.perpetual_closed_notional,"
+                "e.event_type,e.payload_json FROM portfolio_arbitrage_closures c "
+                "LEFT JOIN portfolio_events e ON e.event_id=c.event_id ORDER BY c.pair_id"
             ).fetchall()
             closures_by_pair = {row["pair_id"]: dict(row) for row in closure_rows}
             fill_rows = db.execute(
@@ -1486,6 +1495,11 @@ class UnifiedPaperPortfolioLedger:
                             "reference": item["pair_id"],
                         })
                     closure = closures_by_pair.get(item["pair_id"])
+                    if closure is not None and closure.get("event_type") != "arbitrage_pair_closed":
+                        issues.append({
+                            "code": "arbitrage_close_event_missing_or_invalid",
+                            "reference": item["pair_id"],
+                        })
                     if item["status"] == "closed":
                         if closure is None:
                             issues.append({
