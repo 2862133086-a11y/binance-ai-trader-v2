@@ -61,7 +61,7 @@ def test_add_fill_and_unified_cash_fee_are_atomic_and_idempotent(tmp_path):
     assert result["status"] == "success"
     assert result["position"]["version"] == 1
     assert result["position"]["quantity"] == pytest.approx(1.1)
-    assert result["position"]["average_entry_price"] == pytest.approx(101)
+    assert result["position"]["average_entry_price"] == pytest.approx(100.9090909091)
     assert ledger.snapshot()["cash"]["USDT"]["balance"] == "199.99"
     assert ledger.get_event("pyr-event-1")["event_type"] == "trend_pyramid_paper_fill"
     assert pyramid.apply_add_fill(**_fill())["status"] == "duplicate"
