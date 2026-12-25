@@ -30,17 +30,24 @@ def analyze_aggressive_order_flow(events, *, symbol=None, price_change_pct=None,
     if symbol is not None and (not isinstance(symbol, str) or not symbol.strip().isalnum()):
         return {"status": "error", "reason": "symbol无效"}
     if (isinstance(imbalance_threshold, bool)
-            or not isinstance(imbalance_threshold, (int, float))
-            or not math.isfinite(float(imbalance_threshold))
-            or not 0.05 <= float(imbalance_threshold) <= 0.9):
+            or not isinstance(imbalance_threshold, (int, float))):
         return {"status": "error", "reason": "imbalance_threshold必须在0.05到0.9之间"}
-    if price_change_pct is not None and (
-        isinstance(price_change_pct, bool)
-        or not isinstance(price_change_pct, (int, float))
-        or not math.isfinite(float(price_change_pct))
-        or not -100 <= float(price_change_pct) <= 100
-    ):
-        return {"status": "error", "reason": "price_change_pct无效"}
+    try:
+        threshold_value = float(imbalance_threshold)
+    except (TypeError, ValueError, OverflowError):
+        return {"status": "error", "reason": "imbalance_threshold必须在0.05到0.9之间"}
+    if not math.isfinite(threshold_value) or not 0.05 <= threshold_value <= 0.9:
+        return {"status": "error", "reason": "imbalance_threshold必须在0.05到0.9之间"}
+    if price_change_pct is not None:
+        if isinstance(price_change_pct, bool) or not isinstance(price_change_pct, (int, float)):
+            return {"status": "error", "reason": "price_change_pct无效"}
+        try:
+            price_change_value = float(price_change_pct)
+        except (TypeError, ValueError, OverflowError):
+            return {"status": "error", "reason": "price_change_pct无效"}
+        if not math.isfinite(price_change_value) or not -100 <= price_change_value <= 100:
+            return {"status": "error", "reason": "price_change_pct无效"}
+        price_change_pct = price_change_value
     normalized_symbol = symbol.strip().upper() if symbol is not None else None
     previous_id = previous_timestamp = None
     observed_symbol = None
@@ -96,7 +103,7 @@ def analyze_aggressive_order_flow(events, *, symbol=None, price_change_pct=None,
     except (ArithmeticError, InvalidOperation, ValueError) as error:
         return {"status": "error", "reason": str(error)}
     buy_value, sell_value, total_value, imbalance_value, buy_share_value, sell_share_value = values
-    threshold = float(imbalance_threshold)
+    threshold = threshold_value
     if imbalance_value >= threshold:
         pressure = "aggressive_buy_pressure"
     elif imbalance_value <= -threshold:
