@@ -127,3 +127,20 @@ def test_glassnode_metric_preserves_period_revision_and_provider_caveat():
     assert record["may_be_revised"] is True
     assert record["revision"] == 2
     assert record["trading_authorized"] is False
+
+
+
+def test_large_erc20_base_units_keep_full_decimal_precision():
+    raw = "123456789012345678901234567890123456789012345678901234567890"
+    record = normalize_chain_transfer(
+        "etherscan_v2",
+        {"tx_hash": "0x" + "e" * 64, "chain": "ethereum",
+         "asset_symbol": "USDT", "from_address": "0x" + "1" * 40,
+         "to_address": "0x" + "2" * 40, "amount": raw,
+         "token_decimals": 18, "amount_is_base_units": True,
+         "block_height": 100, "block_hash": "0x" + "f" * 64,
+         "block_time_ms": 1_800_000_000_000, "confirmations": 12},
+        source_url="https://api.etherscan.io/v2/api",
+        observed_at_ms=1_800_000_000_100,
+    )
+    assert record["amount"] == "123456789012345678901234567890123456789012.345678901234567890"
