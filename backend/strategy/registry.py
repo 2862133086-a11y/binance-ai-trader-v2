@@ -28,6 +28,15 @@ _APPROVER_ID = re.compile(r"^[A-Za-z0-9_.@-]{1,64}$")
 _SIGNATURE = re.compile(r"^[0-9a-f]{64}$")
 
 
+def _reject_duplicate_approver_pairs(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("策略审批密钥映射不能包含重复审批人ID")
+        result[key] = value
+    return result
+
+
 def _normalize_approver_keys(value):
     if value is None:
         value = os.getenv("PAPER_STRATEGY_APPROVER_KEYS")
@@ -35,7 +44,7 @@ def _normalize_approver_keys(value):
         return {}
     if isinstance(value, str):
         try:
-            value = json.loads(value)
+            value = json.loads(value, object_pairs_hook=_reject_duplicate_approver_pairs)
         except json.JSONDecodeError:
             raise ValueError("PAPER_STRATEGY_APPROVER_KEYS必须是JSON对象") from None
     if not isinstance(value, dict) or not 1 <= len(value) <= 100:
