@@ -880,8 +880,10 @@ class UnifiedPaperPortfolioLedger:
         if not isinstance(pair_id, str) or not pair_id.strip() or len(pair_id) > 128:
             raise ValueError("pair_id is invalid")
         pair_id = pair_id.strip()
-        spot_closed = _decimal(spot_closed_notional, "spot_closed_notional", positive=True)
-        perp_closed = _decimal(perpetual_closed_notional, "perpetual_closed_notional", positive=True)
+        spot_closed = _decimal(spot_closed_notional, "spot_closed_notional", nonnegative=True)
+        perp_closed = _decimal(perpetual_closed_notional, "perpetual_closed_notional", nonnegative=True)
+        if spot_closed == 0 and perp_closed == 0:
+            raise ValueError("at least one executed leg must be unwound")
         if not isinstance(cash_flows, list) or len(cash_flows) > 20:
             raise ValueError("cash_flows must be a list with at most 20 items")
         normalized_flows = []
@@ -933,14 +935,20 @@ class UnifiedPaperPortfolioLedger:
                 raise ValueError("arbitrage pair is missing or already terminal")
             spot_filled = Decimal(pair["spot_filled"])
             perp_filled = Decimal(pair["perpetual_filled"])
-            if spot_filled <= 0 or perp_filled <= 0:
-                raise ValueError("both legs must have exposure before full close")
+            if spot_filled <= 0 and spot_closed != 0:
+                raise ValueError("cannot close a spot leg without recorded exposure")
+            if perp_filled <= 0 and perp_closed != 0:
+                raise ValueError("cannot close a perpetual leg without recorded exposure")
             tolerance = Decimal(pair["max_leg_mismatch"])
             if (
-                abs(spot_closed - spot_filled) / spot_filled > tolerance
-                or abs(perp_closed - perp_filled) / perp_filled > tolerance
+                (spot_filled > 0 and (
+                    spot_closed <= 0 or abs(spot_closed - spot_filled) / spot_filled > tolerance
+                ))
+                or (perp_filled > 0 and (
+                    perp_closed <= 0 or abs(perp_closed - perp_filled) / perp_filled > tolerance
+                ))
             ):
-                raise ValueError("close notionals do not fully cover both recorded legs")
+                raise ValueError("close notionals do not fully cover all recorded exposure")
             reservation = db.execute(
                 "SELECT currency,remaining,status FROM portfolio_reservations WHERE reservation_id=?",
                 (pair["reservation_id"],),
@@ -1515,8 +1523,9 @@ class UnifiedPaperPortfolioLedger:
                                 if (
                                     not closed_spot.is_finite()
                                     or not closed_perp.is_finite()
-                                    or closed_spot <= 0
-                                    or closed_perp <= 0
+                                    or closed_spot < 0
+                                    or closed_perp < 0
+                                    or (closed_spot == 0 and closed_perp == 0)
                                     or not isinstance(close_payload, dict)
                                     or close_payload.get("pair_id") != item["pair_id"]
                                     or Decimal(close_payload.get("spot_closed_notional")) != closed_spot
@@ -1526,8 +1535,14 @@ class UnifiedPaperPortfolioLedger:
                                     raise InvalidOperation
                                 tolerance = Decimal(item["max_leg_mismatch"])
                                 if (
-                                    abs(closed_spot - spot) / spot > tolerance
-                                    or abs(closed_perp - perpetual) / perpetual > tolerance
+                                    (spot == 0 and closed_spot != 0)
+                                    or (perpetual == 0 and closed_perp != 0)
+                                    or (spot > 0 and (
+                                        closed_spot <= 0 or abs(closed_spot - spot) / spot > tolerance
+                                    ))
+                                    or (perpetual > 0 and (
+                                        closed_perp <= 0 or abs(closed_perp - perpetual) / perpetual > tolerance
+                                    ))
                                 ):
                                     issues.append({
                                         "code": "arbitrage_close_fill_mismatch",
