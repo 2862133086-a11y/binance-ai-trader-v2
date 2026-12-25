@@ -11,7 +11,10 @@ import statistics
 import time
 from contextlib import contextmanager
 
-from backend.market_data.archive_activity_guard import activity_lease
+from backend.market_data.archive_activity_guard import (
+    DEFAULT_ACTIVITY_LOCK_DATABASE,
+    activity_lease,
+)
 from pathlib import Path
 
 _MAX_CANDLES = 100_000
@@ -336,7 +339,7 @@ def build_synchronized_funding_dataset(
     max_spot_price_age_ms=5_000,
     max_borrow_rate_age_ms=86_400_000,
     limit=100_000,
-    activity_lock_database="data/archive_activity.sqlite3",
+    activity_lock_database=DEFAULT_ACTIVITY_LOCK_DATABASE,
 ):
     """在读取归档和构建研究数据集期间登记跨进程活动租约。"""
     with activity_lease(
