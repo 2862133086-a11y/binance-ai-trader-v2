@@ -133,34 +133,35 @@ def main():
             "data/funding_arbitrage_history.sqlite3",
         )
     )
-    application = create_app(
-        service=runtime.service,
-        runtime_status_provider=status_provider,
-        api_keys=api_keys,
-        admin_keys=admin_keys,
-        operator_keys=operator_keys,
-        admin_operator_keys=admin_operator_keys,
-        funding_history_store=funding_history_store,
-        allowed_hosts=hosts,
-        cors_origins=origins,
-        rate_limit_requests_per_window=rate_limit_requests,
-        rate_limit_window_seconds=rate_limit_window,
-        rate_limit_max_clients=rate_limit_max_clients,
-    )
+    try:
+        application = create_app(
+            service=runtime.service,
+            runtime_status_provider=status_provider,
+            api_keys=api_keys,
+            admin_keys=admin_keys,
+            operator_keys=operator_keys,
+            admin_operator_keys=admin_operator_keys,
+            funding_history_store=funding_history_store,
+            allowed_hosts=hosts,
+            cors_origins=origins,
+            rate_limit_requests_per_window=rate_limit_requests,
+            rate_limit_window_seconds=rate_limit_window,
+            rate_limit_max_clients=rate_limit_max_clients,
+        )
+    except Exception:
+        funding_history_store.close()
+        raise
 
-    server = uvicorn.Server(uvicorn.Config(
-        application,
-        host=os.getenv("API_HOST", "127.0.0.1"),
-        port=int(os.getenv("API_PORT", "8000")),
-        workers=1,
-        reload=False,
-        log_level=os.getenv("API_LOG_LEVEL", "info"),
-    ))
     watchdog_stop = threading.Event()
+    server = None
 
     def stop_api_if_runtime_exits():
         while not watchdog_stop.wait(1.0):
-            if not runtime_thread.is_alive() and not runtime.stop_event.is_set():
+            if (
+                server is not None
+                and not runtime_thread.is_alive()
+                and not runtime.stop_event.is_set()
+            ):
                 server.should_exit = True
                 return
 
@@ -170,9 +171,15 @@ def main():
         daemon=True,
     )
     try:
-        # Build and validate the complete API/server configuration before
-        # starting the trading runtime thread; startup failures must not leave
-        # a background paper executor running without its control plane.
+        # Server configuration is validated before the paper runtime starts.
+        server = uvicorn.Server(uvicorn.Config(
+            application,
+            host=os.getenv("API_HOST", "127.0.0.1"),
+            port=int(os.getenv("API_PORT", "8000")),
+            workers=1,
+            reload=False,
+            log_level=os.getenv("API_LOG_LEVEL", "info"),
+        ))
         runtime_thread.start()
         watchdog.start()
         server.run()
