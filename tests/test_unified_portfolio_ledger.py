@@ -236,3 +236,60 @@ def test_same_fill_id_cannot_consume_cash_twice_with_new_event_id(tmp_path):
             amount="21", fill_id="venue-fill-123",
         )
 
+def test_cash_flow_credits_and_debits_with_immutable_idempotent_audit(tmp_path):
+    account = ledger(tmp_path)
+    credit = account.apply_cash_flow(
+        "funding-1", asset_class="crypto", currency="USDT",
+        amount="2.5", flow_type="funding_income", reference_id="BTCUSDT:funding:1",
+    )
+    assert credit["status"] == "applied"
+    assert account.snapshot()["cash"]["USDT"]["balance"] == "202.5"
+    assert account.apply_cash_flow(
+        "funding-1", asset_class="crypto", currency="USDT",
+        amount="2.5", flow_type="funding_income", reference_id="BTCUSDT:funding:1",
+    )["status"] == "duplicate"
+    debit = account.apply_cash_flow(
+        "fee-1", asset_class="crypto", currency="USDT",
+        amount="-0.5", flow_type="trading_fee", reference_id="BTCUSDT:close:fee",
+    )
+    assert debit["status"] == "applied"
+    assert account.snapshot()["cash"]["USDT"]["balance"] == "202.0"
+    with pytest.raises(ValueError, match="different payload"):
+        account.apply_cash_flow(
+            "funding-1", asset_class="crypto", currency="USDT",
+            amount="3", flow_type="funding_income", reference_id="BTCUSDT:funding:1",
+        )
+
+
+def test_cash_flow_cannot_spend_reserved_cash_or_create_negative_balance(tmp_path):
+    account = ledger(tmp_path)
+    account.reserve_cash(
+        "reserve-cf", reservation_id="cf-order", asset_class="crypto",
+        currency="USDT", amount="150",
+    )
+    with pytest.raises(ValueError, match="unreserved cash"):
+        account.apply_cash_flow(
+            "fee-too-large", asset_class="crypto", currency="USDT",
+            amount="-51", flow_type="trading_fee", reference_id="fee-ref",
+        )
+    assert account.snapshot()["cash"]["USDT"] == {
+        "balance": "200", "reserved": "150", "available": "50"
+    }
+
+
+def test_cash_flow_rejects_unknown_types_currencies_and_zero(tmp_path):
+    account = ledger(tmp_path)
+    base = dict(asset_class="crypto", currency="USDT", reference_id="ref")
+    with pytest.raises(ValueError, match="unsupported"):
+        account.apply_cash_flow(
+            "bad-type", **base, amount="1", flow_type="margin_transfer",
+        )
+    with pytest.raises(ValueError, match="zero"):
+        account.apply_cash_flow(
+            "zero", **base, amount="0", flow_type="funding_income",
+        )
+    with pytest.raises(ValueError, match="asset_class"):
+        account.apply_cash_flow(
+            "bad-class", **{**base, "asset_class":"other"},
+            amount="1", flow_type="funding_income",
+        )
