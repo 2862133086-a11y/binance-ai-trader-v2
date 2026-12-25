@@ -1,7 +1,10 @@
 import json
 from pathlib import Path
 
-from backend.market_data.binance_tradfi_catalog_runtime import refresh_tradfi_catalog
+from backend.market_data.binance_tradfi_catalog_runtime import (
+    build_sanitized_live_fixture,
+    refresh_tradfi_catalog,
+)
 from backend.market_data.binance_tradfi_equity_catalog_store import TradFiCatalogStore
 
 
@@ -87,3 +90,44 @@ def test_catalog_refresh_systemd_service_is_public_read_only_and_hardened():
     assert "Persistent=true" in timer
     assert "TRADE" not in service
     assert "API_KEY" not in service
+
+
+def test_sanitized_live_fixture_is_deterministic_and_contains_only_public_fields():
+    payload = {
+        "symbols": [{
+            "symbol": "NVDAUSDT",
+            "contractType": "PERPETUAL",
+            "status": "TRADING",
+            "baseAsset": "NVDA",
+            "quoteAsset": "USDT",
+            "marginAsset": "USDT",
+            "underlyingType": "EQUITY",
+            "underlyingSubType": ["COMMON_STOCK"],
+            "filters": [{"filterType": "PRICE_FILTER", "tickSize": "0.01"}],
+            "apiKey": "must-not-be-copied",
+            "signature": "must-not-be-copied",
+        }]
+    }
+    first = build_sanitized_live_fixture(
+        payload, symbols=["NVDAUSDT"], captured_at_ms=1800000000000,
+    )
+    second = build_sanitized_live_fixture(
+        payload, symbols=["NVDAUSDT"], captured_at_ms=1800000000000,
+    )
+    assert first == second
+    assert first["_fixture_provenance"].startswith("sanitized live public")
+    assert first["symbols"][0]["underlyingType"] == "EQUITY"
+    assert "apiKey" not in first["symbols"][0]
+    assert "signature" not in first["symbols"][0]
+
+
+def test_sanitized_fixture_rejects_missing_symbols_and_invalid_timestamp():
+    payload = {"symbols": []}
+    with pytest.raises(ValueError, match="missing requested symbols"):
+        build_sanitized_live_fixture(
+            payload, symbols=["NVDAUSDT"], captured_at_ms=1800000000000,
+        )
+    with pytest.raises(ValueError, match="captured_at_ms"):
+        build_sanitized_live_fixture(
+            payload, symbols=["NVDAUSDT"], captured_at_ms=0,
+        )
