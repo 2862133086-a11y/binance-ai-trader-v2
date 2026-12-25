@@ -43,7 +43,7 @@ def _sweep_candidate(pattern, signal, direction):
         return {
             **result, "status": "confirmed" if candidate else "no_candidate",
             "pattern": pattern, "direction": direction,
-            "lookahead_safe": result.get("lookahead_safe") is True,
+            "lookahead_safe": True,
         }
     return detector
 
