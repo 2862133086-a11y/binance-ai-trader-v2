@@ -346,6 +346,12 @@ class AccountRiskManager:
             )
         else:
             self._rollover(current_time, balance)
+            if has_open_position:
+                self.daily_attribution_complete = False
+                self.daily_halted = True
+                self.halt_reason = (
+                    "首次启用权益盯市时已有持仓，缺少跨日基准，暂停新开仓"
+                )
             self._update_halt_state()
 
         if self.daily_halted:
@@ -378,6 +384,12 @@ class AccountRiskManager:
             raise ValueError("交易风险记录参数无效") from None
 
         self._rollover(current_time, has_open_position=has_open_position)
+        if has_open_position and not self.equity_tracking_enabled:
+            self.daily_attribution_complete = False
+            self.daily_halted = True
+            self.halt_reason = (
+                "首次启用权益盯市时已有持仓，缺少跨日基准，暂停新开仓"
+            )
 
         if not self.equity_tracking_enabled:
             try:
