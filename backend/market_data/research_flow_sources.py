@@ -144,14 +144,16 @@ def normalize_chain_transfer(source_id, payload, *, source_url, observed_at_ms):
         raise ValueError("amount_is_base_units must be boolean")
     if amount_is_base_units:
         with localcontext() as context:
-            context.prec = 100
-            amount = raw_amount / (Decimal(10) ** decimals)
+            context.prec = max(100, len(raw_amount.as_tuple().digits) + decimals + 4)
+            amount = raw_amount.scaleb(-decimals)
+            amount_text = format(amount, f".{decimals}f")
     else:
         amount = raw_amount
+        amount_text = str(raw_amount)
     direction = payload.get("direction", "transfer")
     if direction not in {"inbound", "outbound", "transfer", "unknown"}:
         raise ValueError("direction invalid")
-    identity = f"{chain.lower()}|{tx_hash.lower()}|{block_hash or 'pending'}|{transfer_index}|{sender}|{recipient}|{asset.upper()}|{amount}"
+    identity = f"{chain.lower()}|{tx_hash.lower()}|{block_hash or 'pending'}|{transfer_index}|{sender}|{recipient}|{asset.upper()}|{amount_text}"
     return {
         "record_id": hashlib.sha256(identity.encode()).hexdigest(),
         "record_type": "onchain_transfer", "source_id": source_id,
@@ -164,7 +166,7 @@ def normalize_chain_transfer(source_id, payload, *, source_url, observed_at_ms):
         "confirmations": confirmations,
         "finality_status": "finalized" if confirmations >= MIN_CHAIN_CONFIRMATIONS else "provisional",
         "from_address": sender, "to_address": recipient,
-        "asset_symbol": asset.strip().upper(), "amount": str(amount),
+        "asset_symbol": asset.strip().upper(), "amount": amount_text,
         "raw_amount": str(raw_amount), "amount_is_base_units": amount_is_base_units,
         "token_decimals": decimals, "direction": direction,
         "address_intent_inferred": False, "research_only": True,
