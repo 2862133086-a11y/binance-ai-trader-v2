@@ -114,7 +114,7 @@ def test_order_book_depth_simulation_opens_with_actual_vwaps():
     )
 
     assert result["status"] == "opened"
-    assert result["execution_source"] == "latency_aware_order_book_stress_simulation"
+    assert result["execution_source"] == "latency_aware_order_book_stress_simulation_with_bounded_repair"
     assert result["spot_fill"]["side"] == "BUY"
     assert result["perpetual_fill"]["side"] == "SELL"
     assert trader.position["spot_entry_price"] == 100_100
@@ -1040,6 +1040,26 @@ def test_order_book_single_leg_repair_rejects_out_of_order_snapshot_timestamps()
             },
         ],
         max_repair_attempts=2,
+    )
+    assert result["status"] == "rejected"
+    assert "有序" in result["reason"]
+    assert trader.position is None
+
+
+
+def test_order_book_single_leg_repair_requires_strictly_newer_snapshots():
+    coordinator, trader = make_coordinator()
+    result = coordinator.execute_from_order_books(
+        make_candidate(),
+        timestamp_ms=1_001,
+        spot_order_book=depth_book(),
+        perpetual_order_book=depth_book(),
+        repair_order_books=[{
+            "timestamp_ms": 1_001,
+            "spot": depth_book(timestamp_ms=1_001),
+            "perpetual": depth_book(timestamp_ms=1_001),
+        }],
+        max_repair_attempts=1,
     )
     assert result["status"] == "rejected"
     assert "有序" in result["reason"]
