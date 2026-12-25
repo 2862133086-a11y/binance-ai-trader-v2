@@ -594,7 +594,7 @@
 - 官方文档核验：USD-M GET /fapi/v1/exchangeInfo 响应字段包含 contractType、status、baseAsset、quoteAsset、marginAsset、underlyingType、underlyingSubType、filters 等；文档示例只展示 underlyingType=COIN、underlyingSubType=[STORAGE]，没有公布个股分类值的完整枚举。真实实时完整响应未能从当前执行环境取回，故没有把 STOCK/COMMON_STOCK 合成值冒充官方捕获 fixture。
 - 官方 !contractInfo WS 字段包括 e/E/s/ct/dt/ot/cs，可选 bks[] 中有 mmr、mi、ma 等档位信息；它是合约状态/档位更新流，不包含个股底层分类字段。
 - 官方 /fapi/v1/premiumIndex 提供 markPrice、indexPrice、lastFundingRate、nextFundingTime、time；/fapi/v1/ticker/bookTicker 提供 bidPrice/bidQty/askPrice/askQty/time；tradingSession WS 美股事件使用 e=EquityUpdate、E、t、T、S；REST /fapi/v1/tradingSchedule 的 marketSchedules.EQUITY.sessions[] 包含 startTime/endTime/type。
-- binance_tradfi_equity_catalog.py 改为候选分类，保留非交易状态记录，快照覆盖非 COIN 的 USD-M PERPETUAL/TRADIFI_PERPETUAL 候选目录而非仅分类候选；分类值未验证时 classification_values_verified=false 且自动交易关闭。
+- binance_tradfi_equity_catalog.py 改为候选分类，保留非交易状态记录，快照覆盖全部 underlyingType 非 COIN 的 USD-M 合约记录（含未知 contractType），而非仅分类候选；分类值未验证时 classification_values_verified=false 且自动交易关闭。
 - 新增 binance_tradfi_equity_catalog_store.py：SQLite 不可变版本快照、SHA-256 内容哈希、逐 symbol 变更审计、暂停/非交易、目录缺失隔离、恢复事件；只有完整目录快照可用于缺失判定。
 - 新增 binance_tradfi_catalog_runtime.py：只读调用公开 /fapi/v1/exchangeInfo，无 API Key、无签名、无私有接口；新增 systemd oneshot/timer 模板，每 15 分钟刷新，尚未部署运行。
 - 新增 tradfi_settlement_currency.py：marginAsset 与显式 settlement asset 分离，逐币种余额/预留核算；结算币种未知、余额不足或保留额超限均阻止授权，无 FX 推断和跨币种求和。
@@ -636,7 +636,7 @@
 
 
 ### 2026-12-25 — 最新分类/资金费/交易时段修订
-- 目录候选发现与快照采集现在兼容 exchangeInfo 中 PERPETUAL 与 TRADIFI_PERPETUAL 两种合约类型候选；快照仅过滤 underlyingType=COIN，保留其他/未知 underlyingType，避免把未知产品误当作缺失或遗漏。个股分类仍需 EQUITY/STOCK 候选 + 非空 subtype，且永远标记未验证，直到真实 API fixture 确认。
+- 目录候选发现与快照采集现在兼容 exchangeInfo 中 PERPETUAL 与 TRADIFI_PERPETUAL 两种合约类型候选；快照仅排除 underlyingType=COIN，保留其他/未知 underlyingType 和未知 contractType，避免把未知产品误当作缺失或遗漏。个股分类仍需 EQUITY/STOCK 候选 + 非空 subtype，且永远标记未验证，直到真实 API fixture 确认。
 - 公开 contractInfo bracket 归一化接受 PERPETUAL/TRADIFI_PERPETUAL 两种候选 contractType，但必须同时匹配候选 symbol、EQUITY/STOCK 元数据、st=1 USD-M 标识、TRADING 状态、新鲜 bks 和当前 notional 档位；这仍是保守研究模型。
 - 风险模型新增逐合约 fundingInfo 验证：必须有最新 adjustedFundingRateCap、adjustedFundingRateFloor、fundingIntervalHours；个股永续要求 8 小时、上下限不超 ±2%，Regular 事件受 cap/floor 检查，Special 股息资金费独立计入。
 - 交易时段守卫已更正为区分 24/7 永续合约与底层股票交易时段；NO_TRADING 不代表永续合约停牌。默认策略仍仅允许 REGULAR，新时段需显式配置并通过 ORDERBOOK_EWMA 来源校验及额外跳空压力模型。
@@ -650,3 +650,9 @@
 - margin tier 与 fee 输入必须有来源时间戳；超过 30 天拒绝，fundingInfo 超过 24 小时拒绝；Regular/Special 资金费、8 小时 interval 和 ±2% cap/floor 均逐合约校验。
 - 新提交：cb483c3（杠杆限制）、235ba0f（杠杆测试）、dc559ed（来源时间戳/公开数据限制）、f9acae4（来源测试）。
 - 前一轮 CI run 51791799401（提交 3f3e626）测试、Docker、PWA、Git 历史密钥扫描全部 success；本轮杠杆/来源更新待新 CI 验收。
+
+
+### 2026-12-25 — 目录覆盖范围补充
+- 完整目录快照改为保留所有 underlyingType 非 COIN 的 USD-M 合约记录，不再依赖 contractType 必须命中 PERPETUAL/TRADIFI_PERPETUAL；分类候选识别仍只考虑上述两种 perpetual 类型，其他产品仅进入差异审计，不会进入交易候选。
+- 增加未知 contractType 变更审计测试。公开 exchangeInfo URL 当前无法从执行环境直接访问（Web 请求返回不可访问），故真实个股 API fixture 仍阻塞；不会用第三方或手工合成值冒充官方实时响应。
+- 新提交：44c79a3（完整非 COIN 目录快照）、df6bd9c（未知 contractType 测试）。
