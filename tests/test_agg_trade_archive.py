@@ -42,6 +42,15 @@ def test_backfill_clears_previously_unresolved_gap_marker(tmp_path):
 
 
 
+
+def test_historical_backfill_detects_gaps_even_when_newer_ids_are_already_stored(tmp_path):
+    store = AggTradeArchiveStore(tmp_path / "trades.sqlite3")
+    store.append_events([_event(100)])
+    historical = store.append_events([_event(10), _event(12)])
+    assert historical["id_gap_count"] == 1
+    assert store.query_events("BTCUSDT", limit=10)[-1]["trade_id"] == 100
+    assert store.verify_integrity()["valid"] is True
+
 def test_source_file_manifest_is_immutable_and_idempotent(tmp_path):
     store = AggTradeArchiveStore(tmp_path / "trades.sqlite3")
     digest = "a" * 64
