@@ -8,6 +8,9 @@ import math
 from datetime import datetime, timezone
 
 
+MAX_CROSS_DAY_MARK_GAP_MS = 5 * 60 * 1000
+
+
 def _valid_number(value):
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return False
@@ -56,6 +59,10 @@ class AccountRiskManager:
         self.consecutive_losses = 0
         self.daily_halted = False
         self.halt_reason = None
+        self.equity_tracking_enabled = False
+        self.last_equity = None
+        self.last_equity_timestamp_ms = None
+        self.daily_attribution_complete = True
 
     @staticmethod
     def _utc_now(now=None):
@@ -70,25 +77,43 @@ class AccountRiskManager:
 
         return now.astimezone(timezone.utc)
 
-    def _rollover(self, now, account_balance=None):
+    def _rollover(self, now, account_balance=None, *, has_open_position=False):
         day = now.date()
 
         if day != self.current_day:
             self.current_day = day
-            self.day_start_balance = (
-                float(account_balance)
-                if account_balance is not None
-                else None
-            )
+            if self.equity_tracking_enabled and self.last_equity is not None:
+                self.day_start_balance = float(self.last_equity)
+                gap_ms = (
+                    int(now.timestamp() * 1000) - self.last_equity_timestamp_ms
+                    if self.last_equity_timestamp_ms is not None
+                    else None
+                )
+                self.daily_attribution_complete = (
+                    not has_open_position
+                    or (
+                        gap_ms is not None
+                        and 0 <= gap_ms <= MAX_CROSS_DAY_MARK_GAP_MS
+                    )
+                )
+            else:
+                self.day_start_balance = (
+                    float(account_balance)
+                    if account_balance is not None
+                    else None
+                )
+                self.daily_attribution_complete = True
             self.daily_net_pnl = 0.0
             self.consecutive_losses = 0
             self.daily_halted = False
             self.halt_reason = None
+            if not self.daily_attribution_complete:
+                self.daily_halted = True
+                self.halt_reason = (
+                    "跨日持仓盯市间隔超过5分钟，日内盈亏归属不完整，暂停新开仓"
+                )
 
-        elif (
-            self.day_start_balance is None
-            and account_balance is not None
-        ):
+        elif self.day_start_balance is None and account_balance is not None:
             self.day_start_balance = float(account_balance)
 
     def _update_halt_state(self):
