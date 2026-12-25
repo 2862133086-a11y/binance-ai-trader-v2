@@ -4,6 +4,7 @@ This guard blocks new paper entries during extreme range, gap or clustered
 return conditions. It does not close existing positions.
 """
 import math
+import time
 
 from backend.market_data.data_validator import validate_kline
 
@@ -34,16 +35,32 @@ class MarketStressGuard:
                 or self.max_altcoin_gap_pct > self.max_gap_pct):
             raise ValueError("山寨币市场压力阈值不能宽于普通币")
 
-    def evaluate(self, klines, *, is_altcoin=False):
+    def evaluate(self, klines, *, is_altcoin=False, now_ms=None):
         if not isinstance(is_altcoin, bool):
             return {"status": "error", "allowed": False, "reason": "is_altcoin必须是布尔值"}
         if not isinstance(klines, list) or len(klines) < self.lookback + 1:
             return {"status": "insufficient_data", "allowed": False,
                     "reason": "市场压力检测历史K线不足", "breaches": ["insufficient_history"]}
+        current_time = int(time.time() * 1000) if now_ms is None else now_ms
+        if isinstance(current_time, bool) or not isinstance(current_time, int) or current_time < 0:
+            return {"status": "error", "allowed": False,
+                    "reason": "now_ms必须是非负毫秒整数", "breaches": ["invalid_clock"]}
+        previous_open_time = None
         for index, candle in enumerate(klines):
             if not validate_kline(candle):
                 return {"status": "error", "allowed": False,
                         "reason": f"第{index + 1}根K线无效", "breaches": ["invalid_kline"]}
+            open_time = candle.get("open_time")
+            close_time = candle.get("close_time")
+            if (isinstance(open_time, bool) or not isinstance(open_time, int)
+                    or isinstance(close_time, bool) or not isinstance(close_time, int)
+                    or (previous_open_time is not None and open_time <= previous_open_time)):
+                return {"status": "error", "allowed": False,
+                        "reason": "K线时间必须严格递增", "breaches": ["invalid_kline_order"]}
+            if close_time >= current_time:
+                return {"status": "error", "allowed": False,
+                        "reason": "市场压力守卫只接受已收盘K线", "breaches": ["unclosed_candle"]}
+            previous_open_time = open_time
         recent = klines[-self.lookback - 1:]
         range_limit = (self.max_altcoin_candle_range_pct if is_altcoin
                        else self.max_candle_range_pct)
