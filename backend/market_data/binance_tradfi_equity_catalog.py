@@ -17,6 +17,7 @@ class EquityPerpetual:
     quote_asset: str
     margin_asset: str
     settlement_asset: str | None
+    settlement_asset_source: str | None
     status: str
     contract_type: str
     underlying_type: str
@@ -96,13 +97,23 @@ def discover_listed_equity_perpetuals(payload: dict[str, Any]) -> tuple[EquityPe
         if not safe_filters:
             continue
         seen.add(symbol)
+        explicit_settlement = _text(item.get("settleAsset") or item.get("settlementAsset"))
+        settlement_asset = explicit_settlement or (
+            margin_asset if contract_type in {"PERPETUAL", "TRADIFI_PERPETUAL"} else ""
+        )
+        settlement_source = (
+            "explicit_settlement_field" if explicit_settlement
+            else "binance_usdm_marginAsset_semantics" if settlement_asset
+            else None
+        )
         found.append(EquityPerpetual(
             symbol=symbol,
             pair=pair,
             base_asset=base_asset,
             quote_asset=quote_asset,
             margin_asset=margin_asset,
-            settlement_asset=_text(item.get("settleAsset") or item.get("settlementAsset")) or None,
+            settlement_asset=settlement_asset or None,
+            settlement_asset_source=settlement_source,
             status=status,
             contract_type=contract_type,
             underlying_type=_text(item.get("underlyingType")),
@@ -139,14 +150,25 @@ def build_catalog_snapshot(payload: dict[str, Any], *, observed_at_ms: int) -> d
         candidate = _is_individual_equity(item)
         filters = item.get("filters")
         safe_filters = [dict(value) for value in filters if isinstance(value, dict)] if isinstance(filters, list) else []
+        margin_asset = _text(item.get("marginAsset")) or None
+        explicit_settlement = _text(item.get("settleAsset") or item.get("settlementAsset")) or None
+        settlement_asset = explicit_settlement or (
+            margin_asset if contract_type in {"PERPETUAL", "TRADIFI_PERPETUAL"} else None
+        )
+        settlement_source = (
+            "explicit_settlement_field" if explicit_settlement
+            else "binance_usdm_marginAsset_semantics" if settlement_asset
+            else None
+        )
         catalog.append({
             "symbol": symbol,
             "pair": _text(item.get("pair")) or None,
             "base_asset": _text(item.get("baseAsset")) or None,
             "quote_asset": _text(item.get("quoteAsset")) or None,
-            "margin_asset": _text(item.get("marginAsset")) or None,
-            "settlement_asset": _text(item.get("settleAsset") or item.get("settlementAsset")) or None,
-            "settlement_asset_verified": bool(_text(item.get("settleAsset") or item.get("settlementAsset"))),
+            "margin_asset": margin_asset,
+            "settlement_asset": settlement_asset,
+            "settlement_asset_source": settlement_source,
+            "settlement_asset_verified": settlement_asset is not None,
             "status": _text(item.get("status")) or "UNKNOWN",
             "tradable": _text(item.get("status")) == "TRADING",
             "contract_type": contract_type,
