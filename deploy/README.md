@@ -62,13 +62,16 @@ sudo bash deploy/setup_archive_coordination.sh
 ```bash
 sudo systemctl daemon-reload
 sudo systemctl restart binance-market-data-retention.service
+sudo systemctl restart binance-kline-archive.service
+sudo systemctl restart binance-agg-trade-archive.service
+sudo systemctl restart binance-funding-history-archive.service
 sudo systemctl restart binance-funding-history-retention.service
 sudo systemctl restart binance-borrow-history-retention.service
 sudo systemctl restart binance-funding-research.service
 sudo systemctl restart binance-paper-api.service
 ```
 
-手动运行的回测/研究CLI也必须使用同一路径，例如设置`ARCHIVE_ACTIVITY_LOCK_DATABASE`环境变量。已接入的Walk-forward、同步资金费数据集构建、资金费套利回测信号构建和已存预测准确率评估会自动登记活动租约。其他未接入入口不会自动受到保护，不能因为服务共享了数据库就认为所有任务已登记。SQLite租约只适用于单机本地文件系统，不可放在NFS/SMB等共享网络文件系统，也不是跨主机分布式锁。
+手动运行的回测/研究CLI也必须使用同一路径，例如设置`ARCHIVE_ACTIVITY_LOCK_DATABASE`环境变量。已接入的Walk-forward、同步资金费数据集构建、资金费套利回测信号构建、已存预测准确率评估、K线归档周期、资金费历史归档周期，以及实时aggTrade WebSocket单条消息写入会自动登记活动租约。归档服务只在每个有限周期/消息处理期间持有租约，不会在轮询间隔或WebSocket空闲期间长期占锁。其他未接入入口不会自动受到保护，不能因为服务共享了数据库就认为所有任务已登记。SQLite租约只适用于单机本地文件系统，不可放在NFS/SMB等共享网络文件系统，也不是跨主机分布式锁。
 
 ## 前端与Nginx
 
@@ -80,7 +83,7 @@ sudo systemctl restart binance-paper-api.service
 
 ## 资金费率研究扫描器
 
-`binance-funding-research.service`只扫描公开行情、读取历史资金费结算数据、生成EWMA下一期预测和机会快照，不执行模拟订单，也不连接交易账户。启用前在环境文件中设置`FUNDING_RESEARCH_ENABLED=true`及`FUNDING_RESEARCH_SYMBOLS`；数据库由unit固定写入`/var/lib/binance-ai-trader/funding_arbitrage_history.sqlite3`。该研究服务可与普通模拟runtime并行运行，因为它不持有模拟账户租约、不创建仓位；但它会消耗公开API请求预算。
+`binance-funding-research.service`只扫描公开行情、读取历史资金费结算数据、生成EWMA下一期预测和机会快照，不执行模拟订单，也不连接交易账户。启用前在环境文件中设置`FUNDING_RESEARCH_ENABLED=true`及`FUNDING_RESEARCH_SYMBOLS`；数据库路径由unit配置为`/var/lib/binance-funding-research/funding_arbitrage_history.sqlite3`。该研究服务可与普通模拟runtime并行运行，因为它不持有模拟账户租约、不创建仓位；但它会消耗公开API请求预算。
 
 ```bash
 sudo systemctl daemon-reload
