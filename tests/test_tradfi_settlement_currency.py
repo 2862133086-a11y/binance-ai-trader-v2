@@ -79,3 +79,22 @@ def test_missing_explicit_settlement_asset_blocks_margin_authorization():
     assert result["allowed"] is False
     assert result["settlement_currency_verified"] is False
     assert result["automatic_trading_allowed"] is False
+
+
+def test_usdm_margin_asset_is_settlement_evidence_only_with_explicit_provenance():
+    contract = {
+        "symbol": "ABCUSDC",
+        "contract_type": "TRADIFI_PERPETUAL",
+        "margin_asset": "USDC",
+        "settlement_asset": "USDC",
+        "settlement_asset_source": "binance_usdm_marginAsset_semantics",
+    }
+    assert settlement_currency(contract) == "USDC"
+    result = authorize_contract_margin(
+        contract, balances={"USDC": "50", "USDT": "200"},
+        reserved={"USDC": "10", "USDT": "0"}, required_margin="20",
+    )
+    assert result["allowed"] is True
+    assert result["margin_currency"] == "USDC"
+    assert result["settlement_currency"] == "USDC"
+    assert result["fx_conversion_performed"] is False
