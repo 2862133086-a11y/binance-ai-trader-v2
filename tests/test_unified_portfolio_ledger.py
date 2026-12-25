@@ -167,3 +167,48 @@ def test_full_release_replay_is_idempotent_after_reservation_closes(tmp_path):
         "release-all", reservation_id="order-1"
     )["status"] == "duplicate"
     assert account.snapshot()["cash"]["USDT"]["available"] == "200"
+
+def test_fill_consumes_reserved_cash_atomically_and_idempotently(tmp_path):
+    ledger = UnifiedPaperPortfolioLedger(tmp_path / "portfolio.db")
+    ledger.reserve_cash(
+        "reserve-1", reservation_id="order-1", asset_class="us_equity",
+        currency="USDT", amount="80",
+    )
+    first = ledger.consume_reserved_cash(
+        "fill-event-1", reservation_id="order-1", amount="30", fill_id="fill-1",
+    )
+    assert first["status"] == "consumed"
+    assert ledger.snapshot()["cash"]["USDT"] == {
+        "balance": "170", "reserved": "50", "available": "120"
+    }
+    duplicate = ledger.consume_reserved_cash(
+        "fill-event-1", reservation_id="order-1", amount="30", fill_id="fill-1",
+    )
+    assert duplicate["status"] == "duplicate"
+    assert ledger.snapshot()["cash"]["USDT"]["balance"] == "170"
+    ledger.consume_reserved_cash(
+        "fill-event-2", reservation_id="order-1", amount="50", fill_id="fill-2",
+    )
+    assert ledger.snapshot()["cash"]["USDT"] == {
+        "balance": "120", "reserved": "0", "available": "120"
+    }
+
+
+def test_fill_cannot_exceed_reservation_or_replay_event_with_changed_payload(tmp_path):
+    ledger = UnifiedPaperPortfolioLedger(tmp_path / "portfolio.db")
+    ledger.reserve_cash(
+        "reserve-2", reservation_id="order-2", asset_class="crypto",
+        currency="USDT", amount="25",
+    )
+    with pytest.raises(ValueError, match="exceeds remaining"):
+        ledger.consume_reserved_cash(
+            "fill-event-3", reservation_id="order-2", amount="26", fill_id="fill-3",
+        )
+    ledger.consume_reserved_cash(
+        "fill-event-4", reservation_id="order-2", amount="10", fill_id="fill-4",
+    )
+    with pytest.raises(ValueError, match="different payload"):
+        ledger.consume_reserved_cash(
+            "fill-event-4", reservation_id="order-2", amount="11", fill_id="fill-4",
+        )
+
