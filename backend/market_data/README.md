@@ -235,3 +235,22 @@ python -m backend.market_data.kline_archive_runtime
 跨来源现货/永续报价监控
 
 `cross_source_monitor.py`对比现货报价本地接收时间与永续交易所事件时间，默认最大时间差10秒；超限时资金费率套利市场快照直接失败关闭。基差超过5%会产生basis_deviation告警，但不直接视为套利机会或下单信号。由于现货ticker端点不提供同类事件时间，spot_observed_at_ms是本地接收时间近似值，不等同于交易所原始事件时间。
+
+
+### 历史市场数据质量报告
+
+`backend.market_data.market_data_quality.build_market_data_quality_report`只读检查指定交易对/周期的现货与永续K线覆盖、缺失周期、双市场时间对齐、最新K线新鲜度、资金费事件覆盖、借币利率/可借额度快照新鲜度，以及同步数据集版本哈希。报告会区分error与warning，例如K线缺失/错位、未来时间戳、陈旧行情、资金费事件缺失、借币历史缺失和数据集哈希错误。它不修复、不前向填充，也不会把缺少的借币利率当作零成本。
+
+可运行JSON报告CLI：
+
+```bash
+python -m backend.market_data.market_data_quality \
+  --symbol BTCUSDT --interval 5m \
+  --start-time-ms 1704067200000 --end-time-ms 1706745599999 \
+  --kline-db data/market_history.sqlite3 \
+  --funding-db data/funding_arbitrage_history.sqlite3 \
+  --borrow-db data/borrow_rate_history.sqlite3 \
+  --dataset-db data/funding_datasets.sqlite3
+```
+
+当前为只读质量报告和命令行告警，不是持续运行的Web仪表盘，也不自动发送通知或修复数据。
