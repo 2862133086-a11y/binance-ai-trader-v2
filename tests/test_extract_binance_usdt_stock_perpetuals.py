@@ -1,0 +1,90 @@
+import json
+
+from scripts.extract_binance_usdt_stock_perpetuals import extract_live_stock_contracts
+
+
+def _record(symbol, *, margin="USDT", quote="USDT", underlying="EQUITY",
+            subtype=("COMMON_STOCK",), contract="TRADIFI_PERPETUAL",
+            status="TRADING"):
+    return {
+        "symbol": symbol,
+        "pair": symbol,
+        "contractType": contract,
+        "status": status,
+        "baseAsset": symbol.removesuffix("USDT").removesuffix("USDC"),
+        "quoteAsset": quote,
+        "marginAsset": margin,
+        "underlyingType": underlying,
+        "underlyingSubType": list(subtype),
+        "filters": [{"filterType": "PRICE_FILTER", "tickSize": "0.01"}],
+    }
+
+
+def _payload(symbols):
+    return {
+        "serverTime": 1800000000000,
+        "timezone": "UTC",
+        "rateLimits": [],
+        "exchangeFilters": [],
+        "assets": [],
+        "symbols": symbols,
+    }
+
+
+def test_extracts_all_usdt_individual_equity_perpetuals_and_excludes_other_products():
+    payload = _payload([
+        _record("NVDAUSDT"),
+        _record("METAUSDT"),
+        _record("GOOGLUSDT"),
+        _record("NVDAUSDC", margin="USDC", quote="USDC"),
+        _record("KORUUSDT", subtype=("ETF",)),
+        _record("BTCUSDT", underlying="COIN", subtype=("CRYPTO",)),
+        _record("AAPLUSDT", contract="CURRENT_QUARTER"),
+        _record("OLDUSDT", status="SETTLING"),
+    ])
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+        def read(self):
+            return json.dumps(payload).encode()
+
+    result = extract_live_stock_contracts(
+        opener=lambda *_args, **_kwargs: Response(),
+        clock_ms=lambda: 1800000000000,
+    )
+    assert [row["symbol"] for row in result["contracts"]] == [
+        "GOOGLUSDT", "METAUSDT", "NVDAUSDT",
+    ]
+    assert result["count"] == 3
+    assert result["tradable_count"] == 3
+    assert result["authenticated"] is False
+    assert result["read_only"] is True
+    assert result["automatic_trading_allowed"] is False
+    assert all(row["paper_only"] for row in result["contracts"])
+
+
+def test_extract_keeps_paused_stock_contract_for_audit_but_marks_not_tradable():
+    payload = _payload([_record("NVDAUSDT", status="BREAK")])
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+        def read(self):
+            return json.dumps(payload).encode()
+
+    result = extract_live_stock_contracts(
+        opener=lambda *_args, **_kwargs: Response(),
+        clock_ms=lambda: 1800000000000,
+    )
+    assert result["count"] == 1
+    assert result["tradable_count"] == 0
+    assert result["contracts"][0]["tradable"] is False
