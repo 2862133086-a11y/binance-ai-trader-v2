@@ -105,26 +105,37 @@ def parse_federal_reserve_calendar(payload, *, fetched_at_ms):
     for item in payload["events"]:
         if not isinstance(item, dict):
             continue
+        # The Fed JSON also contains speeches, testimony and unrelated board
+        # events. Only its statistical-release calendar category is ingested.
+        if str(item.get("type", "")).strip().lower() != "stat":
+            continue
         try:
             title = str(item["title"]).strip()
             month = str(item["month"]).strip()
-            day = str(item["days"]).strip().split(",")[0]
+            day_values = [
+                part.strip() for part in str(item["days"]).split(",")
+                if part.strip()
+            ]
             time_text = str(item["time"]).strip().lower().replace(".", "")
-            parsed = datetime.strptime(
-                f"{month}-{int(day):02d} {time_text}", "%Y-%m-%d %I:%M %p"
-            ).replace(tzinfo=EASTERN)
-            event_time_ms = int(parsed.timestamp() * 1000)
-            events.append({
-                "title": title[:300],
-                "event_type": "macro",
-                "event_time_ms": event_time_ms,
-                "published_at_ms": fetched_at_ms,
-                "source_event_id": f"fed:{month}:{day}:{title}",
-                "url": FED_URL,
-                "severity": "high" if _HIGH_IMPACT.search(title) else "medium",
-                "market_wide": True,
-                "symbols": [],
-            })
+            if not title or not time_text:
+                continue
+            for day in day_values:
+                parsed = datetime.strptime(
+                    f"{month}-{int(day):02d} {time_text}",
+                    "%Y-%m-%d %I:%M %p",
+                ).replace(tzinfo=EASTERN)
+                event_time_ms = int(parsed.timestamp() * 1000)
+                events.append({
+                    "title": title[:300],
+                    "event_type": "macro",
+                    "event_time_ms": event_time_ms,
+                    "published_at_ms": fetched_at_ms,
+                    "source_event_id": f"fed:{month}:{day}:{title}",
+                    "url": FED_URL,
+                    "severity": "high" if _HIGH_IMPACT.search(title) else "medium",
+                    "market_wide": True,
+                    "symbols": [],
+                })
         except (KeyError, ValueError, TypeError, OverflowError):
             continue
     return events
