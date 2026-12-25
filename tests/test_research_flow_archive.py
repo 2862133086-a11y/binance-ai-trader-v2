@@ -22,7 +22,7 @@ def _record():
 
 def test_research_flow_archive_is_append_only_idempotent_and_research_only(tmp_path):
     store = ResearchFlowArchiveStore(
-        tmp_path / "flows.sqlite3", clock_ms=lambda: 1_800_000_000_200,
+        tmp_path / "flows.sqlite3", activity_lock_database=tmp_path / "activity.sqlite3", clock_ms=lambda: 1_800_000_000_200,
     )
     record = _record()
     assert store.append(record)["status"] == "inserted"
