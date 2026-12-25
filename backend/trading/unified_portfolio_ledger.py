@@ -625,6 +625,8 @@ class UnifiedPaperPortfolioLedger:
         """Atomically reserve shared cash and persist its paired-leg intent."""
         reservation_event_id = _event_id(reservation_event_id)
         pair_event_id = _event_id(pair_event_id)
+        if reservation_event_id == pair_event_id:
+            raise ValueError("reservation and pair event IDs must be distinct")
         for field, value in (("reservation_id", reservation_id), ("pair_id", pair_id), ("symbol", symbol)):
             if not isinstance(value, str) or not value.strip() or len(value.strip()) > 128:
                 raise ValueError(f"{field} is invalid")
@@ -655,7 +657,17 @@ class UnifiedPaperPortfolioLedger:
                         "SELECT reservation_id FROM portfolio_arbitrage_pairs WHERE pair_id=?",
                         (pair_id,),
                     ).fetchone()
-                    if pair is not None and pair["reservation_id"] == reservation_id:
+                    reservation = db.execute(
+                        "SELECT currency,amount,remaining,status FROM portfolio_reservations WHERE reservation_id=?",
+                        (reservation_id,),
+                    ).fetchone()
+                    if (
+                        pair is not None
+                        and pair["reservation_id"] == reservation_id
+                        and reservation is not None
+                        and reservation["currency"] == currency
+                        and Decimal(reservation["amount"]) == value
+                    ):
                         return {"status": "duplicate", "pair_id": pair_id, "paper_only": True}
                 raise ValueError("partial arbitrage reservation replay requires reconciliation")
             if db.execute(
