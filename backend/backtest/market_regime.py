@@ -189,7 +189,7 @@ def summarize_trades_by_regime(
     regimes = regime_result["regimes"]
     if not isinstance(trades, list):
         raise ValueError("交易记录必须是列表")
-    if index_field not in {"entry_index", "regime_index"}:
+    if not isinstance(index_field, str) or index_field not in {"entry_index", "regime_index"}:
         raise ValueError("index_field必须是entry_index或regime_index")
 
     grouped = {}
