@@ -71,7 +71,7 @@ def build_conservative_tiers_from_contract_info(
             mmr = _finite(item.get("mmr"), "maintenance ratio", positive=True)
             max_leverage = _finite(item.get("ma"), "maximum leverage", positive=True)
             min_leverage = _finite(item.get("mi"), "minimum leverage", positive=True)
-            if cap <= floor or mmr > 1 or max_leverage < 1 or min_leverage < 1:
+            if cap <= floor or mmr > 1 or max_leverage < 1 or min_leverage < 1 or min_leverage > max_leverage:
                 raise ValueError("contractInfo bracket bounds or leverage values are invalid")
             parsed.append({
                 "floor": floor, "cap": cap, "mmr": mmr,
@@ -82,8 +82,9 @@ def build_conservative_tiers_from_contract_info(
             if current["floor"] < previous["cap"]:
                 raise ValueError("contractInfo brackets overlap")
         matching = [
-            item for item in parsed
-            if item["floor"] <= value <= item["cap"]
+            item for index, item in enumerate(parsed)
+            if item["floor"] <= value
+            and (value < item["cap"] or (index == len(parsed) - 1 and value <= item["cap"]))
         ]
         if len(matching) != 1:
             raise ValueError("notional does not map to exactly one public bracket")
