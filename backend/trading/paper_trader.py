@@ -265,6 +265,8 @@ class PaperTrader:
         paper_order_event_time=None,
         paper_order_cancel=False,
         paper_order_registration=None,
+        unified_pyramid_ledger=None,
+        unified_pyramid_fill=None,
     ):
         """原子保存余额、持仓、历史和账户风险状态。"""
         if self.state_file is None and self.state_store is None:
@@ -381,6 +383,8 @@ class PaperTrader:
                         event_id=paper_order_event_id,
                         event_time=paper_order_event_time,
                         lease_owner_id=self.account_lease_owner_id,
+                        unified_pyramid_ledger=unified_pyramid_ledger,
+                        unified_pyramid_fill=unified_pyramid_fill,
                     )
                     if result.get("idempotent_replay", False):
                         replay_state = result.get("account_state")
