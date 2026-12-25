@@ -62,7 +62,7 @@ def _is_individual_equity(record: dict[str, Any]) -> bool:
 
 
 def discover_listed_equity_perpetuals(payload: dict[str, Any]) -> tuple[EquityPerpetual, ...]:
-    """Return only currently trading, explicitly classified stock perps.
+    """Return non-COIN stock candidates, including paused status for audit.
 
     The input must be the full response from Binance USDⓈ-M Futures
     GET /fapi/v1/exchangeInfo. Missing/ambiguous metadata fails closed.
@@ -116,7 +116,7 @@ def discover_listed_equity_perpetuals(payload: dict[str, Any]) -> tuple[EquityPe
 
 
 def build_catalog_snapshot(payload: dict[str, Any], *, observed_at_ms: int) -> dict[str, Any]:
-    """Capture the complete TradFi perpetual directory, not only stock candidates."""
+    """Capture non-COIN USD-M perpetual candidates for versioned change auditing."""
     if isinstance(observed_at_ms, bool) or not isinstance(observed_at_ms, int) or observed_at_ms <= 0:
         raise ValueError("observed_at_ms must be a positive integer")
     if not isinstance(payload, dict) or not isinstance(payload.get("symbols"), list):
