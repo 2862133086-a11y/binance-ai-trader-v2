@@ -215,16 +215,30 @@ def _atr_from_klines(klines, period):
 
 def _market_regime(klines, *, atr_period=14, trend_bars=20):
     """Past-only coarse regime label; no future observations are consulted."""
-    window = klines[-max(atr_period + 1, trend_bars + 1):]
-    atr = _atr_from_klines(window, min(atr_period, len(window)))
+    window = klines[-max(atr_period + 1, trend_bars + 1, 50):]
+    period = min(atr_period, len(window))
+    atr = _atr_from_klines(window, period)
     close = float(window[-1]["close"])
     prior = float(window[-min(trend_bars + 1, len(window))]["close"])
     displacement = close - prior
     if displacement > atr * 1.5:
-        return "trend_up"
-    if displacement < -atr * 1.5:
-        return "trend_down"
-    return "range"
+        trend = "trend_up"
+    elif displacement < -atr * 1.5:
+        trend = "trend_down"
+    else:
+        trend = "range"
+    current_atr_pct = atr / close if close > 0 else 0.0
+    historical_atr_pcts = []
+    for end in range(period, len(window) + 1):
+        sample = window[max(0, end - period - 1):end]
+        sample_atr = _atr_from_klines(sample, min(period, len(sample)))
+        sample_close = float(sample[-1]["close"])
+        if sample_close > 0:
+            historical_atr_pcts.append(sample_atr / sample_close)
+    baseline = sorted(historical_atr_pcts)
+    median_atr_pct = baseline[len(baseline) // 2] if baseline else current_atr_pct
+    volatility = "high_vol" if current_atr_pct > median_atr_pct * 1.25 else "low_vol"
+    return f"{trend}_{volatility}"
 
 
 def build_pattern_evaluation_rows(
