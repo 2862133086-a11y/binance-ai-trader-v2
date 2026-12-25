@@ -7,7 +7,7 @@ from backend.security.sqlite_filesystem import assert_local_sqlite_filesystem
 
 
 def _mountinfo(mountpoint: Path, fs_type: str) -> str:
-    escaped = str(mountpoint).replace("\\", r"\\134").replace(" ", r"\\040")
+    escaped = str(mountpoint).replace("\\", r"\134").replace(" ", r"\040")
     return f"36 25 0:32 / {escaped} rw,relatime - {fs_type} /dev/test rw"
 
 
