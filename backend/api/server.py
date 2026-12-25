@@ -195,14 +195,17 @@ def main():
         watchdog_stop.set()
         runtime.stop_event.set()
         if runtime_thread.ident is None:
-            if not runtime.shutdown_before_start():
+            try:
+                clean = runtime.shutdown_before_start()
+            finally:
                 funding_history_store.close()
+            if not clean:
                 raise SystemExit("API启动失败后模拟运行器资源未能安全释放")
         else:
             runtime_thread.join(timeout=15)
-        funding_history_store.close()
-        if runtime_thread.is_alive():
-            raise SystemExit("PaperTradingRuntime未能在15秒内正常停止")
+            funding_history_store.close()
+            if runtime_thread.is_alive():
+                raise SystemExit("PaperTradingRuntime未能在15秒内正常停止")
     if runtime_error:
         return 1
     return runtime_exit_code(runtime_result)
