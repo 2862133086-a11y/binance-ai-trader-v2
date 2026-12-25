@@ -307,6 +307,42 @@ class AggTradeArchiveStore:
             ).fetchall()
         return [dict(row) for row in rows]
 
+
+    def prune_before(self, cutoff_time_ms):
+        """删除过期公开成交；保留官方来源文件清单作为不可变导入证据。"""
+        if isinstance(cutoff_time_ms, bool) or not isinstance(cutoff_time_ms, int) or cutoff_time_ms <= 0:
+            raise ValueError("cutoff_time_ms必须是正的毫秒时间戳")
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            symbols = [
+                row["symbol"] for row in db.execute(
+                    "SELECT DISTINCT symbol FROM archived_agg_trades WHERE timestamp_ms < ?",
+                    (cutoff_time_ms,),
+                ).fetchall()
+            ]
+            cursor = db.execute(
+                "DELETE FROM archived_agg_trades WHERE timestamp_ms < ?",
+                (cutoff_time_ms,),
+            )
+            deleted = cursor.rowcount
+            for symbol in symbols:
+                first = db.execute(
+                    """SELECT trade_id FROM archived_agg_trades
+                       WHERE symbol=? ORDER BY trade_id LIMIT 1""",
+                    (symbol,),
+                ).fetchone()
+                if first is not None:
+                    db.execute(
+                        """UPDATE archived_agg_trades SET gap_before=0
+                           WHERE symbol=? AND trade_id=?""",
+                        (symbol, first["trade_id"]),
+                    )
+            db.commit()
+        return {
+            "deleted": deleted, "cutoff_time_ms": cutoff_time_ms,
+            "source_manifests_retained": True,
+        }
+
     def verify_integrity(self):
         checked = 0
         with self._connect() as db:
