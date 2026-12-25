@@ -12,7 +12,7 @@ from backend.risk.position_sizer import (
 
 MAX_RISK_LIMIT = 0.005
 MAX_POSITION_LIMIT = 0.20
-MAX_LEVERAGE_LIMIT = 5.0
+MAX_LEVERAGE_LIMIT = 3.0
 
 
 def _valid_number(value):
@@ -32,7 +32,7 @@ class RiskConfig:
 
     max_risk_per_trade: float = 0.005
     max_position_ratio: float = 0.20
-    max_leverage: float = 5.0
+    max_leverage: float = 3.0
 
     def __post_init__(self):
         if not _valid_number(self.max_risk_per_trade):
@@ -51,7 +51,7 @@ class RiskConfig:
             raise ValueError("最大仓位不能超过账户资金的20%")
 
         if not 0 < self.max_leverage <= MAX_LEVERAGE_LIMIT:
-            raise ValueError("最大杠杆不能超过5倍")
+            raise ValueError("项目最大杠杆不能超过3倍")
 
 
 def calculate_position_size(
@@ -168,7 +168,7 @@ def check_trade_risk(
 
 def check_leverage(
     leverage: float,
-    max_leverage: float = 5.0,
+    max_leverage: float = 3.0,
     config=None,
 ) -> bool:
     """检查杠杆是否在允许范围内。"""
