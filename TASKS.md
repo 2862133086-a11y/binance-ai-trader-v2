@@ -715,3 +715,10 @@
 - 市场守卫改为 session-aware：REGULAR 必须使用 REGULAR_MEDIAN_MARK，PRE_MARKET/AFTER_MARKET/OVERNIGHT/NO_TRADING 必须使用 OFF_HOURS_ORDERBOOK_EWMA；NO_TRADING 仍不代表永续合约停牌，默认策略只在 REGULAR 开新仓。
 - 新提交：bb86201（资金周期）、f951e84（周期测试）、f7821d5（时段价格模型）、c059d53（时段测试）、fb3c331（模式匹配测试）、a2dc546（测试 helper）。
 - 官方来源：Binance Support《What Is TradFi Perp and How to Trade on Binance?》（2026-10-16）https://www.binance.com/en/support/faq/detail/1b88e951ee42414396b0c3a86ba4be4f；Binance Academy 股票永续专页 https://www.binance.com/en/academy/articles/how-to-trade-stock-perpetual-contracts-on-binance。
+
+
+### 2026-12-25 — 费率币种匹配与最新资金周期
+- 风险模型接受每合约 4h/8h fundingInfo；资金费 cap/floor 按公开 fundingInfo 的具体值核验，且不得超出官方股票相关产品公布的 ±2% 范围。
+- 公开费率来源按结算币种区分：USDT 结算只能用 USDT fee schedule；USDC/USD1 等非 USDT 稳定币按 Binance FAQ 的 USDC fee schedule；无可靠费率时只允许显式保守模拟假设，不调用私有 USER_DATA commissionRate。
+- 新提交：7fb4fb1（费率币种守卫）、bb9d18e（费率币种测试）。
+- 最新 session-aware 价格模式和 4h/8h 资金周期改动已合并；当前 CI run 51794407267 仍 queued，后续本次费率币种改动待新 CI。
