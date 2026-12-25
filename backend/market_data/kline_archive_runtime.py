@@ -251,11 +251,22 @@ class KlineArchiveScheduler:
         }
 
     def run_once(self):
-        with activity_lease(
-            DEFAULT_ACTIVITY_LOCK_DATABASE,
-            "kline-archive-cycle",
-        ):
-            return self._run_once()
+        try:
+            with activity_lease(
+                DEFAULT_ACTIVITY_LOCK_DATABASE,
+                "kline-archive-cycle",
+            ):
+                return self._run_once()
+        except RuntimeError as error:
+            reason = str(error)
+            if "历史数据正在清理" in reason or "另一个历史数据清理任务正在运行" in reason:
+                return {
+                    "status": "blocked",
+                    "feeds": 0,
+                    "reports": [],
+                    "reason": reason,
+                }
+            raise
 
     def run_forever(self, *, max_cycles=None):
         if max_cycles is not None and (
