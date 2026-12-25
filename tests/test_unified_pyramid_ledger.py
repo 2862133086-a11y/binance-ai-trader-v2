@@ -37,7 +37,8 @@ def _setup(tmp_path, *, enabled=False, clock=1_800_000_000_000):
 
 def _fill(**changes):
     args = {
-        "position_id": "btc-position", "event_id": "pyr-event-1",
+        "position_id": "btc-position", "intent_id": "intent-1",
+        "intent_complete": True, "event_id": "pyr-event-1",
         "fill_id": "pyr-fill-1", "quantity": 0.1, "price": 110,
         "mark_price": 110, "proposed_stop_price": 100.5,
         "fee_quote": 0.01, "accrued_costs_quote": 0.01,
@@ -88,7 +89,7 @@ def test_conflicting_replay_stale_version_and_bad_stop_fail_closed(tmp_path):
         pyramid.apply_add_fill(**_fill(event_id="event-2", fill_id="fill-2"))
     pyramid.attest_portfolio_snapshot(snapshot_id="snap-2",
         expected_position_versions={"btc-position": 1}, now_ms=1_800_000_000_000)
-    second = pyramid.apply_add_fill(**_fill(event_id="event-2", fill_id="fill-2",
+    second = pyramid.apply_add_fill(**_fill(intent_id="intent-2", event_id="event-2", fill_id="fill-2",
         expected_version=1, portfolio_snapshot_id="snap-2", mark_price=120,
         price=120, proposed_stop_price=102.2, margin_increment_base=12))
     assert second["status"] == "success"
@@ -132,3 +133,34 @@ def test_restart_recovers_position_and_deduplicates_committed_fill(tmp_path):
     )
     assert reopened.get_position("btc-position")["version"] == 1
     assert reopened.apply_add_fill(**_fill())["status"] == "duplicate"
+
+
+
+def test_partial_fills_share_one_intent_and_cumulative_size_cap(tmp_path):
+    ledger, pyramid = _setup(tmp_path, enabled=True)
+    first = pyramid.apply_add_fill(**_fill(intent_complete=False))
+    assert first["status"] == "success"
+    assert first["position"]["add_count"] == 1
+    pyramid.attest_portfolio_snapshot(snapshot_id="partial-snap-2",
+        expected_position_versions={"btc-position": 1}, now_ms=1_800_000_000_000)
+    too_large = pyramid.apply_add_fill(**_fill(
+        event_id="partial-event-2", fill_id="partial-fill-2",
+        intent_complete=False, expected_version=1,
+        portfolio_snapshot_id="partial-snap-2", quantity=0.15,
+        price=110, mark_price=120, proposed_stop_price=102.2,
+    ))
+    assert too_large["reason"] == "add_size_exceeds_small_add_limit"
+    final_partial = pyramid.apply_add_fill(**_fill(
+        event_id="partial-event-3", fill_id="partial-fill-3",
+        intent_complete=True, expected_version=1,
+        portfolio_snapshot_id="partial-snap-2", quantity=0.1,
+        price=120, mark_price=120, proposed_stop_price=102.2,
+    ))
+    assert final_partial["status"] == "success"
+    assert final_partial["position"]["add_count"] == 1
+    with ledger._connect() as db:
+        intent = db.execute(
+            "SELECT cumulative_notional,status FROM portfolio_trend_pyramid_intents WHERE intent_id='intent-1'"
+        ).fetchone()
+    assert intent["cumulative_notional"] == pytest.approx(23.0)
+    assert intent["status"] == "completed"
