@@ -113,7 +113,7 @@ jobs:
             --entrypoint python binance-ai-trader-v2:ci \
             -c "import os, importlib.metadata as md; assert os.getuid() == 10001; assert not any(d.metadata.get('Name', '').lower() in {'setuptools', 'pip'} for d in md.distributions()); from backend.strategy.altcoin_monitor import run_monitor; print('container smoke test passed')"
 
-      - name: 扫描容器镜像高危漏洞（先报告、不阻断）
+      - name: 扫描容器镜像高危漏洞（阻断门槛）
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: binance-ai-trader-v2:ci
