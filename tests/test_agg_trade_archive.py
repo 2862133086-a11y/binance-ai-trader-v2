@@ -1,0 +1,114 @@
+import json
+
+import pytest
+
+from backend.market_data.agg_trade_archive import AggTradeArchiveStore
+from backend.market_data.binance_agg_trade_websocket import BinanceAggTradeArchiveStream
+
+
+def _event(trade_id, timestamp=None, price="100"):
+    return {
+        "e": "aggTrade", "E": timestamp or 1_700_000_000_000 + trade_id,
+        "s": "BTCUSDT", "a": trade_id, "p": price, "q": "0.1",
+        "f": trade_id, "l": trade_id, "T": timestamp or 1_700_000_000_000 + trade_id,
+        "m": False, "M": True,
+    }
+
+
+def test_agg_trade_archive_is_idempotent_and_marks_id_gaps(tmp_path):
+    store = AggTradeArchiveStore(tmp_path / "trades.sqlite3")
+    first = store.append_events([_event(10), _event(11)])
+    assert first["inserted"] == 2
+    gap = store.append_events([_event(14)])
+    assert gap["id_gap_count"] == 1
+    assert gap["id_gap_ranges"] == [[11, 14]]
+    duplicate = store.append_events([_event(14)])
+    assert duplicate["duplicates"] == 1
+    assert store.latest_trade_id("BTCUSDT") == 14
+    assert store.verify_integrity()["valid"] is True
+    assert store.query_events("BTCUSDT")[-1]["gap_before"] is True
+
+
+def test_agg_trade_archive_rejects_conflicts_and_out_of_order_batch(tmp_path):
+    store = AggTradeArchiveStore(tmp_path / "trades.sqlite3")
+    store.append_events([_event(10)])
+    with pytest.raises(ValueError, match="冲突"):
+        store.append_events([_event(10, price="101")])
+    with pytest.raises(ValueError, match="倒退"):
+        store.append_events([_event(12), _event(11)])
+
+
+def test_stream_automatically_rest_backfills_gap_before_persisting_live_event(tmp_path):
+    store = AggTradeArchiveStore(tmp_path / "trades.sqlite3")
+    store.append_events([_event(10)])
+    gaps = []
+
+    class FakeApp:
+        def __init__(self, url, **callbacks):
+            self.callbacks = callbacks
+            self.url = url
+
+        def run_forever(self, **kwargs):
+            self.callbacks["on_open"](self)
+            self.callbacks["on_message"](self, json.dumps({"stream": "btcusdt@aggTrade", "data": _event(13)}))
+
+        def close(self):
+            pass
+
+    def history_fetcher(symbol, **kwargs):
+        assert symbol == "BTCUSDT"
+        assert kwargs["from_id"] == 11
+        return {
+            "status": "success",
+            "events": [
+                {
+                    "symbol": "BTCUSDT", "trade_id": 11,
+                    "timestamp_ms": 1_700_000_000_011,
+                    "price": "100", "quantity": "0.1",
+                    "buyer_is_maker": False,
+                },
+                {
+                    "symbol": "BTCUSDT", "trade_id": 12,
+                    "timestamp_ms": 1_700_000_000_012,
+                    "price": "100", "quantity": "0.1",
+                    "buyer_is_maker": False,
+                },
+            ],
+        }
+
+    stream = BinanceAggTradeArchiveStream(
+        ["BTCUSDT"], store=store, on_gap=gaps.append,
+        websocket_app_factory=FakeApp, history_fetcher=history_fetcher,
+    )
+    result = stream.run_forever(max_connections=1)
+    assert result["connections"] == 1
+    assert store.latest_trade_id("BTCUSDT") == 13
+    assert gaps == []
+    assert store.verify_integrity()["valid"] is True
+
+
+def test_stream_marks_unreconciled_gap_when_rest_history_unavailable(tmp_path):
+    store = AggTradeArchiveStore(tmp_path / "trades.sqlite3")
+    store.append_events([_event(10)])
+    gaps = []
+
+    class FakeApp:
+        def __init__(self, url, **callbacks):
+            self.callbacks = callbacks
+
+        def run_forever(self, **kwargs):
+            self.callbacks["on_message"](self, json.dumps({"data": _event(13)}))
+
+        def close(self):
+            pass
+
+    stream = BinanceAggTradeArchiveStream(
+        ["BTCUSDT"], store=store, on_gap=gaps.append,
+        websocket_app_factory=FakeApp,
+        history_fetcher=lambda *args, **kwargs: {"status": "empty", "events": []},
+    )
+    stream.run_forever(max_connections=1)
+    assert len(gaps) == 1
+    assert gaps[0]["previous_trade_id"] == 10
+    assert gaps[0]["current_trade_id"] == 13
+    assert store.query_events("BTCUSDT")[-1]["gap_before"] is True
