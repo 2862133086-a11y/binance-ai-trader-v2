@@ -697,15 +697,26 @@ class FundingArbitrageExecutionCoordinator:
             spot_filled_quantity=spot_fill["filled_quantity"],
             perpetual_filled_quantity=perpetual_fill["filled_quantity"],
         )
+        quantity_denominator = max(
+            spot_fill["filled_quantity"], perpetual_fill["filled_quantity"]
+        )
+        remaining_mismatch = (
+            abs(spot_fill["filled_quantity"] - perpetual_fill["filled_quantity"])
+            / quantity_denominator
+            if quantity_denominator > 0 else 0.0
+        )
         return {
             **result,
             "spot_fill": spot_fill,
             "perpetual_fill": perpetual_fill,
             "execution_source": "latency_aware_order_book_stress_simulation_with_bounded_repair",
+            "repair_policy": "underfilled_leg_first",
+            "max_repair_attempts": max_repair_attempts,
             "repair_attempts": repair_attempts,
             "repair_attempt_count": len(repair_attempts),
+            "repair_remaining_mismatch_percent": remaining_mismatch * 100,
             "repair_exhausted": bool(repair_attempts) and (
-                result.get("status") != "opened"
+                remaining_mismatch > self.max_leg_mismatch_percent
             ),
         }
 
