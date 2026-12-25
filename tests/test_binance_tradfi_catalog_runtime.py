@@ -102,6 +102,11 @@ def test_catalog_refresh_systemd_service_is_public_read_only_and_hardened():
 
 def test_sanitized_live_fixture_is_deterministic_and_contains_only_public_fields():
     payload = {
+        "serverTime": 1800000000000,
+        "timezone": "UTC",
+        "rateLimits": [],
+        "exchangeFilters": [],
+        "assets": [],
         "symbols": [{
             "symbol": "NVDAUSDT",
             "contractType": "PERPETUAL",
@@ -147,6 +152,11 @@ def test_sanitized_fixture_rejects_missing_symbols_and_invalid_timestamp():
 
 def test_capture_sanitized_fixture_writes_atomic_reproducible_public_response(tmp_path):
     payload = {
+        "serverTime": 1800000000000,
+        "timezone": "UTC",
+        "rateLimits": [],
+        "exchangeFilters": [],
+        "assets": [],
         "symbols": [{
             "symbol": "MSTRUSDT",
             "contractType": "TRADIFI_PERPETUAL",
