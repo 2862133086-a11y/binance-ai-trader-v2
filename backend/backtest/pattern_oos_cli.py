@@ -99,14 +99,40 @@ def build_parser():
 def run(args):
     symbol = args.symbol.strip().upper()
     store = KlineArchiveStore(args.database)
-    klines = store.query_klines(
-        args.market, symbol, args.interval, limit=args.limit
-    )
+    coverage_rows = store.coverage(args.market, symbol, args.interval)
+    if not coverage_rows:
+        raise ValueError("本地归档没有该市场/交易对/周期的数据")
+    coverage = coverage_rows[0]
+    cursor = coverage["first_open_time"]
+    final_close_time = coverage["last_close_time"]
+    klines = []
+    while cursor <= final_close_time:
+        page = store.query_klines(
+            args.market, symbol, args.interval,
+            start_time_ms=cursor, end_time_ms=final_close_time,
+            limit=args.limit,
+        )
+        if not page:
+            break
+        klines.extend(page)
+        if len(klines) > 500_000:
+            raise ValueError("两年样本超过研究引擎50万行上限，请使用更高周期分批研究")
+        next_cursor = page[-1]["open_time"] + 1
+        if next_cursor <= cursor:
+            raise ValueError("历史K线分页游标没有前进")
+        cursor = next_cursor
+        if len(page) < args.limit:
+            break
     if len(klines) < args.min_train + args.lookahead_bars + 50:
         raise ValueError("本地归档样本不足，无法进行可靠的时间顺序样本外验证")
     coverage_ms = klines[-1]["close_time"] - klines[0]["open_time"]
     if coverage_ms < TWO_YEARS_MS:
         raise ValueError("本地K线归档不足最近两年，拒绝生成正式验证报告")
+    gaps = store.find_gaps(args.market, symbol, args.interval, max_gaps=100_000)
+    if gaps:
+        raise ValueError(
+            f"最近两年历史K线存在{len(gaps)}个或更多周期缺口，拒绝生成无缺口正式验证报告"
+        )
     patterns = sorted(SUPPORTED_PATTERNS) if args.pattern == "all" else [args.pattern]
     reports = []
     for pattern in patterns:
@@ -133,6 +159,8 @@ def run(args):
             "first_open_time_ms": klines[0]["open_time"],
             "last_close_time_ms": klines[-1]["close_time"],
             "coverage_days": round(coverage_ms / 86_400_000, 2),
+            "pagination_complete": True,
+            "continuous_interval_gaps": 0,
         }
         result["label_definition"] = {
             "event_detection": (
