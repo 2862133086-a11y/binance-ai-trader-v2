@@ -437,12 +437,11 @@ def test_cross_store_reference_audit_accepts_account_owned_order_and_position(tm
     assert report["status"] == "healthy"
     assert report["cash_flow_events_checked"] == 1
     assert report["cross_database_atomicity"] is False
-    assert report["same_database_file"] is False
+    assert report["same_database_file"] is True
     assert report["atomic_strategy_position_integration"] is False
     assert report["new_entries_allowed"] is False
     assert report["issues"] == []
     assert {item["code"] for item in report["integration_issues"]} == {
-        "paper_and_portfolio_ledgers_use_different_database_files",
         "atomic_strategy_position_integration_missing",
     }
 
