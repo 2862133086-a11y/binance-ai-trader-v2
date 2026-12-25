@@ -5,16 +5,16 @@ After=network-online.target
 
 [Service]
 Type=simple
-User=binance-trader
-Group=binance-trader
+User=binance-funding-research
+Group=binance-funding-research
 WorkingDirectory=/opt/binance-ai-trader-v2
-EnvironmentFile=/etc/binance-ai-trader/paper-runtime.env
-Environment=FUNDING_RESEARCH_DB_PATH=/var/lib/binance-ai-trader/funding_arbitrage_history.sqlite3
+EnvironmentFile=/etc/binance-ai-trader/funding-research.env
+Environment=FUNDING_RESEARCH_DB_PATH=/var/lib/binance-funding-research/funding_arbitrage_history.sqlite3
 Environment=PYTHONUNBUFFERED=1
 Environment=PYTHONDONTWRITEBYTECODE=1
-StateDirectory=binance-ai-trader
-StateDirectoryMode=0700
-UMask=0077
+StateDirectory=binance-funding-research
+StateDirectoryMode=0770
+UMask=0007
 ExecStart=/opt/binance-ai-trader-v2/.venv/bin/python -m backend.strategy.funding_research_runtime
 Restart=on-failure
 RestartSec=30
@@ -30,7 +30,7 @@ ProtectControlGroups=true
 RestrictSUIDSGID=true
 LockPersonality=true
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
-ReadWritePaths=/var/lib/binance-ai-trader
+ReadWritePaths=/var/lib/binance-funding-research
 
 [Install]
 WantedBy=multi-user.target
