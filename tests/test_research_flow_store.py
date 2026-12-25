@@ -1,6 +1,8 @@
 import pytest
 
-from backend.market_data.research_flow_sources import normalize_liquidation_event
+from backend.market_data.research_flow_sources import (
+    normalize_liquidation_event, normalize_wallet_attribution,
+)
 from backend.market_data.research_flow_store import ResearchFlowObservationStore
 
 
@@ -49,3 +51,19 @@ def test_store_records_are_immutable_and_query_is_bounded(tmp_path):
             db.execute("DELETE FROM research_flow_observations")
     with pytest.raises(ValueError, match="limit"):
         store.query(limit=5001)
+
+
+
+def test_wallet_attribution_can_be_persisted_with_provider_provenance(tmp_path):
+    store = ResearchFlowObservationStore(tmp_path / "flows.sqlite3")
+    record = normalize_wallet_attribution(
+        provider_id="whale_alert", address="0x" + "1" * 40,
+        label="Example Exchange", category="exchange", confidence=0.8,
+        label_as_of_ms=1_800_000_000_000,
+        observed_at_ms=1_800_000_000_100,
+        source_url="https://leviathan.whale-alert.io/v1/status",
+    )
+    assert store.append(record)["status"] == "stored"
+    loaded = store.query(record_type="wallet_attribution")
+    assert loaded[0]["attribution_is_fact"] is False
+    assert loaded[0]["requires_cross_source_confirmation"] is True
