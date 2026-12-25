@@ -173,3 +173,45 @@ def test_state_rejects_symbols_outside_explicit_allowlist():
         state.snapshot("MSTRUSDT")
     with pytest.raises(ValueError):
         state.ingest_mark_price(mark_event(s="MSTRUSDT"))
+
+
+def test_runtime_builds_exact_routed_urls_and_dispatches_combined_events():
+    from json import dumps
+
+    from backend.market_data.binance_tradfi_market_data import TradFiWebSocketRuntime
+
+    runtime = TradFiWebSocketRuntime(["NVDAUSDT"])
+    assert runtime._url("market") == (
+        "wss://fstream.binance.com/market/stream"
+        "?streams=tradingSession/nvdausdt@markPrice@1s"
+    )
+    assert runtime._url("public") == (
+        "wss://fstream.binance.com/public/stream"
+        "?streams=nvdausdt@bookTicker"
+    )
+
+    runtime.state.set_connected("market", True)
+    runtime.state.set_connected("public", True)
+    assert runtime._dispatch_message(
+        "market", dumps({"stream": "nvdausdt@markPrice@1s", "data": mark_event()}),
+    ) is True
+    assert runtime._dispatch_message(
+        "public", dumps({"stream": "nvdausdt@bookTicker", "data": book_event()}),
+    ) is True
+    assert runtime._dispatch_message(
+        "market", dumps({"stream": "tradingSession", "data": session_event()}),
+    ) is True
+    assert runtime.state.snapshot("NVDAUSDT")["ready"] is True
+
+
+def test_runtime_ignores_wrong_channel_invalid_json_and_unknown_events():
+    from json import dumps
+
+    from backend.market_data.binance_tradfi_market_data import TradFiWebSocketRuntime
+
+    runtime = TradFiWebSocketRuntime(["NVDAUSDT"])
+    assert runtime._dispatch_message("market", "not-json") is False
+    assert runtime._dispatch_message("market", dumps({"data": book_event()})) is False
+    assert runtime._dispatch_message("public", dumps({"data": mark_event()})) is False
+    with pytest.raises(ValueError):
+        runtime._url("private")
