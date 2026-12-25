@@ -1,4 +1,5 @@
 """Tests for the single-account multi-currency paper cash ledger."""
+import sqlite3
 from decimal import Decimal
 
 import pytest
@@ -21,6 +22,32 @@ def test_initial_capital_is_one_200_usdt_account_and_no_usd(tmp_path):
         "USDT": {"balance": "200", "reserved": "0", "available": "200"}
     }
     assert state["paper_only"] is True
+
+
+def test_refuses_to_initialize_over_orphaned_financial_history(tmp_path):
+    database = tmp_path / "orphaned-portfolio.sqlite3"
+    with sqlite3.connect(database) as db:
+        db.execute("""
+            CREATE TABLE portfolio_events (
+                event_id TEXT PRIMARY KEY,
+                event_type TEXT NOT NULL,
+                payload_hash TEXT NOT NULL,
+                payload_json TEXT NOT NULL,
+                created_at_ms INTEGER NOT NULL
+            )
+        """)
+        db.execute(
+            "INSERT INTO portfolio_events VALUES(?,?,?,?,?)",
+            ("legacy-event", "cash_flow", "hash", '{"amount":"-1"}', 1),
+        )
+
+    with pytest.raises(ValueError, match="explicit migration and reconciliation"):
+        UnifiedPaperPortfolioLedger(database)
+
+    with sqlite3.connect(database) as db:
+        assert db.execute("SELECT COUNT(*) FROM portfolio_events").fetchone()[0] == 1
+        assert db.execute("SELECT COUNT(*) FROM portfolio_identity").fetchone()[0] == 0
+        assert db.execute("SELECT COUNT(*) FROM portfolio_cash").fetchone()[0] == 0
 
 
 def test_rejects_second_account_identity_for_same_database(tmp_path):
