@@ -171,7 +171,7 @@ def test_public_archive_and_funding_research_services_are_isolated_from_paper_ac
     api = Path("deploy/systemd/binance-paper-api.service").read_text()
     assert "User=binance-funding-research" in research
     assert "EnvironmentFile=/etc/binance-ai-trader/funding-research.env" in research
-    assert "StateDirectoryMode=0770" in research
+    assert "StateDirectoryMode=2770" in research
     assert "UMask=0007" in research
     assert "ReadWritePaths=/var/lib/binance-funding-research" in research
     assert "SupplementaryGroups=binance-funding-research" in api
