@@ -9,11 +9,12 @@ from backend.backtest.funding_arbitrage_backtest import (
 
 
 def _valid_number(value):
-    return (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and math.isfinite(float(value))
-    )
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(float(value))
+    except (TypeError, ValueError, OverflowError):
+        return False
 
 
 def _parameter_combinations(parameter_grid, defaults):
@@ -235,19 +236,27 @@ def run_funding_arbitrage_walk_forward_sensitivity(
         total_wins = sum(
             item["out_of_sample"]["winning_trades"] for item in rows
         )
+        try:
+            mean_return = math.fsum(test_returns) / len(test_returns)
+            return_stddev = statistics.pstdev(test_returns)
+            total_out_of_sample_net = math.fsum(
+                item["out_of_sample"]["net_profit_usdt"] for item in rows
+            )
+        except (ArithmeticError, ValueError, OverflowError):
+            raise ValueError("样本外汇总统计计算异常") from None
+        if not all(math.isfinite(value) for value in (
+            mean_return, return_stddev, total_out_of_sample_net,
+        )):
+            raise ValueError("样本外汇总统计结果无效")
         summary_rows.append({
             "parameter_id": combination["parameter_id"],
             "parameters": combination["parameters"],
             "fold_count": len(rows),
-            "mean_out_of_sample_return_percent": round(
-                statistics.mean(test_returns), 8
-            ),
+            "mean_out_of_sample_return_percent": round(mean_return, 8),
             "median_out_of_sample_return_percent": round(
                 statistics.median(test_returns), 8
             ),
-            "return_standard_deviation_percent": round(
-                statistics.pstdev(test_returns), 8
-            ),
+            "return_standard_deviation_percent": round(return_stddev, 8),
             "worst_out_of_sample_drawdown_percent": round(
                 max(test_drawdowns), 8
             ),
@@ -256,8 +265,7 @@ def run_funding_arbitrage_walk_forward_sensitivity(
                 total_wins / total_trades * 100, 8
             ) if total_trades else 0.0,
             "total_out_of_sample_net_profit_usdt": round(
-                sum(item["out_of_sample"]["net_profit_usdt"] for item in rows),
-                8,
+                total_out_of_sample_net, 8
             ),
         })
 
