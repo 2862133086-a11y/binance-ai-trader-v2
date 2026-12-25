@@ -55,6 +55,27 @@ class FundingArbitrageUnifiedLedger:
             "paper_only": True,
         }
 
+
+    def reserve_pair_entry(
+        self, *, reservation_event_id: str, pair_event_id: str,
+        reservation_id: str, pair_id: str, symbol: str, amount,
+        max_leg_mismatch="0.01",
+    ):
+        """Atomically reserve shared funds and create the durable pair intent."""
+        readiness = self.get_execution_readiness()
+        if not readiness["new_entries_allowed"]:
+            raise RuntimeError("unified ledger reconciliation required; arbitrage entry blocked")
+        return self.ledger.reserve_arbitrage_pair(
+            self._identifier(reservation_event_id, "reservation_event_id"),
+            self._identifier(pair_event_id, "pair_event_id"),
+            reservation_id=self._identifier(reservation_id, "reservation_id"),
+            pair_id=self._identifier(pair_id, "pair_id"),
+            symbol=self._identifier(symbol, "symbol"),
+            amount=amount,
+            currency=self.currency,
+            max_leg_mismatch=max_leg_mismatch,
+        )
+
     def reserve_entry(self, *, event_id: str, reservation_id: str, amount):
         """Reserve shared account cash only after a healthy-ledger audit."""
         readiness = self.get_execution_readiness()
