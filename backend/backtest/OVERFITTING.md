@@ -84,3 +84,8 @@ point yet.
 
 此集成使用Walk-forward折收益作为周期样本，因此DSR的统计解释受折长、折间相关性和折收益定义影响。流水线不自动挑选策略、修改风险限制、晋级或部署；所有统计诊断仍需结合候选全集、成本净额、独立样本和人工审批解释。
 
+### 当前流水线的试验家族边界
+
+- Walk-forward流水线当前将`effective_trials`设为本次提交运行的策略版本数量，并在报告中标记`effective_trials_scope=strategy_versions_in_current_pipeline_run_only`。它不代表完整研究历史中的所有调参/策略尝试，历史未登记尝试可能使DSR显著性被高估。
+- Holm校正家族明确标记为本次流水线提交的全部策略版本（`family_scope=all_strategy_versions_in_current_pipeline_run`），不是所有历史实验的完整全局检验家族。只有将所有探索性尝试纳入统一实验登记后，才能扩大该家族范围。
+- PBO报告标记输入来自非重叠Walk-forward样本外折收益（`input_scope=non_overlapping_walk_forward_oos_fold_returns`）。这与经典CSCV对完整、等长、同一候选池时间切片的使用存在解释差异；不能把当前结果视为已经消除数据挖掘或幸存者偏差。
