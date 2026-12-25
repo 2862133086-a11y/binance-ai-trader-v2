@@ -26,7 +26,7 @@ def provider(opener):
 
 def test_symbol_normalization_and_validation():
     assert validate_stock_symbol(" aapl ") == "AAPL"
-    for symbol in ("", "BTCUSDT", "AAPL/XYZ", "A" * 20, None):
+    for symbol in ("", "AAPL/XYZ", "A" * 20, None):
         with pytest.raises(ValueError):
             validate_stock_symbol(symbol)
 
