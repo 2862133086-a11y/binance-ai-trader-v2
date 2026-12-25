@@ -17,7 +17,7 @@ from typing import Any
 
 
 _CURRENCY = re.compile(r"^[A-Z]{3,10}$")
-_ASSET_CLASSES = {"crypto", "us_equity"}
+_ASSET_CLASSES = {"crypto", "us_equity_perp"}
 
 
 def _decimal(value: Any, field: str, *, positive: bool = False, nonnegative: bool = False) -> Decimal:
@@ -119,7 +119,7 @@ class UnifiedPaperPortfolioLedger:
                 );
                 CREATE TABLE IF NOT EXISTS portfolio_reservations (
                     reservation_id TEXT PRIMARY KEY,
-                    asset_class TEXT NOT NULL CHECK(asset_class IN ('crypto','us_equity')),
+                    asset_class TEXT NOT NULL CHECK(asset_class IN ('crypto','us_equity','us_equity_perp')),
                     currency TEXT NOT NULL,
                     amount TEXT NOT NULL,
                     remaining TEXT NOT NULL,
@@ -329,7 +329,7 @@ class UnifiedPaperPortfolioLedger:
             raise ValueError("reservation_id is invalid")
         reservation_id = reservation_id.strip()
         if asset_class not in _ASSET_CLASSES:
-            raise ValueError("asset_class must be crypto or us_equity")
+            raise ValueError("asset_class must be crypto or us_equity_perp")
         currency = _currency(currency, "currency")
         value = _decimal(amount, "amount", positive=True)
         payload = {
