@@ -294,6 +294,7 @@ class StrategyResearchQueue:
         *,
         approved_by,
         strategy_id,
+        baseline_version,
         candidate_version,
         dataset_sha256,
         price_market,
@@ -307,15 +308,22 @@ class StrategyResearchQueue:
         if not isinstance(strategy_id, str) or not _STRATEGY_ID.fullmatch(strategy_id):
             raise ValueError("strategy_id无效")
         if (
+            isinstance(baseline_version, bool)
+            or not isinstance(baseline_version, int)
+            or baseline_version <= 0
+        ):
+            raise ValueError("baseline_version必须是正整数")
+        if (
             isinstance(candidate_version, bool)
             or not isinstance(candidate_version, int)
             or candidate_version <= 0
+            or candidate_version == baseline_version
         ):
-            raise ValueError("candidate_version必须是正整数")
+            raise ValueError("candidate_version必须是不同于baseline的正整数")
         if not isinstance(dataset_sha256, str) or not _SHA256.fullmatch(dataset_sha256):
             raise ValueError("dataset_sha256无效")
-        if not isinstance(price_market, str) or price_market not in {"spot", "perpetual"}:
-            raise ValueError("price_market必须是spot或perpetual")
+        if price_market != "spot":
+            raise ValueError("通用研究回测目前仅支持spot；perpetual需专用保证金模型")
         if (
             not isinstance(approval_note, str)
             or not approval_note.strip()
@@ -324,14 +332,19 @@ class StrategyResearchQueue:
             raise ValueError("approval_note必须是1到1000字符的非空审批理由")
         if strategy_registry is None or dataset_store is None:
             raise ValueError("审批必须提供策略注册表和数据集存储")
+        baseline = strategy_registry.get_version(strategy_id, baseline_version)
+        if baseline is None:
+            raise ValueError("审批引用的基线策略版本不存在")
         version = strategy_registry.get_version(strategy_id, candidate_version)
         if version is None:
-            raise ValueError("审批引用的策略版本不存在")
+            raise ValueError("审批引用的候选策略版本不存在")
         dataset = dataset_store.load(dataset_sha256)
         if dataset is None:
             raise ValueError("审批引用的数据集版本不存在或哈希无效")
         approval = {
             "strategy_id": strategy_id,
+            "baseline_version": baseline_version,
+            "baseline_strategy_config_sha256": baseline["config_sha256"],
             "candidate_version": candidate_version,
             "strategy_config_sha256": version["config_sha256"],
             "dataset_sha256": dataset_sha256,
@@ -464,11 +477,14 @@ class StrategyResearchQueue:
             approval = json.loads(row["approval_json"])
             if (
                 result.get("strategy_id") != approval["strategy_id"]
+                or result.get("baseline_version") != approval["baseline_version"]
+                or result.get("baseline_strategy_config_sha256")
+                != approval["baseline_strategy_config_sha256"]
                 or result.get("strategy_version") != approval["candidate_version"]
                 or result.get("strategy_config_sha256") != approval["strategy_config_sha256"]
                 or result.get("price_market") != approval["price_market"]
             ):
-                raise ValueError("回测结果策略版本或行情市场与审批内容不一致")
+                raise ValueError("回测结果基线/候选策略版本或行情市场与审批内容不一致")
             experiment_ids = result.get("experiment_ids")
             if (
                 not isinstance(experiment_ids, list)
