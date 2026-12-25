@@ -38,16 +38,16 @@
 1. **管理员身份不可由请求头伪造**：此前暂停、恢复和紧急模拟平仓使用共享管理员密钥并直接信任客户端提供的 X-Operator-ID，调用者可伪造审计操作者。现新增 PAPER_ADMIN_OPERATOR_KEYS；配置时每个管理员使用独立Bearer凭据，身份由服务端映射。为兼容旧部署，未配置映射时仍可使用共享管理员密钥，但审计身份统一记录为 admin，不采信请求头。
 2. **API启动失败不遗留模拟运行线程或账户租约**：此前PaperTradingRuntime线程可能在后续控制面/服务器配置失败前启动，且运行器构造失败可能遗留已取得的租约。现将服务器配置验证前置；线程未启动时调用shutdown_before_start关闭WebSocket和PaperTradingService，运行器构造中途失败也会尝试关闭服务释放租约。
 3. **两年历史清理权限隔离**：K线/aggTrade、借币、资金费历史由不同权限边界清理；清理服务不联网、只允许访问各自数据目录；模拟账户、订单、风险/告警审计和策略审批记录保留。
-4. **公开数据服务与模拟账户隔离**：K线/aggTrade归档改用binance-market-archive专用用户和目录，不再与Paper Runtime共享binance-trader身份/可写状态目录；资金费研究改用binance-funding-research专用用户/目录，Paper API只通过专用组访问研究数据库。
+4. **公开数据服务与模拟账户隔离**：K线/aggTrade归档改用binance-market-archive专用用户和目录，不再与Paper Runtime共享binance-trader身份/可写状态目录；资金费研究改用binance-funding-research专用用户/目录，Paper API只通过专用组访问研究数据库。借币历史清理、行情归档清理和资金费历史清理也拆分为不同权限服务。
 
 ### 自动化检查证据
-- GitHub Actions run #51731129595（SHA `f37072de`）：2333项测试通过，1条既有警告；Ruff基础静态检查与核心风控/执行模块覆盖率门槛通过。
+- GitHub Actions run #51732139657（SHA `c843d2f0`）：2335项测试通过，1条既有警告；Ruff基础静态检查与核心风控/执行模块覆盖率门槛通过。
 - 同一run：pip-audit输出“No known vulnerabilities found”；CycloneDX SBOM生成并上传成功。
 - 同一run：容器构建、非root/只读容器检查和CRITICAL/HIGH漏洞阻断扫描工作流通过，SARIF报告已上传。
 - 早期身份修复提交曾因旧测试断言失败；已根据失败日志修正兼容行为，并由上述最新完整run重新通过。不能将早期失败run描述为通过。
 
 - **生产账户租约**：普通模拟运行与API systemd模板现在强制设置 `PAPER_REQUIRE_ACCOUNT_LEASE=true`，并有静态配置测试；这只保护同机共享SQLite文件，不构成跨主机分布式锁。
-- **Git历史密钥扫描**：已在CI加入固定提交SHA的Gitleaks动作，并执行无提交范围限制的全历史扫描。首次全历史扫描使用Gitleaks 8.24.3，发现一个测试文件中的订单ID字符串误报（非凭证）；已将当前测试值改为非密钥样式，并仅对该历史提交/文件/规则/行添加精确fingerprint忽略项。修正后CI run #51730675709（SHA `2584bab5`）扫描2496个提交，结果 `no leaks found`。升级后的Node 24 Gitleaks Action v3 + CLI 8.30.1在同一run扫描2509个提交，Gitleaks job通过且输出 `no leaks found`；该run的test与docker-build job也全部成功，整体workflow结论为success。
+- **Git历史密钥扫描**：已在CI加入固定提交SHA的Gitleaks动作，并执行无提交范围限制的全历史扫描。首次全历史扫描使用Gitleaks 8.24.3，发现一个测试文件中的订单ID字符串误报（非凭证）；已将当前测试值改为非密钥样式，并仅对该历史提交/文件/规则/行添加精确fingerprint忽略项。修正后CI run #51730675709（SHA `2584bab5`）扫描2496个提交，结果 `no leaks found`。升级后的Node 24 Gitleaks Action v3 + CLI 8.30.1在run #51732139657扫描2537个提交，Gitleaks job通过且输出 `no leaks found`；该run的test与docker-build job也全部成功，整体workflow结论为success。
 
 ### 尚未完成的安全验证
 - Gitleaks全历史扫描已覆盖当前Git可访问历史的2509个提交并未发现匹配规则的泄露；这不能证明所有类型的秘密都能被规则识别，仍需持续扫描并在发现真实凭证时立即撤销轮换。
