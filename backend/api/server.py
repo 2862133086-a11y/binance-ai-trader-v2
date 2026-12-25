@@ -29,6 +29,18 @@ from backend.trading.paper_runtime import (
 LOGGER = logging.getLogger("backend.api.server")
 
 
+def _safe_runtime_result(result):
+    """Strip internal exception strings before returning runtime state to API clients."""
+    if not isinstance(result, dict):
+        return {"status": "runtime_error", "mode": "paper_only", "error_code": "InvalidRuntimeResult"}
+    safe = dict(result)
+    for field in ("background_error", "runtime_error"):
+        detail = safe.pop(field, None)
+        if detail:
+            safe[f"{field}_code"] = "RuntimeError"
+    return safe
+
+
 def _runtime_error_status(error_code, active_strategy):
     """Return a non-sensitive public status; never serialize exception text."""
     if not isinstance(error_code, str) or not error_code.isascii() or not error_code.isidentifier():
@@ -141,7 +153,7 @@ def main():
                 runtime_error["error_code"], runtime.active_strategy
             )
         if runtime_result:
-            return runtime_result
+            return _safe_runtime_result(runtime_result)
         return runtime.status_snapshot()
 
     hosts = [
