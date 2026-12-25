@@ -745,3 +745,143 @@ class UnifiedPaperPortfolioLedger:
                 (str(new_remaining), "released" if new_remaining == 0 else "open", reservation_id),
             )
         return {"status": "released", "event_id": event_id, **payload, "paper_only": True}
+
+
+    def audit_integrity(self) -> dict:
+        """Read-only consistency audit for cash, reservations and arbitrage pairs.
+
+        The audit never repairs or mutates account state. Any finding is returned
+        as a blocker so callers can pause new paper entries pending reconciliation.
+        """
+        from collections import defaultdict
+
+        issues = []
+        with self._connect() as db:
+            cash_rows = db.execute(
+                "SELECT currency,balance,reserved FROM portfolio_cash ORDER BY currency"
+            ).fetchall()
+            reservation_rows = db.execute(
+                "SELECT reservation_id,asset_class,currency,amount,remaining,status "
+                "FROM portfolio_reservations ORDER BY reservation_id"
+            ).fetchall()
+            pair_rows = db.execute(
+                "SELECT pair_id,reservation_id,spot_filled,perpetual_filled,status "
+                "FROM portfolio_arbitrage_pairs ORDER BY pair_id"
+            ).fetchall()
+
+            reserved_by_currency = defaultdict(Decimal)
+            reservations_by_id = {}
+            for row in reservation_rows:
+                item = dict(row)
+                reservations_by_id[item["reservation_id"]] = item
+                try:
+                    amount = Decimal(item["amount"])
+                    remaining = Decimal(item["remaining"])
+                    if not amount.is_finite() or not remaining.is_finite():
+                        raise InvalidOperation
+                    if amount <= 0 or remaining < 0 or remaining > amount:
+                        issues.append({
+                            "code": "reservation_amount_invalid",
+                            "reference": item["reservation_id"],
+                        })
+                    if item["status"] == "open":
+                        if remaining <= 0:
+                            issues.append({
+                                "code": "open_reservation_without_remaining",
+                                "reference": item["reservation_id"],
+                            })
+                        reserved_by_currency[item["currency"]] += remaining
+                    elif item["status"] in {"released", "consumed"} and remaining != 0:
+                        issues.append({
+                            "code": "closed_reservation_has_remaining",
+                            "reference": item["reservation_id"],
+                        })
+                    elif item["status"] not in {"open", "released", "consumed"}:
+                        issues.append({
+                            "code": "reservation_status_invalid",
+                            "reference": item["reservation_id"],
+                        })
+                except (InvalidOperation, ValueError):
+                    issues.append({
+                        "code": "reservation_decimal_invalid",
+                        "reference": item["reservation_id"],
+                    })
+
+            cash_currencies = set()
+            for row in cash_rows:
+                currency = row["currency"]
+                cash_currencies.add(currency)
+                try:
+                    balance = Decimal(row["balance"])
+                    reserved = Decimal(row["reserved"])
+                    if not balance.is_finite() or not reserved.is_finite():
+                        raise InvalidOperation
+                    if balance < 0 or reserved < 0 or reserved > balance:
+                        issues.append({
+                            "code": "cash_balance_invariant_broken",
+                            "reference": currency,
+                        })
+                    if reserved != reserved_by_currency[currency]:
+                        issues.append({
+                            "code": "cash_reservation_total_mismatch",
+                            "reference": currency,
+                            "ledger_reserved": str(reserved),
+                            "reservation_rows_total": str(reserved_by_currency[currency]),
+                        })
+                except (InvalidOperation, ValueError):
+                    issues.append({
+                        "code": "cash_decimal_invalid",
+                        "reference": currency,
+                    })
+
+            for currency, reserved in reserved_by_currency.items():
+                if currency not in cash_currencies and reserved != 0:
+                    issues.append({
+                        "code": "reservation_currency_missing_cash_row",
+                        "reference": currency,
+                    })
+
+            for row in pair_rows:
+                item = dict(row)
+                reservation = reservations_by_id.get(item["reservation_id"])
+                if reservation is None:
+                    issues.append({
+                        "code": "arbitrage_pair_reservation_missing",
+                        "reference": item["pair_id"],
+                    })
+                    continue
+                try:
+                    spot = Decimal(item["spot_filled"])
+                    perpetual = Decimal(item["perpetual_filled"])
+                    if not spot.is_finite() or not perpetual.is_finite() or spot < 0 or perpetual < 0:
+                        raise InvalidOperation
+                    if item["status"] == "balanced" and spot == 0 and perpetual == 0:
+                        issues.append({
+                            "code": "balanced_pair_without_fills",
+                            "reference": item["pair_id"],
+                        })
+                    if item["status"] == "cancelled" and (spot > 0 or perpetual > 0):
+                        issues.append({
+                            "code": "cancelled_pair_has_exposure",
+                            "reference": item["pair_id"],
+                        })
+                    if item["status"] not in {"opening", "balanced", "imbalanced", "closed", "cancelled"}:
+                        issues.append({
+                            "code": "arbitrage_pair_status_invalid",
+                            "reference": item["pair_id"],
+                        })
+                except (InvalidOperation, ValueError):
+                    issues.append({
+                        "code": "arbitrage_pair_fill_decimal_invalid",
+                        "reference": item["pair_id"],
+                    })
+
+        return {
+            "status": "healthy" if not issues else "reconciliation_required",
+            "account_id": self.account_id,
+            "issue_count": len(issues),
+            "issues": issues,
+            "read_only": True,
+            "paper_only": True,
+            "new_entries_allowed": not issues,
+        }
