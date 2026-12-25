@@ -371,6 +371,7 @@ def test_alert_audit_api_requires_read_and_admin_access_and_tracks_review(tmp_pa
 
 
 def test_alert_audit_api_explicit_retry_is_admin_only_and_preserves_history(tmp_path):
+    import pytest
     from backend.market_data.alert_audit_log import SQLiteAlertAuditLog
 
     calls = []
