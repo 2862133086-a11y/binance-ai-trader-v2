@@ -725,11 +725,15 @@ class UnifiedPaperPortfolioLedger:
             if self._existing_event_matches(db, event_id, payload):
                 return {"status": "duplicate", "pair_id": pair_id, "paper_only": True}
             reservation = db.execute(
-                "SELECT status FROM portfolio_reservations WHERE reservation_id=?",
+                "SELECT asset_class,status FROM portfolio_reservations WHERE reservation_id=?",
                 (reservation_id,),
             ).fetchone()
-            if reservation is None or reservation["status"] != "open":
-                raise ValueError("arbitrage pair requires an open unified reservation")
+            if (
+                reservation is None
+                or reservation["status"] != "open"
+                or reservation["asset_class"] != "crypto"
+            ):
+                raise ValueError("arbitrage pair requires an open crypto reservation")
             existing = db.execute(
                 "SELECT reservation_id,symbol,max_leg_mismatch FROM portfolio_arbitrage_pairs WHERE pair_id=?",
                 (pair_id,),
@@ -791,8 +795,13 @@ class UnifiedPaperPortfolioLedger:
                 "SELECT asset_class,currency,remaining,status FROM portfolio_reservations WHERE reservation_id=?",
                 (pair["reservation_id"],),
             ).fetchone()
-            if reservation is None or reservation["status"] != "open" or consumed > Decimal(reservation["remaining"]):
-                raise ValueError("arbitrage pair reservation is not sufficient")
+            if (
+                reservation is None
+                or reservation["asset_class"] != "crypto"
+                or reservation["status"] != "open"
+                or consumed > Decimal(reservation["remaining"])
+            ):
+                raise ValueError("arbitrage pair requires sufficient open crypto reservation")
             if not self._claim_event(db, event_id, "arbitrage_leg_fill", payload):
                 return {"status": "duplicate", "pair_id": pair_id, "paper_only": True}
             db.execute(
@@ -1214,6 +1223,17 @@ class UnifiedPaperPortfolioLedger:
 
             pairs_by_reservation = defaultdict(list)
             for pair_row in pair_rows:
+                reservation = reservations_by_id.get(pair_row["reservation_id"])
+                if reservation is None:
+                    issues.append({
+                        "code": "arbitrage_pair_reservation_missing",
+                        "reference": pair_row["pair_id"],
+                    })
+                elif reservation["asset_class"] != "crypto":
+                    issues.append({
+                        "code": "arbitrage_pair_asset_class_invalid",
+                        "reference": pair_row["pair_id"],
+                    })
                 pairs_by_reservation[pair_row["reservation_id"]].append(dict(pair_row))
             pair_by_reservation = {}
             for reservation_id, pairs in pairs_by_reservation.items():
