@@ -204,7 +204,11 @@ class FundingArbitrageOrderStateMachine:
                         or leg["last_received_at_ms"] < self.created_at_ms
                         or (
                             leg.get("updated_at_ms") is not None
-                            and leg["last_received_at_ms"] < leg["updated_at_ms"]
+                            and (
+                                isinstance(leg["updated_at_ms"], bool)
+                                or not isinstance(leg["updated_at_ms"], int)
+                                or leg["last_received_at_ms"] < leg["updated_at_ms"]
+                            )
                         )
                     )
                 )
