@@ -269,9 +269,12 @@
 ### 4.6 Binance TradFi 个股永续
 - [x] 独立资产类别标识 `us_equity_perp` 与合约类型 `TRADIFI_PERPETUAL` 的初版范围定义。
 - [x] 动态目录解析器初版：仅接受明确交易状态、个股分类和完整关键字段；未知/缺失字段 fail closed；自动交易默认关闭。
-- [~] 真实官方响应字段/分类值、结算资产、规则过滤器、交易时段和地区资格逐合约核验。
-- [ ] 动态目录定时刷新、快照版本、变更审计、下架/暂停处理和告警。
-- [ ] TradFi 专用行情、指数/标记价、非交易时段价格规则、资金费、费用、保证金/强平和跳空模型。
+- [!] 官方字段名已核对，但个股分类值尚未从真实完整 API 响应验证：官方 schema 只列出 underlyingType/underlyingSubType 字段，不枚举 STOCK 等值；仓库内 fixture 仅是官方文档的通用 COIN/STORAGE 示例，不得冒充个股真实响应。当前 STOCK 解析仅为候选识别，自动交易仍关闭。
+- [~] 动态目录只读刷新 runtime 与 15 分钟 systemd timer 模板已提交；SQLite 快照版本、哈希、不可变差异审计、暂停/非交易、目录缺失隔离和恢复事件已有实现。尚未在部署主机启用或连续运行。
+- [~] 已按合约保留 quoteAsset、marginAsset 和显式 settlementAsset；官方 exchangeInfo schema 明确 marginAsset，但未列出独立 settleAsset 字段，故不再把 symbol 后缀或 marginAsset 自动当成结算币种。结算币种缺失时阻止保证金授权；USDT/USDC 余额独立核算，不换汇、不跨币种相加。
+- [~] 专用市场数据守卫已支持 premiumIndex markPrice/indexPrice、bookTicker 买卖价/数量/时间、官方 EquityUpdate 时段 WS 与 tradingSchedule REST；非交易时段不使用陈旧成交价代替指数，数据过期/偏差/价差异常 fail closed。尚缺真实股票永续行情样本与阈值校准。
+- [~] 专用风险研究模型已纳入逐笔/预测资金费、Regular/Special 资金费类型、taker 费用、维持保证金档位、逐仓强平估算、滑点与跳空压力；档位/费用/资金费必须提供来源和时间戳。尚未接入真实账户级保证金规则，不能代替 Binance 实际清算机制。
+- [~] 地区资格守卫只接受 Binance 账户验证结果和当前适用条款证据；缺失/不明确即不合格。不读取 IP 地理位置，不使用 VPN 或其他规避方式。当前只有纯函数和测试，没有用户账户资格证据。
 - [ ] 与统一账户/组合风险集成；所有规则验收前禁止股票永续模拟开仓。
 
 ### 4.7 回测、研究与 AI 治理
@@ -314,12 +317,12 @@
 - [ ] 统一账户总权益、各币种折算、未实现盈亏和跨资产风险汇总视图。
 
 ### P1 — Binance TradFi 个股永续目录与数据链
-- [ ] 核实官方真实 API 响应中的个股分类字段和值，建立脱敏/可复现 fixture。
-- [ ] 动态目录刷新、快照版本、变更差异、暂停/下架和恢复审计。
-- [ ] 逐合约识别 USDT/USDC 等结算币种，禁止凭空换汇或把不同币种余额相加。
-- [ ] 专用行情/标记价/交易时段/非交易时段指数规则与数据质量守卫。
-- [ ] 专用资金费、费用、保证金/维持保证金/强平与跳空压力模型。
-- [ ] 账户地区资格仅依据 Binance 账户验证信息和适用条款；不使用 VPN 或其他方式规避限制。
+- [!] 核实官方真实 API 响应中的个股分类字段和值，建立脱敏/可复现 fixture。官方文档确认字段名，但不公开枚举值；必须取得真实完整 /fapi/v1/exchangeInfo 个股响应后才可验收。
+- [~] 动态目录刷新、快照版本、变更差异、暂停/下架和恢复审计已有代码及 systemd timer 模板；待部署运行验证。
+- [~] 逐合约读取 marginAsset，settleAsset/settlementAsset 仅在响应明确提供时使用；不凭 ticker suffix 推断，不自动换汇，不把 USDT/USDC 余额相加；缺少结算币种时 fail closed。
+- [~] 专用行情/标记价/交易时段/非交易时段指数规则与数据质量守卫已实现初版，待真实股票永续行情和时段数据校验。
+- [~] 专用资金费、费用、保证金/维持保证金/强平与跳空压力模型已有研究实现；仍缺经核实的合约档位、账户费用和真实清算规则。
+- [~] 账户地区资格只依据 Binance 账户验证信息和适用条款；不使用 VPN 或其他方式规避限制。实际账户证据未提供，资格保持未知/关闭。
 
 ### P1 — 策略与执行研究
 - [ ] 图表形态、通道和流动性扫荡的样本外验证与误报分析。
@@ -585,3 +588,20 @@
 - 新增测试覆盖方向恢复、无效方向、首笔成交后拒绝补录方向、元数据不可变。
 - 提交：`885d886`（账本）、`05766d3`（适配器）、`1d2e509`（测试）。Actions run `51788463769` 已触发，当前 queued，待最终结果。
 - 前一轮恢复快照 CI run `51786203303` 的 Docker、自动化测试、PWA 和 Git 历史密钥扫描均已 success。
+
+
+### 2026-12-25 — Binance TradFi 个股永续专用链路推进
+- 官方文档核验：USD-M GET /fapi/v1/exchangeInfo 响应字段包含 contractType、status、baseAsset、quoteAsset、marginAsset、underlyingType、underlyingSubType、filters 等；文档示例只展示 underlyingType=COIN、underlyingSubType=[STORAGE]，没有公布个股分类值的完整枚举。真实实时完整响应未能从当前执行环境取回，故没有把 STOCK/COMMON_STOCK 合成值冒充官方捕获 fixture。
+- 官方 !contractInfo WS 字段包括 e/E/s/ct/dt/ot/cs，可选 bks[] 中有 mmr、mi、ma 等档位信息；它是合约状态/档位更新流，不包含个股底层分类字段。
+- 官方 /fapi/v1/premiumIndex 提供 markPrice、indexPrice、lastFundingRate、nextFundingTime、time；/fapi/v1/ticker/bookTicker 提供 bidPrice/bidQty/askPrice/askQty/time；tradingSession WS 美股事件使用 e=EquityUpdate、E、t、T、S；REST /fapi/v1/tradingSchedule 的 marketSchedules.EQUITY.sessions[] 包含 startTime/endTime/type。
+- binance_tradfi_equity_catalog.py 改为候选分类，保留非交易状态记录，快照覆盖全部 TRADIFI_PERPETUAL 目录而非仅分类候选；分类值未验证时 classification_values_verified=false 且自动交易关闭。
+- 新增 binance_tradfi_equity_catalog_store.py：SQLite 不可变版本快照、SHA-256 内容哈希、逐 symbol 变更审计、暂停/非交易、目录缺失隔离、恢复事件；只有完整目录快照可用于缺失判定。
+- 新增 binance_tradfi_catalog_runtime.py：只读调用公开 /fapi/v1/exchangeInfo，无 API Key、无签名、无私有接口；新增 systemd oneshot/timer 模板，每 15 分钟刷新，尚未部署运行。
+- 新增 tradfi_settlement_currency.py：marginAsset 与显式 settlement asset 分离，逐币种余额/预留核算；结算币种未知、余额不足或保留额超限均阻止授权，无 FX 推断和跨币种求和。
+- 新增 binance_tradfi_market_guard.py：校验官方 mark/index、book ticker、WS/REST 交易时段、时间戳、价差和标记价偏离；NO_TRADING 只允许合格数据估值，不允许新开仓。
+- 新增 tradfi_perpetual_risk.py：按来源时间戳输入估算 taker 开/平仓费用、Regular/Special 资金费事件、维持保证金、逐仓强平和不利跳空/滑点；所有模型输出均 allowed=false，只作研究，不提供开仓许可。
+- 新增 binance_tradfi_eligibility.py：仅接受 Binance 账户验证和当前适用条款；不读取 IP 地理位置，不使用 VPN 或其他方式绕过资格限制。
+- 新增对应专项测试和官方文档 schema 示例 fixture：tests/fixtures/binance_fapi_exchange_info_official_docs_example.json。该 fixture 明确标记为官方文档通用样例，不是个股永续实时捕获。仍需真实脱敏个股响应补齐分类值证据。
+- 主要提交：f8b86d3、bd8f998、6e718f8、370149f、044805a、7d1733c、94e3dc1、e50699c、9baa412、56df4c1、851ba75、59f27d4、a590ade、00e28d8、4498544、3cd57d7、54aa67b、7ed4ca1、8a691f6、5920ef7、aaff2f4、b0e2b07、79ba427、0b4eaba、89d67c9、e6d9b2a、5ebcd8c、05de13b、1bf99a9、9728e5a、9c5ffd1、1f89630。
+- 本批代码和 systemd 配置仍待 GitHub Actions 最终结果；未部署、未运行真实 API 采集、未核验地区资格，股票永续模拟开仓继续禁止。
+- 官方文档入口：USD-M REST Market Data https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/market-data；USD-M WebSocket Market Streams https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/ws-streams/market。
