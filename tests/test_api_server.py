@@ -4,7 +4,7 @@ import threading
 import pytest
 
 from backend.api import server
-from backend.api.server import _runtime_error_status, _safe_runtime_result
+from backend.api.server import _runtime_error_status, _safe_runtime_result, _individual_admin_policy
 
 
 def test_invalid_server_config_does_not_start_runtime_and_closes_store(tmp_path, monkeypatch):
@@ -113,3 +113,10 @@ def test_runtime_result_removes_internal_exception_strings_from_status():
     assert result["background_error_code"] == "RuntimeError"
     assert result["runtime_error_code"] == "RuntimeError"
     assert result["cycles"] == 4
+
+
+def test_individual_admin_policy_fails_closed_on_invalid_values():
+    assert _individual_admin_policy("true") is True
+    assert _individual_admin_policy("FALSE") is False
+    with pytest.raises(ValueError, match="明确设置"):
+        _individual_admin_policy("sometimes")
