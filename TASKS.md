@@ -1053,7 +1053,8 @@
 ### 2026-12-25 美股市场数据接入（第一阶段）
 
 - [x] 新增Alpaca US equities Market Data REST适配器：最新成交、最新报价、批量报价、1m/5m/15m/1h/1d K线；严格校验代码、价格、OHLC、成交量、事件时间、排序及分页完整性。
-- [x] 新增Alpaca行情WebSocket客户端：成交、报价、分钟K线订阅；认证成功后才订阅；断线指数退避重连；事件规范化并保留交易所时间、本地接收时间、feed来源及`asset_class=us_equity`。
+- [x] 新增Alpaca行情WebSocket客户端类：成交、报价、分钟K线订阅；认证成功后才订阅；断线指数退避重连；事件规范化并保留交易所时间、本地接收时间、feed来源及`asset_class=us_equity`。
+- [~] WebSocket客户端尚未由FastAPI生产服务生命周期启动和托管；当前仪表盘报价使用只读REST快照轮询，不能宣称已接入持续推送。后续需加后台订阅管理、健康状态、断线重连/关闭清理和事件缓存。
 - [x] 新增只读FastAPI美股报价端点和React控制台美股市场观察表；API凭据仅由服务端环境变量读取，未配置行情源时fail closed。
 - [x] 明确只使用Alpaca Market Data REST/stream域名；代码不调用Alpaca Broker/Trading API或任何下单端点。
 - [x] 增加.env配置模板、数据源限制文档及行情/API测试。
