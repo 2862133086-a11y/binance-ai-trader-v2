@@ -18,7 +18,7 @@ export KLINE_ARCHIVE_INTERVALS=5m
 export KLINE_ARCHIVE_START_TIME_MS=$(python -c "import time; print(int(time.time()*1000)-730*24*60*60*1000)")
 export KLINE_ARCHIVE_PAGE_LIMIT=1000
 export KLINE_ARCHIVE_MAX_PAGES=100
-export KLINE_ARCHIVE_POLL_SECONDS=300
+export KLINE_ARCHIVE_POLL_SECONDS=30
 export KLINE_ARCHIVE_DB_PATH=data/market_history.sqlite3
 python -m backend.market_data.kline_archive_runtime
 ```
