@@ -168,15 +168,19 @@ class AggTradeArchiveStore:
     def verify_integrity(self):
         checked = 0
         with self._connect() as db:
-            rows = db.execute(
+            cursor = db.execute(
                 "SELECT symbol, trade_id, payload_json, payload_sha256 FROM archived_agg_trades"
-            ).fetchall()
-            for row in rows:
-                digest = hashlib.sha256(row["payload_json"].encode("utf-8")).hexdigest()
-                if digest != row["payload_sha256"]:
-                    return {"valid": False, "checked": checked, "reason": "SHA-256不匹配"}
-                payload = json.loads(row["payload_json"])
-                if payload.get("symbol") != row["symbol"] or payload.get("trade_id") != row["trade_id"]:
-                    return {"valid": False, "checked": checked, "reason": "主键与内容不一致"}
-                checked += 1
+            )
+            while True:
+                rows = cursor.fetchmany(1000)
+                if not rows:
+                    break
+                for row in rows:
+                    digest = hashlib.sha256(row["payload_json"].encode("utf-8")).hexdigest()
+                    if digest != row["payload_sha256"]:
+                        return {"valid": False, "checked": checked, "reason": "SHA-256不匹配"}
+                    payload = json.loads(row["payload_json"])
+                    if payload.get("symbol") != row["symbol"] or payload.get("trade_id") != row["trade_id"]:
+                        return {"valid": False, "checked": checked, "reason": "主键与内容不一致"}
+                    checked += 1
         return {"valid": True, "checked": checked}
