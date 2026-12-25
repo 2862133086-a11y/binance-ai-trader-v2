@@ -26,11 +26,16 @@ def test_normalize_public_aggregate_trade_uses_decimal_values():
     assert item["buyer_is_maker"] is True
 
 
-def test_batch_deduplicates_identical_events_but_rejects_id_gap():
-    batch = validate_agg_trade_batch([event(10), event(10), event(11)])
-    assert [item["trade_id"] for item in batch] == [10, 11]
-    with pytest.raises(ValueError, match="缺口"):
-        validate_agg_trade_batch([event(10), event(12)])
+def test_batch_deduplicates_identical_events_and_allows_increasing_id_gaps():
+    batch = validate_agg_trade_batch([event(10), event(10), event(12)])
+    assert [item["trade_id"] for item in batch] == [10, 12]
+    result = replay_limit_queue_from_agg_trades(
+        [event(10), event(12)], symbol="BTCUSDT", side="BUY",
+        limit_price="100", order_quantity="2", queue_ahead_quantity="0",
+    )
+    assert result["id_gap_count"] == 1
+    assert result["id_sequence_contiguous"] is False
+    assert "跳号" in result["warning"]
 
 
 def test_batch_rejects_conflicting_duplicate_and_time_reversal():
