@@ -37,6 +37,8 @@ def _load_borrow_rates(path):
 
 
 def main(argv=None):
+    from backend.security.redaction import install_secret_redaction
+    install_secret_redaction()
     parser = argparse.ArgumentParser(
         description="从本地SQLite归档构建同步现货/永续资金费率数据集"
     )
