@@ -520,7 +520,10 @@ class FundingArbitrageOrderStateMachine:
                     float(average_fill_price) if average_fill_price is not None else None
                 ),
                 "updated_at_ms": timestamp_ms,
-                "last_received_at_ms": timestamp_ms,
+                "last_received_at_ms": max(
+                    current.get("last_received_at_ms") or timestamp_ms,
+                    timestamp_ms,
+                ),
                 "reason": reason.strip() if isinstance(reason, str) else None,
             })
             event = {
