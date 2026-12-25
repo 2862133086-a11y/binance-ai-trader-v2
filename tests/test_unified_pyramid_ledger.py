@@ -1,4 +1,4 @@
-import pytest
+from concurrent.futures import ThreadPoolExecutor\n\nimport pytest
 
 from backend.risk.unified_portfolio_risk import UnifiedPortfolioRiskManager
 from backend.trading.unified_portfolio_ledger import UnifiedPaperPortfolioLedger
@@ -26,7 +26,7 @@ def _setup(tmp_path, *, enabled=False, clock=1_800_000_000_000):
     )
     pyramid.register_position(
         position_id="btc-position", risk_position=_risk_position(),
-        quantity=1, entry_price=100, mark_price=100, stop_price=95,
+        quantity=1, entry_price=100, mark_price=100, stop_price=99.5,
     )
     pyramid.attest_portfolio_snapshot(snapshot_id="snap-1",
         expected_position_versions={"btc-position": 0}, now_ms=clock)
@@ -37,7 +37,7 @@ def _fill(**changes):
     args = {
         "position_id": "btc-position", "event_id": "pyr-event-1",
         "fill_id": "pyr-fill-1", "quantity": 0.1, "price": 110,
-        "mark_price": 110, "proposed_stop_price": 100.6,
+        "mark_price": 110, "proposed_stop_price": 100.5,
         "fee_quote": 0.01, "accrued_costs_quote": 0.01,
         "margin_increment_base": 11, "account_equity_base": 200,
         "expected_version": 0, "portfolio_snapshot_id": "snap-1",
@@ -88,7 +88,7 @@ def test_conflicting_replay_stale_version_and_bad_stop_fail_closed(tmp_path):
         expected_position_versions={"btc-position": 1}, now_ms=1_800_000_000_000)
     second = pyramid.apply_add_fill(**_fill(event_id="event-2", fill_id="fill-2",
         expected_version=1, portfolio_snapshot_id="snap-2", mark_price=120,
-        price=120, proposed_stop_price=102.4, margin_increment_base=12))
+        price=120, proposed_stop_price=102.1, margin_increment_base=12))
     assert second["status"] == "success"
 
 
@@ -98,3 +98,35 @@ def test_atomic_rollback_on_insufficient_fee_cash_and_bad_snapshot(tmp_path):
     assert result["reason"] == "insufficient_available_cash_for_fee"
     assert pyramid.get_position("btc-position")["version"] == 0
     assert ledger.snapshot()["cash"]["USDT"]["balance"] == "200"
+
+
+
+def test_concurrent_adds_serialize_and_only_one_consumes_snapshot(tmp_path):
+    ledger, pyramid = _setup(tmp_path, enabled=True)
+    first = _fill()
+    second = _fill(event_id="parallel-event-2", fill_id="parallel-fill-2")
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [
+            pool.submit(pyramid.apply_add_fill, **first),
+            pool.submit(pyramid.apply_add_fill, **second),
+        ]
+        results = [future.result() for future in futures]
+    assert sum(result["status"] == "success" for result in results) == 1
+    assert pyramid.get_position("btc-position")["version"] == 1
+    assert pyramid.get_position("btc-position")["quantity"] == pytest.approx(1.1)
+
+
+def test_restart_recovers_position_and_deduplicates_committed_fill(tmp_path):
+    ledger, pyramid = _setup(tmp_path, enabled=True)
+    first = pyramid.apply_add_fill(**_fill())
+    assert first["status"] == "success"
+    reopened_ledger = UnifiedPaperPortfolioLedger(
+        tmp_path / "unified.sqlite3", clock_ms=lambda: 1_800_000_000_000,
+    )
+    reopened = UnifiedPortfolioPyramidLedger(
+        reopened_ledger, feature_enabled=True,
+        risk_manager=UnifiedPortfolioRiskManager(),
+        clock_ms=lambda: 1_800_000_000_000,
+    )
+    assert reopened.get_position("btc-position")["version"] == 1
+    assert reopened.apply_add_fill(**_fill())["status"] == "duplicate"
