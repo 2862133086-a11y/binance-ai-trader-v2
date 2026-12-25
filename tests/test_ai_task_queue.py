@@ -26,6 +26,7 @@ def test_claim_complete_requires_current_lease_and_research_only_result(tmp_path
     claimed = queue.claim(worker_id="worker-a", now=11, lease_seconds=30)
     assert claimed.status == "running"
     assert claimed.attempts == 1
+    assert claimed.worker_id == "worker-a"
     result = {
         "text": "结论需人工审核",
         "research_only": True,
