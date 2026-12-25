@@ -44,8 +44,8 @@ def depth_event(**changes):
     payload = {
         "e": "depthUpdate", "E": 1800000000000, "T": 1800000000000,
         "s": "NVDAUSDT", "U": 99, "u": 101, "pu": 98,
-        "b": [["100.00", "0"], ["99.00", "4"]],
-        "a": [["101.00", "3"]], "st": 1,
+        "b": [["100.00", "3"]],
+        "a": [["100.10", "3"]], "st": 1,
     }
     payload.update(changes)
     return payload
@@ -57,7 +57,7 @@ def populate_depth(state):
     assert state.apply_depth_snapshot("NVDAUSDT", {
         "lastUpdateId": 100,
         "bids": [["100.00", "2"], ["99.00", "3"]],
-        "asks": [["101.00", "4"], ["102.00", "5"]],
+        "asks": [["100.10", "4"], ["101.00", "5"]],
     }) is True
 
 
@@ -158,7 +158,7 @@ def test_state_requires_both_channels_and_all_three_fresh_event_types():
     assert state.apply_depth_snapshot("NVDAUSDT", {
         "lastUpdateId": 100,
         "bids": [["100.00", "2"], ["99.00", "3"]],
-        "asks": [["101.00", "4"], ["102.00", "5"]],
+        "asks": [["100.10", "4"], ["101.00", "5"]],
     }) is True
     snapshot = state.snapshot("NVDAUSDT")
     assert snapshot["ready"] is True
@@ -189,7 +189,7 @@ def test_disconnect_quarantines_channel_state_until_repopulation():
     assert state.apply_depth_snapshot("NVDAUSDT", {
         "lastUpdateId": 100,
         "bids": [["100.00", "2"], ["99.00", "3"]],
-        "asks": [["101.00", "4"], ["102.00", "5"]],
+        "asks": [["100.10", "4"], ["101.00", "5"]],
     }) is True
     assert state.snapshot("NVDAUSDT")["ready"] is True
 
@@ -242,7 +242,7 @@ def test_runtime_builds_exact_routed_urls_and_dispatches_combined_events():
     assert runtime.state.apply_depth_snapshot("NVDAUSDT", {
         "lastUpdateId": 100,
         "bids": [["100.00", "2"], ["99.00", "3"]],
-        "asks": [["101.00", "4"], ["102.00", "5"]],
+        "asks": [["100.10", "4"], ["101.00", "5"]],
     }) is True
     assert runtime.state.snapshot("NVDAUSDT")["ready"] is True
 
