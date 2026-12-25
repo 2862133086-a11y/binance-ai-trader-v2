@@ -8,7 +8,9 @@ import uvicorn
 
 from backend.security.redaction import install_secret_redaction
 
-from backend.api.app import create_app, normalize_key_ring
+from backend.api.app import (
+    create_app, normalize_key_ring, normalize_operator_keys,
+)
 from backend.api.rate_limit import InMemoryTokenBucketRateLimiter
 from backend.market_data.funding_arbitrage_history_store import (
     FundingArbitrageHistoryStore,
@@ -37,6 +39,23 @@ def main():
         raise SystemExit("启动API前必须配置PAPER_API_KEYS/PAPER_ADMIN_KEYS，或旧版单密钥变量")
     if any(left == right for left in api_keys for right in admin_keys):
         raise SystemExit("只读API密钥与管理员密钥必须不同")
+    try:
+        operator_keys = normalize_operator_keys(
+            os.getenv("PAPER_ALERT_OPERATOR_KEYS")
+        )
+        if operator_keys is not None:
+            if any(
+                operator_secret == read_key
+                for operator_secret in operator_keys.values()
+                for read_key in api_keys
+            ) or any(
+                operator_secret == admin_key
+                for operator_secret in operator_keys.values()
+                for admin_key in admin_keys
+            ):
+                raise ValueError("告警操作员密钥必须与只读/管理员密钥不同")
+    except ValueError as error:
+        raise SystemExit(f"告警操作员密钥配置无效：{error}") from None
 
     try:
         rate_limit_requests = int(
@@ -107,6 +126,7 @@ def main():
         runtime_status_provider=status_provider,
         api_keys=api_keys,
         admin_keys=admin_keys,
+        operator_keys=operator_keys,
         funding_history_store=funding_history_store,
         allowed_hosts=hosts,
         cors_origins=origins,
