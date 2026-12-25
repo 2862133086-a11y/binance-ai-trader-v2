@@ -1065,6 +1065,7 @@ class PaperTrader:
         )
         previous_risk_state = self.account_risk_manager.snapshot()
         try:
+            self.account_risk_manager.last_approved_trade_risk = risk_amount
             self.account_risk_manager.record_equity(
                 self._estimate_liquidation_equity(
                     new_balance, new_position, reference_price,
@@ -1520,6 +1521,23 @@ class PaperTrader:
 
         if not _valid_number(risk_amount) or risk_amount <= 0:
             raise ValueError("预估交易风险无效")
+
+        if self.account_risk_manager.consecutive_losses > 0:
+            guard = evaluate_risk_increase(
+                action="new_trade",
+                current_notional=0.0,
+                proposed_notional=notional,
+                current_stop_risk=0.0,
+                proposed_stop_risk=risk_amount,
+                consecutive_losses=self.account_risk_manager.consecutive_losses,
+                previous_trade_risk=self.account_risk_manager.last_approved_trade_risk,
+                proposed_trade_risk=risk_amount,
+            )
+            if not guard["allowed"]:
+                raise ValueError(
+                    "连续亏损后的仓位风险限制拒绝开仓："
+                    + ",".join(guard["breaches"])
+                )
 
         # 强制经过最后一道交易安全审核。
         audit = check_trade_permission(
