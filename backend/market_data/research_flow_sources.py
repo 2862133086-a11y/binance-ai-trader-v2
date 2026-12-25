@@ -108,10 +108,23 @@ def normalize_chain_transfer(source_id, payload, *, source_url, observed_at_ms,
     block_time = _timestamp(payload.get("block_time_ms"), "block_time_ms")
     observed = _timestamp(observed_at_ms, "observed_at_ms")
     block_height = payload.get("block_height")
+    block_hash = payload.get("block_hash")
+    transfer_index = payload.get("transfer_index", 0)
     confirmations = payload.get("confirmations")
     if any(isinstance(x, bool) or not isinstance(x, int) or x < 0
-           for x in (block_height, confirmations)):
-        raise ValueError("block height and confirmations must be nonnegative integers")
+           for x in (block_height, confirmations, transfer_index)):
+        raise ValueError("block height, transfer index and confirmations must be nonnegative integers")
+    if confirmations > 0 and (
+        not isinstance(block_hash, str)
+        or not re.fullmatch(r"(0x)?[a-fA-F0-9]{64}", block_hash)
+        or block_height <= 0
+    ):
+        raise ValueError("confirmed transfer requires a valid block hash and height")
+    if confirmations == 0 and block_hash is not None and (
+        not isinstance(block_hash, str)
+        or not re.fullmatch(r"(0x)?[a-fA-F0-9]{64}", block_hash)
+    ):
+        raise ValueError("provisional transfer block hash invalid")
     if isinstance(minimum_confirmations, bool) or not isinstance(minimum_confirmations, int) or minimum_confirmations < 1:
         raise ValueError("minimum_confirmations must be positive")
     decimals = payload.get("token_decimals", 0)
@@ -124,13 +137,15 @@ def normalize_chain_transfer(source_id, payload, *, source_url, observed_at_ms,
     direction = payload.get("direction", "transfer")
     if direction not in {"inbound", "outbound", "transfer", "unknown"}:
         raise ValueError("direction invalid")
-    identity = f"{chain.lower()}|{tx_hash.lower()}|{sender}|{recipient}|{asset.upper()}|{amount}"
+    identity = f"{chain.lower()}|{tx_hash.lower()}|{block_hash or 'pending'}|{transfer_index}|{sender}|{recipient}|{asset.upper()}|{amount}"
     return {
         "record_id": hashlib.sha256(identity.encode()).hexdigest(),
         "record_type": "onchain_transfer", "source_id": source_id,
         "source_domain": policy["domain"], "source_trust": policy["trust"],
         "source_url": source_url, "chain": chain.strip().lower(),
         "tx_hash": tx_hash.lower(), "block_height": block_height,
+        "block_hash": block_hash.lower() if isinstance(block_hash, str) else None,
+        "transfer_index": transfer_index,
         "block_time_ms": block_time, "observed_at_ms": observed,
         "confirmations": confirmations,
         "finality_status": "finalized" if confirmations >= minimum_confirmations else "provisional",
