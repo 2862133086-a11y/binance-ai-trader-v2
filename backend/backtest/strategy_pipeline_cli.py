@@ -47,6 +47,10 @@ def main(argv=None):
         "--regime-config-json",
         help="可选市场环境分类参数JSON",
     )
+    parser.add_argument(
+        "--readiness-config-json",
+        help="可选人工复核门槛JSON",
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -61,12 +65,18 @@ def main(argv=None):
             _load_json(args.regime_config_json, "regime_config")
             if args.regime_config_json else {}
         )
+        readiness_config = (
+            _load_json(args.readiness_config_json, "readiness_config")
+            if args.readiness_config_json else {}
+        )
         if not isinstance(prices, list) or not isinstance(metadata, dict):
             raise ValueError("prices必须是数组，metadata必须是对象")
         if not isinstance(engine_config, dict):
             raise ValueError("engine_config必须是对象")
         if not isinstance(regime_config, dict):
             raise ValueError("regime_config必须是对象")
+        if not isinstance(readiness_config, dict):
+            raise ValueError("readiness_config必须是对象")
 
         registry = StrategyRegistry(args.registry)
         result = run_registered_strategy_experiments(
@@ -83,6 +93,7 @@ def main(argv=None):
             engine_config=engine_config,
             minimum_folds=args.minimum_folds,
             regime_config=regime_config,
+            readiness_config=readiness_config,
         )
     except (ValueError, RuntimeError) as error:
         print(json.dumps({"status": "error", "reason": str(error)}, ensure_ascii=False))
@@ -96,6 +107,7 @@ def main(argv=None):
         "comparison": result["comparison"],
         "market_regime_summary": result["market_regime_summary"],
         "market_regime_attribution": result["market_regime_attribution"],
+        "promotion_readiness": result["promotion_readiness"],
         "registry_records": result["registry_records"],
         "selected_strategy": None,
         "deployment_authorized": False,
