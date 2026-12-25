@@ -4,7 +4,7 @@ import threading
 import pytest
 
 from backend.api import server
-from backend.api.server import _runtime_error_status
+from backend.api.server import _runtime_error_status, _safe_runtime_result
 
 
 def test_invalid_server_config_does_not_start_runtime_and_closes_store(tmp_path, monkeypatch):
@@ -95,3 +95,21 @@ def test_runtime_status_never_exposes_exception_message_or_embedded_credentials(
     assert "hidden-token" not in serialized
     assert secret_message not in serialized
     assert payload["active_strategy"] == {"strategy_id": "trend"}
+
+
+def test_runtime_result_removes_internal_exception_strings_from_status():
+    result = _safe_runtime_result({
+        "status": "runtime_error",
+        "mode": "paper_only",
+        "background_error": "api_key=background-secret",
+        "runtime_error": "Authorization: Bearer runtime-secret",
+        "cycles": 4,
+    })
+    serialized = str(result)
+    assert "background-secret" not in serialized
+    assert "runtime-secret" not in serialized
+    assert "background_error" not in result
+    assert "runtime_error" not in result
+    assert result["background_error_code"] == "RuntimeError"
+    assert result["runtime_error_code"] == "RuntimeError"
+    assert result["cycles"] == 4
