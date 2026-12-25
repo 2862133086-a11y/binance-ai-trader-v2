@@ -1637,3 +1637,33 @@ def test_paper_trader_rechecks_parent_path_before_persisting(tmp_path):
     linked_directory.symlink_to(moved_directory, target_is_directory=True)
     with pytest.raises(ValueError, match="符号链接目录"):
         trader._persist_state()
+
+
+def test_paper_trader_daily_risk_uses_liquidation_equity_not_only_closed_trades():
+    trader = PaperTrader(
+        initial_balance=200,
+        fee_rate=0.001,
+        slippage_rate=0.0005,
+    )
+    trader.open_position(
+        symbol="BTCUSDT",
+        side="long",
+        quantity=0.1,
+        entry_price=100,
+        stop_loss=95,
+    )
+
+    opened = trader.account_risk_manager.snapshot()
+    assert opened["equity_tracking_enabled"] is True
+    assert opened["daily_net_pnl"] < 0
+    assert opened["daily_net_pnl"] == pytest.approx(
+        trader.balance
+        + (99.95 - 100.05) * 0.1
+        - 99.95 * 0.1 * trader.fee_rate
+        - 200
+    )
+
+    trader.update_price("BTCUSDT", 90)
+    closed = trader.account_risk_manager.snapshot()
+    assert trader.position is None
+    assert closed["daily_net_pnl"] == pytest.approx(trader.balance - 200)
