@@ -305,3 +305,23 @@ def test_funding_only_retention_cli_runs_integrity_preflight(tmp_path, capsys):
     assert '"funding_history"' in output
     assert '"integrity_preflight"' in output
     assert '"status": "success"' in output
+
+
+
+def test_retention_cli_refuses_to_clean_when_cross_process_activity_is_registered(tmp_path, capsys):
+    from backend.market_data.archive_activity_guard import activity_lease
+    from backend.market_data.archive_retention_cli import main
+
+    coordination_db = tmp_path / "shared-activity.sqlite3"
+    with activity_lease(str(coordination_db), "active-backtest", ttl_seconds=30):
+        result = main([
+            "--only", "public-market",
+            "--activity-lock-database", str(coordination_db),
+            "--kline-database", str(tmp_path / "klines.sqlite3"),
+            "--agg-trade-database", str(tmp_path / "trades.sqlite3"),
+            "--now-ms", "1700000000000",
+        ])
+    assert result == 2
+    output = capsys.readouterr().out
+    assert '"status": "blocked"' in output
+    assert "活动回测/研究任务" in output
