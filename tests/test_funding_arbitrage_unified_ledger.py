@@ -496,3 +496,40 @@ def test_atomic_close_rolls_back_all_cash_flows_when_a_later_debit_breaks_invari
     assert bridge.get_pair_state(pair_id="rollback-close-pair")["status"] == "balanced"
     with pytest.raises(ValueError, match="does not exist"):
         bridge.ledger.get_event("rollback-close-profit")
+
+
+def test_single_filled_leg_can_be_atomically_unwound_after_peer_leg_failure(tmp_path):
+    bridge = make_bridge(tmp_path)
+    bridge.reserve_pair_entry(
+        reservation_event_id="single-leg-reserve",
+        pair_event_id="single-leg-pair-event",
+        reservation_id="single-leg-reservation",
+        pair_id="single-leg-pair",
+        symbol="BTCUSDT",
+        amount="100",
+    )
+    bridge.record_leg_fill(
+        event_id="single-leg-spot-fill-event",
+        pair_id="single-leg-pair",
+        leg="spot",
+        fill_id="single-leg-spot-fill",
+        notional="50",
+        cash_consumption="40",
+    )
+
+    result = bridge.close_pair(
+        event_id="single-leg-emergency-close",
+        pair_id="single-leg-pair",
+        spot_closed_notional="50",
+        perpetual_closed_notional="0",
+        cash_flows=[
+            {"event_id": "single-leg-unwind-fee", "amount": "-0.5", "flow_type": "trading_fee", "reference_id": "emergency-unwind-fee"},
+        ],
+    )
+
+    assert result["status"] == "closed"
+    assert result["released_reserve"] == "60"
+    assert bridge.get_pair_state(pair_id="single-leg-pair")["status"] == "closed"
+    assert bridge.snapshot()["cash"]["USDT"]["balance"] == "159.5"
+    assert bridge.snapshot()["cash"]["USDT"]["reserved"] == "0"
+    assert bridge.ledger.audit_integrity()["status"] == "healthy"
