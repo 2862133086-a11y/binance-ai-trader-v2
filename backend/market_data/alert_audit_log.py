@@ -135,6 +135,30 @@ class SQLiteAlertAuditLog:
             result.append(item)
         return result
 
+    def retry_failed(self, event_id: int) -> dict:
+        """显式重试一条失败告警；创建新的审计尝试，不覆盖原失败记录。"""
+        if isinstance(event_id, bool) or not isinstance(event_id, int) or event_id < 1:
+            raise AlertAuditError("event_id必须是正整数")
+        if self._notifier is None:
+            raise AlertAuditError("未配置notifier，不能重试外部通知")
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT payload_json, delivery_status FROM alert_audit_events WHERE id=?",
+                (event_id,),
+            ).fetchone()
+        if row is None:
+            raise AlertAuditError("审计事件不存在或已超出保留范围")
+        if row["delivery_status"] != "failed":
+            raise AlertAuditError("仅允许重试failed状态的审计事件")
+        payload = json.loads(row["payload_json"])
+        result = self(payload)
+        return {
+            "status": "retried",
+            "original_event_id": event_id,
+            "retry_event_id": result["event_id"],
+            "delivery_status": result["status"],
+        }
+
     def status(self) -> dict:
         with self._connect() as db:
             row = db.execute("""SELECT COUNT(*) AS total,
