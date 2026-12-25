@@ -295,7 +295,11 @@ class UnifiedPortfolioPyramidLedger:
                 float(risk["stop_risk_base"]),
                 abs(row["average_entry_price"] - row["stop_price"]) * row["quantity"] * rate,
             )
-            self.ledger._claim_event(db, event_id.strip(), "portfolio_position_mark", payload)
+            claimed = self.ledger._claim_event(
+                db, event_id.strip(), "portfolio_position_mark", payload,
+            )
+            if not claimed:
+                raise ValueError("portfolio event id already used")
             resulting_version = expected_version + 1
             db.execute(
                 """INSERT INTO portfolio_risk_mark_updates
