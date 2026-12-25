@@ -69,6 +69,8 @@ def build(kline_store, history, event_time, **overrides):
             "symbol": "BTCUSDT",
             "timestamp_ms": BASE + 1000,
             "rate_per_hour": 0.0001,
+            "available": True,
+            "available_notional_usdt": 500.0,
             "source": "historical_borrow_rate",
         }],
     }
@@ -92,6 +94,9 @@ def test_builds_exactly_aligned_dataset_with_basis_funding_and_borrow_rates(tmp_
     assert dataset["candles"][0]["funding_events"][0]["borrow_rate_per_hour"] == 0.0001
     assert dataset["candles"][0]["basis"]["close_rate"] > 0
     assert dataset["candles"][0]["borrow_rate_source"] == "historical_borrow_rate"
+    assert dataset["candles"][0]["borrow_available"] is True
+    assert dataset["candles"][0]["borrow_available_notional_usdt"] == 500.0
+    assert dataset["candles"][0]["funding_events"][0]["borrow_available"] is True
 
 
 def test_rejects_missing_perpetual_candles_without_forward_fill(tmp_path):
@@ -152,3 +157,47 @@ def test_rejects_modified_dataset_before_saving(tmp_path):
 
     with pytest.raises(ValueError, match="SHA-256"):
         store.save(dataset)
+
+
+def test_borrow_rate_history_store_output_can_feed_dataset_builder(tmp_path):
+    from backend.market_data.borrow_rate_history_store import BorrowRateHistoryStore
+
+    klines, history, event_time = make_stores(tmp_path)
+    borrow_store = BorrowRateHistoryStore(str(tmp_path / "borrow.sqlite3"))
+    borrow_store.record_snapshots("BTCUSDT", [{
+        "timestamp_ms": BASE + 1000,
+        "rate_per_hour": 0.0002,
+        "available": True,
+        "available_notional_usdt": 250.0,
+        "source": "public_borrow_archive",
+    }])
+    snapshots = borrow_store.load_snapshots(
+        "BTCUSDT",
+        start_time_ms=BASE,
+        end_time_ms=BASE + 2 * STEP - 1,
+    )
+    dataset = build(
+        klines, history, event_time,
+        borrow_rate_snapshots=snapshots,
+    )
+
+    assert dataset["candles"][0]["borrow_rate_per_hour"] == 0.0002
+    assert dataset["candles"][0]["borrow_available"] is True
+    assert dataset["candles"][0]["borrow_available_notional_usdt"] == 250.0
+
+
+def test_unknown_borrow_availability_is_not_assumed_available(tmp_path):
+    klines, history, event_time = make_stores(tmp_path)
+    dataset = build(
+        klines, history, event_time,
+        borrow_rate_snapshots=[{
+            "symbol": "BTCUSDT",
+            "timestamp_ms": BASE + 1000,
+            "rate_per_hour": 0.0001,
+            "source": "rate_only_source",
+        }],
+    )
+
+    assert dataset["candles"][0]["borrow_rate_per_hour"] == 0.0001
+    assert dataset["candles"][0]["borrow_available"] is None
+    assert dataset["candles"][0]["borrow_available_notional_usdt"] is None
