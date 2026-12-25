@@ -212,3 +212,27 @@ def test_fill_cannot_exceed_reservation_or_replay_event_with_changed_payload(tmp
             "fill-event-4", reservation_id="order-2", amount="11", fill_id="fill-4",
         )
 
+def test_same_fill_id_cannot_consume_cash_twice_with_new_event_id(tmp_path):
+    account = ledger(tmp_path)
+    account.reserve_cash(
+        "reserve-fill-unique", reservation_id="order-fill-unique",
+        asset_class="us_equity", currency="USDT", amount="60",
+    )
+    account.consume_reserved_cash(
+        "fill-event-unique-1", reservation_id="order-fill-unique",
+        amount="20", fill_id="venue-fill-123",
+    )
+    duplicate = account.consume_reserved_cash(
+        "fill-event-unique-2", reservation_id="order-fill-unique",
+        amount="20", fill_id="venue-fill-123",
+    )
+    assert duplicate["status"] == "duplicate"
+    assert account.snapshot()["cash"]["USDT"] == {
+        "balance": "180", "reserved": "40", "available": "140"
+    }
+    with pytest.raises(ValueError, match="different payload"):
+        account.consume_reserved_cash(
+            "fill-event-unique-3", reservation_id="order-fill-unique",
+            amount="21", fill_id="venue-fill-123",
+        )
+
