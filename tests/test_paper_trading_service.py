@@ -4,6 +4,8 @@ import pytest
 import time
 
 from backend.market_data.kline_provider import BinanceKlineProvider
+from backend.market_data.market_data_monitor import MarketDataMonitor
+from backend.market_data.alert_dispatcher import MarketAlertDispatcher
 from backend.trading.paper_order_state import PaperOrderStateStore
 from backend.trading.paper_trader import PaperTrader
 from backend.trading.trading_engine import TradingEngine
@@ -4003,3 +4005,40 @@ def test_emergency_close_requires_position_and_valid_operator(tmp_path):
     assert invalid_actor["status"] == "rejected"
     assert trader.position is not None
     assert calls == []
+
+
+def test_service_dispatches_market_alerts_only_when_explicitly_requested(monkeypatch):
+    service, _ = make_service(monkeypatch)
+    monitor = MarketDataMonitor(max_delay=1)
+    timestamp_ms = int(time.time() * 1000)
+    assert monitor.check({
+        "symbol": "BTCUSDT",
+        "price": 100,
+        "timestamp": timestamp_ms,
+    })
+    service.market_data_monitor = monitor
+
+    sent = []
+    dispatcher = MarketAlertDispatcher(sent.append, cooldown_seconds=0)
+    now_ms = timestamp_ms + 2000
+
+    health = service.get_market_data_health(now_ms=now_ms)
+    assert health["status"] == "degraded"
+    assert sent == []
+
+    results = service.dispatch_market_data_alerts(
+        dispatcher,
+        now_ms=now_ms,
+    )
+
+    assert len(results) == 1
+    assert len(sent) == 1
+    assert sent[0]["category"] == "stale_market_data"
+    assert sent[0]["symbol"] == "BTCUSDT"
+    assert sent[0]["details"]["max_delay_seconds"] == 1
+
+
+def test_service_market_alert_dispatch_rejects_invalid_dispatcher(monkeypatch):
+    service, _ = make_service(monkeypatch)
+    with pytest.raises(ValueError, match="dispatcher必须提供dispatch方法"):
+        service.dispatch_market_data_alerts(object())
