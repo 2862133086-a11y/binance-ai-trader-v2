@@ -136,15 +136,13 @@ def test_only_admin_token_can_pause_or_resume_and_actor_is_audited():
     service = FakeService()
     client = TestClient(create_app(
         service=service, api_key=READ_KEY, admin_key=ADMIN_KEY,
+        admin_operator_keys={"risk-operator": OPERATOR_KEY},
     ))
     body = {"reason": "manual risk review"}
     assert client.post(
         "/api/v1/paper/pause", headers=auth(READ_KEY), json=body,
     ).status_code == 401
-    pause_headers = {
-        **auth(ADMIN_KEY),
-        "X-Operator-ID": "risk-operator",
-    }
+    pause_headers = auth(OPERATOR_KEY)
     paused = client.post(
         "/api/v1/paper/pause", headers=pause_headers, json=body,
     )
@@ -172,7 +170,7 @@ def test_api_fails_closed_when_keys_or_service_are_missing():
     ).status_code == 503
 
 
-def test_api_rejects_short_secrets_and_missing_operator_identity():
+def test_shared_admin_key_cannot_spoof_operator_identity():
     import pytest
 
     with pytest.raises(ValueError, match="至少24个字符"):
@@ -181,10 +179,13 @@ def test_api_rejects_short_secrets_and_missing_operator_identity():
     client = TestClient(create_app(
         service=FakeService(), api_key=READ_KEY, admin_key=ADMIN_KEY,
     ))
-    assert client.post(
-        "/api/v1/paper/pause", headers=auth(ADMIN_KEY),
+    response = client.post(
+        "/api/v1/paper/pause",
+        headers={**auth(ADMIN_KEY), "X-Operator-ID": "forged-operator"},
         json={"reason": "pause"},
-    ).status_code == 400
+    )
+    assert response.status_code == 200
+    assert response.json()["actor"] == "admin"
 
 
 def test_docs_are_disabled_and_untrusted_hosts_are_rejected():
@@ -293,6 +294,7 @@ def test_emergency_close_is_admin_only_and_records_operator_and_reason():
     service = FakeService()
     client = TestClient(create_app(
         service=service, api_key=READ_KEY, admin_key=ADMIN_KEY,
+        admin_operator_keys={"risk-operator": OPERATOR_KEY},
     ))
     body = {"reason": "manual risk shutdown"}
     assert client.post(
@@ -304,9 +306,9 @@ def test_emergency_close_is_admin_only_and_records_operator_and_reason():
         "/api/v1/paper/emergency-close",
         headers=auth(ADMIN_KEY),
         json=body,
-    ).status_code == 400
+    ).status_code == 401
 
-    headers = {**auth(ADMIN_KEY), "X-Operator-ID": "risk-operator"}
+    headers = auth(OPERATOR_KEY)
     response = client.post(
         "/api/v1/paper/emergency-close",
         headers=headers,
@@ -330,7 +332,7 @@ def test_emergency_close_fails_closed_when_service_action_is_unavailable():
         api_key=READ_KEY,
         admin_key=ADMIN_KEY,
     ))
-    headers = {**auth(ADMIN_KEY), "X-Operator-ID": "risk-operator"}
+    headers = auth(OPERATOR_KEY)
     response = client.post(
         "/api/v1/paper/emergency-close",
         headers=headers,
@@ -343,7 +345,7 @@ def test_emergency_close_rejects_invalid_reason():
     client = TestClient(create_app(
         service=FakeService(), api_key=READ_KEY, admin_key=ADMIN_KEY,
     ))
-    headers = {**auth(ADMIN_KEY), "X-Operator-ID": "risk-operator"}
+    headers = auth(OPERATOR_KEY)
     response = client.post(
         "/api/v1/paper/emergency-close",
         headers=headers,
@@ -664,3 +666,39 @@ def test_normalize_operator_keys_parses_json_and_rejects_invalid_mapping():
         normalize_operator_keys({"risk-a": "short"})
     with pytest.raises(ValueError, match="不同密钥"):
         normalize_operator_keys({"risk-a": "x" * 32, "risk-b": "x" * 32})
+
+
+def test_admin_operator_credentials_are_distinct_from_other_roles():
+    with pytest.raises(ValueError, match="只读API密钥复用"):
+        create_app(
+            api_keys=[READ_KEY], admin_keys=[ADMIN_KEY],
+            admin_operator_keys={"risk-operator": READ_KEY},
+        )
+    with pytest.raises(ValueError, match="共享管理员密钥复用"):
+        create_app(
+            api_keys=[READ_KEY], admin_keys=[ADMIN_KEY],
+            admin_operator_keys={"risk-operator": ADMIN_KEY},
+        )
+    with pytest.raises(ValueError, match="告警操作员密钥复用"):
+        create_app(
+            api_keys=[READ_KEY], admin_keys=[ADMIN_KEY],
+            operator_keys={"alert-operator": OPERATOR_KEY},
+            admin_operator_keys={"risk-operator": OPERATOR_KEY},
+        )
+
+
+def test_admin_operator_key_maps_authenticated_identity_without_header():
+    service = FakeService()
+    client = TestClient(create_app(
+        service=service,
+        api_keys=[READ_KEY],
+        admin_keys=[ADMIN_KEY],
+        admin_operator_keys={"risk-operator": OPERATOR_KEY},
+    ))
+    response = client.post(
+        "/api/v1/paper/pause",
+        headers=auth(OPERATOR_KEY),
+        json={"reason": "manual risk review"},
+    )
+    assert response.status_code == 200
+    assert response.json()["actor"] == "risk-operator"
