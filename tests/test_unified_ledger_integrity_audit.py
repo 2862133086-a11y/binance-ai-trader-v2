@@ -73,3 +73,46 @@ def test_integrity_audit_detects_cancelled_arbitrage_pair_with_filled_exposure(t
         "code": "cancelled_pair_has_exposure",
         "reference": "pair-audit",
     } in report["issues"]
+
+
+def test_integrity_audit_reconciles_pair_counters_against_immutable_fill_events(tmp_path):
+    ledger = UnifiedPaperPortfolioLedger(tmp_path / "portfolio.sqlite3")
+    ledger.reserve_cash(
+        "reserve-pair", reservation_id="reservation-pair",
+        asset_class="crypto", currency="USDT", amount="100",
+    )
+    ledger.create_arbitrage_pair(
+        "pair-create", pair_id="pair-audit",
+        reservation_id="reservation-pair", symbol="BTCUSDT",
+        max_leg_mismatch="0.01",
+    )
+    ledger.record_arbitrage_leg_fill(
+        "spot-fill-event", pair_id="pair-audit", leg="spot",
+        fill_id="spot-fill", notional="10", cash_consumption="10",
+    )
+    ledger.record_arbitrage_leg_fill(
+        "perp-fill-event", pair_id="pair-audit", leg="perpetual",
+        fill_id="perp-fill", notional="10", cash_consumption="10",
+    )
+
+    healthy = ledger.audit_integrity()
+    assert healthy["status"] == "healthy"
+
+    with ledger._transaction() as db:
+        db.execute(
+            "UPDATE portfolio_arbitrage_pairs SET spot_filled='12' "
+            "WHERE pair_id='pair-audit'"
+        )
+
+    report = ledger.audit_integrity()
+
+    assert report["status"] == "reconciliation_required"
+    assert report["new_entries_allowed"] is False
+    mismatch = next(
+        issue for issue in report["issues"]
+        if issue["code"] == "arbitrage_pair_fill_totals_mismatch"
+    )
+    assert mismatch["stored_spot"] == "12"
+    assert mismatch["observed_spot"] == "10"
+    assert mismatch["stored_perpetual"] == "10"
+    assert mismatch["observed_perpetual"] == "10"
