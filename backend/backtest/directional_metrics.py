@@ -66,11 +66,14 @@ def _summarize_group(trades, initial_balance):
         risk = _finite(trade.get("risk_amount"), f"第{index}笔risk_amount")
         fold = trade.get("walk_forward_fold")
         bankrupt = trade.get("bankrupt", False)
-        if (
-            isinstance(fold, bool) or not isinstance(fold, int) or fold <= 0
-            or fee < 0 or risk <= 0 or not isinstance(bankrupt, bool)
-        ):
-            raise ValueError(f"第{index}笔方向交易元数据无效")
+        if isinstance(fold, bool) or not isinstance(fold, int) or fold <= 0:
+            raise ValueError(f"第{index}笔walk_forward_fold无效")
+        if not isinstance(bankrupt, bool):
+            raise ValueError(f"第{index}笔bankrupt标记无效")
+        if fee < 0:
+            raise ValueError(f"第{index}笔fees不能为负数")
+        if risk <= 0:
+            raise ValueError(f"第{index}笔risk_amount必须大于零")
         net_pnls.append(pnl)
         fees.append(fee)
         folds[fold].append(pnl)
