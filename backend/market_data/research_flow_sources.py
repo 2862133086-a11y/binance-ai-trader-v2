@@ -42,7 +42,7 @@ SOURCE_CATALOG = {
         "caveat": "Aggregated metrics are provider-defined and may be revised.",
     },
     "whale_alert": {
-        "domain": "api.whale-alert.io", "kind": "large_transfer",
+        "domain": "leviathan.whale-alert.io", "kind": "large_transfer",
         "trust": "commercial_attribution_aggregator", "api_key_required": True,
         "coverage": "provider_detected_large_transfers",
         "caveat": "Large-transfer threshold and wallet labels are provider-defined, not proof of intent.",
@@ -143,7 +143,7 @@ def normalize_wallet_attribution(*, provider_id, address, label, category,
                                  source_url):
     """Preserve provider attribution separately from chain facts; stale labels are rejected."""
     policy = _source(provider_id, source_url, "large_transfer")
-    if provider_id not in {"whale_alert", "glassnode"}:
+    if provider_id != "whale_alert":
         raise ValueError("provider is not authorized for wallet attribution")
     if not isinstance(address, str) or not _ADDRESS_RE.fullmatch(address):
         raise ValueError("wallet address invalid")
