@@ -322,6 +322,21 @@ class KlineArchiveStore:
                 expected = next_expected
         return gaps
 
+
+    def prune_before(self, cutoff_time_ms):
+        """删除指定时间之前的行情K线；调用方必须先确认无活动回测引用。"""
+        if isinstance(cutoff_time_ms, bool) or not isinstance(cutoff_time_ms, int) or cutoff_time_ms <= 0:
+            raise ValueError("cutoff_time_ms必须是正的毫秒时间戳")
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            cursor = db.execute(
+                "DELETE FROM archived_klines WHERE open_time < ?",
+                (cutoff_time_ms,),
+            )
+            deleted = cursor.rowcount
+            db.commit()
+        return {"deleted": deleted, "cutoff_time_ms": cutoff_time_ms}
+
     def verify_integrity(self):
         errors = []
         with self._connect() as db:
