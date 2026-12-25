@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily two-year borrow-rate history retention cleanup
+
+[Timer]
+OnCalendar=*-*-* 03:35:00 UTC
+Persistent=true
+RandomizedDelaySec=10m
+Unit=binance-borrow-history-retention.service
+
+[Install]
+WantedBy=timers.target
