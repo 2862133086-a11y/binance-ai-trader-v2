@@ -247,6 +247,21 @@ class UnifiedPaperPortfolioLedger:
             (currency, str(balance), str(reserved)),
         )
 
+    def list_open_arbitrage_pairs(self, *, limit: int = 100) -> list[dict]:
+        """List non-terminal paired-leg intents for deterministic restart recovery."""
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
+            raise ValueError("limit must be between 1 and 1000")
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT pair_id FROM portfolio_arbitrage_pairs "
+                "WHERE status IN ('opening','balanced','imbalanced') "
+                "ORDER BY created_at_ms,pair_id LIMIT ?",
+                (limit,),
+            ).fetchall()
+        # Reuse the account-scoped detail reader so each item includes its
+        # reservation and immutable fill references in a consistent shape.
+        return [self.get_arbitrage_pair(row["pair_id"]) for row in rows]
+
     def get_arbitrage_pair(self, pair_id: str) -> dict:
         """Read the durable paired-leg state for restart reconciliation."""
         if not isinstance(pair_id, str) or not pair_id.strip() or len(pair_id.strip()) > 128:
