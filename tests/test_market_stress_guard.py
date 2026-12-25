@@ -65,7 +65,7 @@ def test_market_stress_guard_rejects_accumulation_overflow():
         rows[index]["open"] = 1.0
         rows[index]["close"] = 1.0
         rows[index]["low"] = 0.5
-        rows[index]["high"] = 3e307
+        rows[index]["high"] = 4e307
     result = MarketStressGuard().evaluate(rows)
     assert result["status"] == "error"
     assert result["allowed"] is False
