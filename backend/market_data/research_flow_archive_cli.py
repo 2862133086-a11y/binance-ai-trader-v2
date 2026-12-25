@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import sqlite3
 from pathlib import Path
 
 from backend.market_data.archive_activity_guard import DEFAULT_ACTIVITY_LOCK_DATABASE
@@ -30,12 +31,14 @@ def main(argv=None):
         args.database, activity_lock_database=args.activity_lock_database,
     )
     inserted = duplicates = rejected = 0
+    rejected_reasons = []
     with path.open("r", encoding="utf-8") as source_file:
-        for line in source_file:
+        for line_number, line in enumerate(source_file, start=1):
             if not line.strip():
                 continue
             if len(line) > 1_000_000:
                 rejected += 1
+                rejected_reasons.append({"line": line_number, "reason": "line_too_large"})
                 continue
             try:
                 record = json.loads(line)
@@ -44,13 +47,28 @@ def main(argv=None):
                     inserted += 1
                 else:
                     duplicates += 1
-            except (ValueError, TypeError, KeyError):
+            except (ValueError, TypeError, KeyError) as error:
                 rejected += 1
+                rejected_reasons.append({
+                    "line": line_number, "reason": str(error)[:200],
+                })
+            except RuntimeError:
+                rejected += 1
+                rejected_reasons.append({
+                    "line": line_number, "reason": "archive_activity_lock_unavailable",
+                })
+                break
+            except sqlite3.Error:
+                rejected += 1
+                rejected_reasons.append({
+                    "line": line_number, "reason": "archive_storage_error",
+                })
+                break
     integrity = store.verify_integrity()
     report = {
         "status": "success" if rejected == 0 and integrity["valid"] else "partial",
         "inserted": inserted, "duplicates": duplicates, "rejected": rejected,
-        "integrity": integrity, "network_access": False,
+        "rejected_reasons": rejected_reasons, "integrity": integrity, "network_access": False,
         "order_submission_enabled": False, "trading_authorized": False,
     }
     print(json.dumps(report, ensure_ascii=False, indent=2))
