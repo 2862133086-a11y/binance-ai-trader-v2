@@ -4,6 +4,8 @@ import zipfile
 
 import pytest
 
+from backend.market_data.archive_activity_guard import retention_guard
+
 from backend.market_data.binance_vision_archive import (
     archive_monthly_klines,
     download_monthly_klines,
@@ -158,3 +160,27 @@ def test_archive_monthly_klines_persists_with_source_and_integrity():
     assert result["status"] == "success"
     assert store.args[1]["source"] == "binance_vision_monthly"
     assert result["verification"]["valid"] is True
+
+
+def test_vision_kline_import_refuses_to_overlap_retention(tmp_path):
+    coordination_db = str(tmp_path / "archive-activity.sqlite3")
+    payload = _zip_rows([_row(0, 59_999)])
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self, size):
+            return payload
+
+    with retention_guard(coordination_db):
+        with pytest.raises(RuntimeError, match="历史数据正在清理"):
+            archive_monthly_klines(
+                "spot", "BTCUSDT", "1m", 2024, 1,
+                opener=lambda *args, **kwargs: Response(),
+                now_ms=100_000,
+                activity_lock_database=coordination_db,
+            )
