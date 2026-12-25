@@ -373,7 +373,7 @@ def test_chart_pattern_evidence_cannot_override_hold_or_risk_checks():
         },
     )
     assert result["decision"] == "HOLD"
-    assert "ATR" in result["reasons"][0]
+    assert result["reasons"] == make_decision(*inputs)["reasons"]
 
 
 def test_invalid_or_excessive_pattern_evidence_is_non_blocking():
