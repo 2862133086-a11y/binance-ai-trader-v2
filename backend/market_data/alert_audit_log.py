@@ -39,6 +39,7 @@ class SQLiteAlertAuditLog:
         db = sqlite3.connect(str(self._path), timeout=10)
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA busy_timeout=10000")
+        db.execute("PRAGMA foreign_keys=ON")
         return db
 
     def _initialize(self):
@@ -53,6 +54,15 @@ class SQLiteAlertAuditLog:
             )""")
             db.execute("CREATE INDEX IF NOT EXISTS idx_alert_audit_created ON alert_audit_events(created_at DESC, id DESC)")
             db.execute("CREATE INDEX IF NOT EXISTS idx_alert_audit_fingerprint ON alert_audit_events(fingerprint)")
+            db.execute("""CREATE TABLE IF NOT EXISTS alert_audit_reviews (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                event_id INTEGER NOT NULL REFERENCES alert_audit_events(id) ON DELETE CASCADE,
+                action TEXT NOT NULL CHECK(action IN ('acknowledged', 'resolved')),
+                actor TEXT NOT NULL,
+                note TEXT NOT NULL,
+                created_at REAL NOT NULL
+            )""")
+            db.execute("CREATE INDEX IF NOT EXISTS idx_alert_audit_reviews_event ON alert_audit_reviews(event_id, id DESC)")
 
     def __call__(self, event: dict) -> dict:
         if not isinstance(event, dict):
@@ -158,6 +168,81 @@ class SQLiteAlertAuditLog:
             "retry_event_id": result["event_id"],
             "delivery_status": result["status"],
         }
+
+    def _record_review(self, event_id: int, action: str, actor: str, note: str) -> dict:
+        if isinstance(event_id, bool) or not isinstance(event_id, int) or event_id < 1:
+            raise AlertAuditError("event_id必须是正整数")
+        if not isinstance(actor, str) or re.fullmatch(r"[A-Za-z0-9_.@-]{1,64}", actor) is None:
+            raise AlertAuditError("actor必须是1到64位安全标识")
+        if not isinstance(note, str) or len(note) > 512:
+            raise AlertAuditError("note不能超过512字符")
+        now = float(self._clock())
+        if not math.isfinite(now) or now < 0:
+            raise AlertAuditError("clock返回值无效")
+        with self._lock, self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            exists = db.execute(
+                "SELECT 1 FROM alert_audit_events WHERE id=?", (event_id,)
+            ).fetchone()
+            if exists is None:
+                raise AlertAuditError("审计事件不存在或已超出保留范围")
+            previous = db.execute(
+                "SELECT action FROM alert_audit_reviews WHERE event_id=? ORDER BY id DESC LIMIT 1",
+                (event_id,),
+            ).fetchone()
+            previous_action = previous["action"] if previous is not None else None
+            if action == "acknowledged" and previous_action is not None:
+                raise AlertAuditError("该事件已经确认，不能重复确认或重新确认")
+            if action == "resolved" and previous_action != "acknowledged":
+                raise AlertAuditError("事件必须先确认，才能标记解决")
+            cursor = db.execute(
+                "INSERT INTO alert_audit_reviews (event_id, action, actor, note, created_at) VALUES (?, ?, ?, ?, ?)",
+                (event_id, action, actor, note.strip(), now),
+            )
+            review_id = cursor.lastrowid
+        return {
+            "review_id": review_id,
+            "event_id": event_id,
+            "action": action,
+            "actor": actor,
+            "note": note.strip(),
+            "created_at": now,
+        }
+
+    def acknowledge(self, event_id: int, *, actor: str, note: str = "") -> dict:
+        """追加一条操作人员确认记录；不修改原始告警或交易状态。"""
+        return self._record_review(event_id, "acknowledged", actor, note)
+
+    def resolve(self, event_id: int, *, actor: str, note: str) -> dict:
+        """在已确认事件上追加解决记录；不代表交易风险自动解除。"""
+        return self._record_review(event_id, "resolved", actor, note)
+
+    def list_reviews(self, event_id: int, *, limit: int = 100) -> list[dict]:
+        if isinstance(event_id, bool) or not isinstance(event_id, int) or event_id < 1:
+            raise AlertAuditError("event_id必须是正整数")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
+            raise AlertAuditError("limit必须在1到1000之间")
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT id, event_id, action, actor, note, created_at FROM alert_audit_reviews WHERE event_id=? ORDER BY id DESC LIMIT ?",
+                (event_id, limit),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def review_status(self, event_id: int) -> str:
+        if isinstance(event_id, bool) or not isinstance(event_id, int) or event_id < 1:
+            raise AlertAuditError("event_id必须是正整数")
+        with self._connect() as db:
+            exists = db.execute(
+                "SELECT 1 FROM alert_audit_events WHERE id=?", (event_id,)
+            ).fetchone()
+            if exists is None:
+                raise AlertAuditError("审计事件不存在或已超出保留范围")
+            row = db.execute(
+                "SELECT action FROM alert_audit_reviews WHERE event_id=? ORDER BY id DESC LIMIT 1",
+                (event_id,),
+            ).fetchone()
+        return row["action"] if row is not None else "unreviewed"
 
     def status(self) -> dict:
         with self._connect() as db:
