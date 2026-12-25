@@ -938,7 +938,7 @@ class UnifiedPaperPortfolioLedger:
             if amount == 0:
                 raise ValueError("cash flow amount cannot be zero")
             flow_type = flow.get("flow_type")
-            if flow_type not in allowed_types:
+            if not isinstance(flow_type, str) or flow_type not in allowed_types:
                 raise ValueError("unsupported arbitrage close cash flow type")
             reference_id = flow.get("reference_id")
             if not isinstance(reference_id, str) or not reference_id.strip() or len(reference_id) > 128:
@@ -995,7 +995,9 @@ class UnifiedPaperPortfolioLedger:
                     notional = Decimal(fill["notional"])
                     fill_payload = json.loads(fill["payload_json"])
                     if (
-                        fill["event_type"] != "arbitrage_leg_fill"
+                        not isinstance(fill_payload, dict)
+                        or fill["leg"] not in quantities
+                        or fill["event_type"] != "arbitrage_leg_fill"
                         or fill["ledger_event_id"] != fill["event_id"]
                         or not quantity.is_finite() or quantity <= 0
                         or not price.is_finite() or price <= 0
