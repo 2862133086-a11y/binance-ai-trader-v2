@@ -22,6 +22,7 @@ from backend.market_data.market_data_monitor import MarketDataMonitor
 from backend.market_data.kline_integrity_checker import INTERVAL_MS
 from backend.market_data.price_anomaly import is_price_jump
 from backend.trading.paper_trader import PaperTrader
+from backend.risk.market_event_filter import MarketEventRiskFilter
 from backend.trading.trading_engine import TradingEngine
 
 
@@ -96,7 +97,14 @@ class PaperTradingService:
         require_account_lease=None,
         account_lease_ttl_seconds=60.0,
         confirmation_intervals=None,
+        market_event_filter=None,
     ):
+        if (
+            market_event_filter is not None
+            and not isinstance(market_event_filter, MarketEventRiskFilter)
+        ):
+            raise ValueError("market_event_filter 必须是 MarketEventRiskFilter 实例")
+        self.market_event_filter = market_event_filter
         self.kline_provider = (
             kline_provider
             if kline_provider is not None
@@ -177,10 +185,28 @@ class PaperTradingService:
                         if self.require_account_lease and self._account_lease_acquired
                         else None
                     ),
-                )
+                ),
+                market_event_filter=market_event_filter,
             )
         else:
             self.trading_engine = trading_engine
+            existing_event_filter = getattr(
+                trading_engine, "market_event_filter", None,
+            )
+            if (
+                market_event_filter is not None
+                and existing_event_filter is not None
+                and existing_event_filter is not market_event_filter
+            ):
+                raise ValueError(
+                    "注入的TradingEngine与PaperTradingService必须共享同一市场事件过滤器"
+                )
+            if market_event_filter is not None:
+                trading_engine.market_event_filter = market_event_filter
+            elif existing_event_filter is not None:
+                if not isinstance(existing_event_filter, MarketEventRiskFilter):
+                    raise ValueError("注入的TradingEngine市场事件过滤器类型无效")
+                self.market_event_filter = existing_event_filter
             injected_trader = getattr(trading_engine, "paper_trader", None)
             injected_store = getattr(injected_trader, "state_store", None)
             if injected_store is not None and injected_store is not self.order_state_store:

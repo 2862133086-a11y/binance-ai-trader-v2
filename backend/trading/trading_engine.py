@@ -23,6 +23,7 @@ from backend.market_data.kline_integrity_checker import (
     KlineIntegrityChecker,
 )
 from backend.risk.dynamic_stop_loss import calculate_dynamic_stop
+from backend.risk.market_event_filter import MarketEventRiskFilter
 from backend.backtest.market_regime import classify_market_regimes
 from backend.risk.position_sizer import calculate_position_size
 from backend.risk.portfolio_risk import PortfolioRiskManager
@@ -96,6 +97,7 @@ class TradingEngine:
         max_entry_deviation_atr=0.5,
         min_risk_reward_ratio=1.5,
         min_altcoin_risk_reward_ratio=2.0,
+        market_event_filter=None,
     ):
         if paper_trader is None:
             paper_trader = PaperTrader()
@@ -160,6 +162,12 @@ class TradingEngine:
         self.min_altcoin_risk_reward_ratio = float(
             min_altcoin_risk_reward_ratio
         )
+        if (
+            market_event_filter is not None
+            and not isinstance(market_event_filter, MarketEventRiskFilter)
+        ):
+            raise ValueError("market_event_filter 必须是 MarketEventRiskFilter 实例")
+        self.market_event_filter = market_event_filter
         self._analysis_secret = secrets.token_bytes(32)
         self._analysis_use_lock = threading.Lock()
         self._consumed_analysis_signatures = OrderedDict()
@@ -348,6 +356,20 @@ class TradingEngine:
             > interval_ms + self.max_market_data_delay * 1000
         ):
             return _hold(symbol, "最新K线已过期，禁止使用陈旧行情分析")
+
+        if self.market_event_filter is not None:
+            event_check = self.market_event_filter.check_entry(
+                symbol,
+                now_ms=now_ms,
+            )
+            if not event_check.get("allowed"):
+                return _hold(
+                    symbol,
+                    event_check.get(
+                        "reason", "市场事件风险过滤未通过，禁止开仓",
+                    ),
+                    event_check,
+                )
 
         try:
             closes = [candle["close"] for candle in klines]
@@ -649,6 +671,17 @@ class TradingEngine:
                 "status": "rejected",
                 "reason": "最新行情交易对与分析交易对不一致",
             }
+
+        if self.market_event_filter is not None:
+            event_check = self.market_event_filter.check_entry(symbol)
+            if not event_check.get("allowed"):
+                return {
+                    "status": "rejected",
+                    "reason": event_check.get(
+                        "reason", "市场事件风险过滤未通过，禁止开仓",
+                    ),
+                    "market_event_risk": event_check,
+                }
 
         if decision == "SHORT":
             short_audit = analysis.get("short_audit")
