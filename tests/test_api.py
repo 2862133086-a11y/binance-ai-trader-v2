@@ -865,8 +865,9 @@ def test_admin_api_exposes_read_only_unified_ledger_reconciliation(tmp_path):
 
     assert response.status_code == 200
     body = response.json()
-    assert body["status"] == "healthy"
-    assert body["new_entries_allowed"] is True
+    assert body["status"] == "reconciliation_required"
+    assert body["new_entries_allowed"] is False
+    assert body["atomic_strategy_position_integration"] is False
     assert body["read_only"] is True
     assert body["paper_only"] is True
 
