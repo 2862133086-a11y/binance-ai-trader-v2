@@ -81,7 +81,7 @@ class UnifiedPortfolioRiskManager:
         if not isinstance(position, dict):
             raise ValueError(f"position {index + 1} must be an object")
         asset_class = position.get("asset_class")
-        if asset_class not in {"crypto", "us_equity"}:
+        if asset_class not in {"crypto", "us_equity", "us_equity_perp"}:
             raise ValueError(f"position {index + 1} asset_class is invalid")
         symbol = position.get("symbol")
         if not isinstance(symbol, str) or not symbol or symbol != symbol.strip().upper() or not symbol.isalnum() or len(symbol) > 30:
@@ -144,7 +144,8 @@ class UnifiedPortfolioRiskManager:
         breaches = []
         if len(normalized) > limits.max_positions:
             breaches.append("position_count_limit")
-        has_equity = any(item["asset_class"] == "us_equity" for item in normalized)
+        equity_classes = {"us_equity", "us_equity_perp"}
+        has_equity = any(item["asset_class"] in equity_classes for item in normalized)
         has_altcoin = any(item["asset_class"] == "crypto" and item["is_altcoin"] for item in normalized)
         if has_equity and has_altcoin:
             breaches.append("equity_altcoin_mutual_exclusion")
@@ -152,9 +153,9 @@ class UnifiedPortfolioRiskManager:
         total_margin = math.fsum(item["margin_required_base"] for item in normalized)
         total_risk = math.fsum(item["total_stressed_stop_risk_base"] for item in normalized)
         crypto_gross = math.fsum(item["notional_base"] for item in normalized if item["asset_class"] == "crypto")
-        equity_gross = math.fsum(item["notional_base"] for item in normalized if item["asset_class"] == "us_equity")
+        equity_gross = math.fsum(item["notional_base"] for item in normalized if item["asset_class"] in equity_classes)
         crypto_risk = math.fsum(item["total_stressed_stop_risk_base"] for item in normalized if item["asset_class"] == "crypto")
-        equity_risk = math.fsum(item["total_stressed_stop_risk_base"] for item in normalized if item["asset_class"] == "us_equity")
+        equity_risk = math.fsum(item["total_stressed_stop_risk_base"] for item in normalized if item["asset_class"] in equity_classes)
         altcoin_gross = math.fsum(item["notional_base"] for item in normalized if item["asset_class"] == "crypto" and item["is_altcoin"])
         altcoin_risk = math.fsum(item["total_stressed_stop_risk_base"] for item in normalized if item["asset_class"] == "crypto" and item["is_altcoin"])
         if not all(math.isfinite(value) for value in (total_gross, total_margin, total_risk, crypto_gross, equity_gross, crypto_risk, equity_risk, altcoin_gross, altcoin_risk)):
