@@ -1343,7 +1343,10 @@ class PaperTrader:
         else:
             raise ValueError("盯市持仓方向无效")
         exit_fee = exit_price * position.quantity * self.fee_rate
-        equity = math.fsum((float(balance), gross_pnl, -exit_fee))
+        try:
+            equity = math.fsum((float(balance), gross_pnl, -exit_fee))
+        except (OverflowError, ValueError):
+            raise ValueError("盯市账户权益计算溢出") from None
         if not _valid_number(equity):
             raise ValueError("盯市账户权益计算异常")
         return equity
