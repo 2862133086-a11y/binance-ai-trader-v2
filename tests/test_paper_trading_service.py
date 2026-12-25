@@ -4554,5 +4554,5 @@ def test_execution_readiness_stays_closed_until_atomic_position_registry_is_inte
     assert audit["new_entries_allowed"] is False
     assert any(
         issue["code"] == "atomic_strategy_position_integration_missing"
-        for issue in audit["issues"]
+        for issue in audit["integration_issues"]
     )
