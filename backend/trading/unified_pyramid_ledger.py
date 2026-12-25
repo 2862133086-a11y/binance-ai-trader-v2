@@ -236,6 +236,85 @@ class UnifiedPortfolioPyramidLedger:
                 VALUES(?,0,?,?)""", (position_id.strip(), notional, notional))
         return self.get_position(position_id)
 
+    def refresh_position_mark(self, *, position_id, event_id, mark_price,
+                              mark_time_ms, expected_version, now_ms=None):
+        """Persist a fresh mark with CAS so portfolio snapshots cannot reuse stale prices."""
+        if not isinstance(position_id, str) or not position_id.strip() or len(position_id) > 128:
+            raise ValueError("position_id invalid")
+        if not isinstance(event_id, str) or not event_id.strip() or len(event_id) > 128:
+            raise ValueError("event_id invalid")
+        mark = _number(mark_price, "mark_price", positive=True)
+        if isinstance(expected_version, bool) or not isinstance(expected_version, int) or expected_version < 0:
+            raise ValueError("expected_version invalid")
+        now = self.clock_ms() if now_ms is None else now_ms
+        if isinstance(now, bool) or not isinstance(now, int) or now <= 0:
+            raise ValueError("now_ms invalid")
+        if (isinstance(mark_time_ms, bool) or not isinstance(mark_time_ms, int)
+                or mark_time_ms <= 0 or mark_time_ms > now or now - mark_time_ms > 5_000):
+            return {"status": "blocked", "reason": "stale_or_missing_mark_price",
+                    "paper_only": True, "trading_authorized": False}
+        payload = {
+            "position_id": position_id.strip(), "mark_price": mark,
+            "mark_time_ms": mark_time_ms, "expected_version": expected_version,
+        }
+        digest = hashlib.sha256(json.dumps(
+            payload, sort_keys=True, separators=(",", ":")
+        ).encode()).hexdigest()
+        with self.ledger._transaction() as db:
+            prior = db.execute(
+                "SELECT payload_hash FROM portfolio_risk_mark_updates WHERE event_id=?",
+                (event_id.strip(),),
+            ).fetchone()
+            if prior is not None:
+                if prior["payload_hash"] == digest:
+                    return {"status": "duplicate", "idempotent": True,
+                            "paper_only": True, "trading_authorized": False}
+                raise ValueError("conflicting duplicate mark update")
+            row = db.execute(
+                "SELECT * FROM portfolio_risk_positions WHERE position_id=?",
+                (position_id.strip(),),
+            ).fetchone()
+            if row is None or row["status"] != "open":
+                return {"status": "blocked", "reason": "open_position_not_found",
+                        "paper_only": True, "trading_authorized": False}
+            if row["version"] != expected_version:
+                return {"status": "blocked", "reason": "stale_unified_position_version",
+                        "paper_only": True, "trading_authorized": False}
+            risk = json.loads(row["risk_payload_json"])
+            side = risk["side"]
+            if (side == "long" and mark <= row["stop_price"]) or (
+                side == "short" and mark >= row["stop_price"]
+            ):
+                return {"status": "blocked", "reason": "protective_stop_breached",
+                        "paper_only": True, "trading_authorized": False}
+            rate = float(risk["quote_to_base_rate"])
+            risk["notional_base"] = max(
+                float(risk["notional_base"]), row["quantity"] * mark * rate,
+            )
+            risk["stop_risk_base"] = max(
+                float(risk["stop_risk_base"]),
+                abs(row["average_entry_price"] - row["stop_price"]) * row["quantity"] * rate,
+            )
+            self.ledger._claim_event(db, event_id.strip(), "portfolio_position_mark", payload)
+            resulting_version = expected_version + 1
+            db.execute(
+                """INSERT INTO portfolio_risk_mark_updates
+                   (event_id,position_id,payload_hash,mark_price,mark_time_ms,
+                    resulting_version,created_at_ms) VALUES(?,?,?,?,?,?,?)""",
+                (event_id.strip(), position_id.strip(), digest, mark, mark_time_ms,
+                 resulting_version, now),
+            )
+            db.execute(
+                """UPDATE portfolio_risk_positions SET risk_payload_json=?,
+                   mark_price=?,mark_time_ms=?,version=version+1,updated_at_ms=?
+                   WHERE position_id=? AND version=?""",
+                (json.dumps(risk, sort_keys=True, separators=(",", ":")),
+                 mark, mark_time_ms, now, position_id.strip(), expected_version),
+            )
+        return {"status": "success", "idempotent": False,
+                "position": self.get_position(position_id.strip()),
+                "paper_only": True, "trading_authorized": False}
+
     def attest_portfolio_snapshot(self, *, snapshot_id, expected_position_versions,
                                   now_ms=None):
         """Attest the complete open-position ID/version set from the portfolio orchestrator."""
