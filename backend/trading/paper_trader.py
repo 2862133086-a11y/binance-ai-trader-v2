@@ -1296,6 +1296,30 @@ class PaperTrader:
             "trade": history_item,
         }
 
+    def _estimate_liquidation_equity(self, balance, position, mark_price):
+        """按当前剩余仓位估算含不利平仓滑点/手续费的可清算权益。"""
+        if not _valid_number(balance):
+            raise ValueError("盯市现金余额无效")
+        if position is None:
+            return float(balance)
+        if not _valid_number(mark_price) or mark_price <= 0:
+            raise ValueError("盯市价格必须是有限正数")
+        if not _valid_number(position.quantity) or position.quantity <= 0:
+            raise ValueError("盯市持仓数量无效")
+        if position.side == "long":
+            exit_price = float(mark_price) * (1 - self.slippage_rate)
+            gross_pnl = (exit_price - position.entry_price) * position.quantity
+        elif position.side == "short":
+            exit_price = float(mark_price) * (1 + self.slippage_rate)
+            gross_pnl = (position.entry_price - exit_price) * position.quantity
+        else:
+            raise ValueError("盯市持仓方向无效")
+        exit_fee = exit_price * position.quantity * self.fee_rate
+        equity = math.fsum((float(balance), gross_pnl, -exit_fee))
+        if not _valid_number(equity):
+            raise ValueError("盯市账户权益计算异常")
+        return equity
+
     @_synchronized
     def open_position(
         self,
@@ -1510,15 +1534,26 @@ class PaperTrader:
             entry_order_id=paper_order_id,
         )
 
-        self._persist_state(
-            balance=new_balance,
-            position=position,
-            paper_order_id=paper_order_id,
-            paper_order_version=paper_order_version,
-            paper_order_event_id=paper_order_event_id,
-            paper_order_fill_quantity=quantity if paper_order_id is not None else None,
-            paper_order_fill_price=execution_price if paper_order_id is not None else None,
-        )
+        previous_risk_state = self.account_risk_manager.snapshot()
+        try:
+            self.account_risk_manager.record_equity(
+                self._estimate_liquidation_equity(
+                    new_balance, position, entry_price,
+                ),
+                has_open_position=True,
+            )
+            self._persist_state(
+                balance=new_balance,
+                position=position,
+                paper_order_id=paper_order_id,
+                paper_order_version=paper_order_version,
+                paper_order_event_id=paper_order_event_id,
+                paper_order_fill_quantity=quantity if paper_order_id is not None else None,
+                paper_order_fill_price=execution_price if paper_order_id is not None else None,
+            )
+        except (ValueError, RuntimeError):
+            self.account_risk_manager.restore(previous_risk_state)
+            raise
 
         self.balance = new_balance
         self.position = position
