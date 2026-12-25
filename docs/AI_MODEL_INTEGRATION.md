@@ -6,7 +6,7 @@
 
 - 默认关闭：AI_ENABLED=false、AI_PROVIDER=disabled。
 - 显式启用时要求所选供应商对应的 API Key 与模型名。
-- 支持 OpenAI 主模型 + DeepSeek 备用模型，或反向配置；备用只在主模型超时、网络错误、HTTP 429/5xx 时切换。鉴权、参数、权限及其他 4xx 错误不切换，避免掩盖配置错误。
+- 支持 OpenAI、DeepSeek、Kimi 三种受限文本provider；当前路由每次只配置一个主模型和一个备用模型，备用只在主模型超时、网络错误、HTTP 429/5xx 时切换。Kimi可被显式选为主模型或备用模型，但尚不支持三模型同时调用或自动交叉验证。鉴权、参数、权限及其他 4xx 错误不切换，避免掩盖配置错误。
 - DeepSeek 使用官方固定端点 `https://api.deepseek.com/chat/completions`，模型名通过配置指定（默认 `deepseek-flash`）；不接受自定义 API URL。
 - API Key 仅从服务器环境变量/密钥管理器读取；不得提交到 Git、前端构建变量、日志或聊天。
 - 固定请求官方 https://api.openai.com/v1/responses，不支持自定义 URL，避免把密钥发送到任意主机。
@@ -39,9 +39,9 @@
     if provider is not None:
         report = provider.analyze("只提供脱敏后的研究证据。")
 
-仓库现已提供SQLite持久化研究任务队列、输入白名单脱敏、费用预算账本和一次性研究worker。worker只接受重新验证过的安全提示；调用前为主备模型预留最大token预算，按实际usage结算，主模型失败usage未知时按最大预留保守记账。已提供systemd oneshot服务和10分钟timer模板，但timer默认不启用。当前仍缺少任务生产者/API、速率限制、人工审批UI、告警与账单核对；未配置费率/预算时worker拒绝调用。
+仓库现已提供OpenAI、DeepSeek和Kimi三个受限provider，SQLite持久化研究任务队列、输入白名单脱敏、费用预算账本和一次性研究worker。worker只接受重新验证过的安全提示；调用前为主备模型预留最大token预算，按实际usage结算，主模型失败usage未知时按最大预留保守记账。已提供systemd oneshot服务和10分钟timer模板，但timer默认不启用。当前仍缺少任务生产者/API、速率限制、人工审批UI、告警与账单核对；未配置费率/预算时worker拒绝调用。
 
-## DeepSeek 官方接口依据
+## Kimi 官方接口依据\n\nKimi API 官方快速开始文档列出 OpenAI 兼容 Chat Completions 接口，国际平台端点为 `https://api.moonshot.ai/v1/chat/completions`，示例模型为 `kimi-k3.1-pro`。本项目固定使用该国际端点，不接受自定义host；只在管理员已核实平台账户、密钥、实际使用者地区资格及条款后显式启用。国际平台密钥与其他区域平台密钥不能混用，不能通过VPN、代理或虚假地址规避地区限制。当前K3.1 Pro官方价格页列示输入2美元/百万tokens、输出10美元/百万tokens，缓存写入和缓存命中另计；价格可能变化，worker必须由管理员显式提供当前费率。\n\n官方依据：\n- https://platform.kimi.ai/docs/get-your-api-key\n- https://platform.kimi.ai/docs/pricing/chat\n\n## DeepSeek 官方接口依据
 
 DeepSeek 官方文档说明其 API 兼容 OpenAI Chat Completions 格式，官方 Base URL 为 `https://api.deepseek.com`，Chat Completions 路径为 `/chat/completions`。当前适配器使用固定完整端点，不允许通过环境变量改写主机地址。模型 ID 和价格可能更新，部署前应以官方文档和价格页为准：
 
@@ -114,7 +114,7 @@ worker每次systemd激活最多处理 `AI_WORKER_MAX_TASKS_PER_RUN` 个任务，
 
 绝对上限组合按 VPS 100 + OpenAI 120 + DeepSeek 10 + Kimi 15 + 预留 35 = 280 元计算。目标组合按 90 + 115 + 8 + 12 + 35 = 260 元计算。VPS尚未购买；不得自动下单。Kimi额度只是预算预留，不代表仓库已接入Kimi或供应商资格、模型价格已核实。
 
-当前worker的 `AI_MONTHLY_BUDGET_USD` 是OpenAI/DeepSeek等已配置provider共用的USD费用账本上限，不是人民币总预算，也不含VPS。部署时应根据当月汇率和支付费用，将可用AI API额度折算为USD并留出缓冲；不得简单把人民币总预算全部填入该变量。建议初始把当前已接入的OpenAI与DeepSeek API合计硬上限设在约18 USD/月，只有核实实际汇率、Kimi是否接入及总预算余量后，才允许人工调整。预算不足时降低调用频率或停止调用，不自动提高上限。
+当前worker的 `AI_MONTHLY_BUDGET_USD` 是OpenAI/DeepSeek/Kimi等已配置provider共用的USD费用账本上限，不是人民币总预算，也不含VPS。部署时应根据当月汇率和支付费用，将可用AI API额度折算为USD并留出缓冲；不得简单把人民币总预算全部填入该变量。建议初始把当前已接入的OpenAI、DeepSeek与可选Kimi API合计硬上限设在约18 USD/月，只有核实实际汇率、Kimi是否接入及总预算余量后，才允许人工调整。预算不足时降低调用频率或停止调用，不自动提高上限。
 
 模型价格、汇率、税费、缓存计价和地区资格均可能变化，部署前必须核验供应商官方页面和实际账户账单。供应商账单仍需与本地token账本定期核对。
 
@@ -137,3 +137,4 @@ Binance现货差分深度WebSocket可选100ms或1000ms更新；这只是交易�
 3. AI输出方向倾向、置信度、依据、反证、无效条件和建议观察期限，均为非约束研究意见；策略状态机与统一风控独立验证，风险层可无条件否决。
 4. 如果AI超时、行情过期、盘口失同步、证据不足或成本预算不足，保持观望/拒绝新开仓；不能用旧AI结论冒充实时判断。
 5. 初期只生成研究报告与影子信号，不因AI建议自动进入模拟执行；人工审核、两年真实数据验证和全策略统一账本验收完成前不开放。
+\n\n### Kimi接入边界\n\nKimi provider已加入路由与token预算核算，但不会自动启用；`.env.example`中的MOONSHOT_API_KEY保持空白，`AI_FALLBACK_PROVIDER`仍可继续使用deepseek。当前路由只支持一个主模型加一个备用模型，因此不能把Kimi当作同时运行的第三个交叉审查模型。下一步需单独实现并测试影子交叉审查调度、独立预算预留、结果对齐和模型分歧审计；在完成前不应为每条行情同时调用多个模型。\n
