@@ -230,10 +230,10 @@ def test_pre_arrival_depth_consumption_reduces_fillable_quantity():
         notional_usdt=150,
         now_ms=10_100,
         max_slippage_bps=30,
-        pre_arrival_depth_consumption_fraction=0.5,
+        pre_arrival_depth_consumption_fraction=0.8,
     )
     assert result["status"] == "partial"
-    assert result["filled_quantity"] == pytest.approx(1.5)
+    assert result["filled_quantity"] == pytest.approx(1.2)
     assert result["pre_arrival_depth_consumption_fraction"] == 0.5
 
 
