@@ -725,3 +725,98 @@ def test_identity_bound_admin_operator_keys_can_replace_shared_admin_ring():
         headers=auth(ADMIN_KEY),
         json={"reason": "old shared key"},
     ).status_code == 401
+
+
+class FakeResearchQueue:
+    def __init__(self):
+        self.calls = []
+
+    def list_jobs(self, *, status=None, limit=100):
+        self.calls.append(("list", status, limit))
+        return [{"job_id": "f" * 32, "status": "proposed"}]
+
+    def approve_for_backtest(self, job_id, **kwargs):
+        self.calls.append(("approve", job_id, kwargs))
+        return {"job_id": job_id, "status": "approved", "approved_by": kwargs["approved_by"]}
+
+    def reject(self, job_id, *, rejected_by, reason):
+        self.calls.append(("reject", job_id, rejected_by, reason))
+        return {"job_id": job_id, "status": "rejected", "rejected_by": rejected_by}
+
+
+def test_research_approval_routes_require_named_human_admin_and_ignore_claimed_actor():
+    queue = FakeResearchQueue()
+    registry = object()
+    dataset_store = object()
+    client = TestClient(create_app(
+        api_keys=[READ_KEY],
+        admin_keys=[ADMIN_KEY],
+        admin_operator_keys={"research-reviewer": OPERATOR_KEY},
+        research_queue=queue,
+        strategy_registry=registry,
+        research_dataset_store=dataset_store,
+    ))
+
+    assert client.get(
+        "/api/v1/research/jobs", headers=auth(READ_KEY),
+    ).status_code == 401
+    assert client.get(
+        "/api/v1/research/jobs", headers=auth(ADMIN_KEY),
+    ).status_code == 401
+
+    listed = client.get(
+        "/api/v1/research/jobs?status=proposed&limit=5",
+        headers=auth(OPERATOR_KEY),
+    )
+    assert listed.status_code == 200
+    assert listed.json()["count"] == 1
+
+    approval = client.post(
+        f"/api/v1/research/jobs/{'f' * 32}/approve",
+        headers=auth(OPERATOR_KEY),
+        json={
+            "strategy_id": "trend",
+            "candidate_version": 2,
+            "dataset_sha256": "a" * 64,
+            "price_market": "spot",
+            "approval_note": "人工检查证据后批准",
+            "approved_by": "forged-ai-actor",
+        },
+    )
+    assert approval.status_code == 200
+    assert approval.json()["approved_by"] == "research-reviewer"
+    approve_call = next(item for item in queue.calls if item[0] == "approve")
+    assert approve_call[2]["approved_by"] == "research-reviewer"
+    assert approve_call[2]["strategy_registry"] is registry
+    assert approve_call[2]["dataset_store"] is dataset_store
+
+    rejected = client.post(
+        f"/api/v1/research/jobs/{'f' * 32}/reject",
+        headers=auth(OPERATOR_KEY),
+        json={"reason": "样本不足", "rejected_by": "forged-ai-actor"},
+    )
+    assert rejected.status_code == 200
+    assert rejected.json()["rejected_by"] == "research-reviewer"
+
+
+def test_research_approval_fails_closed_without_named_operator_credentials():
+    queue = FakeResearchQueue()
+    shared_admin_client = TestClient(create_app(
+        api_keys=[READ_KEY],
+        admin_keys=[ADMIN_KEY],
+        research_queue=queue,
+    ))
+    response = shared_admin_client.get(
+        "/api/v1/research/jobs", headers=auth(ADMIN_KEY),
+    )
+    assert response.status_code == 503
+    assert "具名研究审批管理员凭据未配置" in response.json()["detail"]
+
+    missing_queue = TestClient(create_app(
+        api_keys=[READ_KEY],
+        admin_operator_keys={"research-reviewer": OPERATOR_KEY},
+    ))
+    response = missing_queue.get(
+        "/api/v1/research/jobs", headers=auth(OPERATOR_KEY),
+    )
+    assert response.status_code == 503
