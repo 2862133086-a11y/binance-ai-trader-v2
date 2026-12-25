@@ -901,3 +901,12 @@
 - 进一步审查发现 `PaperOrderStateStore` 已有 `_apply_unified_pyramid_fill_in_transaction` 钩子：只有不可变订单intent明确标记 `pyramid_add=true)，并绑定 `position_identity` / `pyramid_intent_id`，才允许在同一SQLite事务中调用统一金字塔风险成交；普通订单不得借此绕过。
 - 修正联动调用中的成交参数变量名错误，并把统一金字塔成交参数纳入部分成交事件指纹，防止相同event_id携带不同金字塔风险参数时被错误认作幂等重放。
 - 新增共享SQLite文件上的订单状态/账户快照/统一金字塔成交成功和风险拒绝回滚测试。该测试验证存储层事务联动；PaperTrader策略执行入口尚未把完整金字塔意图和风控快照自动传入该钩子，故不能称为策略管线已完成接入。
+
+
+### 2026-12-25 — 统一模拟订单成交与金字塔账本事务协调
+- UnifiedPortfolioPyramidLedger.apply_add_fill 可接收已经处于事务中的统一SQLite连接；外层 PaperOrderStateStore.commit_account_partial_fill/commit_account_fill 在同一数据库事务中更新账户快照、订单累计成交、成交事件、组合现金/保证金预留、金字塔仓位和风险审计。任一风险校验或CAS失败，整笔订单与组合账本一并回滚。
+- 订单成交事件指纹绑定金字塔成交payload；重复event_id但金字塔参数不同会拒绝，防止普通成交和金字塔成交被混淆。幂等查询接口同步采用相同指纹规则。
+- 订单事件时间不再冒充市场行情时钟；金字塔标记价格/FX新鲜度使用统一账本时钟验证。
+- 金字塔风险不再信任调用方上报的高账户净值：从统一现金账本余额、所有已登记仓位的最新标记价/方向/数量/FX推导权益；调用方权益只可作为更低的保守上限。可用购买力扣除未映射的其他订单预留，已映射仓位保证金由组合风险计算统一计入。
+- refresh_position_mark 可同步刷新非USDT报价币种FX，更新仓位版本，快照必须覆盖所有开放仓位且每个mark/FX不超过5秒。
+- 仍未完成最终接入：当前PaperTrader持久化趋势加仓仍显式阻断；PaperOrderStateStore已有可选原子联动接口和专项测试，但策略信号到加仓订单、订单状态恢复、成交事件到该接口的生产调用链尚未整体接通。audit_paper_references因此继续返回atomic_strategy_position_integration_missing，开仓readiness保持关闭；不得启用金字塔功能。
