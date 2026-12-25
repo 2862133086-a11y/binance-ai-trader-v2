@@ -30,6 +30,7 @@ class BinanceFuturesDepthWebSocket:
         snapshot_retries=2,
         max_book_age_ms=5000,
         websocket_app_factory=None,
+        latency_metrics=None,
     ):
         if not isinstance(symbols, (list, tuple)) or not symbols:
             raise ValueError("symbols 必须是非空列表或元组")
@@ -62,6 +63,7 @@ class BinanceFuturesDepthWebSocket:
         self.snapshot_retries = snapshot_retries
         self.max_book_age_ms = max_book_age_ms
         self.websocket_app_factory = websocket_app_factory or websocket.WebSocketApp
+        self.latency_metrics = latency_metrics
 
         self._lock = threading.RLock()
         self._snapshot_inflight = {}
@@ -194,6 +196,16 @@ class BinanceFuturesDepthWebSocket:
         synchronizer = self.synchronizers.get(symbol)
         if synchronizer is None:
             return {"status": "ignored", "message": "未订阅该交易对"}
+        event_time = event.get("E")
+        if (
+            self.latency_metrics is not None
+            and isinstance(event_time, (int, float))
+            and not isinstance(event_time, bool)
+        ):
+            try:
+                self.latency_metrics.record_market_data(symbol, event_time)
+            except ValueError:
+                pass
         with self._lock:
             epoch = self._connection_epoch
 
