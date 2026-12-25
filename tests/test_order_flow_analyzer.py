@@ -38,6 +38,7 @@ def test_order_flow_adds_only_post_hoc_absorption_context():
     [{**_events()[0], "buyer_is_maker": 1}, _events()[1]],
     [{**_events()[0], "price": "NaN"}, _events()[1]],
     [{**_events()[0], "symbol": "ETHUSDT"}, _events()[1]],
+    [_events()[0], {**_events()[1], "symbol": "ETHUSDT"}],
 ])
 def test_order_flow_rejects_invalid_or_nonchronological_events(events):
     assert analyze_aggressive_order_flow(events)["status"] == "error"
