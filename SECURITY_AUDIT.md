@@ -150,3 +150,11 @@
 - `kline_archive_cli`在归档写入和完整性校验期间取得活动租约；清理期间返回`blocked`。
 - 两个CLI均支持`--activity-lock-database`，默认遵循`ARCHIVE_ACTIVITY_LOCK_DATABASE`环境变量，部署时应与清理服务共用同一路径。
 - CI run #2264（SHA `cb31482c`）成功：2370 passed，82.27%覆盖率；Docker构建、Git历史密钥扫描、依赖漏洞审计和SBOM步骤通过。
+
+
+### CSCV/PBO过拟合诊断
+
+- 新增`backend.backtest.overfitting.evaluate_probability_of_backtest_overfitting`，对候选策略在4–16个等长非重叠时间切片上的收益矩阵执行CSCV分割；互补分割只计一次，样本外排名使用平均并列秩，排名正好中位数按半权重处理。
+- 输出PBO概率、候选策略选择频次、分割证据哈希和有限样本分割明细；显式标记`automatic_strategy_selection=false`、`strategy_promotion_authorized=false`、`deployment_authorized=false`。
+- 输入收益切片的构造、交易成本净额、候选策略全集和切片独立性由调用方负责；当前实现不自动纠正幸存者偏差、数据挖掘偏差或市场制度变化。
+- CI run #2273（SHA `c7ba5dc3`）成功：2379 passed，覆盖率82.32%，Docker构建及Git历史密钥扫描通过。
