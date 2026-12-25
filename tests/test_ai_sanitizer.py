@@ -4,6 +4,7 @@ import pytest
 from backend.ai.sanitizer import (
     build_safe_research_prompt,
     sanitize_market_evidence,
+    validate_safe_research_prompt,
 )
 
 
@@ -82,3 +83,14 @@ def test_nested_fields_are_filtered_and_depth_is_bounded():
             "bid_depth": [{"price": 100, "quantity": 2}],
         }
     }
+
+
+
+def test_safe_prompt_validator_rejects_forged_unfiltered_fields():
+    prompt = build_safe_research_prompt(
+        "分析BTC",
+        {"symbol": "BTCUSDT", "indicators": {"rsi": 50}},
+    )
+    assert validate_safe_research_prompt(prompt)
+    forged = prompt.replace('"symbol":"BTCUSDT"', '"account_balance":999,"symbol":"BTCUSDT"')
+    assert not validate_safe_research_prompt(forged)
