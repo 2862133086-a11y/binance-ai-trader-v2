@@ -366,3 +366,24 @@ def test_runtime_config_requires_strategy_registry_and_id_together():
     ))
     assert config.strategy_id == "trend_following"
     assert config.strategy_registry_path.endswith("registry.sqlite3")
+
+
+def test_runtime_can_release_account_resources_before_run_thread_starts():
+    config = PaperRuntimeConfig(symbols=("BTCUSDT",))
+    depth = FakeWebSocket()
+    ticker = FakeWebSocket()
+    service = FakeService(depth)
+    runtime = PaperTradingRuntime(
+        config,
+        service=service,
+        depth_websocket=depth,
+        ticker_websocket=ticker,
+    )
+
+    assert runtime.shutdown_before_start() is True
+    assert service.closed is True
+    assert depth.stopped.is_set()
+    assert ticker.stopped.is_set()
+    assert runtime.status_snapshot()["status"] == "stopped"
+    with pytest.raises(RuntimeError, match="只能启动或关闭一次"):
+        runtime.run(max_cycles=1)
