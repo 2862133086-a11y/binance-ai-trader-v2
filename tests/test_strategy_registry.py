@@ -9,7 +9,18 @@ from backend.strategy.registry import StrategyRegistry
 
 
 def test_registry_creates_immutable_candidates_and_promotes_with_audit(tmp_path):
-    registry = StrategyRegistry(tmp_path / "registry.sqlite3", require_approval_auth=False)
+    registry = StrategyRegistry(
+        tmp_path / "registry.sqlite3",
+        approver_keys={"operator": "operator-approval-secret-" + "x" * 32},
+    )
+
+    def signature(action, version, expected, reason):
+        return registry.create_approval_signature(
+            action, "trend_following", version,
+            approved_by="operator",
+            expected_active_version=expected,
+            reason=reason,
+        )
     first = registry.register_candidate(
         "trend_following", {"trend_short_period": 20, "atr_multiplier": 1.5},
         created_by="researcher", notes="baseline",
@@ -24,6 +35,7 @@ def test_registry_creates_immutable_candidates_and_promotes_with_audit(tmp_path)
     promoted = registry.promote(
         "trend_following", 1, approved_by="operator",
         expected_active_version=None, reason="manual review passed",
+        approval_signature=signature("promote", 1, None, "manual review passed"),
     )
     assert promoted["active_version"] == 1
     assert registry.get_active("trend_following")["config"]["trend_short_period"] == 20
@@ -37,10 +49,12 @@ def test_registry_creates_immutable_candidates_and_promotes_with_audit(tmp_path)
     registry.promote(
         "trend_following", 2, approved_by="operator",
         expected_active_version=1, reason="candidate reviewed",
+        approval_signature=signature("promote", 2, 1, "candidate reviewed"),
     )
     rollback = registry.rollback(
         "trend_following", 1, approved_by="operator",
         expected_active_version=2, reason="performance regression",
+        approval_signature=signature("rollback", 1, 2, "performance regression"),
     )
     assert rollback["action"] == "rollback"
     assert registry.get_active("trend_following")["version"] == 1
