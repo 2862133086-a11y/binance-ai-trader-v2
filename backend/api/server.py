@@ -22,6 +22,10 @@ from backend.market_data.synchronized_funding_dataset import (
 from backend.strategy.registry import StrategyRegistry
 from backend.strategy.research_queue import StrategyResearchQueue
 from backend.market_data.alpaca_stocks import AlpacaStockDataProvider
+from backend.trading.paper_runtime import (
+    PaperRuntimeConfig, PaperTradingRuntime, runtime_exit_code,
+)
+
 LOGGER = logging.getLogger("backend.api.server")
 
 
@@ -36,10 +40,6 @@ def _runtime_error_status(error_code, active_strategy):
         "active_strategy": active_strategy,
     }
 
-
-from backend.trading.paper_runtime import (
-    PaperRuntimeConfig, PaperTradingRuntime, runtime_exit_code,
-)
 
 
 def main():
