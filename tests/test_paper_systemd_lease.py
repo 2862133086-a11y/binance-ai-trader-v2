@@ -21,3 +21,4 @@ def test_paper_api_unit_keeps_all_required_supplementary_groups():
     assert group_lines == [
         "SupplementaryGroups=binance-funding-research binance-archive-coordination"
     ]
+    assert "Environment=PAPER_REQUIRE_INDIVIDUAL_ADMIN_KEYS=true" in content
