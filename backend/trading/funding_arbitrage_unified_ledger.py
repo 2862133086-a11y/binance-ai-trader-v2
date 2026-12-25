@@ -90,40 +90,58 @@ class FundingArbitrageUnifiedLedger:
             reason=self._identifier(reason, "reason"),
         )
 
-    def record_funding(self, *, event_id: str, funding_event_id: str, amount):
-        """Record a settled funding payment; negative values represent payments."""
+    def record_funding(
+        self, *, event_id: str, funding_event_id: str, amount,
+        position_id: str | None = None,
+    ):
+        """Record a settled funding payment against its originating position."""
         return self._cash_flow(
             event_id=event_id,
             reference_id=funding_event_id,
             amount=amount,
             flow_type="funding_income",
+            position_id=position_id,
         )
 
-    def record_fee(self, *, event_id: str, execution_id: str, amount):
-        """Record a fee as a negative cash flow."""
+    def record_fee(
+        self, *, event_id: str, execution_id: str, amount,
+        order_id: str | None = None, position_id: str | None = None,
+    ):
+        """Record a fee linked to the paper order and/or position that incurred it."""
         return self._cash_flow(
             event_id=event_id,
             reference_id=execution_id,
             amount=self._negative_amount(amount),
             flow_type="trading_fee",
+            order_id=order_id,
+            position_id=position_id,
         )
 
-    def record_borrow_cost(self, *, event_id: str, borrow_interval_id: str, amount):
-        """Record a borrow cost as a negative cash flow."""
+    def record_borrow_cost(
+        self, *, event_id: str, borrow_interval_id: str, amount,
+        position_id: str | None = None,
+    ):
+        """Record a borrow cost against the short leg's paper position."""
         return self._cash_flow(
             event_id=event_id,
             reference_id=borrow_interval_id,
             amount=self._negative_amount(amount),
             flow_type="borrow_cost",
+            position_id=position_id,
         )
 
-    def record_realized_pnl(self, *, event_id: str, close_id: str, amount):
-        """Record signed realized PnL from the paired-leg close."""
+    def record_realized_pnl(
+        self, *, event_id: str, close_id: str, amount,
+        order_id: str | None = None, position_id: str | None = None,
+    ):
+        """Record signed realized PnL linked to its close order and position."""
         return self._cash_flow(
             event_id=event_id,
             reference_id=close_id,
             amount=amount,
             flow_type="realized_pnl",
+            order_id=order_id,
+            position_id=position_id,
         )
 
     @staticmethod
@@ -140,7 +158,10 @@ class FundingArbitrageUnifiedLedger:
             raise ValueError("cost amount must be finite and nonnegative")
         return str(-value)
 
-    def _cash_flow(self, *, event_id, reference_id, amount, flow_type):
+    def _cash_flow(
+        self, *, event_id, reference_id, amount, flow_type,
+        order_id=None, position_id=None,
+    ):
         return self.ledger.apply_cash_flow(
             self._identifier(event_id, "event_id"),
             asset_class=self.ASSET_CLASS,
@@ -148,6 +169,8 @@ class FundingArbitrageUnifiedLedger:
             amount=amount,
             flow_type=flow_type,
             reference_id=self._identifier(reference_id, "reference_id"),
+            order_id=order_id,
+            position_id=position_id,
         )
 
     def snapshot(self):
