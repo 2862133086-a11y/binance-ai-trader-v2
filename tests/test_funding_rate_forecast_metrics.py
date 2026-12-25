@@ -1,5 +1,7 @@
 import pytest
 
+from backend.market_data.archive_activity_guard import retention_guard
+
 from backend.backtest.funding_rate_forecast_metrics import (
     evaluate_funding_forecast_accuracy,
     evaluate_stored_funding_forecast_accuracy,
@@ -140,3 +142,51 @@ def test_stored_forecast_accuracy_loads_only_matching_target_window():
     finally:
         store.close()
 
+
+
+
+def test_stored_forecast_accuracy_holds_activity_lease_during_reads(tmp_path):
+    store = FundingArbitrageHistoryStore(":memory:")
+    target = 1_700_000_000_000
+    coordination_db = str(tmp_path / "archive-activity.sqlite3")
+    original = store.load_forecast_snapshots
+    observed = []
+
+    def guarded(*args, **kwargs):
+        with pytest.raises(RuntimeError, match="活动回测/研究任务"):
+            with retention_guard(coordination_db):
+                pass
+        observed.append(True)
+        return original(*args, **kwargs)
+
+    store.load_forecast_snapshots = guarded
+    try:
+        store.record_forecast_snapshot(
+            symbol="BTCUSDT",
+            forecast_timestamp_ms=target - 3_600_000,
+            target_funding_time_ms=target,
+            predicted_funding_rate=0.001,
+            source="ewma_baseline_v1",
+        )
+        store.record_settlement_events(
+            "BTCUSDT",
+            [{
+                "timestamp_ms": target,
+                "funding_rate": 0.0015,
+                "mark_price": 100_000,
+                "spot_price": 100_000,
+                "spot_price_timestamp_ms": target - 1,
+                "spot_price_source": "previous_closed_1m",
+            }],
+        )
+        result = evaluate_stored_funding_forecast_accuracy(
+            store,
+            "BTCUSDT",
+            start_time_ms=target,
+            end_time_ms=target,
+            activity_lock_database=coordination_db,
+        )
+        assert result["status"] == "success"
+        assert observed == [True]
+    finally:
+        store.close()
