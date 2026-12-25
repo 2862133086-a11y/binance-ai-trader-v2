@@ -276,3 +276,20 @@ def test_depth_stream_records_event_to_receive_latency():
     record = metrics.snapshot()["market_data_event_to_receive"]["BTCUSDT"]
     assert record["count"] == 1
     assert record["p50_ms"] >= 0
+
+
+def test_depth_snapshot_failure_does_not_forward_provider_exception_text():
+    gaps = []
+    secret = "https://provider.invalid/path?api_key=top-secret"
+    client = BinanceFuturesDepthWebSocket(
+        ["BTCUSDT"],
+        snapshot_fetcher=lambda symbol: (_ for _ in ()).throw(RuntimeError(secret)),
+        snapshot_retries=0,
+        on_gap=gaps.append,
+    )
+    assert client.handle_message(depth_event(101, 102, 100))["status"] == "buffered"
+    join_workers(client)
+    assert gaps[-1]["status"] == "snapshot_failed"
+    assert "top-secret" not in str(gaps)
+    assert "provider.invalid" not in str(gaps)
+    assert "snapshot_fetch_error:RuntimeError" in gaps[-1]["message"]
