@@ -114,17 +114,6 @@ function StatusPill({ value }) {
   return <span className={`pill ${kind}`} title={raw}>{translateStatus(raw)}</span>;
 }
 
-function StatusPill({ value }) {
-  const raw = String(value || "unknown");
-  const normalized = raw.toLowerCase();
-  const kind = ["healthy", "running", "success", "active", "filled"].includes(normalized)
-    ? "good"
-    : ["degraded", "stale", "error", "paused", "background_error", "rejected"].includes(normalized)
-      ? "warn"
-      : "neutral";
-  return <span className={`pill ${kind}`} title={raw}>{STATUS_LABELS[raw] || STATUS_LABELS[normalized] || raw}</span>;
-}
-
 function Panel({ title, action, children, className = "" }) {
   return (
     <section className={`panel ${className}`}>
