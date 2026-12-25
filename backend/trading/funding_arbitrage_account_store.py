@@ -10,6 +10,8 @@ import threading
 import time
 from pathlib import Path
 
+from backend.security.sqlite_filesystem import assert_local_sqlite_filesystem
+
 
 class FundingArbitrageAccountStore:
     def __init__(self, database_path, *, timeout_seconds=5.0):
@@ -23,6 +25,7 @@ class FundingArbitrageAccountStore:
         ):
             raise ValueError("SQLite超时参数无效")
         self.database_path = self._prepare_database_path(database_path)
+        assert_local_sqlite_filesystem(self.database_path)
         self._lock = threading.RLock()
         self._closed = False
         self._connection = sqlite3.connect(
