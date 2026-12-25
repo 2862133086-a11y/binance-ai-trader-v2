@@ -701,3 +701,9 @@
 - Orderbook EWMA 证据源标签统一改为 Binance 官方股票永续产品指南（binance_official_stock_perpetual_product_guide），不再误称为 API contract specification。
 - 新提交：0acea29（市场守卫）、4d99a84（测试）。
 - CI run 51793325583（提交 e79ec6a）测试、Docker、PWA、密钥扫描全部 success；本次 fixture CLI 与证据标签修改待新 CI。
+
+
+### 2026-12-25 — 完整 exchangeInfo 响应校验
+- 目录快照和 live fixture 捕获现在要求完整 exchangeInfo 顶层元数据：serverTime、timezone、rateLimits、exchangeFilters、assets、symbols；不接受只含 symbols 的局部响应，防止把截断响应误当作完整目录并产生假下架事件。
+- 新提交：22ce3d0（完整响应校验）、9479bd0（测试）、3127fe4（sanitizer fixture 测试数据）。
+- CI run 51793629202（提交 11b9d3a）测试、Docker、PWA、Git 历史密钥扫描全部 success；完整响应校验与最新 fixture 测试待新 CI。
