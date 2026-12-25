@@ -704,3 +704,24 @@ def test_admin_operator_key_maps_authenticated_identity_without_header():
     )
     assert response.status_code == 200
     assert response.json()["actor"] == "risk-operator"
+
+
+def test_identity_bound_admin_operator_keys_can_replace_shared_admin_ring():
+    service = FakeService()
+    client = TestClient(create_app(
+        service=service,
+        api_keys=[READ_KEY],
+        admin_operator_keys={"risk-operator": OPERATOR_KEY},
+    ))
+    response = client.post(
+        "/api/v1/paper/pause",
+        headers=auth(OPERATOR_KEY),
+        json={"reason": "operator-bound access"},
+    )
+    assert response.status_code == 200
+    assert response.json()["actor"] == "risk-operator"
+    assert client.post(
+        "/api/v1/paper/pause",
+        headers=auth(ADMIN_KEY),
+        json={"reason": "old shared key"},
+    ).status_code == 401
