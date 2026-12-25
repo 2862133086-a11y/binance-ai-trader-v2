@@ -36,9 +36,16 @@ class LatencyMetrics:
         key = symbol.strip().upper()
         with self._lock:
             if delay < 0:
+                # Negative delay indicates clock skew or invalid event time.
+                # Exclude it from latency percentiles.
                 self._clock_skew[key] += 1
-            self._data[key].append(delay)
-        return {"symbol": key, "event_to_receive_ms": round(delay, 3), "clock_skew": delay < 0}
+            else:
+                self._data[key].append(delay)
+        return {
+            "symbol": key,
+            "event_to_receive_ms": round(delay, 3) if delay >= 0 else None,
+            "clock_skew": delay < 0,
+        }
 
     def record_ai_request(self, provider: str, duration_ms: float, *, model: str = "unknown", status: str = "success"):
         if not isinstance(provider, str) or not provider.strip() or len(provider) > 32:
