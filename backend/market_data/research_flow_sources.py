@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import re
 from decimal import Decimal, InvalidOperation
+from urllib.parse import urlsplit, urlunsplit
 
 SOURCE_CATALOG = {
     "binance_futures_force_order": {
@@ -76,13 +77,23 @@ def _source(source_id, url, expected_kind):
     policy = SOURCE_CATALOG.get(source_id)
     if policy is None or policy["kind"] not in {expected_kind, "large_transfer"}:
         raise ValueError("source is not authorized for this record type")
-    if not isinstance(url, str) or not url.startswith("https://"):
+    if not isinstance(url, str):
         raise ValueError("source URL must use HTTPS")
-    host = url.split("/", 3)[2].lower().split(":")[0]
+    parts = urlsplit(url)
+    if (parts.scheme != "https" or not parts.hostname
+            or parts.username is not None or parts.password is not None
+            or parts.port not in {None, 443}):
+        raise ValueError("source URL must be a clean HTTPS URL")
+    host = parts.hostname.lower()
     domain = policy["domain"]
     if host != domain and not host.endswith("." + domain):
         raise ValueError("source URL host is not allowlisted")
     return policy
+
+
+def _safe_source_url(url):
+    parts = urlsplit(url)
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
 
 
 def normalize_chain_transfer(source_id, payload, *, source_url, observed_at_ms):
@@ -140,7 +151,7 @@ def normalize_chain_transfer(source_id, payload, *, source_url, observed_at_ms):
         "record_id": hashlib.sha256(identity.encode()).hexdigest(),
         "record_type": "onchain_transfer", "source_id": source_id,
         "source_domain": policy["domain"], "source_trust": policy["trust"],
-        "source_url": source_url, "chain": chain.strip().lower(),
+        "source_url": _safe_source_url(source_url), "chain": chain.strip().lower(),
         "tx_hash": tx_hash.lower(), "block_height": block_height,
         "block_hash": block_hash.lower() if isinstance(block_hash, str) else None,
         "transfer_index": transfer_index,
@@ -187,7 +198,7 @@ def normalize_onchain_metric(*, source_id, metric, asset, value, unit,
         "record_id": hashlib.sha256(identity.encode()).hexdigest(),
         "record_type": "onchain_metric", "source_id": source_id,
         "source_domain": policy["domain"], "source_trust": policy["trust"],
-        "source_url": source_url, "metric": metric,
+        "source_url": _safe_source_url(source_url), "metric": metric,
         "asset": asset.strip().upper(), "value": str(metric_value), "unit": unit,
         "period_start_ms": start, "period_end_ms": end,
         "observed_at_ms": observed, "revision": revision,
@@ -221,7 +232,7 @@ def normalize_wallet_attribution(*, provider_id, address, label, category,
         "address": address, "label": label.strip(), "category": category,
         "provider_id": provider_id, "provider_trust": policy["trust"],
         "confidence": str(score), "label_as_of_ms": label_time,
-        "observed_at_ms": observed, "source_url": source_url,
+        "observed_at_ms": observed, "source_url": _safe_source_url(source_url),
         "attribution_is_fact": False, "requires_cross_source_confirmation": True,
         "research_only": True, "trading_authorized": False,
     }
@@ -257,7 +268,7 @@ def normalize_liquidation_event(payload, *, source_url, observed_at_ms):
         "record_id": hashlib.sha256(identity.encode()).hexdigest(),
         "record_type": "liquidation_snapshot", "source_id": "binance_futures_force_order",
         "source_domain": policy["domain"], "source_trust": policy["trust"],
-        "source_url": source_url, "symbol": symbol.upper(), "order_side": side,
+        "source_url": _safe_source_url(source_url), "symbol": symbol.upper(), "order_side": side,
         "filled_quantity": str(qty), "average_price": str(avg_price),
         "notional_quote": str(qty * avg_price), "event_time_ms": event_time,
         "observed_at_ms": observed,
