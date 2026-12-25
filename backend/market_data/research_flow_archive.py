@@ -168,11 +168,13 @@ class ResearchFlowArchiveStore:
                 ).fetchall()
         return [json.loads(row["payload_json"]) for row in rows]
 
-    def prune_before(self, cutoff_ms=None):
+    def prune_before(self, cutoff_ms=None, *, guard_held=False):
         cutoff = two_year_cutoff_ms(self.clock_ms()) if cutoff_ms is None else cutoff_ms
         if isinstance(cutoff, bool) or not isinstance(cutoff, int) or cutoff < 0:
             raise ValueError("cutoff_ms invalid")
-        with retention_guard(self.activity_lock_database):
+        if not isinstance(guard_held, bool):
+            raise ValueError("guard_held must be boolean")
+        if guard_held:
             with self._connect() as db:
                 db.execute("BEGIN IMMEDIATE")
                 cursor = db.execute(
@@ -181,7 +183,9 @@ class ResearchFlowArchiveStore:
                 )
                 deleted = cursor.rowcount
                 db.commit()
-        return deleted
+            return deleted
+        with retention_guard(self.activity_lock_database):
+            return self.prune_before(cutoff, guard_held=True)
 
     def verify_integrity(self):
         errors = []
