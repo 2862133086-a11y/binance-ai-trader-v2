@@ -291,3 +291,21 @@ def test_supervisor_halts_on_unresolved_partial_fill_unwind():
     assert supervisor.stop_event.is_set()
     assert entry.calls == 1
     assert lifecycle.calls == 0
+
+
+def test_supervisor_applies_reentry_cooldown_after_emergency_unwind():
+    trader = FundingArbitragePaperTrader(initial_balance=200)
+    trader.execution_events.append({
+        "type": "unhedged_emergency_unwind",
+        "timestamp_ms": 1_000,
+        "reason": "paper_emergency_unwind",
+    })
+    supervisor, entry, lifecycle = make_supervisor(trader)
+    supervisor.clock = lambda: 2_000
+
+    result = supervisor.run_once()
+
+    assert result["status"] == "cooldown"
+    assert result["cooldown_remaining_ms"] == 3_599_000
+    assert entry.calls == 0
+    assert lifecycle.calls == 0

@@ -510,7 +510,7 @@ API不提供真实下单接口，OpenAPI文档默认关闭。未配置密钥或�
 
 运行器默认关闭，必须显式设置 `FUNDING_PAPER_EXECUTION_ENABLED=true`。盘口接收时间偏差、最大盘口年龄、滑点和深度档数均有上限配置。执行仅使用公开盘口数据，不读取账户凭证、不创建交易所订单、不连接真实账户。异常后不自动重试，以免未知记账结果被重复执行。
 
-当前以200 USDT独立模拟账户运行，默认单腿名义金额上限为账户权益的10%（20 USDT）；研究扫描默认示例为19.9 USDT，为成交滑点预留空间，避免实际成交名义金额越过风险上限。已完成合格候选到纸面开仓的受控编排，并将实际已结算资金费事件调度到独立模拟账本；持仓周期风险监控、自动退出和完整异常恢复编排仍需后续完成。资金结算使用稳定事件ID幂等记账，批次不完整或账本结果未知时停止运行并要求人工对账，不自动重放。研究/纸面执行运行器应使用同一隔离的资金费模拟账户，不能与普通方向性 PaperTrader 混用。
+当前以200 USDT独立模拟账户运行，默认单腿名义金额上限为账户权益的10%（20 USDT）；研究扫描默认示例为19.9 USDT，为成交滑点预留空间，避免实际成交名义金额越过风险上限。已完成合格候选到纸面开仓、实际资金费结算、持仓风险监控和双腿纸面退出的统一总控。空仓时才扫描候选；持仓时只执行结算与风险管理。结算使用稳定事件ID幂等记账，批次不完整或账本结果未知时完成当轮风险检查后停止总控并要求人工对账，不自动重放。研究/纸面执行运行器必须使用同一隔离的资金费模拟账户，不能与普通方向性PaperTrader混用。
 
 启动前必须同时显式启用研究扫描与纸面执行，并确保历史资金费数据库已积累有效结算样本：
 
@@ -524,7 +524,31 @@ export FUNDING_PAPER_MAX_NOTIONAL_PERCENT=0.10
 export FUNDING_PAPER_SETTLEMENT_MAX_EVENTS_PER_CYCLE=50
 export FUNDING_PAPER_POSITION_POLL_SECONDS=10
 export FUNDING_PAPER_REENTRY_COOLDOWN_SECONDS=3600
+export FUNDING_PAPER_MAX_LOSS_USDT=1.0
+# 必须根据选定的纸面保证金模型填写，运行器不会猜测币安合约分档：
+# export FUNDING_PAPER_SPOT_COLLATERAL_RATE=...
+# export FUNDING_PAPER_PERPETUAL_INITIAL_MARGIN_RATE=...
+# export FUNDING_PAPER_PERPETUAL_MAINTENANCE_MARGIN_RATE=...
 python -m backend.strategy.funding_arbitrage_paper_runtime
 ```
 
-该入口只连接公开现货/永续盘口、公开已结算资金费事件与独立资金费模拟账本；没有交易所账户凭证或真实下单路径。持仓存在时，每轮先补记实际结算事件；若数据暂不可用则暂停新开仓并等待下一轮，若结算结果未知则停止运行、禁止自动重试。持仓存在时，总控每10秒刷新公开双腿行情、补记实际资金费并执行风险检查；默认单次最大净亏损1 USDT、基差偏离阈值1%、最长持仓72小时，触发后仅执行双腿模拟平仓。平仓后默认观察冷却1小时，避免立即重新入场。保证金维持率采用明确标注的纸面假设，不等同于币安真实账户保证金规则；行情过期或平仓结果未知时暂停/停止并要求人工检查。该流程仍是模拟验证系统，不得当作真实交易或收益保证。
+
+
+#### systemd部署模板（可选）
+
+仓库提供 deploy/systemd/binance-funding-paper-runtime.service，使用独立系统用户、状态目录、只读系统文件保护和 Restart=no。部署者应先复制并编辑 .env.example，启用研究/纸面执行并填写三项保证金假设；不需要也不应配置交易所API密钥。
+
+```bash
+sudo useradd --system --home /var/lib/binance-funding-paper --shell /usr/sbin/nologin binance-funding-paper
+sudo install -d -m 0750 /etc/binance-ai-trader
+sudo install -m 0600 .env.example /etc/binance-ai-trader/funding-paper.env
+sudoedit /etc/binance-ai-trader/funding-paper.env
+sudo install -m 0644 deploy/systemd/binance-funding-paper-runtime.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now binance-funding-paper-runtime.service
+sudo journalctl -u binance-funding-paper-runtime.service -f
+```
+
+若服务因对账/未知状态退出，先执行 sudo systemctl disable --now binance-funding-paper-runtime.service，检查日志和模拟账本并完成人工对账；确认安全后再手动 enable --now。不要配置自动重启，也不要在未对账时等待下次开机自动启动。
+
+该入口只连接公开现货/永续盘口、公开已结算资金费事件与独立资金费模拟账本；没有交易所账户凭证或真实下单路径。持仓存在时，每轮先补记实际结算事件；若数据暂不可用则暂停新开仓并等待下一轮，若结算结果未知则停止运行、禁止自动重试。持仓存在时，总控每10秒刷新公开双腿行情、补记实际资金费并执行风险检查；默认单次最大净亏损1 USDT、基差偏离阈值1%、最长持仓72小时，触发后仅执行双腿模拟平仓。平仓后默认观察冷却1小时，避免立即重新入场。启动时必须提供现货抵押率、永续初始保证金率和维持保证金率，数值应来自部署者选定的纸面保证金模型；缺失或不合理时运行器拒绝启动。标记权益使用模拟现金余额加双腿未实现价格损益；不读取真实账户保证金，也不代表币安真实分档或清算规则。行情过期时不使用旧价，平仓结果未知或结算需对账时停止并要求人工检查。该流程仍是模拟验证系统，不得当作真实交易或收益保证。

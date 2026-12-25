@@ -214,7 +214,12 @@ class FundingArbitragePaperSupervisor:
         if self.reentry_cooldown_seconds == 0:
             return 0
         history = getattr(self.paper_trader, "history", None)
-        if not isinstance(history, list) or not isinstance(account, dict):
+        execution_events = getattr(self.paper_trader, "execution_events", None)
+        if (
+            not isinstance(history, list)
+            or not isinstance(execution_events, list)
+            or not isinstance(account, dict)
+        ):
             return None
         closed_count = account.get("closed_trades")
         if (
@@ -224,18 +229,40 @@ class FundingArbitragePaperSupervisor:
             or closed_count != len(history)
         ):
             return None
-        if not history:
+
+        recent_timestamps = []
+        if history:
+            latest = history[-1]
+            if not isinstance(latest, dict):
+                return None
+            closed_at_ms = latest.get("closed_at_ms")
+            if (
+                isinstance(closed_at_ms, bool)
+                or not isinstance(closed_at_ms, int)
+                or closed_at_ms <= 0
+            ):
+                return None
+            recent_timestamps.append(closed_at_ms)
+
+        emergency_events = [
+            item for item in execution_events
+            if isinstance(item, dict)
+            and item.get("type") == "unhedged_emergency_unwind"
+        ]
+        if emergency_events:
+            latest_unwind = emergency_events[-1]
+            unwind_at_ms = latest_unwind.get("timestamp_ms")
+            if (
+                isinstance(unwind_at_ms, bool)
+                or not isinstance(unwind_at_ms, int)
+                or unwind_at_ms <= 0
+            ):
+                return None
+            recent_timestamps.append(unwind_at_ms)
+        if not recent_timestamps:
             return 0
-        latest = history[-1]
-        if not isinstance(latest, dict):
-            return None
-        closed_at_ms = latest.get("closed_at_ms")
-        if (
-            isinstance(closed_at_ms, bool)
-            or not isinstance(closed_at_ms, int)
-            or closed_at_ms <= 0
-        ):
-            return None
+
+        last_exit_ms = max(recent_timestamps)
         try:
             now_ms = self.clock()
         except Exception:
@@ -243,12 +270,10 @@ class FundingArbitragePaperSupervisor:
         if (
             isinstance(now_ms, bool)
             or not isinstance(now_ms, int)
-            or now_ms < closed_at_ms
+            or now_ms < last_exit_ms
         ):
             return None
-        cooldown_until_ms = (
-            closed_at_ms + self.reentry_cooldown_seconds * 1000
-        )
+        cooldown_until_ms = last_exit_ms + self.reentry_cooldown_seconds * 1000
         return max(0, cooldown_until_ms - now_ms)
 
     @staticmethod
