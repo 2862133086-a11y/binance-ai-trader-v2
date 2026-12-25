@@ -215,3 +215,45 @@ def test_arbitrage_cash_flow_traceability_is_optional_for_legacy_callers(tmp_pat
     payload = bridge.ledger.get_event("legacy-trace-fee")["payload"]
     assert "order_id" not in payload
     assert "position_id" not in payload
+
+
+
+def test_arbitrage_reservation_requires_healthy_unified_ledger(tmp_path, monkeypatch):
+    bridge = make_bridge(tmp_path)
+    readiness = bridge.get_execution_readiness()
+    assert readiness["status"] == "ready"
+    assert readiness["new_entries_allowed"] is True
+
+    monkeypatch.setattr(
+        bridge.ledger,
+        "audit_integrity",
+        lambda: {
+            "status": "reconciliation_required",
+            "new_entries_allowed": False,
+            "issues": [{"code": "cash_reservation_total_mismatch", "reference": "USDT"}],
+        },
+    )
+    before = bridge.snapshot()
+    with pytest.raises(RuntimeError, match="reconciliation required"):
+        bridge.reserve_entry(
+            event_id="blocked-reserve", reservation_id="blocked-order", amount="25",
+        )
+    assert bridge.snapshot() == before
+
+
+def test_arbitrage_reservation_fails_closed_when_ledger_audit_raises(tmp_path, monkeypatch):
+    bridge = make_bridge(tmp_path)
+
+    def broken_audit():
+        raise OSError("database unavailable")
+
+    monkeypatch.setattr(bridge.ledger, "audit_integrity", broken_audit)
+    readiness = bridge.get_execution_readiness()
+    assert readiness["status"] == "reconciliation_required"
+    assert readiness["new_entries_allowed"] is False
+    assert readiness["issues"][0]["code"] == "ledger_audit_failed"
+    with pytest.raises(RuntimeError, match="reconciliation required"):
+        bridge.reserve_entry(
+            event_id="audit-error-reserve", reservation_id="audit-error-order", amount="10",
+        )
+    assert bridge.snapshot()["cash"]["USDT"]["available"] == "200"
