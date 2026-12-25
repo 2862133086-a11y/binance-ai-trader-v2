@@ -574,3 +574,19 @@ def test_partial_atomic_arbitrage_event_replay_requires_reconciliation(tmp_path)
         )
     assert account.snapshot() == before
     assert account.list_open_arbitrage_pairs() == []
+
+
+def test_arbitrage_pair_rejects_non_crypto_reservation(tmp_path):
+    account = ledger(tmp_path)
+    account.reserve_cash(
+        "equity-reserve-event", reservation_id="equity-reservation",
+        asset_class="us_equity_perp", currency="USDT", amount="50",
+    )
+    before = account.snapshot()
+    with pytest.raises(ValueError, match="open crypto reservation"):
+        account.create_arbitrage_pair(
+            "equity-pair-event", pair_id="invalid-equity-pair",
+            reservation_id="equity-reservation", symbol="AAPLUSDT",
+        )
+    assert account.snapshot() == before
+    assert account.list_open_arbitrage_pairs() == []
