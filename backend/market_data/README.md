@@ -260,6 +260,6 @@ python -m backend.market_data.market_data_quality \
 
 ### 聚合成交ID与历史查询范围说明
 
-币安 USDⓈ-M `GET /fapi/v1/aggTrades` 文档将 `a` 定义为聚合成交ID，并说明 `fromId` 为包含起点；文档没有承诺聚合成交ID必须逐个连续。因此读取器只拒绝ID倒退和冲突重复，对向前跳号保留 `id_gap_count` 与 `id_sequence_contiguous=false` 元数据，不把跳号直接认定为数据损坏。队列回放会显式标记观测ID跳号及覆盖不确定性，研究报告也保留该标记。
+币安 USDⓈ-M `GET /fapi/v1/aggTrades` 文档将 `a` 定义为聚合成交ID，并说明 `fromId` 为包含起点；文档没有承诺聚合成交ID必须逐个连续。因此读取器只拒绝ID倒退和冲突重复，对向前跳号保留 `id_gap_count` 与 `id_sequence_contiguous=false` 元数据，不把跳号直接认定为数据损坏。队列回放会显式标记观测ID跳号及覆盖不确定性，研究报告也保留该标记。官方文档还说明聚合成交包含RPI订单，且不提供独立标记；因此聚合数量不能直接等同于普通订单簿可见的主动成交量，回放警告会明确提示该限制。
 
 按当前币安接口文档，USDⓈ-M aggTrades REST接口仅支持查询最近48小时内的成交历史。分页读取器还受单轮页数上限约束；返回 `complete=false` 表示本轮达到分页上限，必须按 `next_from_id` 续传。若需要更长时间的连续历史，应从现在开始持续归档，或使用币安公开历史数据文件；不能把该REST接口描述为任意年份的历史回溯接口。
