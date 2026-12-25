@@ -68,13 +68,22 @@ def normalize_key_ring(value, fallback=None, label="API_KEYS"):
     return tuple(keys)
 
 
+def _reject_duplicate_operator_json_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("PAPER_ALERT_OPERATOR_KEYS不能包含重复操作员ID")
+        result[key] = value
+    return result
+
+
 def normalize_operator_keys(value):
     """解析并验证告警操作员ID到独立Bearer密钥的映射。"""
     if value is None or (isinstance(value, str) and not value.strip()):
         return None
     if isinstance(value, str):
         try:
-            value = json.loads(value)
+            value = json.loads(value, object_pairs_hook=_reject_duplicate_operator_json_keys)
         except json.JSONDecodeError:
             raise ValueError("PAPER_ALERT_OPERATOR_KEYS必须是JSON对象") from None
     if not isinstance(value, dict) or not 1 <= len(value) <= 100:
