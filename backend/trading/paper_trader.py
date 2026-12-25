@@ -1270,11 +1270,19 @@ class PaperTrader:
                 "reason": reason.strip(),
                 "is_altcoin": p.is_altcoin,
             }
-            self.account_risk_manager.record_trade(total_net)
+            self.account_risk_manager.record_trade(
+                total_net, has_open_position=True,
+            )
             if reason.strip() == "stop_loss":
                 self.last_stop_loss_timestamp = time.time()
 
         try:
+            self.account_risk_manager.record_equity(
+                self._estimate_liquidation_equity(
+                    new_balance, new_position, reference_price,
+                ),
+                has_open_position=new_position is not None,
+            )
             result = self._persist_state(
                 balance=new_balance,
                 position=new_position,
