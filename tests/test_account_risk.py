@@ -143,3 +143,97 @@ def test_naive_datetime_is_rejected():
 
     assert result["allowed"] is False
     assert "参数无效" in result["reason"]
+
+
+def test_mark_to_market_unrealized_loss_counts_toward_daily_limit():
+    manager = AccountRiskManager(max_daily_loss_percent=0.02)
+    before_midnight = datetime(2026, 12, 24, 23, 55, tzinfo=timezone.utc)
+
+    manager.can_open(200, now=before_midnight)
+    manager.record_equity(200, now=before_midnight, has_open_position=True)
+    manager.record_equity(
+        195,
+        now=before_midnight + timedelta(minutes=3),
+        has_open_position=True,
+    )
+
+    result = manager.can_open(
+        195,
+        now=before_midnight + timedelta(minutes=3),
+        has_open_position=True,
+    )
+    assert result["allowed"] is False
+    assert result["daily_net_pnl"] == pytest.approx(-5)
+    assert "每日风险上限" in result["reason"]
+
+
+def test_cross_day_open_position_uses_last_pre_midnight_equity_as_baseline():
+    manager = AccountRiskManager(max_daily_loss_percent=0.02)
+    before_midnight = datetime(2026, 12, 24, 23, 59, tzinfo=timezone.utc)
+    after_midnight = datetime(2026, 12, 25, 0, 2, tzinfo=timezone.utc)
+
+    manager.record_equity(200, now=before_midnight, has_open_position=True)
+    state = manager.record_equity(
+        195, now=after_midnight, has_open_position=True,
+    )
+
+    assert state["daily_attribution_complete"] is True
+    assert state["daily_net_pnl"] == pytest.approx(-5)
+    assert state["halted"] is True
+
+
+def test_cross_day_mark_gap_over_five_minutes_fails_closed_until_next_day():
+    manager = AccountRiskManager()
+    before_midnight = datetime(2026, 12, 24, 23, 50, tzinfo=timezone.utc)
+    after_midnight = datetime(2026, 12, 25, 0, 1, tzinfo=timezone.utc)
+
+    manager.record_equity(200, now=before_midnight, has_open_position=True)
+    state = manager.record_equity(
+        198, now=after_midnight, has_open_position=True,
+    )
+    assert state["daily_attribution_complete"] is False
+    assert state["halted"] is True
+    assert "跨日持仓盯市间隔" in state["reason"]
+    assert manager.can_open(198, now=after_midnight)["allowed"] is False
+
+    manager.record_equity(
+        198, now=datetime(2026, 12, 25, 23, 59, tzinfo=timezone.utc),
+        has_open_position=True,
+    )
+    next_day = manager.record_equity(
+        198, now=datetime(2026, 12, 26, 0, 1, tzinfo=timezone.utc),
+        has_open_position=True,
+    )
+    assert next_day["daily_attribution_complete"] is True
+    assert next_day["halted"] is False
+
+
+def test_equity_tracking_does_not_double_count_realized_trade_pnl():
+    manager = AccountRiskManager()
+    now = datetime(2026, 12, 24, 10, tzinfo=timezone.utc)
+    manager.record_equity(200, now=now)
+    manager.record_trade(-3, now=now, has_open_position=True)
+    assert manager.daily_net_pnl == 0
+    manager.record_equity(197, now=now + timedelta(minutes=1))
+    assert manager.daily_net_pnl == pytest.approx(-3)
+
+
+def test_equity_tracking_state_round_trips_and_legacy_state_is_supported():
+    manager = AccountRiskManager()
+    now = datetime(2026, 12, 24, 10, tzinfo=timezone.utc)
+    manager.record_equity(200, now=now)
+    manager.record_equity(198, now=now + timedelta(minutes=1))
+    restored = AccountRiskManager()
+    restored.restore(manager.snapshot())
+    assert restored.snapshot() == manager.snapshot()
+
+    legacy = AccountRiskManager()
+    legacy.restore({
+        "current_day": "2026-12-24",
+        "day_start_balance": 200,
+        "daily_net_pnl": -1,
+        "consecutive_losses": 1,
+        "daily_halted": False,
+        "halt_reason": None,
+    })
+    assert legacy.equity_tracking_enabled is False
