@@ -145,28 +145,28 @@ def main():
             "FUNDING_RESEARCH_SHARED_GROUP_ACCESS", ""
         ).strip().lower() in {"1", "true", "yes", "on"},
     )
-    # The API control plane may inspect candidate versions and datasets for
-    # human research approval, but it must not hold strategy-promotion keys.
-    strategy_registry = StrategyRegistry(
-        os.getenv(
-            "PAPER_STRATEGY_REGISTRY_DB_PATH",
-            "/var/lib/binance-ai-trader/strategy_registry.sqlite3",
-        ),
-        approver_keys={},
-    )
-    research_queue = StrategyResearchQueue(
-        os.getenv(
-            "PAPER_STRATEGY_RESEARCH_QUEUE_DB_PATH",
-            "/var/lib/binance-ai-trader/strategy_research_queue.sqlite3",
-        )
-    )
-    research_dataset_store = SynchronizedFundingDatasetStore(
-        os.getenv(
-            "PAPER_FUNDING_DATASET_DB_PATH",
-            "/var/lib/binance-funding-research/funding_datasets.sqlite3",
-        )
-    )
     try:
+        # The API control plane may inspect candidate versions and datasets for
+        # human research approval, but it must not hold strategy-promotion keys.
+        strategy_registry = StrategyRegistry(
+            os.getenv(
+                "PAPER_STRATEGY_REGISTRY_DB_PATH",
+                "/var/lib/binance-ai-trader/strategy_registry.sqlite3",
+            ),
+            approver_keys={},
+        )
+        research_queue = StrategyResearchQueue(
+            os.getenv(
+                "PAPER_STRATEGY_RESEARCH_QUEUE_DB_PATH",
+                "/var/lib/binance-ai-trader/strategy_research_queue.sqlite3",
+            )
+        )
+        research_dataset_store = SynchronizedFundingDatasetStore(
+            os.getenv(
+                "PAPER_FUNDING_DATASET_DB_PATH",
+                "/var/lib/binance-funding-research/funding_datasets.sqlite3",
+            )
+        )
         application = create_app(
             service=runtime.service,
             runtime_status_provider=status_provider,
