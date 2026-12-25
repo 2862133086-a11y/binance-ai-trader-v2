@@ -95,7 +95,7 @@ print(review["by_asset_type"])
 
 ### 统一资金账本基础组件（尚未接入交易运行时）
 
-`unified_portfolio_ledger.py` 已提供一个数据库对应一个统一账户的纸面现金账本基础：首次初始化只写入200 USDT、不凭空创建USD；USD/USDT换汇要求新鲜且有来源的报价，记录汇率、费用、前后余额并通过不可变事件审计；事件ID幂等；crypto/us_equity订单资金预留共享同一现金余额并以SQLite `BEGIN IMMEDIATE`串行化。该组件当前尚未与`PaperTrader`、`PaperTradingService`或美股执行器联调，也未实现完整成交结算、统一NAV/FX盯市、风险预算和崩溃恢复验收，因此美股模拟下单仍保持关闭。
+`unified_portfolio_ledger.py` 已提供一个数据库对应一个统一账户的纸面现金账本基础：首次初始化只写入200 USDT、不凭空创建USD；USD/USDT换汇要求新鲜且有来源的报价，记录汇率、费用、前后余额并通过不可变事件审计；事件ID幂等；crypto/us_equity订单资金预留共享同一现金余额并以SQLite `BEGIN IMMEDIATE`串行化。该组件当前尚未与`PaperTrader`、`PaperTradingService`或美股执行器联调，也未实现完整成交结算、统一NAV/FX盯市、风险预算和崩溃恢复验收，因此美股模拟下单仍保持关闭。 跨资产组合风险基础门见`../risk/unified_portfolio_risk.py`：统一汇总crypto/us_equity敞口、止损+跳空压力风险、共享购买力和FX新鲜度；美股杠杆仅在保证金、跳空压力、流动性和保证金覆盖检查全部通过时才可能放行，当前未接入运行时。
 
 ## 尚待完成
 
