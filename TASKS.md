@@ -859,4 +859,4 @@
 - [x] CI已接入固定SHA的Gitleaks Action v3与固定版本8.30.1全历史扫描；修正一个测试订单ID的非凭证误报后，run #51731129595扫描2509个提交，结果no leaks found。
 - [x] 生产模拟运行与API systemd模板强制启用PAPER_REQUIRE_ACCOUNT_LEASE=true，防止同机同SQLite账户多实例并发接管；不支持跨主机分布式锁。
 
-- [x] API运行器构造/启动失败路径增加账户租约释放测试；run #51731068186自动化测试2333 passed，基础静态检查、覆盖率门槛、pip-audit、SBOM及容器安全门禁通过。
+- [x] API运行器构造/启动失败路径增加账户租约释放测试；run #51731129595自动化测试2333 passed，基础静态检查、覆盖率门槛、pip-audit、SBOM及容器安全门禁通过。
