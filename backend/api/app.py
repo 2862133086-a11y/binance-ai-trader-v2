@@ -154,6 +154,9 @@ def create_app(
     operator_keys=None,
     admin_operator_keys=None,
     funding_history_store=None,
+    unified_portfolio_ledger=None,
+    paper_order_state_store=None,
+    paper_account_key="paper-main",
     alert_audit_log=None,
     research_queue=None,
     strategy_registry=None,
@@ -330,6 +333,36 @@ def create_app(
     @app.get("/healthz")
     def healthz():
         return {"status": "ok", "mode": "paper_only"}
+
+    @app.get("/api/v1/paper/ledger/reconciliation")
+    def paper_ledger_reconciliation(_operator=Depends(require_admin_access)):
+        if unified_portfolio_ledger is None or paper_order_state_store is None:
+            raise HTTPException(status_code=503, detail="统一模拟账本或订单状态存储未连接")
+        try:
+            ledger_report = unified_portfolio_ledger.audit_integrity()
+            reference_report = unified_portfolio_ledger.audit_paper_references(
+                paper_order_state_store, account_key=paper_account_key,
+            )
+        except Exception as error:
+            raise HTTPException(
+                status_code=503,
+                detail=f"账本对账暂不可用：{type(error).__name__}",
+            ) from None
+        issues = list(ledger_report.get("issues", [])) + list(reference_report.get("issues", []))
+        healthy = (
+            ledger_report.get("status") == "healthy"
+            and reference_report.get("status") == "healthy"
+        )
+        return {
+            "status": "healthy" if healthy else "reconciliation_required",
+            "account_key": paper_account_key,
+            "ledger": ledger_report,
+            "paper_references": reference_report,
+            "issue_count": len(issues),
+            "new_entries_allowed": healthy,
+            "read_only": True,
+            "paper_only": True,
+        }
 
     @app.get("/api/v1/research/jobs")
     def list_research_jobs(
