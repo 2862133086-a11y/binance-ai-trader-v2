@@ -1,0 +1,137 @@
+"""Tests for the single-account multi-currency paper cash ledger."""
+from decimal import Decimal
+
+import pytest
+
+from backend.trading.unified_portfolio_ledger import UnifiedPaperPortfolioLedger
+
+
+def ledger(tmp_path, *, clock=100_000):
+    return UnifiedPaperPortfolioLedger(
+        tmp_path / "portfolio.sqlite3",
+        clock_ms=lambda: clock,
+    )
+
+
+def test_initial_capital_is_one_200_usdt_account_and_no_usd(tmp_path):
+    account = ledger(tmp_path)
+    state = account.snapshot()
+    assert state["account_id"] == "paper-main"
+    assert state["cash"] == {
+        "USDT": {"balance": "200", "reserved": "0", "available": "200"}
+    }
+    assert state["paper_only"] is True
+
+
+def test_rejects_second_account_identity_for_same_database(tmp_path):
+    ledger(tmp_path)
+    with pytest.raises(ValueError, match="different unified account"):
+        UnifiedPaperPortfolioLedger(tmp_path / "portfolio.sqlite3", account_id="second")
+
+
+def test_initial_capital_cannot_be_increased_or_changed(tmp_path):
+    with pytest.raises(ValueError, match="200 USDT"):
+        UnifiedPaperPortfolioLedger(tmp_path / "bad.sqlite3", initial_usdt="500")
+
+
+def test_fx_conversion_records_rate_fee_and_distinct_currency_balances(tmp_path):
+    account = ledger(tmp_path)
+    result = account.convert_fx(
+        "fx-1", from_currency="USDT", to_currency="USD",
+        debit_amount="100", rate="0.99", fee_amount="0.5",
+        quote_source="test-feed", quote_timestamp_ms=99_900,
+    )
+    assert result["status"] == "applied"
+    assert result["credit_amount"] == "98.50"
+    state = account.snapshot()["cash"]
+    assert state["USDT"]["balance"] == "100"
+    assert state["USD"]["balance"] == "98.50"
+
+
+def test_fx_conversion_is_idempotent_and_conflicting_replay_rejected(tmp_path):
+    account = ledger(tmp_path)
+    kwargs = dict(
+        from_currency="USDT", to_currency="USD", debit_amount="50",
+        rate="1", fee_amount="1", quote_source="feed",
+        quote_timestamp_ms=99_999,
+    )
+    assert account.convert_fx("fx-1", **kwargs)["status"] == "applied"
+    assert account.convert_fx("fx-1", **kwargs)["status"] == "duplicate"
+    with pytest.raises(ValueError, match="different payload"):
+        account.convert_fx("fx-1", **{**kwargs, "debit_amount": "40"})
+    assert account.snapshot()["cash"]["USDT"]["balance"] == "150"
+
+
+def test_fx_rejects_stale_future_and_insufficient_quotes_or_cash(tmp_path):
+    account = ledger(tmp_path)
+    base = dict(
+        from_currency="USDT", to_currency="USD", debit_amount="10",
+        rate="1", quote_source="feed",
+    )
+    with pytest.raises(ValueError, match="stale"):
+        account.convert_fx("stale", **base, quote_timestamp_ms=1)
+    with pytest.raises(ValueError, match="future-dated"):
+        account.convert_fx("future", **base, quote_timestamp_ms=100_001)
+    with pytest.raises(ValueError, match="insufficient"):
+        account.convert_fx(
+            "too-much", **{**base, "debit_amount": "201"},
+            quote_timestamp_ms=100_000,
+        )
+
+
+def test_reservations_are_asset_tagged_and_reduce_shared_available_cash(tmp_path):
+    account = ledger(tmp_path)
+    account.reserve_cash(
+        "reserve-1", reservation_id="order-1",
+        asset_class="us_equity", currency="USDT", amount="80",
+    )
+    state = account.snapshot()
+    assert state["cash"]["USDT"]["available"] == "120"
+    assert state["reservations"][0]["asset_class"] == "us_equity"
+    with pytest.raises(ValueError, match="insufficient"):
+        account.reserve_cash(
+            "reserve-2", reservation_id="order-2",
+            asset_class="crypto", currency="USDT", amount="121",
+        )
+
+
+def test_release_reservation_is_partial_and_idempotent(tmp_path):
+    account = ledger(tmp_path)
+    account.reserve_cash(
+        "reserve-1", reservation_id="order-1",
+        asset_class="crypto", currency="USDT", amount="80",
+    )
+    result = account.release_cash("release-1", reservation_id="order-1", amount="30")
+    assert result["status"] == "released"
+    assert account.snapshot()["cash"]["USDT"]["available"] == "150"
+    assert account.release_cash(
+        "release-1", reservation_id="order-1", amount="30"
+    )["status"] == "duplicate"
+    account.release_cash("release-2", reservation_id="order-1")
+    assert account.snapshot()["cash"]["USDT"]["reserved"] == "0"
+
+
+def test_stale_quote_does_not_change_balances(tmp_path):
+    account = ledger(tmp_path)
+    before = account.snapshot()
+    with pytest.raises(ValueError):
+        account.convert_fx(
+            "fx-stale", from_currency="USDT", to_currency="USD",
+            debit_amount="10", rate="1", quote_source="feed",
+            quote_timestamp_ms=1,
+        )
+    assert account.snapshot() == before
+
+
+def test_rejects_float_and_invalid_asset_class(tmp_path):
+    account = ledger(tmp_path)
+    with pytest.raises(ValueError, match="decimal string"):
+        account.reserve_cash(
+            "reserve-1", reservation_id="order-1",
+            asset_class="crypto", currency="USDT", amount=1.25,
+        )
+    with pytest.raises(ValueError, match="asset_class"):
+        account.reserve_cash(
+            "reserve-2", reservation_id="order-2",
+            asset_class="equities", currency="USD", amount=10,
+        )
