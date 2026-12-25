@@ -10,6 +10,10 @@ import json
 import sqlite3
 import sys
 
+from backend.market_data.archive_activity_guard import (
+    DEFAULT_ACTIVITY_LOCK_DATABASE,
+    activity_lease,
+)
 from backend.market_data.funding_arbitrage_history_store import (
     FundingArbitrageHistoryStore,
 )
@@ -74,7 +78,8 @@ def main(argv=None):
     if events:
         try:
             with FundingArbitrageHistoryStore(args.database) as store:
-                stored = store.record_settlement_events(args.symbol, events)
+                with activity_lease(args.activity_lock_database, "funding-history-cli-import"):
+                    stored = store.record_settlement_events(args.symbol, events)
         except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
             print(json.dumps({"status": "error", "message": str(exc)}, ensure_ascii=False))
             return 1
