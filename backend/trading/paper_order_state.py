@@ -299,6 +299,14 @@ class PaperOrderStateStore:
         kind = intent.get("intent_type")
         if kind not in {"OPEN", "CLOSE"}:
             raise ValueError("intent_type必须是OPEN或CLOSE")
+        pyramid_add = intent.get("pyramid_add", False)
+        if not isinstance(pyramid_add, bool) or (pyramid_add and kind != "OPEN"):
+            raise ValueError("pyramid_add只能是OPEN intent的布尔标记")
+        if pyramid_add:
+            for field in ("position_identity", "pyramid_intent_id"):
+                value = intent.get(field)
+                if not isinstance(value, str) or not value.strip() or len(value) > 128:
+                    raise ValueError(f"pyramid add intent必须绑定{field}")
         symbol = intent.get("symbol")
         if not isinstance(symbol, str) or not symbol or symbol != symbol.upper():
             raise ValueError("intent symbol必须是大写交易对")
@@ -1458,6 +1466,54 @@ class PaperOrderStateStore:
                 db.rollback()
                 raise
 
+    def _apply_unified_pyramid_fill_in_transaction(
+        self, db, *, order_id, event_id, fill_quantity, fill_price,
+        event_time, unified_pyramid_ledger, unified_pyramid_fill,
+    ):
+        intent_row = db.execute(
+            "SELECT payload_json FROM paper_order_intents WHERE order_id=?",
+            (order_id,),
+        ).fetchone()
+        if intent_row is None:
+            raise RuntimeError("paper order is missing its immutable intent")
+        intent_payload = _load_strict_json(intent_row["payload_json"])
+        is_pyramid_add = intent_payload.get("pyramid_add") is True
+        if not is_pyramid_add:
+            if unified_pyramid_ledger is not None or unified_pyramid_fill is not None:
+                raise ValueError("unified pyramid ledger can only settle an explicit pyramid_add intent")
+            return None
+        if unified_pyramid_ledger is None or unified_pyramid_fill is None:
+            raise RuntimeError("pyramid_add intent cannot settle without unified portfolio risk transaction")
+        if not isinstance(unified_pyramid_fill, dict):
+            raise ValueError("unified_pyramid_fill must be a mapping")
+        unified_db_path = getattr(
+            getattr(unified_pyramid_ledger, "ledger", None), "database_path", None
+        )
+        if (not isinstance(unified_db_path, (str, Path))
+                or os.path.realpath(str(unified_db_path)) != os.path.realpath(self.database_path)):
+            raise ValueError("paper order and unified pyramid ledgers must share one SQLite database")
+        try:
+            unified_quantity = float(unified_pyramid_fill.get("quantity", -1))
+            unified_price = float(unified_pyramid_fill.get("price", -1))
+        except (TypeError, ValueError):
+            raise ValueError("unified pyramid fill quantity/price invalid")
+        if (unified_pyramid_fill.get("event_id") != event_id
+                or unified_pyramid_fill.get("fill_id") != event_id
+                or unified_pyramid_fill.get("position_id") != intent_payload.get("position_identity")
+                or unified_pyramid_fill.get("intent_id") != intent_payload.get("pyramid_intent_id")
+                or not math.isclose(unified_quantity, fill_quantity, rel_tol=1e-9, abs_tol=1e-12)
+                or not math.isclose(unified_price, fill_price, rel_tol=1e-9, abs_tol=1e-12)):
+            raise ValueError("unified pyramid fill must match the immutable paper intent and fill event")
+        fill_args = dict(unified_pyramid_fill)
+        fill_args.setdefault("now_ms", int(event_time * 1000))
+        result = unified_pyramid_ledger.apply_add_fill(db_connection=db, **fill_args)
+        if result.get("status") != "success":
+            raise RuntimeError(
+                "unified portfolio pyramid fill rejected; paper order transaction rolled back: "
+                + str(result.get("reason", result.get("status")))
+            )
+        return {"status": result["status"],
+                "risk_snapshot_hash": result.get("risk_snapshot_hash")}
     def commit_account_fill(
         self,
         account_key: str,
