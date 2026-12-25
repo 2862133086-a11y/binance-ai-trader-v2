@@ -181,3 +181,37 @@ def test_factory_allows_kimi_as_backup():
     assert isinstance(chain.backup, KimiResearchProvider)
     assert chain.backup._config.model == "kimi-k3.1-pro"
     chain.close()
+
+
+
+def test_factory_builds_distinct_third_shadow_provider():
+    chain = build_research_provider({
+        "AI_ENABLED": "true",
+        "AI_PRIMARY_PROVIDER": "openai",
+        "AI_FALLBACK_PROVIDER": "deepseek",
+        "AI_SHADOW_PROVIDER": "kimi",
+        "OPENAI_API_KEY": "openai-test",
+        "OPENAI_MODEL": "openai-model",
+        "DEEPSEEK_API_KEY": "deepseek-test",
+        "MOONSHOT_API_KEY": "kimi-test",
+    })
+    assert isinstance(chain, ResearchProviderChain)
+    assert chain.primary._config.model == "openai-model"
+    assert chain.backup._config.model == "deepseek-flash"
+    assert isinstance(chain.shadow_reviewer_provider, KimiResearchProvider)
+    chain.close()
+
+
+def test_factory_rejects_shadow_provider_duplicating_primary_or_backup():
+    base = {
+        "AI_ENABLED": "true",
+        "AI_PRIMARY_PROVIDER": "openai",
+        "AI_FALLBACK_PROVIDER": "deepseek",
+        "OPENAI_API_KEY": "openai-test",
+        "OPENAI_MODEL": "openai-model",
+        "DEEPSEEK_API_KEY": "deepseek-test",
+    }
+    with pytest.raises(AIProviderError, match="影子审查模型"):
+        build_research_provider({**base, "AI_SHADOW_PROVIDER": "openai"})
+    with pytest.raises(AIProviderError, match="影子审查模型"):
+        build_research_provider({**base, "AI_SHADOW_PROVIDER": "deepseek"})
