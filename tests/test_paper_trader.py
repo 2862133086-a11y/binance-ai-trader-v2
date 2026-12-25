@@ -1879,3 +1879,155 @@ def test_closed_trade_history_preserves_position_and_order_references():
     assert trade["position_id"] == position_id
     assert trade["entry_order_id"] == entry_order_id
     assert trade["close_order_id"] is None
+
+
+class _PyramidValidationStateStore:
+    """Minimal paper state-store contract for fail-closed validation tests."""
+
+    def load_account_snapshot(self, account_key):
+        return None
+
+    def save_account_snapshot(self, account_key, state, expected_version=0, **kwargs):
+        return 1
+
+    def commit_account_fill(self, *args, **kwargs):
+        raise AssertionError("validation must reject before any fill commit")
+
+    def commit_account_partial_fill(self, *args, **kwargs):
+        raise AssertionError("validation must reject before any partial-fill commit")
+
+    def get_order_for_account(self, account_key, order_id):
+        raise AssertionError("validation must reject before order lookup")
+
+
+def _pyramid_validation_trader():
+    trader = PaperTrader(
+        initial_balance=200,
+        state_store=_PyramidValidationStateStore(),
+    )
+    trader.open_position(
+        symbol="BTCUSDT",
+        side="long",
+        quantity=0.1,
+        entry_price=100,
+        stop_loss=95,
+    )
+    return trader
+
+
+def test_pyramid_partial_fill_requires_shared_sqlite_store():
+    trader = PaperTrader(initial_balance=200)
+    with pytest.raises(RuntimeError, match="shared SQLite"):
+        trader.apply_partial_pyramid_add_fill(
+            "order-1", 0.01, 110,
+            expected_order_version=0,
+            event_id="event-1",
+            unified_pyramid_ledger=object(),
+            unified_pyramid_fill={},
+        )
+
+
+def test_pyramid_partial_fill_requires_existing_position():
+    trader = PaperTrader(
+        initial_balance=200,
+        state_store=_PyramidValidationStateStore(),
+    )
+    with pytest.raises(ValueError, match="existing open paper position"):
+        trader.apply_partial_pyramid_add_fill(
+            "order-1", 0.01, 110,
+            expected_order_version=0,
+            event_id="event-1",
+            unified_pyramid_ledger=object(),
+            unified_pyramid_fill={},
+        )
+
+
+@pytest.mark.parametrize("order_id", [None, "", "   ", 1])
+def test_pyramid_partial_fill_rejects_invalid_order_id(order_id):
+    trader = _pyramid_validation_trader()
+    with pytest.raises(ValueError, match="order_id invalid"):
+        trader.apply_partial_pyramid_add_fill(
+            order_id, 0.01, 110,
+            expected_order_version=0,
+            event_id="event-1",
+            unified_pyramid_ledger=object(),
+            unified_pyramid_fill={},
+        )
+
+
+@pytest.mark.parametrize("event_id", [None, "", "   ", 1])
+def test_pyramid_partial_fill_rejects_invalid_event_id(event_id):
+    trader = _pyramid_validation_trader()
+    with pytest.raises(ValueError, match="event_id invalid"):
+        trader.apply_partial_pyramid_add_fill(
+            "order-1", 0.01, 110,
+            expected_order_version=0,
+            event_id=event_id,
+            unified_pyramid_ledger=object(),
+            unified_pyramid_fill={},
+        )
+
+
+@pytest.mark.parametrize("quantity", [0, -1, float("nan"), float("inf"), True, "0.1"])
+def test_pyramid_partial_fill_rejects_invalid_quantity(quantity):
+    trader = _pyramid_validation_trader()
+    with pytest.raises(ValueError, match="fill_quantity"):
+        trader.apply_partial_pyramid_add_fill(
+            "order-1", quantity, 110,
+            expected_order_version=0,
+            event_id="event-1",
+            unified_pyramid_ledger=object(),
+            unified_pyramid_fill={},
+        )
+
+
+@pytest.mark.parametrize("price", [0, -1, float("nan"), float("inf"), True, "110"])
+def test_pyramid_partial_fill_rejects_invalid_price(price):
+    trader = _pyramid_validation_trader()
+    with pytest.raises(ValueError, match="fill_price"):
+        trader.apply_partial_pyramid_add_fill(
+            "order-1", 0.01, price,
+            expected_order_version=0,
+            event_id="event-1",
+            unified_pyramid_ledger=object(),
+            unified_pyramid_fill={},
+        )
+
+
+@pytest.mark.parametrize("version", [True, -1, 0.5, "0"])
+def test_pyramid_partial_fill_rejects_invalid_order_version(version):
+    trader = _pyramid_validation_trader()
+    with pytest.raises(ValueError, match="expected_order_version"):
+        trader.apply_partial_pyramid_add_fill(
+            "order-1", 0.01, 110,
+            expected_order_version=version,
+            event_id="event-1",
+            unified_pyramid_ledger=object(),
+            unified_pyramid_fill={},
+        )
+
+
+def test_pyramid_partial_fill_requires_mapping_payload():
+    trader = _pyramid_validation_trader()
+    with pytest.raises(ValueError, match="must be a mapping"):
+        trader.apply_partial_pyramid_add_fill(
+            "order-1", 0.01, 110,
+            expected_order_version=0,
+            event_id="event-1",
+            unified_pyramid_ledger=object(),
+            unified_pyramid_fill=None,
+        )
+
+
+@pytest.mark.parametrize("event_time", [-1, float("nan"), float("inf"), True, "1"])
+def test_pyramid_partial_fill_rejects_invalid_event_time(event_time):
+    trader = _pyramid_validation_trader()
+    with pytest.raises(ValueError, match="event_time invalid"):
+        trader.apply_partial_pyramid_add_fill(
+            "order-1", 0.01, 110,
+            expected_order_version=0,
+            event_id="event-1",
+            unified_pyramid_ledger=object(),
+            unified_pyramid_fill={},
+            event_time=event_time,
+        )
