@@ -1,4 +1,6 @@
-from concurrent.futures import ThreadPoolExecutor\n\nimport pytest
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
 
 from backend.risk.unified_portfolio_risk import UnifiedPortfolioRiskManager
 from backend.trading.unified_portfolio_ledger import UnifiedPaperPortfolioLedger
@@ -71,7 +73,7 @@ def test_add_fill_and_unified_cash_fee_are_atomic_and_idempotent(tmp_path):
 def test_risk_recalculation_blocks_over_budget_and_snapshot_incomplete(tmp_path):
     ledger, pyramid = _setup(tmp_path, enabled=True)
     assert pyramid.apply_add_fill(**_fill(portfolio_snapshot_id="missing"))["reason"] == "portfolio_snapshot_stale_or_missing"
-    result = pyramid.apply_add_fill(**_fill(proposed_stop_price=95.1))
+    result = pyramid.apply_add_fill(**_fill(account_equity_base=50))
     assert result["status"] == "blocked"
     assert result["reason"] == "unified_portfolio_risk_blocked"
     assert ledger.snapshot()["cash"]["USDT"]["balance"] == "200"
