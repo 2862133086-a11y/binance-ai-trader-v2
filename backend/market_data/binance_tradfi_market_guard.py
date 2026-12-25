@@ -121,7 +121,7 @@ def evaluate_tradfi_market_snapshot(
             raise ValueError("Binance perpetual contract itself is not in TRADING status")
         if (
             index_mode != "ORDERBOOK_EWMA"
-            or index_mode_source != "binance_official_equity_contract_specification"
+            or index_mode_source != "binance_official_stock_perpetual_product_guide"
         ):
             raise ValueError("verified Binance equity Orderbook EWMA index mode is required")
         if not isinstance(mark, dict) or not isinstance(book, dict) or not isinstance(session, dict):
