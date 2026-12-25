@@ -579,16 +579,28 @@ class StrategyResearchQueue:
             if integrity != "ok":
                 errors.append(f"sqlite_integrity:{integrity}")
             jobs = db.execute(
-                """SELECT job_id, report_sha256, report_json, candidate_json,
-                          approval_json, result_json
+                """SELECT job_id, report_sha256, report_json, candidate_index,
+                          candidate_json, approval_json, result_json
                    FROM strategy_research_jobs"""
             ).fetchall()
             events = db.execute(
-                "SELECT event_id, job_id, payload_json, payload_sha256 FROM strategy_research_events"
+                """SELECT event_id, job_id, action, payload_json, payload_sha256
+                   FROM strategy_research_events"""
             ).fetchall()
+        event_map = {}
+        for row in events:
+            if _digest(row["payload_json"]) != row["payload_sha256"]:
+                errors.append(f"event_hash:{row['event_id']}")
+            event_map[(row["job_id"], row["action"])] = row["payload_json"]
         for row in jobs:
             if _digest(row["report_json"]) != row["report_sha256"]:
                 errors.append(f"report_hash:{row['job_id']}")
+            candidate_digest = _digest(row["candidate_json"])
+            expected_job_id = hashlib.sha256(
+                f"{row['report_sha256']}:{row['candidate_index']}:{row['candidate_json']}".encode("utf-8")
+            ).hexdigest()[:32]
+            if expected_job_id != row["job_id"]:
+                errors.append(f"job_identity:{row['job_id']}")
             for field in ("candidate_json", "approval_json", "result_json"):
                 value = row[field]
                 if value:
@@ -596,9 +608,18 @@ class StrategyResearchQueue:
                         _canonical(json.loads(value), field)
                     except (ValueError, TypeError):
                         errors.append(f"json:{row['job_id']}:{field}")
-        for row in events:
-            if _digest(row["payload_json"]) != row["payload_sha256"]:
-                errors.append(f"event_hash:{row['event_id']}")
+            if row["approval_json"] and event_map.get(
+                (row["job_id"], "approved_for_backtest")
+            ) != row["approval_json"]:
+                errors.append(f"approval_event:{row['job_id']}")
+            if row["result_json"]:
+                completed_event = event_map.get((row["job_id"], "completed"))
+                try:
+                    completed_payload = json.loads(completed_event) if completed_event else {}
+                except (TypeError, ValueError):
+                    completed_payload = {}
+                if completed_payload.get("result_sha256") != _digest(row["result_json"]):
+                    errors.append(f"result_event:{row['job_id']}")
         return {
             "valid": not errors,
             "job_count": len(jobs),
