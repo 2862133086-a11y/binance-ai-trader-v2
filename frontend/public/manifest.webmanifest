@@ -1,0 +1,16 @@
+{
+  "id": "/",
+  "name": "Binance AI Trader Paper Console",
+  "short_name": "AI Trader",
+  "description": "只读监控与人工控制的模拟交易控制台",
+  "lang": "zh-CN",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0b1220",
+  "theme_color": "#0b1220",
+  "icons": [
+    {"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"}
+  ]
+}
