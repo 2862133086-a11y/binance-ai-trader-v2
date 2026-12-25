@@ -1,6 +1,6 @@
 # 链上资金流、大户钱包与强平研究数据源
 
-本模块只做公开数据采集后的来源验证、规范化和研究归档，不连接交易接口，不生成交易信号，不授权下单。API Key 必须通过部署环境的密钥管理注入，不得写入仓库、日志或样本数据。
+本模块只做公开数据采集后的来源验证、规范化和研究归档，不连接交易接口，不生成交易信号，不授权下单。规范化记录通过 `ResearchFlowArchiveStore` 写入 `data/research_flow_archive.sqlite3`，JSONL导入入口为 `python -m backend.market_data.research_flow_archive_cli`；归档读写与清理共用活动租约锁。API Key 必须通过部署环境的密钥管理注入，规范化器会剥离URL query/fragment，不得写入仓库、日志或样本数据。
 
 ## 数据源分层
 
@@ -31,3 +31,4 @@
 5. Binance 强平流属于抽样快照，不能用于推算全市场精确强平总额；需要完整历史时必须另行引入有明确覆盖范围的归档供应商。
 6. Whale Alert/Glassnode 标签和聚合指标只作为辅助证据；必须结合交易所净流、价格/成交量、订单簿流动性、波动率及多周期市场结构验证。
 7. 上述全部链上/钱包/强平数据均为 research-only。它们不能独立开仓、平仓、调杠杆或增加金字塔仓位。
+8. `ResearchFlowArchiveStore` 采用追加式记录，同一record_id的供应商修订作为独立版本保存；按事件时间保留最近两年。由 `python -m backend.market_data.archive_retention_cli --only public-market` 在完整性预检和独占保留租约下统一清理，交易账本/风险审计不在此清理范围内。
