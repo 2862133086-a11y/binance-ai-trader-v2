@@ -31,7 +31,7 @@
 | API管理控制面 | 已实现基础鉴权 | Bearer只读/管理员凭据、独立管理员身份映射、告警操作员映射、TrustedHost、默认localhost绑定、CORS默认关闭和进程内限流；公网TLS/网关仍需部署方配置。 |
 | 生产账户租约 | 模板已强制 | paper-runtime与paper-api systemd单元设置PAPER_REQUIRE_ACCOUNT_LEASE=true；只保护同机本地SQLite，不是分布式锁。 |
 | 每日账户风险归属 | 已实现代码与持久化 | PaperTrader以含未实现盈亏和预计平仓成本的权益计算每日2%熔断；跨日盯市缺口超过5分钟时暂停新开仓，风险熔断状态持久化以防重启绕过。 |
-| 公开数据服务账户隔离 | 模板已加固 | K线/aggTrade归档使用binance-market-archive；资金费研究使用binance-funding-research；Paper API通过专用组访问研究DB；归档环境文件不含私有凭证。 |
+| 公开数据服务账户隔离 | 模板已加固 | K线/aggTrade归档使用binance-market-archive；资金费研究使用binance-funding-research；Paper API通过专用组访问研究DB；SQLite主库/WAL/SHM强制私有0660组读写；归档环境文件不含私有凭证。 |
 
 ## 本轮安全检查与修复（2026-12-25）
 
