@@ -98,4 +98,4 @@ def test_report_surfaces_trade_id_gap_as_coverage_warning():
     summary = report["regime_summaries"][0]
     assert scenario["id_gap_count"] == 1
     assert scenario["id_sequence_contiguous"] is False
-    assert summary["samples_with_id_gaps"] == 1
+    assert summary["scenarios_with_id_gaps"] == 1
