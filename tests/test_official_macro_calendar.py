@@ -60,7 +60,7 @@ END:VCALENDAR
         return {"events": []}
     result = fetch_official_macro_events(
         start_ms=1_700_000_000_000, end_ms=1_900_000_000_000,
-        now_ms=1_800_000_000_000, fetch_text=text_fetch, fetch_json=json_fetch,
+        now_ms=1_800_014_400_000, fetch_text=text_fetch, fetch_json=json_fetch,
     )
     assert result["status"] == "incomplete"
     assert result["snapshot_complete"] is False
@@ -85,7 +85,7 @@ def test_complete_macro_snapshot_refreshes_fail_closed_risk_filter():
     from backend.risk.market_event_filter import MarketEventRiskFilter
     from backend.market_data.official_macro_calendar import refresh_market_event_filter
 
-    now_ms = 1_800_000_000_000
+    now_ms = 1_800_014_400_000
     feed = """BEGIN:VCALENDAR
 BEGIN:VEVENT
 SUMMARY:CPI Consumer Price Index
@@ -106,7 +106,7 @@ END:VCALENDAR
     )
     assert result["status"] == "success"
     assert result["event_count"] == 1
-    blocked = risk_filter.check_entry("BTCUSDT", now_ms=1_800_000_000_000)
+    blocked = risk_filter.check_entry("BTCUSDT", now_ms=1_800_014_400_000)
     assert blocked["allowed"] is False
 
 
@@ -114,7 +114,7 @@ def test_incomplete_macro_refresh_clears_previous_risk_snapshot():
     from backend.risk.market_event_filter import MarketEventRiskFilter
     from backend.market_data.official_macro_calendar import refresh_market_event_filter
 
-    now_ms = 1_800_000_000_000
+    now_ms = 1_800_014_400_000
     risk_filter = MarketEventRiskFilter(clock=lambda: now_ms)
     risk_filter.replace_events([], updated_at_ms=now_ms)
 
