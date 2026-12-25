@@ -54,3 +54,17 @@ def test_force_order_store_idempotency_and_aggregation(tmp_path):
     assert result["rows"][0]["sell_liquidation_notional"] == 10_475
     assert result["rows"][0]["event_count"] == 1
     assert result["execution_enabled"] is False
+
+
+
+def test_force_order_store_prunes_only_older_than_cutoff(tmp_path):
+    store = ForceOrderResearchStore(tmp_path / "force.sqlite3")
+    old = normalize_force_order(_payload(1_000_000), received_at_ms=1_000_100)
+    new = normalize_force_order(_payload(2_000_000), received_at_ms=2_000_100)
+    assert store.insert(old) is True
+    assert store.insert(new) is True
+    assert store.prune_before(1_500_000) == 1
+    result = store.aggregate(
+        "BTCUSDT", start_ms=0, end_ms=3_000_000
+    )
+    assert result["rows"][0]["bucket_start_ms"] == 1_980_000
