@@ -257,6 +257,8 @@ class UnifiedPortfolioPyramidLedger:
         payload = {
             "position_id": position_id.strip(), "mark_price": mark,
             "mark_time_ms": mark_time_ms, "expected_version": expected_version,
+            "quote_to_base_rate": quote_to_base_rate,
+            "fx_timestamp_ms": fx_timestamp_ms,
         }
         digest = hashlib.sha256(json.dumps(
             payload, sort_keys=True, separators=(",", ":")
