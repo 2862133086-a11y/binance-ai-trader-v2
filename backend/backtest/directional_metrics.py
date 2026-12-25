@@ -10,7 +10,10 @@ from collections import defaultdict
 def _finite(value, label):
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError(f"{label}必须是有限数字")
-    result = float(value)
+    try:
+        result = float(value)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError(f"{label}必须是有限数字") from None
     if not math.isfinite(result):
         raise ValueError(f"{label}必须是有限数字")
     return result
@@ -79,7 +82,12 @@ def _summarize_group(trades, initial_balance):
         r_values.append(pnl / risk)
         bankrupt_count += int(bankrupt)
 
-    if not all(math.isfinite(value) for value in (gross_profit, gross_loss, *r_values)):
+    total_net_pnl = sum(net_pnls)
+    total_fees = sum(fees)
+    average_r = sum(r_values) / len(r_values)
+    if not all(math.isfinite(value) for value in (
+        gross_profit, gross_loss, total_net_pnl, total_fees, average_r, *r_values,
+    )):
         raise ValueError("方向分组绩效累计溢出")
     fold_pnls = [sum(values) for values in folds.values()]
     if not all(math.isfinite(value) for value in fold_pnls):
@@ -90,6 +98,8 @@ def _summarize_group(trades, initial_balance):
         if gross_loss > 0
         else "infinity" if gross_profit > 0 else 0.0
     )
+    if isinstance(profit_factor, float) and not math.isfinite(profit_factor):
+        profit_factor = "infinity"
     worst_drawdown = max(
         (_drawdown_pct(values, initial_balance) for values in folds.values()),
         default=0.0,
@@ -98,15 +108,15 @@ def _summarize_group(trades, initial_balance):
         "status": "available",
         "total_trades": len(trades),
         "active_fold_count": len(folds),
-        "total_net_pnl": round(sum(net_pnls), 8),
-        "total_fees": round(sum(fees), 8),
+        "total_net_pnl": round(total_net_pnl, 8),
+        "total_fees": round(total_fees, 8),
         "win_rate_pct": round(winners / len(trades) * 100, 6),
         "profit_factor": (
             round(profit_factor, 6)
             if isinstance(profit_factor, (int, float))
             else profit_factor
         ),
-        "average_r_multiple": round(sum(r_values) / len(r_values), 6),
+        "average_r_multiple": round(average_r, 6),
         "profitable_fold_rate_pct": round(
             profitable_folds / len(folds) * 100, 6
         ),
@@ -200,6 +210,8 @@ def evaluate_short_side_readiness(performance, config=None):
             "worst_fold_drawdown_pct": metrics.get("worst_fold_drawdown_pct"),
             "bankrupt_trade_count": metrics.get("bankrupt_trade_count"),
         }
+        if values["total_trades"] <= 0 or values["active_fold_count"] <= 0:
+            raise ValueError(f"{name}可用样本必须包含交易和有效折")
         for key, value in values.items():
             if key == "profit_factor" and value == "infinity":
                 continue
