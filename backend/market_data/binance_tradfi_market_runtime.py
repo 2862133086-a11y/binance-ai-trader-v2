@@ -104,6 +104,26 @@ def collect_symbol_snapshot(
     depth_id = _integer(depth.get("lastUpdateId"), "depth.lastUpdateId")
     if not depth["bids"] or not depth["asks"]:
         raise TradFiMarketDataError("depth side is empty")
+    # Validate every returned level before exposing the snapshot to downstream
+    # research/risk code. Do not silently accept malformed or crossed depth.
+    depth_bids = [
+        (_decimal(level[0], "depth.bid.price"), _decimal(level[1], "depth.bid.quantity"))
+        for level in depth["bids"]
+        if isinstance(level, (list, tuple)) and len(level) >= 2
+    ]
+    depth_asks = [
+        (_decimal(level[0], "depth.ask.price"), _decimal(level[1], "depth.ask.quantity"))
+        for level in depth["asks"]
+        if isinstance(level, (list, tuple)) and len(level) >= 2
+    ]
+    if len(depth_bids) != len(depth["bids"]) or len(depth_asks) != len(depth["asks"]):
+        raise TradFiMarketDataError("malformed depth level")
+    if max(price for price, _ in depth_bids) >= min(price for price, _ in depth_asks):
+        raise TradFiMarketDataError("crossed or locked depth book")
+    if depth_bids != sorted(depth_bids, key=lambda item: item[0], reverse=True):
+        raise TradFiMarketDataError("depth bids are not sorted descending")
+    if depth_asks != sorted(depth_asks, key=lambda item: item[0]):
+        raise TradFiMarketDataError("depth asks are not sorted ascending")
     funding_row = funding[-1]
     if funding_row.get("symbol") != symbol:
         raise TradFiMarketDataError("fundingRate symbol mismatch")
