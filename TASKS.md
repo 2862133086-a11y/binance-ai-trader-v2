@@ -853,10 +853,8 @@
 
 
 ### 2026-12-25 — 链上/钱包/强平研究数据持久化
-- 新增 `backend/market_data/research_flow_store.py`：将已经通过来源校验的链上转账、聚合指标、钱包归属、大额成交和强平观察以append-only方式保存；SQLite事务、来源/记录类型白名单、HTTPS域名校验、唯一记录ID幂等、冲突重放拒绝、不可变触发器和按类型/时间查询。
-- `normalize_wallet_attribution` 新增稳定记录ID、record_type、source_id与来源域名，钱包标签仍明确是供应商归因而非链上事实，必须交叉验证。
-- 新增存储测试：幂等重放、冲突重放、不可变性、research-only强制门槛及钱包标签持久化。
-- 当前只实现规范化数据的持久化层；供应商采集、API密钥注入、历史回补、重组回滚标记和源端覆盖率监控仍需部署侧接入。所有记录均不生成交易信号。
+- 采用 `backend/market_data/research_flow_archive.py` 作为统一归档，不保留重复的通用store实现；该归档支持来源/记录类型白名单、脱敏后的HTTPS来源URL、同一record_id的供应商修订版本、完整性校验及两年保留策略。
+- JSONL导入CLI不联网、不提交订单；归档读写与历史清理通过共享活动租约/retention guard协调。实际供应商采集、API密钥注入、历史回补和重组/修订监控仍需部署侧接入。
 
 
 ### 2026-12-25 — 链上/钱包/强平研究归档落地
@@ -864,3 +862,8 @@
 - 新增 `research_flow_archive_cli.py`：从JSONL导入已规范化记录，不联网、不执行交易；写入/读取通过共享活动租约锁与两年保留清理协调。
 - 将 `ResearchFlowArchiveStore` 纳入 `archive_retention_cli --only public-market` 的全库完整性预检与两年清理；交易账本和风险审计不纳入删除。
 - 当前完成来源规范化、持久化、幂等/修订处理和保留期接入；实际Etherscan/TronScan/Whale Alert/Glassnode网络采集器及API Key部署仍待单独接入。
+
+
+### 2026-12-25 — 研究流归档清理租约修正
+- `ResearchFlowArchiveStore.prune_before` 现在支持明确标记调用方已持有retention lease；归档保留CLI持有统一全局清理租约时传入该标记，避免重复获取同一独占锁造成死锁/误阻断。
+- 单独调用归档prune时仍自动申请retention guard；新增测试确保有活动回测/研究任务时阻止清理，并确保public-market retention CLI在单个租约内完成研究流清理。
