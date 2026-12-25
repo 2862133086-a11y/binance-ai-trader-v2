@@ -790,6 +790,20 @@ def test_research_approval_routes_require_named_human_admin_and_ignore_claimed_a
     assert approve_call[2]["strategy_registry"] is registry
     assert approve_call[2]["dataset_store"] is dataset_store
 
+    invalid_boolean_version = client.post(
+        f"/api/v1/research/jobs/{'f' * 32}/approve",
+        headers=auth(OPERATOR_KEY),
+        json={
+            "strategy_id": "trend",
+            "candidate_version": True,
+            "dataset_sha256": "a" * 64,
+            "price_market": "spot",
+            "approval_note": "boolean versions must be rejected",
+        },
+    )
+    assert invalid_boolean_version.status_code == 422
+    assert len([item for item in queue.calls if item[0] == "approve"]) == 1
+
     rejected = client.post(
         f"/api/v1/research/jobs/{'f' * 32}/reject",
         headers=auth(OPERATOR_KEY),
