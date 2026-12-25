@@ -20,7 +20,7 @@ class BinanceAggTradeArchiveStream:
     """订阅公开聚合成交流并持久化；不读取账户、不发送订单。"""
 
     def __init__(
-        self, symbols, *, store=None, database_path="data/market_history.sqlite3",
+        self, symbols, *, store=None, database_path="data/agg_trade_history.sqlite3",
         on_gap=None, on_status=None, max_retry_delay=30,
         websocket_app_factory=None, sleeper=time.sleep,
         history_fetcher=fetch_agg_trade_history,
