@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "Binance AI Trader Paper Console",
-  "short_name": "AI Trader",
+  "name": "AI量化交易平台（模拟交易）",
+  "short_name": "AI交易",
   "description": "只读监控与人工控制的模拟交易控制台",
   "lang": "zh-CN",
   "start_url": "/",
