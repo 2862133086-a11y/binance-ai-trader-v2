@@ -826,3 +826,6 @@
 - [x] aggTrade高频写入使用独立 `data/agg_trade_history.sqlite3`，与K线历史库隔离；写入前检查磁盘剩余空间，默认保留512 MiB安全余量，低于阈值停止写入并显式报错。
 
 - [x] 新增 `deploy/systemd/binance-agg-trade-archive.service` 加固服务模板，与K线归档服务分开运行；模板不自动启用，部署时必须显式配置公开行情采集开关。
+
+- [x] 新增 Binance Vision USD-M 月度 aggTrades 分批导入器和120个月上限CLI；允许并记录数据源ID跳号，按有界批次写入独立成交库，支持幂等重跑和中断后恢复。
+- [~] 仍需抽样对照官方文件CHECKSUM、逐月覆盖清单与交易所数据质量公告；不能把公开归档缺失或aggTrade ID跳号自动修补为完整数据。
