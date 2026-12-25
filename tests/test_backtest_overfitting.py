@@ -69,3 +69,11 @@ def test_cscv_rejects_duplicate_strategy_ids():
             {"strategy_id": "same", "slice_returns": [0.1, 0.2, 0.3, 0.4]},
             {"strategy_id": "same", "slice_returns": [0.2, 0.1, 0.4, 0.3]},
         ])
+
+
+def test_cscv_rejects_overflowing_slice_aggregates():
+    with pytest.raises(ValueError, match="汇总溢出"):
+        evaluate_probability_of_backtest_overfitting([
+            {"strategy_id": "a", "slice_returns": [1e308, 1e308, 1e308, 1e308]},
+            {"strategy_id": "b", "slice_returns": [0.1, 0.1, 0.1, 0.1]},
+        ])
