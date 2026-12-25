@@ -133,16 +133,24 @@ class ForceOrderResearchStore:
 
 
 class BinanceForceOrderResearchStream:
-    def __init__(self, symbols, *, store=None, database_path="data/force_order_research.sqlite3",
-                 on_event=None, websocket_app_factory=None, sleeper=time.sleep):
-        if not isinstance(symbols,(list,tuple)) or not 1 <= len(symbols) <= MAX_SYMBOLS:
+    def __init__(
+        self, symbols, *, store=None,
+        database_path="data/force_order_research.sqlite3",
+        on_event=None, websocket_app_factory=None, sleeper=time.sleep,
+    ):
+        if not isinstance(symbols, (list, tuple)) or not 1 <= len(symbols) <= MAX_SYMBOLS:
             raise ValueError("symbols must contain 1..50 symbols")
-        normalized=[]
+        normalized = []
         for symbol in symbols:
-            if not isinstance(symbol,str) or not symbol.strip().isalnum() or len(symbol.strip())>30:
+            if (
+                not isinstance(symbol, str)
+                or not symbol.strip().isalnum()
+                or len(symbol.strip()) > 30
+            ):
                 raise ValueError("invalid symbol")
-            if symbol.strip().upper() not in normalized:
-                normalized.append(symbol.strip().upper())
+            value = symbol.strip().upper()
+            if value not in normalized:
+                normalized.append(value)
         if not callable(sleeper) or (on_event is not None and not callable(on_event)):
             raise ValueError("invalid callback")
         self.symbols = tuple(normalized)
@@ -152,38 +160,65 @@ class BinanceForceOrderResearchStream:
         self.sleeper = sleeper
         self.stop_event = threading.Event()
         self._app = None
-        self.stats={"connected":False,"received":0,"inserted":0,"duplicates":0,"invalid":0,"last_event_time_ms":None}
+        self.stats = {
+            "connected": False, "received": 0, "inserted": 0,
+            "duplicates": 0, "invalid": 0, "callback_errors": 0,
+            "connection_errors": 0, "last_event_time_ms": None,
+            "last_error": None,
+        }
+
     @property
     def url(self):
-        streams="/".join(f"{s.lower()}@forceOrder" for s in self.symbols)
-        return f"{BASE_URL}?streams={quote(streams,safe='@/')}"
+        streams = "/".join(f"{symbol.lower()}@forceOrder" for symbol in self.symbols)
+        return f"{BASE_URL}?streams={quote(streams, safe='@/')}"
+
     def _on_message(self, ws, message):
         try:
-            event=normalize_force_order(json.loads(message))
+            event = normalize_force_order(json.loads(message))
             if event["symbol"] not in self.symbols:
                 raise ValueError("unsubscribed symbol")
             inserted = self.store.insert(event)
             self.stats["received"] += 1
             self.stats["inserted" if inserted else "duplicates"] += 1
             self.stats["last_event_time_ms"] = event["event_time_ms"]
-            if inserted and self.on_event:
-                self.on_event(event)
         except (ValueError, TypeError, json.JSONDecodeError):
             self.stats["invalid"] += 1
+            return
+        if inserted and self.on_event:
+            try:
+                self.on_event(event)
+            except Exception:
+                # A research observer must never terminate the collector.
+                self.stats["callback_errors"] += 1
+
     def run_forever(self):
-        delay=1.0
+        delay = 1.0
         while not self.stop_event.is_set():
-            app=self.factory(self.url,on_open=lambda ws:self.stats.update(connected=True),
-                on_message=self._on_message,
-                on_close=lambda ws,*args:self.stats.update(connected=False),
-                on_error=lambda ws,error:self.stats.update(connected=False))
-            self._app = app
-            app.run_forever(ping_interval=20,ping_timeout=10)
-            self._app = None
-            self.stats["connected"]=False
+            try:
+                app = self.factory(
+                    self.url,
+                    on_open=lambda ws: self.stats.update(
+                        connected=True, last_error=None
+                    ),
+                    on_message=self._on_message,
+                    on_close=lambda ws, *args: self.stats.update(connected=False),
+                    on_error=lambda ws, error: self.stats.update(
+                        connected=False, last_error=str(error)[:300]
+                    ),
+                )
+                self._app = app
+                app.run_forever(ping_interval=20, ping_timeout=10)
+                delay = 1.0
+            except Exception as error:
+                self.stats["connection_errors"] += 1
+                self.stats["last_error"] = str(error)[:300]
+            finally:
+                self._app = None
+                self.stats["connected"] = False
             if not self.stop_event.is_set():
                 self.sleeper(delay)
                 delay = min(delay * 2, 30.0)
+
     def stop(self):
         self.stop_event.set()
         app = self._app
