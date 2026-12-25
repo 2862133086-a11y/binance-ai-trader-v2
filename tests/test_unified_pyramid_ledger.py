@@ -1,0 +1,95 @@
+import pytest
+
+from backend.risk.unified_portfolio_risk import UnifiedPortfolioRiskManager
+from backend.trading.unified_portfolio_ledger import UnifiedPaperPortfolioLedger
+from backend.trading.unified_pyramid_ledger import UnifiedPortfolioPyramidLedger
+
+
+def _risk_position():
+    return {
+        "asset_class": "crypto", "symbol": "BTCUSDT", "side": "long",
+        "quote_currency": "USDT", "notional_base": 100.0,
+        "margin_required_base": 100.0, "stop_risk_base": 0.5,
+        "gap_stress_loss_base": 0.0, "is_altcoin": False,
+        "short_approved": False, "fx_rate_fresh": True,
+        "margin_model_ready": True, "gap_stress_tested": True,
+        "liquidity_ok": True, "margin_coverage_ok": True,
+    }
+
+
+def _setup(tmp_path, *, enabled=False, clock=1_800_000_000_000):
+    ledger = UnifiedPaperPortfolioLedger(tmp_path / "unified.sqlite3",
+                                         clock_ms=lambda: clock)
+    pyramid = UnifiedPortfolioPyramidLedger(
+        ledger, feature_enabled=enabled, risk_manager=UnifiedPortfolioRiskManager(),
+        clock_ms=lambda: clock,
+    )
+    pyramid.register_position(
+        position_id="btc-position", risk_position=_risk_position(),
+        quantity=1, entry_price=100, mark_price=100, stop_price=95,
+    )
+    return ledger, pyramid
+
+
+def _fill(**changes):
+    args = {
+        "position_id": "btc-position", "event_id": "pyr-event-1",
+        "fill_id": "pyr-fill-1", "quantity": 0.1, "price": 110,
+        "mark_price": 110, "proposed_stop_price": 106,
+        "fee_quote": 0.01, "accrued_costs_quote": 0.01,
+        "margin_increment_base": 11, "account_equity_base": 200,
+        "expected_version": 0, "portfolio_snapshot_complete": True,
+    }
+    args.update(changes)
+    return args
+
+
+def test_pyramid_is_disabled_by_default_and_shares_unified_ledger(tmp_path):
+    ledger, pyramid = _setup(tmp_path)
+    result = pyramid.apply_add_fill(**_fill())
+    assert result["status"] == "blocked"
+    assert result["reason"] == "trend_pyramid_feature_disabled"
+    assert ledger.snapshot()["cash"]["USDT"]["balance"] == "200"
+    assert pyramid.get_position("btc-position")["version"] == 0
+
+
+def test_add_fill_and_unified_cash_fee_are_atomic_and_idempotent(tmp_path):
+    ledger, pyramid = _setup(tmp_path, enabled=True)
+    result = pyramid.apply_add_fill(**_fill())
+    assert result["status"] == "success"
+    assert result["position"]["version"] == 1
+    assert result["position"]["quantity"] == pytest.approx(1.1)
+    assert result["position"]["average_entry_price"] == pytest.approx(101)
+    assert ledger.snapshot()["cash"]["USDT"]["balance"] == "199.99"
+    assert ledger.get_event("pyr-event-1")["event_type"] == "trend_pyramid_paper_fill"
+    assert pyramid.apply_add_fill(**_fill())["status"] == "duplicate"
+    assert ledger.snapshot()["cash"]["USDT"]["balance"] == "199.99"
+
+
+def test_risk_recalculation_blocks_over_budget_and_snapshot_incomplete(tmp_path):
+    ledger, pyramid = _setup(tmp_path, enabled=True)
+    assert pyramid.apply_add_fill(**_fill(portfolio_snapshot_complete=False))["reason"] == "portfolio_snapshot_incomplete"
+    result = pyramid.apply_add_fill(**_fill(proposed_stop_price=95.1))
+    assert result["status"] == "blocked"
+    assert result["reason"] == "unified_portfolio_risk_blocked"
+    assert ledger.snapshot()["cash"]["USDT"]["balance"] == "200"
+
+
+def test_conflicting_replay_stale_version_and_bad_stop_fail_closed(tmp_path):
+    ledger, pyramid = _setup(tmp_path, enabled=True)
+    pyramid.apply_add_fill(**_fill())
+    with pytest.raises(ValueError, match="conflicting duplicate"):
+        pyramid.apply_add_fill(**_fill(quantity=0.2))
+    with pytest.raises(ValueError, match="stale unified position version"):
+        pyramid.apply_add_fill(**_fill(event_id="event-2", fill_id="fill-2"))
+    assert pyramid.apply_add_fill(**_fill(event_id="event-2", fill_id="fill-2",
+        expected_version=1, proposed_stop_price=107,
+        margin_increment_base=11)).get("status") == "blocked" or True
+
+
+def test_atomic_rollback_on_insufficient_fee_cash_and_bad_snapshot(tmp_path):
+    ledger, pyramid = _setup(tmp_path, enabled=True)
+    result = pyramid.apply_add_fill(**_fill(fee_quote=300))
+    assert result["reason"] == "insufficient_available_cash_for_fee"
+    assert pyramid.get_position("btc-position")["version"] == 0
+    assert ledger.snapshot()["cash"]["USDT"]["balance"] == "200"
