@@ -307,10 +307,14 @@ class AlpacaStockWebSocket:
         elif kind == "q":
             bid = _finite_positive(message.get("bp"), "买价")
             ask = _finite_positive(message.get("ap"), "卖价")
+            bid_size, ask_size = message.get("bs"), message.get("as")
+            if (isinstance(bid_size, bool) or not isinstance(bid_size, int) or bid_size < 0
+                    or isinstance(ask_size, bool) or not isinstance(ask_size, int) or ask_size < 0):
+                raise ValueError("报价数量无效")
             if ask < bid:
                 raise ValueError("报价交叉，拒绝使用")
             base.update(bid=bid, ask=ask, price=(bid + ask) / 2,
-                        bid_size=message.get("bs"), ask_size=message.get("as"))
+                        bid_size=bid_size, ask_size=ask_size)
         elif kind in {"b", "u", "d"}:
             opening = _finite_positive(message.get("o"), "开盘价")
             high = _finite_positive(message.get("h"), "最高价")
