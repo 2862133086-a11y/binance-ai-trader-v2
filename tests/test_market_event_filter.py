@@ -8,6 +8,7 @@ def make_event(
     *,
     event_id="macro-cpi",
     severity="critical",
+    event_type="macro",
     market_wide=True,
     symbols=(),
     start_offset_ms=-1_000,
@@ -15,7 +16,7 @@ def make_event(
 ):
     return {
         "event_id": event_id,
-        "event_type": "macro",
+        "event_type": event_type,
         "severity": severity,
         "title": "高影响宏观数据公布",
         "start_time_ms": now_ms + start_offset_ms,
