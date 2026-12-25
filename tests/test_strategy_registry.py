@@ -108,3 +108,36 @@ def test_registry_persists_versions_across_instances_and_hash_detects_tampering(
         db.commit()
     with pytest.raises(ValueError, match="哈希校验失败"):
         second.get_version("trend", 1)
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {"risk": {"max_risk_per_trade": 0.5}},
+        {"risk_limits": {"max_leverage": 10}},
+        {"nested": [{"allow_short": True}]},
+        {"positionSize": 1000},
+        {"initial_balance": 500},
+    ],
+)
+def test_registry_rejects_candidate_overrides_of_protected_risk_config(tmp_path, config):
+    registry = StrategyRegistry(tmp_path / "registry.sqlite3")
+    with pytest.raises(ValueError, match="受保护"):
+        registry.register_candidate(
+            "trend", config, created_by="research-worker",
+        )
+
+
+def test_registry_allows_strategy_signal_parameters_but_not_account_risk_controls(tmp_path):
+    registry = StrategyRegistry(tmp_path / "registry.sqlite3")
+    result = registry.register_candidate(
+        "trend",
+        {
+            "trend_short_period": 10,
+            "trend_long_period": 40,
+            "atr_multiplier": 1.8,
+            "min_risk_reward_ratio": 1.5,
+        },
+        created_by="research-worker",
+    )
+    assert result["status"] == "candidate"
