@@ -57,3 +57,9 @@ def test_severity_and_payload_size_are_validated():
         dispatcher.dispatch({"category": "x", "severity": "fatal", "message": "bad"})
     with pytest.raises(AlertDispatchError):
         dispatcher.dispatch({"category": "x", "message": "bad", "details": {"blob": "x" * 5000}})
+
+
+def test_unhashable_severity_is_rejected_cleanly():
+    dispatcher = MarketAlertDispatcher(lambda _: None)
+    with pytest.raises(AlertDispatchError, match="severity"):
+        dispatcher.dispatch({"category": "x", "severity": [], "message": "bad"})
