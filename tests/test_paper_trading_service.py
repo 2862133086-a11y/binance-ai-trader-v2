@@ -4313,6 +4313,7 @@ def test_service_blocks_cross_source_basis_deviation_before_order_book(monkeypat
             "status": "success",
             "symbol": symbol,
             "price": 100,
+            "timestamp_ms": now_ms,
         },
         order_book_source=lambda symbol: calls.append("order_book"),
         account_key=f"cross-source-{time.time_ns()}",
@@ -4325,6 +4326,37 @@ def test_service_blocks_cross_source_basis_deviation_before_order_book(monkeypat
     assert "基差偏离" in result["reason"]
     assert calls == []
     assert trader.position is None
+
+
+def test_service_rejects_aligned_spot_quote_without_source_timestamp(monkeypatch):
+    now_ms = int(time.time() * 1000)
+    calls = []
+    service, trader = make_service(
+        monkeypatch,
+        price_source=lambda symbol: {
+            "status": "success",
+            "symbol": symbol,
+            "price": 100,
+            "timestamp": now_ms,
+        },
+        # Matching prices must not make a timestamp-less source trustworthy.
+        spot_price_source=lambda symbol: {
+            "status": "success",
+            "symbol": symbol,
+            "price": 100,
+        },
+        order_book_source=lambda symbol: calls.append("order_book"),
+        account_key=f"cross-source-missing-time-{time.time_ns()}",
+    )
+
+    result = service.evaluate_symbol("BTCUSDT", execute=True)
+
+    assert result["status"] == "rejected"
+    assert result["stage"] == "cross_source"
+    assert "时间戳无效" in result["reason"]
+    assert calls == []
+    assert trader.position is None
+
 
 
 def test_service_fails_closed_when_optional_spot_source_fails(monkeypatch):
