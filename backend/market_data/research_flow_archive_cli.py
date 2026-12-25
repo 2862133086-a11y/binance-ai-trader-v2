@@ -31,6 +31,7 @@ def main(argv=None):
         args.database, activity_lock_database=args.activity_lock_database,
     )
     inserted = duplicates = rejected = 0
+    rejection_reasons = {}
     rejected_reasons = []
     with path.open("r", encoding="utf-8") as source_file:
         for line_number, line in enumerate(source_file, start=1):
