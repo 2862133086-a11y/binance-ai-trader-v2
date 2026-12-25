@@ -9,6 +9,10 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from backend.market_data.archive_activity_guard import (
+    DEFAULT_ACTIVITY_LOCK_DATABASE,
+    activity_lease,
+)
 from backend.market_data.funding_arbitrage_history_store import (
     FundingArbitrageHistoryStore,
 )
@@ -207,87 +211,91 @@ class FundingResearchRuntime:
                     })
                     continue
 
-                history = self.history_store.load_settlement_events(
-                    symbol,
-                    start_time_ms=start_time_ms,
-                    end_time_ms=evaluated_at,
-                )
-                forecast = predict_and_store_next_funding_rate_ewma(
-                    self.history_store,
-                    symbol=symbol,
-                    history=[
-                        {
-                            "timestamp_ms": item["timestamp_ms"],
-                            "funding_rate": item["funding_rate"],
-                        }
-                        for item in history
-                    ],
-                    forecast_timestamp_ms=evaluated_at,
-                    target_funding_time_ms=target_time,
-                    funding_interval_hours=interval_hours,
-                    min_samples=self.config.min_samples,
-                    max_samples=self.config.max_samples,
-                )
-                if forecast.get("status") == "success":
-                    evaluation = self.evaluator(
+                with activity_lease(
+                    DEFAULT_ACTIVITY_LOCK_DATABASE,
+                    "funding-research-runtime",
+                ):
+                    history = self.history_store.load_settlement_events(
                         symbol,
-                        forecast=forecast["forecast"],
-                        holding_period_hours=self.config.holding_period_hours,
-                        notional_usdt=self.config.notional_usdt,
-                        fee_rate=self.config.fee_rate,
-                        slippage_rate=self.config.slippage_rate,
-                        basis_risk_buffer_rate=self.config.basis_risk_buffer_rate,
-                        funding_haircut=self.config.funding_haircut,
+                        start_time_ms=start_time_ms,
+                        end_time_ms=evaluated_at,
                     )
-                else:
-                    evaluation = {
-                        "status": "hold",
-                        "decision": "HOLD",
-                        "reason": forecast.get("reason", "预测模型未通过准入"),
+                    forecast = predict_and_store_next_funding_rate_ewma(
+                        self.history_store,
+                        symbol=symbol,
+                        history=[
+                            {
+                                "timestamp_ms": item["timestamp_ms"],
+                                "funding_rate": item["funding_rate"],
+                            }
+                            for item in history
+                        ],
+                        forecast_timestamp_ms=evaluated_at,
+                        target_funding_time_ms=target_time,
+                        funding_interval_hours=interval_hours,
+                        min_samples=self.config.min_samples,
+                        max_samples=self.config.max_samples,
+                    )
+                    if forecast.get("status") == "success":
+                        evaluation = self.evaluator(
+                            symbol,
+                            forecast=forecast["forecast"],
+                            holding_period_hours=self.config.holding_period_hours,
+                            notional_usdt=self.config.notional_usdt,
+                            fee_rate=self.config.fee_rate,
+                            slippage_rate=self.config.slippage_rate,
+                            basis_risk_buffer_rate=self.config.basis_risk_buffer_rate,
+                            funding_haircut=self.config.funding_haircut,
+                        )
+                    else:
+                        evaluation = {
+                            "status": "hold",
+                            "decision": "HOLD",
+                            "reason": forecast.get("reason", "预测模型未通过准入"),
+                            "mode": "research_only",
+                        }
+
+                    payload = {
+                        "market_snapshot": {
+                            key: snapshot.get(key)
+                            for key in (
+                                "spot_price", "perpetual_mark_price",
+                                "next_funding_time_ms", "funding_interval_hours",
+                                "funding_interval_source", "observed_last_funding_rate",
+                                "spot_perpetual_basis_rate",
+                            )
+                        },
+                        "forecast": forecast,
+                        "evaluation": evaluation,
+                        "execution_enabled": False,
                         "mode": "research_only",
                     }
-
-                payload = {
-                    "market_snapshot": {
-                        key: snapshot.get(key)
-                        for key in (
-                            "spot_price", "perpetual_mark_price",
-                            "next_funding_time_ms", "funding_interval_hours",
-                            "funding_interval_source", "observed_last_funding_rate",
-                            "spot_perpetual_basis_rate",
-                        )
-                    },
-                    "forecast": forecast,
-                    "evaluation": evaluation,
-                    "execution_enabled": False,
-                    "mode": "research_only",
-                }
-                stored = self.history_store.record_opportunity_snapshot(
-                    symbol=symbol,
-                    evaluated_at_ms=evaluated_at,
-                    target_funding_time_ms=target_time,
-                    payload=payload,
-                )
-                report = {
-                    "status": "success" if stored["status"] == "stored" else "hold",
-                    "symbol": symbol,
-                    "decision": evaluation.get("decision", "HOLD"),
-                    "reason": evaluation.get("reason"),
-                    "forecast_status": forecast.get("status"),
-                    "predicted_funding_rate": (
-                        forecast.get("forecast", {}).get("predicted_funding_rate")
-                    ),
-                    "opportunity_snapshot_stored": True,
-                    "execution_enabled": False,
-                }
-                # 将完整、带来源的准入结果交给独立纸面执行编排器。
-                # 研究运行器本身仍不执行交易，也不把研究标签改写成订单。
-                if (
-                    evaluation.get("status") == "eligible"
-                    and evaluation.get("decision") == "SIMULATED_CANDIDATE"
-                ):
-                    report["candidate"] = evaluation
-                reports.append(report)
+                    stored = self.history_store.record_opportunity_snapshot(
+                        symbol=symbol,
+                        evaluated_at_ms=evaluated_at,
+                        target_funding_time_ms=target_time,
+                        payload=payload,
+                    )
+                    report = {
+                        "status": "success" if stored["status"] == "stored" else "hold",
+                        "symbol": symbol,
+                        "decision": evaluation.get("decision", "HOLD"),
+                        "reason": evaluation.get("reason"),
+                        "forecast_status": forecast.get("status"),
+                        "predicted_funding_rate": (
+                            forecast.get("forecast", {}).get("predicted_funding_rate")
+                        ),
+                        "opportunity_snapshot_stored": True,
+                        "execution_enabled": False,
+                    }
+                    # 将完整、带来源的准入结果交给独立纸面执行编排器。
+                    # 研究运行器本身仍不执行交易，也不把研究标签改写成订单。
+                    if (
+                        evaluation.get("status") == "eligible"
+                        and evaluation.get("decision") == "SIMULATED_CANDIDATE"
+                    ):
+                        report["candidate"] = evaluation
+                    reports.append(report)
             except Exception as error:
                 reports.append({
                     "status": "error",
