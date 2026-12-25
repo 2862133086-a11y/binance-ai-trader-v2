@@ -27,7 +27,7 @@ def test_chain_transfer_is_provisional_until_confirmations_and_never_infers_inte
         source_url="https://api.etherscan.io/v2/api", observed_at_ms=1_800_000_000_100,
     )
     assert record["finality_status"] == "provisional"
-    assert record["amount"] == "125.000000"
+    assert record["amount"] == "125"
     assert record["raw_amount"] == "125000000"
     assert record["address_intent_inferred"] is False
     assert record["trading_authorized"] is False
