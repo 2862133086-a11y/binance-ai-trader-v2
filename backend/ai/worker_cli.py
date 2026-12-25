@@ -9,6 +9,7 @@ from backend.ai.router import build_research_provider
 from backend.ai.research_worker import ResearchWorker
 from backend.ai.task_queue import ResearchTaskQueue
 from backend.ai.usage_budget import AIUsageBudget
+from backend.market_data.latency_metrics import LatencyMetrics
 
 
 def _price_table(env, primary, fallback):
@@ -60,6 +61,7 @@ def main() -> int:
             raise RuntimeError("缺少AI_MONTHLY_BUDGET_USD，拒绝运行")
         queue = ResearchTaskQueue(database)
         budget = AIUsageBudget(database)
+        latency_metrics = LatencyMetrics()
         worker = ResearchWorker(
             queue=queue,
             budget=budget,
@@ -67,6 +69,7 @@ def main() -> int:
             worker_id=str(env.get("AI_WORKER_ID", "ai-research-worker")),
             monthly_budget_usd=monthly_budget,
             price_table=_price_table(env, primary, fallback),
+            latency_metrics=latency_metrics,
         )
         outcomes = []
         max_tasks = int(env.get("AI_WORKER_MAX_TASKS_PER_RUN", "3"))
@@ -77,7 +80,11 @@ def main() -> int:
             outcomes.append(outcome)
             if outcome["status"] in {"idle", "retry", "failed"}:
                 break
-        print(json.dumps({"status": "ok", "outcomes": outcomes}, ensure_ascii=False))
+        print(json.dumps({
+            "status": "ok",
+            "outcomes": outcomes,
+            "latency": latency_metrics.snapshot(),
+        }, ensure_ascii=False))
         return 0
     except Exception as error:
         # 不输出异常正文，避免第三方SDK意外回显凭据或请求内容。
