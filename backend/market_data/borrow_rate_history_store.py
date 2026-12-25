@@ -8,8 +8,13 @@ import json
 import math
 import sqlite3
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
+
+from backend.market_data.archive_activity_guard import (
+    DEFAULT_ACTIVITY_LOCK_DATABASE,
+    activity_lease,
+)
 
 
 _MAX_BATCH = 100_000
@@ -56,10 +61,23 @@ def _payload_hash(item):
 class BorrowRateHistoryStore:
     """按交易对和时间戳保存借币利率及可借额度历史快照。"""
 
-    def __init__(self, database_path="data/borrow_rate_history.sqlite3"):
+    def __init__(
+        self,
+        database_path="data/borrow_rate_history.sqlite3",
+        *,
+        activity_lock_database=DEFAULT_ACTIVITY_LOCK_DATABASE,
+    ):
         if not isinstance(database_path, (str, Path)) or not str(database_path).strip():
             raise ValueError("database_path不能为空")
+        if (
+            not isinstance(activity_lock_database, (str, Path))
+            or not str(activity_lock_database).strip()
+        ):
+            raise ValueError("activity_lock_database不能为空")
         self.database_path = str(Path(database_path).expanduser())
+        self.activity_lock_database = str(
+            Path(activity_lock_database).expanduser()
+        )
         Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
@@ -146,7 +164,10 @@ class BorrowRateHistoryStore:
 
         inserted = 0
         duplicates = 0
-        with self._connect() as db:
+        with activity_lease(
+            self.activity_lock_database,
+            task_id=f"borrow-rate-history:write:{symbol}",
+        ), self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             for item, digest in normalized:
                 existing = db.execute(
@@ -205,7 +226,10 @@ class BorrowRateHistoryStore:
             raise ValueError("借币历史查询时间范围无效")
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= _MAX_BATCH:
             raise ValueError("limit必须在1到100000之间")
-        with self._connect() as db:
+        with activity_lease(
+            self.activity_lock_database,
+            task_id=f"borrow-rate-history:read:{symbol}",
+        ), self._connect() as db:
             rows = db.execute(
                 """SELECT timestamp_ms, rate_per_hour, available,
                           available_notional_usdt, source
@@ -237,7 +261,10 @@ class BorrowRateHistoryStore:
             or not 0 <= max_age_ms <= 7 * 86_400_000
         ):
             raise ValueError("max_age_ms必须在0到7天之间")
-        with self._connect() as db:
+        with activity_lease(
+            self.activity_lock_database,
+            task_id=f"borrow-rate-history:latest:{symbol}",
+        ), self._connect() as db:
             row = db.execute(
                 """SELECT timestamp_ms, rate_per_hour, available,
                           available_notional_usdt, source
@@ -261,7 +288,10 @@ class BorrowRateHistoryStore:
     def coverage(self, symbol=None):
         if symbol is not None and not _valid_symbol(symbol):
             raise ValueError("symbol必须是规范化交易对")
-        with self._connect() as db:
+        with activity_lease(
+            self.activity_lock_database,
+            task_id="borrow-rate-history:coverage",
+        ), self._connect() as db:
             if symbol is None:
                 rows = db.execute(
                     """SELECT symbol, COUNT(*) AS snapshots,
@@ -298,11 +328,18 @@ class BorrowRateHistoryStore:
             db.commit()
         return {"deleted": deleted, "cutoff_time_ms": cutoff_time_ms}
 
-    def verify_integrity(self):
+    def verify_integrity(self, *, activity_guard=True):
         """以有界内存校验SQLite结构和借币历史内容哈希。"""
         errors = []
         row_count = 0
-        with self._connect() as db:
+        guard = (
+            activity_lease(
+                self.activity_lock_database,
+                task_id="borrow-rate-history:integrity",
+            )
+            if activity_guard else nullcontext()
+        )
+        with guard, self._connect() as db:
             integrity = db.execute("PRAGMA integrity_check").fetchone()[0]
             if integrity != "ok":
                 errors.append(f"sqlite_integrity:{integrity}")
