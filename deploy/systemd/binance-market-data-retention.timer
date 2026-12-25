@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily two-year public market data retention cleanup
+
+[Timer]
+OnCalendar=*-*-* 03:15:00 UTC
+Persistent=true
+RandomizedDelaySec=10m
+Unit=binance-market-data-retention.service
+
+[Install]
+WantedBy=timers.target
