@@ -1,3 +1,6 @@
+import json
+from pathlib import Path
+
 import pytest
 
 from backend.market_data.binance_tradfi_equity_catalog import (
@@ -29,11 +32,13 @@ def test_discovers_currently_trading_individual_stock_perpetual():
     assert len(found) == 1
     assert found[0].symbol == "NVDAUSDT"
     assert found[0].margin_asset == "USDT"
+    assert found[0].settlement_asset == "USDT"
+    assert found[0].tradable is True
+    assert found[0].classification_evidence == "candidate_only_live_value_unverified"
 
 
 @pytest.mark.parametrize("overrides", [
     {"contractType": "PERPETUAL"},
-    {"status": "PENDING_TRADING"},
     {"underlyingType": "ETF"},
     {"underlyingSubType": ["ETF"]},
     {"underlyingType": None},
@@ -65,3 +70,31 @@ def test_snapshot_is_discovery_only_and_never_enables_orders():
 def test_snapshot_rejects_invalid_timestamp():
     with pytest.raises(ValueError):
         build_catalog_snapshot({"symbols": []}, observed_at_ms=0)
+
+
+def test_nontrading_stock_candidate_is_retained_for_catalog_audit_not_trading():
+    found = discover_listed_equity_perpetuals({
+        "symbols": [_record(status="PENDING_TRADING")]
+    })
+    assert len(found) == 1
+    assert found[0].tradable is False
+    snapshot = build_catalog_snapshot(
+        {"symbols": [_record(status="PENDING_TRADING")]},
+        observed_at_ms=1760000000000,
+    )
+    assert snapshot["symbols"][0]["status"] == "PENDING_TRADING"
+    assert snapshot["symbols"][0]["tradable"] is False
+    assert snapshot["automatic_trading_allowed"] is False
+
+
+def test_official_documentation_schema_fixture_is_not_misclassified_as_stock():
+    fixture_path = Path(__file__).parent / "fixtures" / (
+        "binance_fapi_exchange_info_official_docs_example.json"
+    )
+    payload = json.loads(fixture_path.read_text(encoding="utf-8"))
+    snapshot = build_catalog_snapshot(payload, observed_at_ms=1800000000000)
+    assert payload["symbols"][0]["underlyingType"] == "COIN"
+    assert payload["symbols"][0]["underlyingSubType"] == ["STORAGE"]
+    assert snapshot["count"] == 0
+    assert snapshot["classification_values_verified"] is False
+    assert snapshot["automatic_trading_allowed"] is False
