@@ -559,3 +559,5 @@ sudo journalctl -u binance-funding-paper-runtime.service -f
 ## 发布与变更记录
 - [更新日志](CHANGELOG.md)
 - [发布、版本标签与回滚流程](docs/发布与回滚流程.md)
+
+- [Linux服务账户与数据目录权限隔离](docs/服务账户与权限隔离.md)
