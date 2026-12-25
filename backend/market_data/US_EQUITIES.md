@@ -1,0 +1,44 @@
+# US equities market data adapter
+
+The first US-equity data adapter uses Alpaca **Market Data API only**. It only
+connects to `data.alpaca.markets` and `stream.data.alpaca.markets`; it does
+not call `api.alpaca.markets`, `paper-api.alpaca.markets`, any broker endpoint,
+or any order-placement endpoint.
+
+## Configuration
+
+Set these server-side environment variables (never in the browser or Git):
+
+- `ALPACA_API_KEY`
+- `ALPACA_SECRET_KEY`
+- `ALPACA_STOCK_FEED=iex` (default; `sip` or `delayed_sip` only when entitled)
+
+The free IEX feed is one exchange's data, not the consolidated US market. Alpaca
+documents the IEX stream as its free feed and SIP as consolidated all-exchange
+coverage requiring the applicable subscription. Do not treat IEX volume or quote
+depth as total US market liquidity. The free plan has a 30-symbol real-time
+trades/quotes subscription limit; use a conservative initial watchlist.
+
+## Initial watchlist proposal
+
+Start with liquid broad-market and cross-asset proxies: SPY, QQQ, DIA, IWM,
+TLT, GLD, USO, XLF, XLK, NVDA, AAPL, MSFT, AMZN, META, and TSLA. These are
+market-observation candidates, not investment recommendations or an approved
+trading universe. ETF trading hours and corporate actions still require
+validation before automated paper execution.
+
+## Data contract and safety
+
+REST bars, latest trades/quotes, and WebSocket trade/quote/minute-bar events
+are normalized with the exchange timestamp, local receive timestamp, feed
+source, and `asset_class=us_equity`. Invalid, stale, crossed, out-of-order,
+or incomplete data must be rejected before strategy use. A paginated bar
+response is rejected rather than silently treated as complete.
+
+This adapter is a data-ingestion foundation only. It is not yet connected to
+the crypto PaperTradingService, does not create an equity paper account, does
+not model USD settlement, market sessions/holidays, halts, corporate actions,
+odd lots, fractional shares, short-sale restrictions, borrow, or equity
+execution. Those must be implemented in a separate equity paper-trading
+ledger/engine before enabling simulated orders. No Alpaca brokerage or trading
+credentials are needed or accepted by this adapter.
