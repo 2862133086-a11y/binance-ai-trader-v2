@@ -1,0 +1,84 @@
+import pytest
+
+from backend.market_data.research_flow_sources import (
+    normalize_chain_transfer, normalize_liquidation_event,
+    normalize_wallet_attribution, source_catalog,
+)
+
+
+def test_source_catalog_exposes_coverage_and_api_key_caveats():
+    catalog = source_catalog()
+    assert catalog["binance_futures_force_order"]["coverage"].startswith("best_effort")
+    assert catalog["etherscan_v2"]["api_key_required"] is True
+    assert catalog["whale_alert"]["trust"] == "commercial_attribution_aggregator"
+
+
+def test_chain_transfer_is_provisional_until_confirmations_and_never_infers_intent():
+    record = normalize_chain_transfer(
+        "etherscan_v2",
+        {"tx_hash": "0x" + "a" * 64, "chain": "ethereum",
+         "asset_symbol": "USDT", "from_address": "0x" + "1" * 40,
+         "to_address": "0x" + "2" * 40, "amount": "125000",
+         "token_decimals": 6, "block_height": 100,
+         "block_time_ms": 1_800_000_000_000, "confirmations": 3,
+         "direction": "transfer"},
+        source_url="https://api.etherscan.io/v2/api", observed_at_ms=1_800_000_000_100,
+    )
+    assert record["finality_status"] == "provisional"
+    assert record["amount"] == "125000"
+    assert record["address_intent_inferred"] is False
+    assert record["trading_authorized"] is False
+
+
+def test_chain_transfer_rejects_bad_provenance_and_invalid_amount():
+    payload = {"tx_hash": "x", "chain": "ethereum", "asset_symbol": "ETH",
+               "from_address": "0x" + "1" * 40, "to_address": "0x" + "2" * 40,
+               "amount": "0", "block_height": 1, "block_time_ms": 100,
+               "confirmations": 1}
+    with pytest.raises(ValueError):
+        normalize_chain_transfer("etherscan_v2", payload,
+            source_url="https://evil.example/tx", observed_at_ms=200)
+    payload["tx_hash"] = "0x" + "a" * 64
+    with pytest.raises(ValueError):
+        normalize_chain_transfer("etherscan_v2", payload,
+            source_url="https://api.etherscan.io/v2/api", observed_at_ms=200)
+
+
+def test_wallet_labels_require_fresh_provider_attribution_and_are_not_facts():
+    record = normalize_wallet_attribution(
+        provider_id="whale_alert", address="0x" + "1" * 40,
+        label="Example Exchange", category="exchange", confidence=0.8,
+        label_as_of_ms=1_800_000_000_000, observed_at_ms=1_800_000_000_100,
+        source_url="https://api.whale-alert.io/v1/status",
+    )
+    assert record["attribution_is_fact"] is False
+    assert record["requires_cross_source_confirmation"] is True
+    with pytest.raises(ValueError, match="stale"):
+        normalize_wallet_attribution(
+            provider_id="whale_alert", address="0x" + "1" * 40,
+            label="Old Exchange", category="exchange", confidence=0.8,
+            label_as_of_ms=1_700_000_000_000, observed_at_ms=1_800_000_000_000,
+            source_url="https://api.whale-alert.io/v1/status",
+        )
+
+
+def test_binance_liquidation_snapshot_is_not_mislabeled_as_complete_tape():
+    record = normalize_liquidation_event(
+        {"o": {"s": "BTCUSDT", "S": "SELL", "z": "0.5",
+               "ap": "50000", "T": 1_800_000_000_000}},
+        source_url="https://fstream.binance.com/ws/!forceOrder@arr",
+        observed_at_ms=1_800_000_000_100,
+    )
+    assert record["notional_quote"] == "25000.0"
+    assert "not_complete_tape" in record["coverage"]
+    assert record["research_only"] is True
+
+
+def test_liquidation_rejects_stale_records():
+    with pytest.raises(ValueError, match="stale"):
+        normalize_liquidation_event(
+            {"o": {"s": "BTCUSDT", "S": "BUY", "z": "1",
+                   "ap": "50000", "T": 1_700_000_000_000}},
+            source_url="https://fstream.binance.com/ws/!forceOrder@arr",
+            observed_at_ms=1_800_000_000_000,
+        )
