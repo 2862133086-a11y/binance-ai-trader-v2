@@ -161,3 +161,133 @@ def test_update_price_rejects_invalid_registered_close_metadata():
             order_registered_callback=lambda **_kwargs: {},
         )
     assert trader.position is not None
+
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        ({"order_id": None}, "order_id"),
+        ({"event_id": " "}, "event_id"),
+        ({"fill_quantity": 0}, "增量数量"),
+        ({"fill_quantity": float("nan")}, "增量数量"),
+        ({"fill_price": 0}, "成交价格"),
+        ({"fill_price": float("inf")}, "成交价格"),
+        ({"reason": " "}, "平仓原因"),
+        ({"event_time": -1}, "事件时间"),
+        ({"event_time": float("nan")}, "事件时间"),
+    ],
+)
+def test_partial_close_fill_rejects_invalid_inputs_before_order_lookup(
+    tmp_path, kwargs, message
+):
+    store = PaperOrderStateStore(tmp_path / "partial-close-inputs.sqlite3")
+    trader = PaperTrader(state_store=store)
+    trader.open_position("BTCUSDT", "long", 0.001, 100, 90)
+    arguments = {
+        "order_id": "close-order",
+        "fill_quantity": 0.0005,
+        "fill_price": 110,
+        "expected_order_version": 0,
+        "event_id": "close-event",
+    }
+    arguments.update(kwargs)
+    with pytest.raises((ValueError, RuntimeError), match=message):
+        trader.apply_partial_close_fill(**arguments)
+
+
+def _partial_close_case(
+    tmp_path, *, order_symbol="BTCUSDT", order_side="SELL",
+    submit=True, bind=True, account_key="partial-close-edge",
+):
+    from dataclasses import replace
+
+    store = PaperOrderStateStore(tmp_path / f"{account_key}.sqlite3")
+    trader = PaperTrader(
+        initial_balance=200, fee_rate=0, slippage_rate=0,
+        state_store=store, account_key=account_key,
+    )
+    trader.open_position("BTCUSDT", "long", 0.1, 100, 90)
+    order = store.register_order_with_intent(
+        f"{account_key}-order", order_symbol, order_side, 0.1,
+        account_key=account_key,
+        intent={
+            "intent_type": "CLOSE", "symbol": order_symbol, "side": "long",
+            "quantity": 0.1, "reason": "manual",
+            "position_identity": trader.position.position_id,
+        },
+    )
+    if submit:
+        order = store.apply_event(
+            order.order_id, event_id=f"{account_key}-submit",
+            status="SUBMITTED", expected_version=order.version,
+        )
+    if bind:
+        trader.position = replace(trader.position, close_order_id=order.order_id)
+    return trader, store, order
+
+
+def test_partial_close_fill_rejects_missing_order(tmp_path):
+    store = PaperOrderStateStore(tmp_path / "missing-close.sqlite3")
+    trader = PaperTrader(state_store=store)
+    with pytest.raises(KeyError, match="不存在"):
+        trader.apply_partial_close_fill(
+            "missing", 0.01, 100, expected_order_version=0,
+            event_id="missing-event",
+        )
+
+
+def test_partial_close_fill_rejects_unbound_order(tmp_path):
+    trader, _store, order = _partial_close_case(
+        tmp_path, bind=False, account_key="unbound-close",
+    )
+    with pytest.raises(RuntimeError, match="未绑定当前持仓"):
+        trader.apply_partial_close_fill(
+            order.order_id, 0.01, 110,
+            expected_order_version=order.version, event_id="unbound-event",
+        )
+
+
+def test_partial_close_fill_rejects_wrong_symbol(tmp_path):
+    trader, _store, order = _partial_close_case(
+        tmp_path, order_symbol="ETHUSDT", account_key="wrong-symbol-close",
+    )
+    with pytest.raises(ValueError, match="交易对"):
+        trader.apply_partial_close_fill(
+            order.order_id, 0.01, 110,
+            expected_order_version=order.version, event_id="wrong-symbol-event",
+        )
+
+
+def test_partial_close_fill_rejects_order_that_is_not_submitted(tmp_path):
+    trader, _store, order = _partial_close_case(
+        tmp_path, submit=False, account_key="new-close-order",
+    )
+    with pytest.raises(ValueError, match="状态不允许"):
+        trader.apply_partial_close_fill(
+            order.order_id, 0.01, 110,
+            expected_order_version=order.version, event_id="new-close-event",
+        )
+
+
+def test_partial_close_fill_rejects_order_snapshot_quantity_divergence(tmp_path):
+    trader, _store, order = _partial_close_case(
+        tmp_path, account_key="diverged-close",
+    )
+    trader.position.close_order_filled_quantity = 0.01
+    with pytest.raises(RuntimeError, match="累计成交量"):
+        trader.apply_partial_close_fill(
+            order.order_id, 0.01, 110,
+            expected_order_version=order.version, event_id="diverged-close-event",
+        )
+
+
+def test_partial_close_fill_rejects_fill_larger_than_remaining_position(tmp_path):
+    trader, _store, order = _partial_close_case(
+        tmp_path, account_key="oversized-close",
+    )
+    with pytest.raises(ValueError, match="超过当前剩余持仓"):
+        trader.apply_partial_close_fill(
+            order.order_id, 0.11, 110,
+            expected_order_version=order.version, event_id="oversized-close-event",
+        )
