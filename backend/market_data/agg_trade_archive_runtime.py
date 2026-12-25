@@ -25,7 +25,7 @@ def main(environ=None):
         if item.strip()
     ))
     database_path = values.get(
-        "AGG_TRADE_ARCHIVE_DB_PATH", "data/market_history.sqlite3",
+        "AGG_TRADE_ARCHIVE_DB_PATH", "data/agg_trade_history.sqlite3",
     )
     try:
         stream = BinanceAggTradeArchiveStream(
