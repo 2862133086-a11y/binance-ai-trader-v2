@@ -47,6 +47,11 @@ def test_registered_strategy_pipeline_uses_same_data_and_records_hashes(tmp_path
     registry.promote(
         "trend", first["version"], approved_by="operator",
         expected_active_version=None, reason="baseline",
+        approval_signature=registry.create_approval_signature(
+            "promote", "trend", first["version"],
+            approved_by="operator", expected_active_version=None,
+            reason="baseline",
+        ),
     )
 
     result = run_registered_strategy_experiments(
@@ -109,7 +114,10 @@ def test_registered_strategy_pipeline_uses_same_data_and_records_hashes(tmp_path
 def test_registered_strategy_pipeline_rejects_bad_dataset_and_versions(tmp_path):
     import pytest
 
-    registry = StrategyRegistry(str(tmp_path / "strategy.sqlite3"))
+    registry = StrategyRegistry(
+        str(tmp_path / "strategy.sqlite3"),
+        approver_keys={"operator": "operator-approval-secret-" + "x" * 32},
+    )
     registry.register_candidate("trend", {}, created_by="researcher")
     registry.register_candidate("trend", {"x": 1}, created_by="researcher")
     with pytest.raises(ValueError, match="连续性检查"):
