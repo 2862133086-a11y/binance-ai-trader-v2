@@ -26,6 +26,10 @@ RESEARCH_ONLY_INSTRUCTIONS = (
 class AIProviderError(RuntimeError):
     """模型不可用、配置无效或响应不符合预期。"""
 
+    def __init__(self, message: str, *, retryable: bool = False):
+        super().__init__(message)
+        self.retryable = retryable
+
 
 @dataclass(frozen=True)
 class OpenAIConfig:
@@ -118,12 +122,12 @@ class OpenAIResearchProvider:
             response.raise_for_status()
             data = response.json()
         except httpx.TimeoutException:
-            raise AIProviderError("AI请求超时") from None
+            raise AIProviderError("AI请求超时", retryable=True) from None
         except httpx.HTTPStatusError as error:
             status = error.response.status_code
-            raise AIProviderError(f"AI服务返回HTTP {status}") from None
+            raise AIProviderError(f"AI服务返回HTTP {status}", retryable=(status == 429 or status >= 500)) from None
         except (httpx.HTTPError, ValueError):
-            raise AIProviderError("AI网络请求或响应解析失败") from None
+            raise AIProviderError("AI网络请求或响应解析失败", retryable=True) from None
 
         if not isinstance(data, dict):
             raise AIProviderError("AI响应格式无效")
