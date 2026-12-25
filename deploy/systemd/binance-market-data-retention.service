@@ -1,0 +1,26 @@
+[Unit]
+Description=Binance AI Trader - Two-year public market data retention cleanup
+After=local-fs.target
+
+[Service]
+Type=oneshot
+User=binance-trader
+Group=binance-trader
+WorkingDirectory=/opt/binance-ai-trader-v2
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+StateDirectory=binance-ai-trader
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/opt/binance-ai-trader-v2/.venv/bin/python -m backend.market_data.archive_retention_cli --kline-database /var/lib/binance-ai-trader/market_history.sqlite3 --agg-trade-database /var/lib/binance-ai-trader/agg_trade_history.sqlite3 --funding-database /var/lib/binance-ai-trader/funding_arbitrage_history.sqlite3 --borrow-database /var/lib/binance-ai-trader/borrow_rate_history.sqlite3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX
+ReadWritePaths=/var/lib/binance-ai-trader
