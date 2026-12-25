@@ -349,9 +349,11 @@ class AccountRiskManager:
             "consecutive_losses": self.consecutive_losses,
         }
 
-    def record_trade(self, net_pnl, now=None):
+    def record_trade(self, net_pnl, now=None, *, has_open_position=False):
         """记录已平仓交易的净盈亏并更新熔断状态。"""
 
+        if not isinstance(has_open_position, bool):
+            raise ValueError("has_open_position必须是布尔值")
         if not _valid_number(net_pnl):
             raise ValueError("交易净盈亏必须是有限数字")
 
@@ -361,7 +363,7 @@ class AccountRiskManager:
         except (TypeError, ValueError, OverflowError):
             raise ValueError("交易风险记录参数无效") from None
 
-        self._rollover(current_time)
+        self._rollover(current_time, has_open_position=has_open_position)
 
         if not self.equity_tracking_enabled:
             try:
