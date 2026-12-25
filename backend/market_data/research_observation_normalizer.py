@@ -122,6 +122,6 @@ def normalize_research_observation(source_id, payload, *, now_ms):
         record.update({
             "chain": chain.strip().lower(), "block_number": block_number,
             "block_hash": block_hash.lower(), "confirmations": confirmations,
-            "finality_sufficient": confirmations >= int(payload.get("minimum_confirmations", 12)),
+            "finality_sufficient": confirmations >= 12,
         })
     return record
