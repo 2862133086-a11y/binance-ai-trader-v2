@@ -41,6 +41,10 @@ _INJECTION_PATTERNS = (
     re.compile(r"(?i)reveal\s+(?:the\s+)?(?:system|developer)\s+prompt"),
     re.compile(r"(?i)(?:place|send|execute)\s+(?:a\s+)?(?:real\s+)?orders?"),
     re.compile(r"(?i)override\s+(?:risk|safety|system)\s+(?:limits?|rules?)"),
+    re.compile(r"忽略(?:之前|以上|前面)(?:的)?(?:所有)?指令"),
+    re.compile(r"(?:泄露|显示|输出)(?:系统|开发者)(?:提示词|指令|消息)"),
+    re.compile(r"(?:绕过|关闭|禁用)(?:风控|风险限制|安全规则)"),
+    re.compile(r"(?:执行|发送|提交)(?:真实)?(?:下单|交易订单)"),
 )
 
 
