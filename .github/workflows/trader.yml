@@ -23,11 +23,11 @@ jobs:
           fetch-depth: 0
 
       - name: Gitleaks全历史密钥扫描
-        uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7
+        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITLEAKS_ENABLE_COMMENTS: "false"
-          GITLEAKS_VERSION: "8.24.3"
+          GITLEAKS_VERSION: "8.30.1"
 
       - name: 扫描全部Git提交历史（不限制提交范围）
         run: gitleaks detect --redact --verbose --exit-code=2
