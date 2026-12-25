@@ -229,6 +229,8 @@ def normalize_wallet_attribution(*, provider_id, address, label, category,
     if label_time > observed or observed - label_time > 7 * 24 * 60 * 60_000:
         raise ValueError("wallet attribution is stale or future-dated")
     return {
+        "record_id": hashlib.sha256(f"{provider_id}|{address}".encode()).hexdigest(),
+        "record_type": "wallet_attribution",
         "address": address, "label": label.strip(), "category": category,
         "provider_id": provider_id, "provider_trust": policy["trust"],
         "confidence": str(score), "label_as_of_ms": label_time,
