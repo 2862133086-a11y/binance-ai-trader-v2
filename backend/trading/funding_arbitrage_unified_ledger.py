@@ -76,6 +76,12 @@ class FundingArbitrageUnifiedLedger:
             cash_consumption=cash_consumption,
         )
 
+    def get_pair_state(self, *, pair_id: str):
+        """Read durable paired-leg state after process restart."""
+        return self.ledger.get_arbitrage_pair(
+            self._identifier(pair_id, "pair_id"),
+        )
+
     def cancel_pair(self, *, event_id: str, pair_id: str, reason: str):
         """Cancel an incomplete pair and release only unfilled shared cash."""
         return self.ledger.cancel_arbitrage_pair(
