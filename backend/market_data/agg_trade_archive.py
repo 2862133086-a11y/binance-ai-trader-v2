@@ -65,6 +65,8 @@ class AggTradeArchiveStore:
         db = sqlite3.connect(self.database_path, timeout=10.0, isolation_level=None)
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA busy_timeout=10000")
+        db.execute("PRAGMA synchronous=FULL")
+        db.execute("PRAGMA foreign_keys=ON")
         try:
             yield db
         finally:
@@ -294,6 +296,12 @@ class AggTradeArchiveStore:
     def verify_integrity(self):
         checked = 0
         with self._connect() as db:
+            quick_check = db.execute("PRAGMA quick_check").fetchone()
+            if quick_check is None or quick_check[0] != "ok":
+                return {
+                    "valid": False, "checked": 0,
+                    "reason": "SQLite quick_check未通过",
+                }
             cursor = db.execute(
                 "SELECT symbol, trade_id, payload_json, payload_sha256 FROM archived_agg_trades"
             )
