@@ -94,6 +94,9 @@ def evaluate_tradfi_market_snapshot(
     max_mark_index_deviation_fraction: object,
     max_spread_fraction: object,
     allowed_entry_sessions=("REGULAR",),
+    contract_status: str = "TRADING",
+    index_mode: str | None = None,
+    index_mode_source: str | None = None,
 ) -> dict:
     """Fail closed unless mark, index, book and market session are coherent."""
     if not isinstance(symbol, str) or not symbol or symbol != symbol.strip().upper():
@@ -112,8 +115,15 @@ def evaluate_tradfi_market_snapshot(
         if not isinstance(allowed_entry_sessions, (tuple, list, set)) or not allowed_entry_sessions:
             raise ValueError("allowed_entry_sessions must be nonempty")
         allowed_sessions = set(allowed_entry_sessions)
-        if not allowed_sessions <= US_EQUITY_SESSIONS - {"NO_TRADING"}:
-            raise ValueError("allowed_entry_sessions contains an unknown or non-trading session")
+        if not allowed_sessions <= US_EQUITY_SESSIONS:
+            raise ValueError("allowed_entry_sessions contains an unknown session")
+        if contract_status != "TRADING":
+            raise ValueError("Binance perpetual contract itself is not in TRADING status")
+        if (
+            index_mode != "ORDERBOOK_EWMA"
+            or index_mode_source != "binance_official_equity_contract_specification"
+        ):
+            raise ValueError("verified Binance equity Orderbook EWMA index mode is required")
         if not isinstance(mark, dict) or not isinstance(book, dict) or not isinstance(session, dict):
             raise ValueError("market inputs must be objects")
         if mark.get("source") != "binance_usdm_premium_index":
@@ -178,9 +188,18 @@ def evaluate_tradfi_market_snapshot(
             "book_age_ms": book_age,
             "session_age_ms": session_age,
             "non_trading_session": session_type == "NO_TRADING",
+            "underlying_market_closed": session_type == "NO_TRADING",
+            "market_session_is_underlying_only": True,
+            "perpetual_contract_trades_24x7": True,
+            "contract_status": contract_status,
+            "index_mode": index_mode,
+            "index_mode_source": index_mode_source,
+            "additional_gap_risk_required": session_type != "REGULAR",
             "non_trading_index_rule": (
-                "Use only fresh Binance indexPrice and markPrice; never carry forward "
-                "last trade or synthesize a price when the underlying market is closed."
+                "Consume only Binance premiumIndex indexPrice/markPrice. For equity-based "
+                "TradFi Perps the official Orderbook EWMA specification derives index from "
+                "Impact Mid Price and smooths it; do not substitute stale last trades or "
+                "recalculate the exchange index from ordinary top-of-book quotes."
             ),
             "breaches": [] if entry_allowed else ["entry_not_allowed_in_current_session"],
             "automatic_trading_allowed": False,
