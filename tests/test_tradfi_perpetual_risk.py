@@ -297,6 +297,23 @@ def test_project_leverage_cap_is_lower_than_exchange_maximum():
     assert result["status"] == "success"
 
 
+def test_explicit_manual_project_cap_can_exceed_default_three_x_but_not_exchange_tier():
+    # The default policy remains 3x. A higher project cap is an explicit
+    # operator configuration, and still cannot exceed the public exchange tier.
+    result = _risk(
+        leverage=4,
+        isolated_margin=25,
+        project_max_leverage=5,
+    )
+    assert result["status"] == "success"
+    assert result["allowed"] is False  # research calculator never grants entry permission
+    assert result["project_max_leverage"] == 5
+    assert result["exchange_max_leverage"] == 10
+    assert result["leverage"] == 4
+    assert result["automatic_trading_allowed"] is False
+    assert result["paper_only"] is True
+
+
 def test_requested_leverage_above_project_or_exchange_tier_is_rejected():
     assert _risk(leverage=4)["status"] == "rejected"
     tighter_tier = [{
