@@ -2,9 +2,10 @@
 
 from backend.backtest.backtest_engine import BacktestEngine
 from backend.backtest.backtest_metrics import calculate_backtest_metrics
+from backend.market_data.archive_activity_guard import activity_lease
 
 
-def run_walk_forward(
+def _run_walk_forward(
     prices,
     strategy_factory,
     warmup_candles=100,
@@ -119,3 +120,32 @@ def run_walk_forward(
         "engine_config": dict(engine_config),
         "folds": folds,
     }
+
+
+
+def run_walk_forward(
+    prices,
+    strategy_factory,
+    warmup_candles=100,
+    test_candles=500,
+    step_candles=None,
+    engine_config=None,
+    activity_lock_database="data/archive_activity.sqlite3",
+):
+    """在跨进程活动租约保护下执行Walk-forward回测。
+
+    调用方应尽可能在读取归档数据前就取得同一租约；此包装至少保证
+    回测计算阶段不会与已使用同一协调库的历史清理并发。
+    """
+    with activity_lease(
+        activity_lock_database,
+        "walk-forward-backtest",
+    ):
+        return _run_walk_forward(
+            prices,
+            strategy_factory,
+            warmup_candles=warmup_candles,
+            test_candles=test_candles,
+            step_candles=step_candles,
+            engine_config=engine_config,
+        )
