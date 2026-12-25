@@ -125,6 +125,9 @@ class OpenAIResearchProvider:
         except (httpx.HTTPError, ValueError):
             raise AIProviderError("AI网络请求或响应解析失败") from None
 
+        if not isinstance(data, dict):
+            raise AIProviderError("AI响应格式无效")
+
         text = data.get("output_text")
         if not isinstance(text, str) or not text.strip():
             chunks = []
