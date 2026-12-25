@@ -1510,11 +1510,18 @@ class UnifiedPaperPortfolioLedger:
                             try:
                                 closed_spot = Decimal(closure["spot_closed_notional"])
                                 closed_perp = Decimal(closure["perpetual_closed_notional"])
+                                close_payload = json.loads(closure["payload_json"])
+                                stored_flows = json.loads(closure.get("cash_flows_json", "[]"))
                                 if (
                                     not closed_spot.is_finite()
                                     or not closed_perp.is_finite()
                                     or closed_spot <= 0
                                     or closed_perp <= 0
+                                    or not isinstance(close_payload, dict)
+                                    or close_payload.get("pair_id") != item["pair_id"]
+                                    or Decimal(close_payload.get("spot_closed_notional")) != closed_spot
+                                    or Decimal(close_payload.get("perpetual_closed_notional")) != closed_perp
+                                    or close_payload.get("cash_flows") != stored_flows
                                 ):
                                     raise InvalidOperation
                                 tolerance = Decimal(item["max_leg_mismatch"])
@@ -1526,7 +1533,7 @@ class UnifiedPaperPortfolioLedger:
                                         "code": "arbitrage_close_fill_mismatch",
                                         "reference": item["pair_id"],
                                     })
-                            except (InvalidOperation, ZeroDivisionError, ValueError):
+                            except (InvalidOperation, ZeroDivisionError, ValueError, TypeError, json.JSONDecodeError):
                                 issues.append({
                                     "code": "arbitrage_close_record_invalid",
                                     "reference": item["pair_id"],
