@@ -41,6 +41,18 @@ class AlertResolveRequest(BaseModel):
     note: str = Field(min_length=1, max_length=512)
 
 
+class ResearchApprovalRequest(BaseModel):
+    strategy_id: str = Field(min_length=1, max_length=64, pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$")
+    candidate_version: int = Field(gt=0)
+    dataset_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    price_market: str = Field(pattern=r"^(spot|perpetual)$")
+    approval_note: str = Field(min_length=1, max_length=1000)
+
+
+class ResearchRejectRequest(BaseModel):
+    reason: str = Field(min_length=1, max_length=1000)
+
+
 def normalize_key_ring(value, fallback=None, label="API_KEYS"):
     """解析最多5把轮换密钥；新密钥与旧密钥可短期并行接受。"""
     if value is None or (isinstance(value, str) and not value.strip()):
@@ -141,6 +153,9 @@ def create_app(
     admin_operator_keys=None,
     funding_history_store=None,
     alert_audit_log=None,
+    research_queue=None,
+    strategy_registry=None,
+    research_dataset_store=None,
     allowed_hosts=None,
     cors_origins=None,
     rate_limit_requests_per_window=120,
@@ -294,9 +309,85 @@ def create_app(
             raise HTTPException(status_code=503, detail="PaperTradingService未连接")
         return service
 
+    def require_named_admin_operator(
+        authorization: str | None = Header(default=None),
+    ):
+        # Research approvals require an individually authenticated human;
+        # a shared admin key cannot establish a named approver identity.
+        if not admin_operator_keys:
+            raise HTTPException(status_code=503, detail="具名研究审批管理员凭据未配置")
+        matched_operator = None
+        for operator_id, operator_secret in admin_operator_keys.items():
+            if _bearer_matches(authorization, operator_secret):
+                matched_operator = operator_id
+        if matched_operator is None:
+            raise HTTPException(status_code=401, detail="研究审批管理员认证失败")
+        return matched_operator
+
     @app.get("/healthz")
     def healthz():
         return {"status": "ok", "mode": "paper_only"}
+
+    @app.get("/api/v1/research/jobs")
+    def list_research_jobs(
+        status: str | None = None,
+        limit: int = 100,
+        _operator=Depends(require_named_admin_operator),
+    ):
+        if research_queue is None:
+            raise HTTPException(status_code=503, detail="研究作业队列未连接")
+        try:
+            jobs = research_queue.list_jobs(status=status, limit=limit)
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from None
+        return {"count": len(jobs), "jobs": jobs}
+
+    @app.post("/api/v1/research/jobs/{job_id}/approve")
+    def approve_research_job(
+        job_id: str,
+        request: ResearchApprovalRequest,
+        operator_id=Depends(require_named_admin_operator),
+    ):
+        if research_queue is None:
+            raise HTTPException(status_code=503, detail="研究作业队列未连接")
+        if strategy_registry is None or research_dataset_store is None:
+            raise HTTPException(status_code=503, detail="研究策略注册表或数据集存储未连接")
+        try:
+            result = research_queue.approve_for_backtest(
+                job_id,
+                approved_by=operator_id,
+                strategy_id=request.strategy_id,
+                candidate_version=request.candidate_version,
+                dataset_sha256=request.dataset_sha256,
+                price_market=request.price_market,
+                strategy_registry=strategy_registry,
+                dataset_store=research_dataset_store,
+                approval_note=request.approval_note,
+            )
+        except RuntimeError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from None
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from None
+        return result
+
+    @app.post("/api/v1/research/jobs/{job_id}/reject")
+    def reject_research_job(
+        job_id: str,
+        request: ResearchRejectRequest,
+        operator_id=Depends(require_named_admin_operator),
+    ):
+        if research_queue is None:
+            raise HTTPException(status_code=503, detail="研究作业队列未连接")
+        try:
+            return research_queue.reject(
+                job_id,
+                rejected_by=operator_id,
+                reason=request.reason,
+            )
+        except RuntimeError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from None
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from None
 
     @app.get("/api/v1/runtime/status")
     def runtime_status(
