@@ -82,3 +82,24 @@ def test_arbitrage_cost_rejects_negative_input_and_release_returns_unused_cash(t
 def test_arbitrage_adapter_rejects_non_unified_ledger(tmp_path):
     with pytest.raises(ValueError, match="UnifiedPaperPortfolioLedger"):
         FundingArbitrageUnifiedLedger(object())
+
+def test_bridge_persists_paired_leg_state_in_the_shared_ledger(tmp_path):
+    bridge = make_bridge(tmp_path)
+    bridge.reserve_entry(
+        event_id="reserve-pair", reservation_id="pair-order", amount="100",
+    )
+    assert bridge.create_pair(
+        event_id="create-pair", pair_id="pair-1",
+        reservation_id="pair-order", symbol="BTCUSDT",
+    )["status"] == "opening"
+    assert bridge.record_leg_fill(
+        event_id="spot-fill", pair_id="pair-1", leg="spot",
+        fill_id="spot-fill-1", notional="50", cash_consumption="40",
+    )["status"] == "opening"
+    assert bridge.record_leg_fill(
+        event_id="perp-fill", pair_id="pair-1", leg="perpetual",
+        fill_id="perp-fill-1", notional="50.1", cash_consumption="20",
+    )["status"] == "balanced"
+    state = bridge.snapshot()
+    assert state["cash"]["USDT"]["balance"] == "140"
+    assert state["cash"]["USDT"]["reserved"] == "40"
