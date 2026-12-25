@@ -71,3 +71,53 @@ def test_live_probe_records_http_451_as_blocked_without_fallback():
     assert report["classification_values_verified"] is False
     assert report["automatic_trading_allowed"] is False
     assert "No alternate endpoint" in report["reason"]
+
+
+def test_live_probe_success_path_uses_only_public_exchange_info():
+    import json
+
+    from backend.market_data.binance_tradfi_catalog_runtime import (
+        BASE_URL, EXCHANGE_INFO_PATH,
+    )
+    from backend.market_data.binance_tradfi_live_probe import capture_live_probe_report
+
+    payload = {
+        "serverTime": 1800000000000,
+        "timezone": "UTC",
+        "rateLimits": [],
+        "exchangeFilters": [],
+        "assets": [],
+        "symbols": [
+            {
+                "symbol": "NVDAUSDT", "pair": "NVDAUSDT",
+                "contractType": "TRADIFI_PERPETUAL", "status": "TRADING",
+                "baseAsset": "NVDA", "quoteAsset": "USDT", "marginAsset": "USDT",
+                "underlyingType": "EQUITY", "underlyingSubType": ["COMMON_STOCK"],
+                "onboardDate": 1760000000000,
+                "filters": [{"filterType": "PRICE_FILTER", "tickSize": "0.01"}],
+            },
+        ],
+    }
+    requested = []
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+        def read(self):
+            return json.dumps(payload).encode("utf-8")
+
+    report = capture_live_probe_report(
+        opener=lambda url, timeout: (
+            requested.append((url, timeout)) or Response()
+        ),
+        clock_ms=lambda: 1800000000100,
+    )
+    assert requested == [(BASE_URL + EXCHANGE_INFO_PATH, 10)]
+    assert report["status"] == "captured"
+    assert report["equity_candidate_count"] == 1
+    assert report["classification_values_verified"] is False
+    assert report["automatic_trading_allowed"] is False
