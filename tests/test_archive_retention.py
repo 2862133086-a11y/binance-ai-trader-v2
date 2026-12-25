@@ -175,6 +175,7 @@ def test_public_archive_and_funding_research_services_are_isolated_from_paper_ac
     assert "UMask=0007" in research
     assert "ReadWritePaths=/var/lib/binance-funding-research" in research
     assert "SupplementaryGroups=binance-funding-research" in api
+    assert "UMask=0007" in api
     assert "FUNDING_RESEARCH_DB_PATH=/var/lib/binance-funding-research/funding_arbitrage_history.sqlite3" in api
     assert "ReadWritePaths=/var/lib/binance-ai-trader /var/lib/binance-funding-research" in api
     assert "Wants=network-online.target binance-funding-research.service" in api
