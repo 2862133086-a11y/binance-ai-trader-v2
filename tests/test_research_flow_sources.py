@@ -22,6 +22,7 @@ def test_chain_transfer_is_provisional_until_confirmations_and_never_infers_inte
          "asset_symbol": "USDT", "from_address": "0x" + "1" * 40,
          "to_address": "0x" + "2" * 40, "amount": "125000000",
          "token_decimals": 6, "amount_is_base_units": True, "block_height": 100,
+         "block_hash": "0x" + "b" * 64, "transfer_index": 2,
          "block_time_ms": 1_800_000_000_000, "confirmations": 3,
          "direction": "transfer"},
         source_url="https://api.etherscan.io/v2/api", observed_at_ms=1_800_000_000_100,
@@ -29,6 +30,8 @@ def test_chain_transfer_is_provisional_until_confirmations_and_never_infers_inte
     assert record["finality_status"] == "provisional"
     assert record["amount"] == "125"
     assert record["raw_amount"] == "125000000"
+    assert record["block_hash"] == "0x" + "b" * 64
+    assert record["transfer_index"] == 2
     assert record["address_intent_inferred"] is False
     assert record["trading_authorized"] is False
 
