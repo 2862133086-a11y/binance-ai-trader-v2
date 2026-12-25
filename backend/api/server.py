@@ -35,8 +35,8 @@ def main():
         )
     except ValueError as error:
         raise SystemExit(f"API密钥配置无效：{error}") from None
-    if not api_keys or not admin_keys:
-        raise SystemExit("启动API前必须配置PAPER_API_KEYS/PAPER_ADMIN_KEYS，或旧版单密钥变量")
+    if not api_keys:
+        raise SystemExit("启动API前必须配置PAPER_API_KEYS，或旧版单密钥变量")
     if any(left == right for left in api_keys for right in admin_keys):
         raise SystemExit("只读API密钥与管理员密钥必须不同")
     try:
@@ -69,6 +69,10 @@ def main():
             raise ValueError("告警与管理员操作员必须使用不同密钥")
     except ValueError as error:
         raise SystemExit(f"操作员密钥配置无效：{error}") from None
+    if not admin_keys and not admin_operator_keys:
+        raise SystemExit(
+            "启动API前必须配置PAPER_ADMIN_KEYS或PAPER_ADMIN_OPERATOR_KEYS"
+        )
 
     try:
         rate_limit_requests = int(
