@@ -177,7 +177,11 @@ def test_stress_runner_rejects_duplicate_or_invalid_failure_cases():
 
 def test_stress_runner_rejects_slippage_above_supported_ceiling():
     with pytest.raises(ValueError, match="滑点超过"):
-        run(
+        run_funding_arbitrage_stress_backtest(
             [signal()],
             [{"name": "extreme_slippage", "slippage_multiplier": 20}],
+            initial_balance=200,
+            fee_rate=0.00002,
+            slippage_rate=0.002,
+            max_notional_percent=0.5,
         )
