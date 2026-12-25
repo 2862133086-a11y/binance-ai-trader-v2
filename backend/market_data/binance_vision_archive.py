@@ -52,6 +52,15 @@ def _parse_csv_row(row, index):
         values = [float(row[i]) for i in (1, 2, 3, 4, 5)]
     except (TypeError, ValueError, OverflowError):
         raise ValueError(f"第{index}行K线字段无法解析") from None
+    open_is_microseconds = open_time >= 100_000_000_000_000
+    close_is_microseconds = close_time >= 100_000_000_000_000
+    if open_is_microseconds != close_is_microseconds:
+        raise ValueError(f"第{index}行K线开盘/收盘时间单位不一致")
+    if open_is_microseconds:
+        # Binance Vision spot klines switched to microseconds from 2025-01-01;
+        # the internal archive schema consistently stores milliseconds.
+        open_time //= 1000
+        close_time //= 1000
     if (
         open_time < 0 or close_time < open_time
         or any(not math.isfinite(value) for value in values)
