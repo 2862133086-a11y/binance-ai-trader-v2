@@ -148,6 +148,12 @@ def test_partial_fills_share_one_intent_and_cumulative_size_cap(tmp_path):
     assert first["position"]["add_count"] == 1
     pyramid.attest_portfolio_snapshot(snapshot_id="partial-snap-2",
         expected_position_versions={"btc-position": 1}, now_ms=1_800_000_000_000)
+    overlapping = pyramid.apply_add_fill(**_fill(
+        intent_id="intent-overlap", event_id="overlap-event", fill_id="overlap-fill",
+        intent_complete=True, expected_version=1,
+        portfolio_snapshot_id="partial-snap-2",
+    ))
+    assert overlapping["reason"] == "another_pyramid_intent_is_open"
     too_large = pyramid.apply_add_fill(**_fill(
         event_id="partial-event-2", fill_id="partial-fill-2",
         intent_complete=False, expected_version=1,
