@@ -1667,3 +1667,41 @@ def test_paper_trader_daily_risk_uses_liquidation_equity_not_only_closed_trades(
     closed = trader.account_risk_manager.snapshot()
     assert trader.position is None
     assert closed["daily_net_pnl"] == pytest.approx(trader.balance - 200)
+
+
+def test_unrealized_daily_risk_halt_is_persisted_before_process_restart(tmp_path):
+    store = PaperOrderStateStore(str(tmp_path / "daily-risk.sqlite3"))
+    trader = PaperTrader(
+        initial_balance=200,
+        fee_rate=0.001,
+        slippage_rate=0.0005,
+        state_store=store,
+    )
+    trader.open_position(
+        symbol="BTCUSDT",
+        side="long",
+        quantity=1,
+        entry_price=100,
+        stop_loss=90,
+    )
+
+    # This loss exceeds the 2% daily equity limit but does not hit the stop.
+    trader.update_price("BTCUSDT", 95)
+    saved = store.load_account_snapshot("paper-main")
+    assert saved is not None
+    risk = saved["state"]["account_risk"]
+    assert risk["daily_halted"] is True
+    assert risk["daily_net_pnl"] <= -4
+    assert risk["equity_tracking_enabled"] is True
+
+    restored = PaperTrader(
+        initial_balance=200,
+        fee_rate=0.001,
+        slippage_rate=0.0005,
+        state_store=store,
+    )
+    assert restored.position is not None
+    assert restored.account_risk_manager.daily_halted is True
+    assert restored.account_risk_manager.can_open(
+        restored.balance,
+    )["allowed"] is False
