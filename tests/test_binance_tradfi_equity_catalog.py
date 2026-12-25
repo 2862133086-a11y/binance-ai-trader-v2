@@ -42,6 +42,8 @@ def test_discovers_currently_trading_individual_stock_perpetual():
     {"underlyingType": "ETF"},
     {"underlyingSubType": ["ETF"]},
     {"underlyingType": None},
+    {"underlyingSubType": []},
+    {"underlyingSubType": None},
     {"filters": []},
     {"marginAsset": ""},
 ])
