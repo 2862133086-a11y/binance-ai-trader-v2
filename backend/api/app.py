@@ -7,6 +7,7 @@ import json
 import time
 from dataclasses import asdict, is_dataclass
 import os
+from datetime import datetime, timezone
 from types import MappingProxyType
 from typing import Callable
 
@@ -19,6 +20,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.middleware.cors import CORSMiddleware
 from backend.trading.ai_review_report import generate_ai_review_report
 from backend.market_data.alert_audit_log import AlertAuditError
+from backend.market_data.cross_market_context import compare_synchronized_markets
 
 
 class PauseRequest(BaseModel):
@@ -423,6 +425,60 @@ def create_app(
             raise HTTPException(status_code=422, detail=str(error)) from None
         except Exception:
             raise HTTPException(status_code=502, detail="美股行情暂不可用；未使用旧行情替代") from None
+
+    @app.get("/api/v1/market-data/cross-market-context")
+    def cross_market_context(
+        crypto_symbol: str = "BTCUSDT",
+        equity_symbol: str = "SPY",
+        interval: str = "5m",
+        limit: int = 60,
+        _authenticated=Depends(require_read_access),
+        current_service=Depends(require_service),
+    ):
+        if equity_market_data_provider is None:
+            raise HTTPException(status_code=503, detail="美股行情数据源未配置")
+        interval_map = {"5m": ("5Min", 300_000), "15m": ("15Min", 900_000), "1h": ("1Hour", 3_600_000)}
+        if interval not in interval_map or isinstance(limit, bool) or not isinstance(limit, int) or not 20 <= limit <= 200:
+            raise HTTPException(status_code=422, detail="跨市场分析仅支持5m/15m/1h，limit必须为20到200")
+        try:
+            kline_provider = getattr(current_service, "kline_provider", None)
+            fetch_crypto = getattr(kline_provider, "fetch_klines", None)
+            if not callable(fetch_crypto):
+                raise RuntimeError("加密市场K线provider不可用")
+            crypto_rows = fetch_crypto(crypto_symbol, interval=interval, limit=limit)
+            if not isinstance(crypto_rows, list) or len(crypto_rows) < 2:
+                raise ValueError("加密市场K线样本不足")
+            interval_name, interval_ms = interval_map[interval]
+            start_ms = crypto_rows[0].get("open_time")
+            if isinstance(start_ms, bool) or not isinstance(start_ms, int) or start_ms <= 0:
+                raise ValueError("加密市场K线起始时间无效")
+            now_ms = int(time.time() * 1000)
+            start = datetime.fromtimestamp(start_ms / 1000, tz=timezone.utc).isoformat().replace("+00:00", "Z")
+            end = datetime.fromtimestamp(now_ms / 1000, tz=timezone.utc).isoformat().replace("+00:00", "Z")
+            equity_result = equity_market_data_provider.get_bars(
+                [equity_symbol], timeframe=interval_name, start=start, end=end, limit=limit,
+            )
+            equity_rows = equity_result.get(equity_symbol.strip().upper(), [])
+            # Alpaca's latest historical bar can still be forming. Exclude it.
+            equity_rows = [
+                row for row in equity_rows
+                if row.get("open_time", 0) + interval_ms <= now_ms
+            ]
+            result = compare_synchronized_markets(
+                crypto_rows, equity_rows, window=limit,
+                minimum_observations=min(20, limit),
+            )
+            return {
+                "crypto_symbol": crypto_symbol.strip().upper(),
+                "equity_symbol": equity_symbol.strip().upper(),
+                "interval": interval,
+                "equity_feed": getattr(equity_market_data_provider, "feed", "unknown"),
+                **result,
+            }
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from None
+        except Exception:
+            raise HTTPException(status_code=502, detail="跨市场行情或时间对齐暂不可用；未使用补值或旧数据") from None
 
     @app.get("/api/v1/market-data/health")
     def market_data_health(
