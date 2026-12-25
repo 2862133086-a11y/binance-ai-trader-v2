@@ -42,13 +42,18 @@ def generate_ai_review_report(
     evidence = []
     groups = defaultdict(list)
     risk_overruns = []
+    seen_trade_refs = set()
 
     for index, trade in enumerate(trades):
         review = review_trade(trade)
         trade_ref = trade.get("trade_id") or trade.get("order_id") or f"trade:{index + 1}"
         if not isinstance(trade_ref, str) or not trade_ref.strip():
             raise ValueError(f"第{index + 1}笔交易引用无效")
-        review = {**review, "trade_ref": trade_ref.strip()}
+        trade_ref = trade_ref.strip()
+        if trade_ref in seen_trade_refs:
+            raise ValueError(f"交易证据引用重复：{trade_ref}")
+        seen_trade_refs.add(trade_ref)
+        review = {**review, "trade_ref": trade_ref}
         reviews.append(review)
 
         group_key = (
@@ -63,7 +68,7 @@ def generate_ai_review_report(
             risk_overruns.append(review)
 
         evidence.append({
-            "trade_ref": trade_ref.strip(),
+            "trade_ref": trade_ref,
             "source_index": index,
             "symbol": review["symbol"],
             "side": review["side"],

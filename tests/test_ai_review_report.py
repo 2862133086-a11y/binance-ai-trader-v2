@@ -65,3 +65,11 @@ def test_report_rejects_invalid_trade_and_cluster_threshold():
         generate_ai_review_report([], minimum_cluster_size=1)
     with pytest.raises(ValueError, match="交易记录字段"):
         generate_ai_review_report([{"trade_id": "bad"}])
+
+
+
+def test_report_rejects_duplicate_trade_evidence_references():
+    first = losing_trade("duplicate-id")
+    second = losing_trade("duplicate-id")
+    with pytest.raises(ValueError, match="交易证据引用重复"):
+        generate_ai_review_report([first, second])
