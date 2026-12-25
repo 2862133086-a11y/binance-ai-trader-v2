@@ -1,0 +1,34 @@
+[Unit]
+Description=Binance AI Trader - Two-year funding history retention cleanup
+After=local-fs.target
+
+[Service]
+Type=oneshot
+User=binance-funding-archive
+Group=binance-funding-archive
+WorkingDirectory=/opt/binance-ai-trader-v2
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+StateDirectory=binance-funding-archive
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/opt/binance-ai-trader-v2/.venv/bin/python -m backend.market_data.archive_retention_cli --only funding --funding-database /var/lib/binance-funding-archive/funding_arbitrage_history.sqlite3
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectKernelLogs=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+AmbientCapabilities=
+ReadWritePaths=/var/lib/binance-funding-archive
+StandardOutput=journal
+StandardError=journal
