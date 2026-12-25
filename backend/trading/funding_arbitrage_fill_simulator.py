@@ -303,9 +303,9 @@ def simulate_limit_order_queue(
     age = now_ms - timestamp
     if age < 0:
         return {"status": "rejected", "reason": "订单簿时间戳位于未来"}
-    effective_age = age + arrival_latency_ms
+    effective_age = age + arrival_latency_ms + cancel_latency_ms
     if effective_age > max_age_ms:
-        return {"status": "rejected", "reason": "计入订单到达延迟后订单簿数据已过期"}
+        return {"status": "rejected", "reason": "计入订单到达和撤单确认延迟后订单簿数据已过期"}
     try:
         bids = _validate_levels(order_book.get("bids"), side="bid", max_levels=100)
         asks = _validate_levels(order_book.get("asks"), side="ask", max_levels=100)
