@@ -171,3 +171,84 @@ def test_equity_leverage_above_conservative_cap_is_blocked():
     assert "equity_leverage_limit:us_equity:SPY" in result["breaches"]
     assert result["allowed"] is False
 
+def test_equity_and_altcoin_positions_are_mutually_exclusive():
+    manager = UnifiedPortfolioRiskManager(
+        UnifiedPortfolioRiskLimits(
+            max_positions=2,
+            max_total_gross_exposure_fraction=3.0,
+            max_crypto_gross_exposure_fraction=0.70,
+            max_equity_gross_exposure_fraction=3.0,
+            max_total_stop_risk_fraction=0.02,
+            max_crypto_stop_risk_fraction=0.02,
+            max_equity_stop_risk_fraction=0.02,
+            max_altcoin_exposure_fraction=0.65,
+        )
+    )
+    result = manager.evaluate(
+        [
+            position("crypto", "DOGEUSDT", is_altcoin=True),
+            position("us_equity", "SPY"),
+        ],
+        account_equity=100, available_buying_power_base=100,
+    )
+    assert "equity_altcoin_mutual_exclusion" in result["breaches"]
+    assert result["allowed"] is False
+
+
+def test_altcoin_exposure_cap_is_65_percent_of_unified_equity():
+    limits = UnifiedPortfolioRiskLimits(
+        max_total_gross_exposure_fraction=3.0,
+        max_crypto_gross_exposure_fraction=0.70,
+        max_altcoin_exposure_fraction=0.65,
+        max_total_stop_risk_fraction=0.02,
+        max_crypto_stop_risk_fraction=0.02,
+        max_altcoin_stop_risk_fraction=0.02,
+    )
+    manager = UnifiedPortfolioRiskManager(limits)
+    result = manager.evaluate(
+        [position("crypto", "DOGEUSDT", is_altcoin=True, notional_base=66)],
+        account_equity=100, available_buying_power_base=100,
+    )
+    assert "altcoin_exposure_limit" in result["breaches"]
+
+
+def test_equity_leverage_over_3x_is_blocked_and_requires_human_notification():
+    limits = UnifiedPortfolioRiskLimits(
+        max_total_gross_exposure_fraction=3.0,
+        max_equity_gross_exposure_fraction=3.0,
+        max_total_stop_risk_fraction=0.02,
+        max_equity_stop_risk_fraction=0.02,
+        max_equity_leverage=3.0,
+    )
+    result = UnifiedPortfolioRiskManager(limits).evaluate(
+        [position(
+            "us_equity", "SPY", notional_base=70, margin_required_base=20,
+            stop_risk_base=0.5, margin_model_ready=True,
+            gap_stress_tested=True, liquidity_ok=True, margin_coverage_ok=True,
+        )],
+        account_equity=100, available_buying_power_base=100,
+    )
+    assert "equity_leverage_limit:us_equity:SPY" in result["breaches"]
+    assert result["human_notification_required"] is True
+    assert result["human_approval_required"] is True
+    assert result["allowed"] is False
+
+
+def test_equity_3x_is_only_allowed_when_all_risk_gates_pass():
+    limits = UnifiedPortfolioRiskLimits(
+        max_total_gross_exposure_fraction=3.0,
+        max_equity_gross_exposure_fraction=3.0,
+        max_total_stop_risk_fraction=0.02,
+        max_equity_stop_risk_fraction=0.02,
+        max_equity_leverage=3.0,
+    )
+    result = UnifiedPortfolioRiskManager(limits).evaluate(
+        [position(
+            "us_equity", "SPY", notional_base=60, margin_required_base=20,
+            stop_risk_base=0.5, margin_model_ready=True,
+            gap_stress_tested=True, liquidity_ok=True, margin_coverage_ok=True,
+        )],
+        account_equity=100, available_buying_power_base=100,
+    )
+    assert result["allowed"] is True
+
