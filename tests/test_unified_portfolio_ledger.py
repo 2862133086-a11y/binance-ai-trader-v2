@@ -551,3 +551,26 @@ def test_reserved_cash_flow_cannot_exceed_reservation_or_use_positive_amount(tmp
             amount="1", flow_type="trading_fee", reference_id="positive",
         )
     assert account.snapshot() == before
+
+
+def test_partial_atomic_arbitrage_event_replay_requires_reconciliation(tmp_path):
+    account = ledger(tmp_path)
+    account.reserve_cash(
+        "partial-reservation-event",
+        reservation_id="partial-reservation",
+        asset_class="crypto",
+        currency="USDT",
+        amount="40",
+    )
+    before = account.snapshot()
+    with pytest.raises(ValueError, match="partial arbitrage reservation replay"):
+        account.reserve_arbitrage_pair(
+            "partial-reservation-event",
+            "missing-pair-event",
+            reservation_id="partial-reservation",
+            pair_id="partial-pair",
+            symbol="BTCUSDT",
+            amount="40",
+        )
+    assert account.snapshot() == before
+    assert account.list_open_arbitrage_pairs() == []
