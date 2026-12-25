@@ -358,3 +358,127 @@ def test_adapter_can_settle_fill_fee_from_shared_reservation(tmp_path):
     assert cash["balance"] == "198.75"
     assert cash["reserved"] == "48.75"
     assert bridge.get_execution_readiness()["new_entries_allowed"] is True
+
+
+def test_atomic_full_close_books_both_legs_cash_flows_and_releases_reserve(tmp_path):
+    bridge = make_bridge(tmp_path)
+    bridge.reserve_pair_entry(
+        reservation_event_id="close-reserve-event",
+        pair_event_id="close-pair-event",
+        reservation_id="close-reservation",
+        pair_id="close-pair",
+        symbol="BTCUSDT",
+        amount="100",
+    )
+    bridge.record_leg_fill(
+        event_id="close-spot-entry", pair_id="close-pair", leg="spot",
+        fill_id="close-spot-fill", notional="50", cash_consumption="40",
+    )
+    bridge.record_leg_fill(
+        event_id="close-perp-entry", pair_id="close-pair", leg="perpetual",
+        fill_id="close-perp-fill", notional="50.2", cash_consumption="40",
+    )
+
+    result = bridge.close_pair(
+        event_id="close-pair-event-final",
+        pair_id="close-pair",
+        spot_closed_notional="50",
+        perpetual_closed_notional="50.2",
+        cash_flows=[
+            {"event_id": "close-funding", "amount": "2", "flow_type": "funding_income", "reference_id": "funding-1"},
+            {"event_id": "close-fee", "amount": "-1", "flow_type": "trading_fee", "reference_id": "exit-fee-1"},
+            {"event_id": "close-borrow", "amount": "-0.2", "flow_type": "borrow_cost", "reference_id": "borrow-1"},
+            {"event_id": "close-pnl", "amount": "3", "flow_type": "realized_pnl", "reference_id": "realized-close-1"},
+        ],
+    )
+
+    assert result["status"] == "closed"
+    assert result["released_reserve"] == "20"
+    assert result["cash_flow_count"] == 4
+    state = bridge.snapshot()
+    assert Decimal(state["cash"]["USDT"]["balance"]) == Decimal("123.8")
+    assert state["cash"]["USDT"]["reserved"] == "0"
+    assert state["reservations"][0]["status"] == "released"
+    assert bridge.get_pair_state(pair_id="close-pair")["status"] == "closed"
+    assert bridge.ledger.audit_integrity()["status"] == "healthy"
+
+    replay = bridge.close_pair(
+        event_id="close-pair-event-final",
+        pair_id="close-pair",
+        spot_closed_notional="50",
+        perpetual_closed_notional="50.2",
+        cash_flows=[
+            {"event_id": "close-funding", "amount": "2", "flow_type": "funding_income", "reference_id": "funding-1"},
+            {"event_id": "close-fee", "amount": "-1", "flow_type": "trading_fee", "reference_id": "exit-fee-1"},
+            {"event_id": "close-borrow", "amount": "-0.2", "flow_type": "borrow_cost", "reference_id": "borrow-1"},
+            {"event_id": "close-pnl", "amount": "3", "flow_type": "realized_pnl", "reference_id": "realized-close-1"},
+        ],
+    )
+    assert replay["status"] == "duplicate"
+    assert bridge.snapshot() == state
+
+
+def test_atomic_close_rejects_partial_unwind_and_preserves_open_exposure(tmp_path):
+    bridge = make_bridge(tmp_path)
+    bridge.reserve_pair_entry(
+        reservation_event_id="partial-close-reserve",
+        pair_event_id="partial-close-pair-event",
+        reservation_id="partial-close-reservation",
+        pair_id="partial-close-pair",
+        symbol="ETHUSDT",
+        amount="100",
+    )
+    bridge.record_leg_fill(
+        event_id="partial-close-spot-entry", pair_id="partial-close-pair", leg="spot",
+        fill_id="partial-close-spot-fill", notional="50", cash_consumption="40",
+    )
+    bridge.record_leg_fill(
+        event_id="partial-close-perp-entry", pair_id="partial-close-pair", leg="perpetual",
+        fill_id="partial-close-perp-fill", notional="50", cash_consumption="40",
+    )
+    before = bridge.snapshot()
+    with pytest.raises(ValueError, match="fully cover"):
+        bridge.close_pair(
+            event_id="partial-close-attempt",
+            pair_id="partial-close-pair",
+            spot_closed_notional="25",
+            perpetual_closed_notional="50",
+            cash_flows=[],
+        )
+    assert bridge.snapshot() == before
+    assert bridge.get_pair_state(pair_id="partial-close-pair")["status"] == "balanced"
+
+
+def test_atomic_close_rolls_back_all_cash_flows_when_a_later_debit_breaks_invariant(tmp_path):
+    bridge = make_bridge(tmp_path)
+    bridge.reserve_pair_entry(
+        reservation_event_id="rollback-close-reserve",
+        pair_event_id="rollback-close-pair-event",
+        reservation_id="rollback-close-reservation",
+        pair_id="rollback-close-pair",
+        symbol="BTCUSDT",
+        amount="100",
+    )
+    bridge.record_leg_fill(
+        event_id="rollback-close-spot-entry", pair_id="rollback-close-pair", leg="spot",
+        fill_id="rollback-close-spot-fill", notional="50", cash_consumption="40",
+    )
+    bridge.record_leg_fill(
+        event_id="rollback-close-perp-entry", pair_id="rollback-close-pair", leg="perpetual",
+        fill_id="rollback-close-perp-fill", notional="50", cash_consumption="40",
+    )
+    before = bridge.snapshot()
+    with pytest.raises(ValueError, match="cash/reservation invariant"):
+        bridge.close_pair(
+            event_id="rollback-close-final",
+            pair_id="rollback-close-pair",
+            spot_closed_notional="50",
+            perpetual_closed_notional="50",
+            cash_flows=[
+                {"event_id": "rollback-close-profit", "amount": "1", "flow_type": "realized_pnl", "reference_id": "profit"},
+                {"event_id": "rollback-close-loss", "amount": "-1000", "flow_type": "realized_pnl", "reference_id": "loss"},
+            ],
+        )
+    assert bridge.snapshot() == before
+    assert bridge.get_pair_state(pair_id="rollback-close-pair")["status"] == "balanced"
+    assert bridge.ledger.get_event("rollback-close-profit") is None
