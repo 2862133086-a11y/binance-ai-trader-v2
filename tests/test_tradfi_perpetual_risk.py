@@ -198,7 +198,7 @@ def test_public_contract_info_uses_next_bracket_at_exact_boundary():
 ])
 def test_public_contract_info_missing_or_stale_brackets_fail_closed(changes, notional, now, age):
     result = build_conservative_tiers_from_contract_info(
-        _contract_info(**changes), symbol="NVDAUSDT",
+        _contract_info(**changes), symbol="NVDAUSDT", underlying_type="EQUITY",
         notional=notional, now_ms=now, max_age_ms=age,
     )
     assert result["status"] == "rejected"
