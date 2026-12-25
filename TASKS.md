@@ -757,3 +757,8 @@
 - 新增 `backend/backtest/funding_forecast_model_comparison.py`：对 last-observation、rolling mean、rolling median、EWMA 四种可解释基线进行 expanding walk-forward；每个目标结算预测只使用此前已结算数据，输出 MAE/RMSE/偏差/方向准确率，并按UTC年份和输入的点时市场状态分层。
 - 新增 `tests/test_funding_forecast_model_comparison.py`：覆盖时间顺序、分层计数、时间区间、样本不足、混合交易对、重复时间戳、无效费率和参数边界。
 - 提交：`9e01aea`（实现）、`06bbb26`（测试）。该模块不自动选模、不更新线上预测器、不授权交易。真实多年份数据覆盖、置信区间和跨市场稳健性仍未验收。
+
+
+### 2026-12-25 CI复核补充
+- 联合回放与成交偏差校准的整合提交 `d4fc30a` 对应 Actions run `51797007152` 已完成 success；test job success，覆盖率门槛通过，报告总覆盖率 82.50%。该结果仅覆盖当时提交，不代表整个项目最终验收。
+- 资金费率多模型比较提交 `9e01aea` / `06bbb26` 与任务记录提交 `f5e0259` 的 Actions runs `51797168945` / `51797172936` / `51797186962` 已创建；检查时仍在执行或排队，需待完成后核验。
