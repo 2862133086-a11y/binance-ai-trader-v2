@@ -3,6 +3,7 @@ import argparse
 import json
 import sqlite3
 
+from backend.market_data.archive_activity_guard import retention_guard
 from backend.market_data.archive_retention import two_year_cutoff_ms
 from backend.market_data.kline_archive import KlineArchiveStore
 from backend.market_data.agg_trade_archive import AggTradeArchiveStore
@@ -33,10 +34,14 @@ def main(argv=None):
     parser.add_argument("--agg-trade-database", default="data/agg_trade_history.sqlite3")
     parser.add_argument("--funding-database", default="data/funding_arbitrage_history.sqlite3")
     parser.add_argument("--borrow-database", default="data/borrow_rate_history.sqlite3")
+    parser.add_argument(
+        "--activity-lock-database",
+        default="data/archive_activity.sqlite3",
+        help="必须与回测/研究任务共享的单机SQLite活动租约库",
+    )
     args = parser.parse_args(argv)
     cutoff = two_year_cutoff_ms(args.now_ms)
 
-    stores = _selected_stores(args)
     report = {
         "status": "success",
         "retention_years": 2,
@@ -44,41 +49,55 @@ def main(argv=None):
         "integrity_preflight": {},
     }
     try:
-        # 所有目标库必须先通过完整性检查，才允许对任一库执行删除，
-        # 避免某个库已损坏时其他库先被部分清理。
-        for name, store in stores.items():
+        # 独占清理租约与活动回测/研究租约共享同一协调库。
+        # 任一活动任务未退出、或已有另一个清理进程时，立即fail-closed。
+        with retention_guard(
+            args.activity_lock_database,
+            task_id="archive-retention",
+            ttl_seconds=600,
+        ):
+            stores = _selected_stores(args)
             try:
-                result = store.verify_integrity()
-            except (OSError, RuntimeError, ValueError, sqlite3.Error) as error:
-                result = {"valid": False, "reason": str(error)}
-            report["integrity_preflight"][name] = result
-            if not isinstance(result, dict) or result.get("valid") is not True:
-                report["status"] = "blocked"
-                report["reason"] = f"{name}完整性预检未通过，已阻止全部清理"
+                # 所有目标库必须先通过完整性检查，才允许对任一库执行删除，
+                # 避免某个库已损坏时其他库先被部分清理。
+                for name, store in stores.items():
+                    try:
+                        result = store.verify_integrity()
+                    except (OSError, RuntimeError, ValueError, sqlite3.Error) as error:
+                        result = {"valid": False, "reason": str(error)}
+                    report["integrity_preflight"][name] = result
+                    if not isinstance(result, dict) or result.get("valid") is not True:
+                        report["status"] = "blocked"
+                        report["reason"] = f"{name}完整性预检未通过，已阻止全部清理"
+                        print(json.dumps(report, ensure_ascii=False, indent=2))
+                        return 2
+
+                if "klines" in stores:
+                    report["klines"] = stores["klines"].prune_before(cutoff)
+                if "agg_trades" in stores:
+                    report["agg_trades"] = stores["agg_trades"].prune_before(cutoff)
+                if "borrow_rate_history" in stores:
+                    report["borrow_rate_history"] = stores["borrow_rate_history"].prune_before(cutoff)
+                if "funding_history" in stores:
+                    report["funding_history"] = stores["funding_history"].prune_before(cutoff)
+
+                report["preserved"] = [
+                    "paper trading account and order ledgers",
+                    "risk and alert audit records",
+                    "strategy approvals and experiment registry",
+                    "immutable aggTrade source-file manifests",
+                ]
                 print(json.dumps(report, ensure_ascii=False, indent=2))
-                return 2
-
-        if "klines" in stores:
-            report["klines"] = stores["klines"].prune_before(cutoff)
-        if "agg_trades" in stores:
-            report["agg_trades"] = stores["agg_trades"].prune_before(cutoff)
-        if "borrow_rate_history" in stores:
-            report["borrow_rate_history"] = stores["borrow_rate_history"].prune_before(cutoff)
-        if "funding_history" in stores:
-            report["funding_history"] = stores["funding_history"].prune_before(cutoff)
-
-        report["preserved"] = [
-            "paper trading account and order ledgers",
-            "risk and alert audit records",
-            "strategy approvals and experiment registry",
-            "immutable aggTrade source-file manifests",
-        ]
+                return 0
+            finally:
+                funding_store = stores.get("funding_history")
+                if funding_store is not None:
+                    funding_store.close()
+    except RuntimeError as error:
+        report["status"] = "blocked"
+        report["reason"] = str(error)
         print(json.dumps(report, ensure_ascii=False, indent=2))
-        return 0
-    finally:
-        funding_store = stores.get("funding_history")
-        if funding_store is not None:
-            funding_store.close()
+        return 2
 
 
 if __name__ == "__main__":
