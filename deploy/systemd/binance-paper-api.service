@@ -17,7 +17,7 @@ Environment=PYTHONUNBUFFERED=1
 Environment=PYTHONDONTWRITEBYTECODE=1
 StateDirectory=binance-ai-trader
 StateDirectoryMode=0700
-UMask=0077
+UMask=0007
 ExecStart=/opt/binance-ai-trader-v2/.venv/bin/python -m backend.api.server
 Restart=on-failure
 RestartSec=15
