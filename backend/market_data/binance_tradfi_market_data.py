@@ -156,6 +156,7 @@ class TradFiMarketDataState:
         self.symbols = frozenset(plan["symbols"])
         self._lock = threading.RLock()
         self._connected = {"market": False, "public": False}
+        self._public_generation = 0
         self._mark: dict[str, dict] = {}
         self._book: dict[str, dict] = {}
         self._depth = {
@@ -167,6 +168,8 @@ class TradFiMarketDataState:
         if channel not in self.CHANNELS or not isinstance(connected, bool):
             raise ValueError("invalid market-data channel state")
         with self._lock:
+            if self._connected[channel] != connected and channel == "public":
+                self._public_generation += 1
             self._connected[channel] = connected
             if not connected:
                 if channel == "market":
@@ -205,11 +208,25 @@ class TradFiMarketDataState:
         with self._lock:
             return self._depth[symbol].buffer_event(payload)
 
-    def apply_depth_snapshot(self, symbol: str, snapshot: dict) -> bool:
+    @property
+    def public_generation(self) -> int:
+        with self._lock:
+            return self._public_generation
+
+    def apply_depth_snapshot(
+        self, symbol: str, snapshot: dict, *, expected_generation: int | None = None,
+    ) -> bool:
         normalized = _symbol(symbol)
         if normalized not in self.symbols:
             raise ValueError("depth symbol is not in the verified subscription allowlist")
         with self._lock:
+            if (
+                expected_generation is not None
+                and expected_generation != self._public_generation
+            ):
+                return False
+            if not self._connected["public"]:
+                return False
             return self._depth[normalized].apply_snapshot(snapshot)
 
     def ingest_trading_session(self, payload: dict) -> bool:
@@ -341,6 +358,7 @@ class TradFiWebSocketRuntime:
     def _schedule_depth_sync(self, symbol: str) -> None:
         if symbol not in self.state.symbols or self._stop_event.is_set():
             return
+        generation = self.state.public_generation
         with self._lock:
             if symbol in self._depth_syncing:
                 return
@@ -353,7 +371,9 @@ class TradFiWebSocketRuntime:
                         break
                     try:
                         snapshot = self._depth_snapshot_fetcher(symbol)
-                        if self.state.apply_depth_snapshot(symbol, snapshot):
+                        if self.state.apply_depth_snapshot(
+                            symbol, snapshot, expected_generation=generation,
+                        ):
                             if self.on_update is not None:
                                 try:
                                     self.on_update(self.state.snapshot(symbol))
@@ -363,6 +383,8 @@ class TradFiWebSocketRuntime:
                     except Exception:
                         # A failed public snapshot leaves depth unavailable.
                         pass
+                    if self.state.public_generation != generation:
+                        break
                     if self._stop_event.wait(0.25 * (attempt + 1)):
                         break
             finally:
