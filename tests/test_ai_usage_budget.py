@@ -51,7 +51,10 @@ def test_actual_overrun_is_recorded_and_blocks_future_reservations(tmp_path):
     budget = new_budget(tmp_path)
     reserve(budget, "r1", monthly_budget="0.0002", tokens=10)
     budget.settle("r1", input_tokens=100, output_tokens=100, now=2)
-    assert budget.monthly_usage(now=3)["actual_micros"] == 150
+    usage = budget.monthly_usage(now=3)
+    assert usage["actual_micros"] == 150
+    assert usage["budget_limit_micros"] == 200
+    assert usage["over_budget"] is False
     with pytest.raises(BudgetError):
         reserve(budget, "r2", now=4, monthly_budget="0.0002", tokens=10)
 
@@ -106,3 +109,13 @@ def test_monthly_budget_cannot_be_raised_per_request(tmp_path):
     reserve(budget, "r1", monthly_budget="0.0002", tokens=10)
     with pytest.raises(BudgetError, match="预算上限已锁定"):
         reserve(budget, "r2", monthly_budget="100")
+
+
+
+def test_usage_reports_overrun_when_actual_usage_exceeds_reserved_cap(tmp_path):
+    budget = new_budget(tmp_path)
+    reserve(budget, "r1", monthly_budget="0.0002", tokens=10)
+    budget.settle("r1", input_tokens=200, output_tokens=200, now=2)
+    usage = budget.monthly_usage(now=3)
+    assert usage["over_budget"] is True
+    assert usage["committed_micros"] > usage["budget_limit_micros"]
