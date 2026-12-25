@@ -102,6 +102,11 @@ def validate_candidate_universe(snapshot, candidate_ids, *, dataset_sha256):
     )
     if rebuilt["universe_sha256"] != expected_hash:
         raise ValueError("候选池快照内容与哈希不一致")
+    if (
+        snapshot.get("candidate_count") != rebuilt["candidate_count"]
+        or snapshot.get("excluded_count") != rebuilt["excluded_count"]
+    ):
+        raise ValueError("候选池快照计数与实际内容不一致")
     if dataset_sha256 != snapshot.get("dataset_sha256"):
         raise ValueError("数据集哈希与冻结候选池不一致")
     if not isinstance(candidate_ids, (list, tuple, set)):
@@ -115,7 +120,7 @@ def validate_candidate_universe(snapshot, candidate_ids, *, dataset_sha256):
     return {
         "status": "valid",
         "universe_sha256": expected_hash,
-        "candidate_count": snapshot["candidate_count"],
+        "candidate_count": rebuilt["candidate_count"],
         "deployment_authorized": False,
         "warning": (
             "冻结候选池只能防止实验期间静默增删候选；不能证明源池完整，"
