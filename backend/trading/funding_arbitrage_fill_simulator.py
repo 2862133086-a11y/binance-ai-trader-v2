@@ -49,6 +49,9 @@ def simulate_market_order(
     max_age_ms=1500,
     max_slippage_bps=25.0,
     max_levels=100,
+    arrival_latency_ms=0,
+    latency_slippage_bps_per_100ms=0.0,
+    pre_arrival_depth_consumption_fraction=0.0,
 ):
     """按最优对手价逐档吃单，返回模拟成交比例、VWAP和剩余敞口。"""
     if side not in {"BUY", "SELL"}:
@@ -76,6 +79,31 @@ def simulate_market_order(
         or not 0 <= slippage_cap <= 500
     ):
         return {"status": "rejected", "reason": "最大允许滑点必须在0到500基点之间"}
+    if (
+        isinstance(arrival_latency_ms, bool)
+        or not isinstance(arrival_latency_ms, int)
+        or not 0 <= arrival_latency_ms <= 30_000
+    ):
+        return {"status": "rejected", "reason": "模拟订单到达延迟必须在0到30000毫秒之间"}
+    try:
+        latency_rate = float(latency_slippage_bps_per_100ms)
+        depth_consumption = float(pre_arrival_depth_consumption_fraction)
+    except (TypeError, ValueError, OverflowError):
+        return {"status": "rejected", "reason": "延迟冲击或到达前深度消耗参数无效"}
+    if (
+        isinstance(latency_slippage_bps_per_100ms, bool)
+        or not isinstance(latency_slippage_bps_per_100ms, (int, float))
+        or not math.isfinite(latency_rate)
+        or not 0 <= latency_rate <= 1000
+    ):
+        return {"status": "rejected", "reason": "延迟滑点速率必须在0到1000基点/100毫秒之间"}
+    if (
+        isinstance(pre_arrival_depth_consumption_fraction, bool)
+        or not isinstance(pre_arrival_depth_consumption_fraction, (int, float))
+        or not math.isfinite(depth_consumption)
+        or not 0 <= depth_consumption <= 0.99
+    ):
+        return {"status": "rejected", "reason": "到达前深度消耗比例必须在0到0.99之间"}
     if not isinstance(order_book, dict):
         return {"status": "rejected", "reason": "订单簿快照格式无效"}
 
@@ -85,8 +113,9 @@ def simulate_market_order(
     age = now_ms - timestamp
     if age < 0:
         return {"status": "rejected", "reason": "订单簿时间戳位于未来"}
-    if age > max_age_ms:
-        return {"status": "rejected", "reason": "订单簿数据已过期"}
+    effective_age = age + arrival_latency_ms
+    if effective_age > max_age_ms:
+        return {"status": "rejected", "reason": "计入订单到达延迟后订单簿数据已过期"}
 
     try:
         bids = _validate_levels(order_book.get("bids"), side="bid", max_levels=max_levels)
@@ -116,18 +145,30 @@ def simulate_market_order(
     slippage_limit = float(max_slippage_bps) / 10_000
 
     executable_levels = asks if side == "BUY" else bids
-    for price, available_quantity in executable_levels:
-        adverse_move = (
-            (price / mid_price) - 1
+    latency_impact_fraction = latency_rate * arrival_latency_ms / 1_000_000
+    if latency_impact_fraction >= 1:
+        return {"status": "rejected", "reason": "延迟冲击假设导致价格非正"}
+    for price, displayed_quantity in executable_levels:
+        # 延迟冲击只作保守压力假设，不声称预测真实到达时价格。
+        effective_price = (
+            price * (1 + latency_impact_fraction)
             if side == "BUY"
-            else 1 - (price / mid_price)
+            else price * (1 - latency_impact_fraction)
         )
-        if adverse_move > slippage_limit:
+        if not math.isfinite(effective_price) or effective_price <= 0:
+            return {"status": "rejected", "reason": "延迟调整后的成交价无效"}
+        adverse_move = (
+            (effective_price / mid_price) - 1
+            if side == "BUY"
+            else 1 - (effective_price / mid_price)
+        )
+        if not math.isfinite(adverse_move) or adverse_move > slippage_limit:
             break
+        available_quantity = displayed_quantity * (1 - depth_consumption)
         take = min(remaining, available_quantity)
         if take <= 0:
             break
-        level_notional = take * price
+        level_notional = take * effective_price
         next_filled_quantity = filled_quantity + take
         next_filled_notional = filled_notional + level_notional
         if not all(math.isfinite(value) for value in (
@@ -173,6 +214,11 @@ def simulate_market_order(
         "side": side,
         "book_timestamp_ms": timestamp,
         "book_age_ms": age,
+        "effective_book_age_ms": effective_age,
+        "arrival_latency_ms": arrival_latency_ms,
+        "latency_slippage_bps_per_100ms": latency_rate,
+        "latency_adverse_move_bps": latency_impact_fraction * 10_000,
+        "pre_arrival_depth_consumption_fraction": depth_consumption,
         "best_bid": best_bid,
         "best_ask": best_ask,
         "mid_price": mid_price,
@@ -188,5 +234,5 @@ def simulate_market_order(
         "unfilled_notional_usdt": unfilled_notional,
         "levels_used": levels_used,
         "max_slippage_bps": float(max_slippage_bps),
-        "warning": "静态快照逐档吃单估算，不模拟排队位置、订单延迟、撤单竞态或真实撮合回报。",
+        "warning": "静态快照压力模拟；延迟冲击与到达前深度消耗是显式假设，不是实测队列/价格路径；不模拟撤单竞态或真实撮合回报。",
     }
