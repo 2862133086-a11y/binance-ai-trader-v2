@@ -472,3 +472,38 @@ def test_cross_store_reference_audit_blocks_missing_or_foreign_order(tmp_path):
         "cash_flow_order_reference_missing",
         "cash_flow_position_reference_missing",
     }
+
+
+def test_reserve_arbitrage_pair_is_atomic_and_idempotent(tmp_path):
+    account = ledger(tmp_path)
+    result = account.reserve_arbitrage_pair(
+        "atomic-reserve-event", "atomic-pair-event",
+        reservation_id="atomic-reservation", pair_id="atomic-pair",
+        symbol="btcusdt", amount="80",
+    )
+    assert result["status"] == "opening"
+    snapshot = account.snapshot()
+    assert snapshot["cash"]["USDT"]["reserved"] == "80"
+    assert account.get_arbitrage_pair("atomic-pair")["status"] == "opening"
+
+    replay = account.reserve_arbitrage_pair(
+        "atomic-reserve-event", "atomic-pair-event",
+        reservation_id="atomic-reservation", pair_id="atomic-pair",
+        symbol="BTCUSDT", amount="80",
+    )
+    assert replay["status"] == "duplicate"
+    assert account.snapshot() == snapshot
+
+
+def test_reserve_arbitrage_pair_failure_leaves_no_orphan_reservation(tmp_path):
+    account = ledger(tmp_path)
+    with pytest.raises(ValueError, match="insufficient available cash"):
+        account.reserve_arbitrage_pair(
+            "atomic-fail-reserve-event", "atomic-fail-pair-event",
+            reservation_id="atomic-fail-reservation", pair_id="atomic-fail-pair",
+            symbol="BTCUSDT", amount="201",
+        )
+    snapshot = account.snapshot()
+    assert snapshot["cash"]["USDT"]["reserved"] == "0"
+    assert snapshot["reservations"] == []
+    assert account.list_open_arbitrage_pairs() == []
