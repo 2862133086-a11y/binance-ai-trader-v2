@@ -103,9 +103,9 @@ def test_sensitivity_rejects_unknown_or_excessive_parameter_grid():
         run_funding_arbitrage_walk_forward_sensitivity(
             [signal(i) for i in range(3)],
             parameter_grid={
-                "funding_haircut": [0.1] * 10,
-                "fee_rate": [0.001] * 10,
-                "slippage_rate": [0.001] * 10,
+                "funding_haircut": [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0],
+                "fee_rate": [0.001, 0.002, 0.003, 0.004, 0.005, 0.006, 0.007, 0.008, 0.009, 0.01],
+                "slippage_rate": [0.001, 0.002, 0.003, 0.004, 0.005, 0.006, 0.007, 0.008, 0.009, 0.01],
             },
             train_signal_count=1,
             test_signal_count=1,
