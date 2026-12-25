@@ -13,7 +13,7 @@ from statistics import median
 SUPPORTED_PATTERNS = frozenset({
     "bull_flag", "bear_flag", "symmetrical_triangle", "ascending_triangle",
     "descending_triangle", "horizontal_box", "rising_wedge", "falling_wedge",
-    "head_shoulders_top", "inverse_head_shoulders",
+    "head_and_shoulders_top", "inverse_head_and_shoulders",
     "double_top", "double_bottom",
 })
 MAX_ROWS = 500_000
