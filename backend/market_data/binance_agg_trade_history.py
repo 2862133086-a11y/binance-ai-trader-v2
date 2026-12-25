@@ -44,8 +44,8 @@ def fetch_agg_trade_history(
         page = validate_agg_trade_batch(payload, expected_symbol=symbol)
         if cursor is not None and page[0]["trade_id"] < cursor:
             raise ValueError("aggTrade接口返回成交ID早于分页游标")
-        if all_events and page[0]["trade_id"] != all_events[-1]["trade_id"] + 1:
-            raise ValueError("aggTrade跨页成交ID存在缺口")
+        if all_events and page[0]["trade_id"] < all_events[-1]["trade_id"]:
+            raise ValueError("aggTrade跨页成交ID倒退")
         if all_events and page[0]["trade_id"] == all_events[-1]["trade_id"]:
             if page[0] != all_events[-1]:
                 raise ValueError("aggTrade跨页重复成交内容冲突")
@@ -85,4 +85,12 @@ def fetch_agg_trade_history(
         "next_from_id": last_id + 1,
         "source": "binance_public_aggTrade",
         "complete": len(all_events) < limit * max_pages,
+        "id_gap_count": sum(
+            right["trade_id"] > left["trade_id"] + 1
+            for left, right in zip(validated, validated[1:])
+        ),
+        "id_sequence_contiguous": all(
+            right["trade_id"] == left["trade_id"] + 1
+            for left, right in zip(validated, validated[1:])
+        ),
     }
