@@ -35,7 +35,10 @@ def test_retry_worker_uses_backoff_and_preserves_original_failure(tmp_path):
     assert second["delivery_semantics"] == "at_least_once"
     failed_ids = {row["id"] for row in log.list_events(delivery_status="failed", limit=20)}
     assert original["id"] in failed_ids
-    assert len(log.list_retry_operations(original["id"])) == 2
+    operations = log.list_retry_operations(original["id"])
+    assert len(operations) == 2
+    assert operations[1]["status"] == "failed"
+    assert operations[1]["retry_event_id"] is not None
 
 
 def test_retry_worker_claim_is_exclusive_and_expired_lease_is_reclaimed(tmp_path):
