@@ -132,6 +132,23 @@ def build_market_data_quality_report(
                 "market": market,
                 "message": "查询区间没有完整已归档K线",
             })
+        else:
+            if rows[0]["open_time"] > start_time_ms:
+                alerts.append({
+                    "severity": "error",
+                    "code": "KLINE_RANGE_START_UNCOVERED",
+                    "market": market,
+                    "first_available_open_time_ms": rows[0]["open_time"],
+                    "requested_start_time_ms": start_time_ms,
+                })
+            if rows[-1]["close_time"] < end_time_ms:
+                alerts.append({
+                    "severity": "error",
+                    "code": "KLINE_RANGE_END_UNCOVERED",
+                    "market": market,
+                    "last_available_close_time_ms": rows[-1]["close_time"],
+                    "requested_end_time_ms": end_time_ms,
+                })
         market_rows[market] = rows
         market_gaps[market] = gaps
 
