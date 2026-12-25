@@ -461,7 +461,7 @@ export default function App() {
                     </tbody>
                   </table>
                 </div>
-                <p className="hint">仅作跨市场观察，不参与当前加密货币模拟账户，不代表美股已启用模拟下单。</p>
+                <p className="hint">当前仅作美股只读行情与跨市场研究观察；统一模拟资金账户及美股模拟执行尚未完成验收，因此暂不参与组合资金分配或模拟下单。</p>
               </>
             ) : (
               <p className="empty">{equityError || "尚未配置美股行情源。服务端配置Alpaca Market Data API密钥后显示报价；不会调用券商下单接口。"}</p>
