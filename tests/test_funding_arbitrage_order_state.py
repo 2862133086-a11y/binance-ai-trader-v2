@@ -342,7 +342,7 @@ def test_late_fill_reconciliation_rejects_post_ack_time_and_replayed_receipts():
 
 
 def test_late_fill_reconciliation_survives_persisted_order_state_restore(tmp_path):
-    store = FundingArbitrageAccountStore(tmp_path / "late-fill.sqlite")
+    store = FundingArbitrageAccountStore(str(tmp_path / "late-fill.sqlite"))
     machine = make_machine(state_store=store, order_key="late-fill-order")
     update(machine, "spot", "SUBMITTED", 0, None, 1_001)
     update(machine, "spot", "CANCEL_PENDING", 0, None, 1_002)
