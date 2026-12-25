@@ -961,7 +961,6 @@ class UnifiedPaperPortfolioLedger:
                     db, flow["event_id"], "cash_flow", flow_payload,
                     audit_payload=audit_payload,
                 )
-            closure_hash, _ = self._payload_hash(payload)
             if not self._claim_event(db, event_id, "arbitrage_pair_closed", payload):
                 raise ValueError("close event could not be claimed")
             db.execute(
@@ -1248,6 +1247,11 @@ class UnifiedPaperPortfolioLedger:
                 "SELECT pair_id,reservation_id,spot_filled,perpetual_filled,status "
                 "FROM portfolio_arbitrage_pairs ORDER BY pair_id"
             ).fetchall()
+            closure_rows = db.execute(
+                "SELECT pair_id,event_id,spot_closed_notional,perpetual_closed_notional "
+                "FROM portfolio_arbitrage_closures ORDER BY pair_id"
+            ).fetchall()
+            closures_by_pair = {row["pair_id"]: dict(row) for row in closure_rows}
             fill_rows = db.execute(
                 "SELECT f.fill_id,f.event_id,f.reservation_id,e.event_type,e.payload_json "
                 "FROM portfolio_fills f LEFT JOIN portfolio_events e ON e.event_id=f.event_id "
@@ -1467,6 +1471,43 @@ class UnifiedPaperPortfolioLedger:
                     if item["status"] == "cancelled" and (spot > 0 or perpetual > 0):
                         issues.append({
                             "code": "cancelled_pair_has_exposure",
+                            "reference": item["pair_id"],
+                        })
+                    closure = closures_by_pair.get(item["pair_id"])
+                    if item["status"] == "closed":
+                        if closure is None:
+                            issues.append({
+                                "code": "closed_pair_missing_closure_record",
+                                "reference": item["pair_id"],
+                            })
+                        else:
+                            try:
+                                closed_spot = Decimal(closure["spot_closed_notional"])
+                                closed_perp = Decimal(closure["perpetual_closed_notional"])
+                                if (
+                                    not closed_spot.is_finite()
+                                    or not closed_perp.is_finite()
+                                    or closed_spot <= 0
+                                    or closed_perp <= 0
+                                ):
+                                    raise InvalidOperation
+                                tolerance = Decimal("0.05")
+                                if (
+                                    abs(closed_spot - spot) / spot > tolerance
+                                    or abs(closed_perp - perpetual) / perpetual > tolerance
+                                ):
+                                    issues.append({
+                                        "code": "arbitrage_close_fill_mismatch",
+                                        "reference": item["pair_id"],
+                                    })
+                            except (InvalidOperation, ZeroDivisionError, ValueError):
+                                issues.append({
+                                    "code": "arbitrage_close_record_invalid",
+                                    "reference": item["pair_id"],
+                                })
+                    elif closure is not None:
+                        issues.append({
+                            "code": "nonterminal_pair_has_close_record",
                             "reference": item["pair_id"],
                         })
                     if item["status"] not in {"opening", "balanced", "imbalanced", "closed", "cancelled"}:
