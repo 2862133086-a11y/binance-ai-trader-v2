@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import time
 from typing import Any
 
 from backend.ai.provider import AIProviderError
@@ -25,6 +26,7 @@ class ResearchWorker:
         worker_id: str,
         monthly_budget_usd,
         price_table: dict[str, dict[str, dict[str, Any]]],
+        latency_metrics=None,
     ):
         if not worker_id or len(worker_id) > 128:
             raise ValueError("worker_id无效")
@@ -34,6 +36,7 @@ class ResearchWorker:
         self.worker_id = worker_id
         self.monthly_budget_usd = monthly_budget_usd
         self.price_table = price_table
+        self.latency_metrics = latency_metrics
 
     @staticmethod
     def _providers(provider):
@@ -152,9 +155,20 @@ class ResearchWorker:
             )
             return {"status": "rejected", "task_id": task.task_id}
 
+        primary_provider = getattr(self.provider, "primary", self.provider)
+        primary_config = getattr(primary_provider, "_config", None)
+        primary_name = self._provider_config(primary_provider)[0]
+        primary_model = getattr(primary_config, "model", "unknown")
+        request_started = time.perf_counter()
         try:
             result = self.provider.analyze(task.prompt)
         except Exception as error:
+            duration_ms = (time.perf_counter() - request_started) * 1000
+            if self.latency_metrics is not None:
+                status = "timeout" if isinstance(error, AIProviderError) and "超时" in str(error) else "error"
+                self.latency_metrics.record_ai_request(
+                    primary_name, duration_ms, model=primary_model, status=status
+                )
             self._settle_reservations(reservations, result=None)
             retryable = isinstance(error, AIProviderError) and error.retryable
             self.queue.fail(
@@ -165,6 +179,11 @@ class ResearchWorker:
             return {"status": "retry" if retryable else "failed", "task_id": task.task_id}
 
         if not isinstance(result, dict):
+            duration_ms = (time.perf_counter() - request_started) * 1000
+            if self.latency_metrics is not None:
+                self.latency_metrics.record_ai_request(
+                    primary_name, duration_ms, model=primary_model, status="error"
+                )
             self._settle_reservations(reservations, result=None)
             self.queue.fail(
                 task.task_id, task.lease_token,
@@ -173,10 +192,19 @@ class ResearchWorker:
             )
             return {"status": "rejected", "task_id": task.task_id}
 
+        duration_ms = (time.perf_counter() - request_started) * 1000
+        failover_used = bool(result.get("failover", {}).get("used"))
+        if self.latency_metrics is not None:
+            self.latency_metrics.record_ai_request(
+                str(result.get("provider", primary_name)),
+                duration_ms,
+                model=str(result.get("model", "unknown")),
+                status="fallback" if failover_used else "success",
+            )
         self._settle_reservations(
             reservations,
             result=result,
-            failover=bool(result.get("failover", {}).get("used")),
+            failover=failover_used,
         )
         if (
             result.get("research_only") is not True
