@@ -352,9 +352,9 @@ export default function App() {
     setResearchJobs([]);
     setResearchForms({});
     setResearchError("");
+    setResearchBusyJob("");
     setAdminKey("");
     setReadKey("");
-    setAdminKey("");
     setNotice("");
     setError("");
   };
@@ -491,13 +491,13 @@ export default function App() {
           <Panel title="人工风险控制" className="admin-panel">
             <div className="admin-controls">
               <label>
-                管理员密钥
+                管理员 / 具名审批密钥
                 <input
                   type="password"
                   value={adminKey}
                   onChange={(event) => setAdminKey(event.target.value)}
                   autoComplete="off"
-                  placeholder="PAPER_ADMIN_KEY"
+                  placeholder="PAPER_ADMIN_OPERATOR_KEYS中的独立密钥"
                 />
               </label>
               <label>
@@ -522,7 +522,7 @@ export default function App() {
                 </button>
               </div>
             </div>
-            <p className="hint">暂停不会自动撤销已有订单或平仓。紧急平仓仅使用新鲜有效公开REST报价执行模拟平仓；行情无效、过期或不可用时拒绝操作。所有管理操作记录操作员标识。</p>
+            <p className="hint">暂停不会自动撤销已有订单或平仓。紧急平仓仅使用新鲜有效公开REST报价执行模拟平仓；行情无效、过期或不可用时拒绝操作。研究审批接口只接受具名管理员独立密钥，并以服务端密钥映射确定审批人，不采信手填操作员标识。</p>
           </Panel>
 
           <Panel title="AI研究作业人工审批（仅回测）" className="review-panel">
