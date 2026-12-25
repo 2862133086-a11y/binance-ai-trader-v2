@@ -31,6 +31,63 @@ def _timestamp(value, field: str) -> int:
     return value
 
 
+def normalize_trading_session_ws(payload: dict) -> dict:
+    """Normalize the official tradingSession WebSocket event without changing its data."""
+    if not isinstance(payload, dict) or payload.get("e") != "EquityUpdate":
+        raise ValueError("payload is not an official U.S. EquityUpdate event")
+    event_time = _timestamp(payload.get("E"), "E")
+    session_type = payload.get("S")
+    if session_type not in US_EQUITY_SESSIONS:
+        raise ValueError("unknown U.S. equity session")
+    return {
+        "source": "binance_usdm_trading_session_ws",
+        "e": "EquityUpdate",
+        "E": event_time,
+        "t": _timestamp(payload.get("t"), "t"),
+        "T": _timestamp(payload.get("T"), "T"),
+        "S": session_type,
+    }
+
+
+def select_trading_schedule_session(payload: dict, *, now_ms: int) -> dict:
+    """Select the current U.S. equity session from the official REST schedule."""
+    if isinstance(now_ms, bool) or not isinstance(now_ms, int) or now_ms <= 0:
+        raise ValueError("now_ms must be a positive millisecond timestamp")
+    if not isinstance(payload, dict):
+        raise ValueError("trading schedule payload must be an object")
+    update_time = _timestamp(payload.get("updateTime"), "updateTime")
+    markets = payload.get("marketSchedules")
+    equity = markets.get("EQUITY") if isinstance(markets, dict) else None
+    sessions = equity.get("sessions") if isinstance(equity, dict) else None
+    if not isinstance(sessions, list):
+        raise ValueError("trading schedule is missing marketSchedules.EQUITY.sessions")
+    matches = []
+    for item in sessions:
+        if not isinstance(item, dict):
+            continue
+        start = item.get("startTime")
+        end = item.get("endTime")
+        kind = item.get("type")
+        if (
+            isinstance(start, bool) or not isinstance(start, int)
+            or isinstance(end, bool) or not isinstance(end, int)
+            or end <= start or kind not in US_EQUITY_SESSIONS
+        ):
+            continue
+        if start <= now_ms < end:
+            matches.append((start, end, kind))
+    if len(matches) != 1:
+        raise ValueError("trading schedule does not identify exactly one current equity session")
+    start, end, kind = matches[0]
+    return {
+        "source": "binance_usdm_trading_schedule_rest",
+        "updateTime": update_time,
+        "session": kind,
+        "startTime": start,
+        "endTime": end,
+    }
+
+
 def evaluate_tradfi_market_snapshot(
     *, symbol: str, mark: dict, book: dict, session: dict, now_ms: int,
     max_mark_age_ms: int, max_book_age_ms: int, max_session_age_ms: int,
