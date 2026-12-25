@@ -40,6 +40,27 @@ def book_event(**changes):
     return payload
 
 
+def depth_event(**changes):
+    payload = {
+        "e": "depthUpdate", "E": 1800000000000, "T": 1800000000000,
+        "s": "NVDAUSDT", "U": 99, "u": 101, "pu": 98,
+        "b": [["100.00", "0"], ["99.00", "4"]],
+        "a": [["101.00", "3"]], "st": 1,
+    }
+    payload.update(changes)
+    return payload
+
+
+def populate_depth(state):
+    state.set_connected("public", True)
+    assert state.ingest_depth_event(depth_event()) is True
+    assert state.apply_depth_snapshot("NVDAUSDT", {
+        "lastUpdateId": 100,
+        "bids": [["100.00", "2"], ["99.00", "3"]],
+        "asks": [["101.00", "4"], ["102.00", "5"]],
+    }) is True
+
+
 def session_event(**changes):
     payload = {
         "e": "EquityUpdate",
@@ -60,7 +81,8 @@ def test_stream_plan_uses_separate_routed_market_and_public_endpoints():
         "tradingSession", "mstrusdt@markPrice@1s", "nvdausdt@markPrice@1s",
     ]
     assert plan["public"]["streams"] == [
-        "mstrusdt@bookTicker", "nvdausdt@bookTicker",
+        "mstrusdt@bookTicker", "mstrusdt@depth@100ms",
+        "nvdausdt@bookTicker", "nvdausdt@depth@100ms",
     ]
     assert plan["authenticated"] is False
     assert plan["trading_authorized"] is False
@@ -132,6 +154,12 @@ def test_state_requires_both_channels_and_all_three_fresh_event_types():
     assert state.snapshot("NVDAUSDT")["ready"] is False
 
     assert state.ingest_trading_session(session_event()) is True
+    assert state.ingest_depth_event(depth_event()) is True
+    assert state.apply_depth_snapshot("NVDAUSDT", {
+        "lastUpdateId": 100,
+        "bids": [["100.00", "2"], ["99.00", "3"]],
+        "asks": [["101.00", "4"], ["102.00", "5"]],
+    }) is True
     snapshot = state.snapshot("NVDAUSDT")
     assert snapshot["ready"] is True
     assert snapshot["mark"]["markPrice"] == "100.10"
@@ -157,6 +185,12 @@ def test_disconnect_quarantines_channel_state_until_repopulation():
     state.ingest_mark_price(mark_event())
     state.ingest_book_ticker(book_event())
     state.ingest_trading_session(session_event())
+    state.ingest_depth_event(depth_event())
+    assert state.apply_depth_snapshot("NVDAUSDT", {
+        "lastUpdateId": 100,
+        "bids": [["100.00", "2"], ["99.00", "3"]],
+        "asks": [["101.00", "4"], ["102.00", "5"]],
+    }) is True
     assert state.snapshot("NVDAUSDT")["ready"] is True
 
     state.set_connected("market", False)
@@ -187,11 +221,12 @@ def test_runtime_builds_exact_routed_urls_and_dispatches_combined_events():
     )
     assert runtime._url("public") == (
         "wss://fstream.binance.com/public/stream"
-        "?streams=nvdausdt@bookTicker"
+        "?streams=nvdausdt@bookTicker/nvdausdt@depth@100ms"
     )
 
     runtime.state.set_connected("market", True)
     runtime.state.set_connected("public", True)
+    runtime._schedule_depth_sync = lambda _symbol: None
     assert runtime._dispatch_message(
         "market", dumps({"stream": "nvdausdt@markPrice@1s", "data": mark_event()}),
     ) is True
@@ -201,6 +236,14 @@ def test_runtime_builds_exact_routed_urls_and_dispatches_combined_events():
     assert runtime._dispatch_message(
         "market", dumps({"stream": "tradingSession", "data": session_event()}),
     ) is True
+    assert runtime._dispatch_message(
+        "public", dumps({"stream": "nvdausdt@depth@100ms", "data": depth_event()}),
+    ) is True
+    assert runtime.state.apply_depth_snapshot("NVDAUSDT", {
+        "lastUpdateId": 100,
+        "bids": [["100.00", "2"], ["99.00", "3"]],
+        "asks": [["101.00", "4"], ["102.00", "5"]],
+    }) is True
     assert runtime.state.snapshot("NVDAUSDT")["ready"] is True
 
 
