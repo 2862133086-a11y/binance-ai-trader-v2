@@ -36,6 +36,11 @@ def test_extracts_all_usdt_individual_equity_perpetuals_and_excludes_other_produ
         _record("NVDAUSDT"),
         _record("METAUSDT"),
         _record("GOOGLUSDT"),
+        _record("AMZNUSDT"),
+        _record("MSTRUSDT"),
+        _record("CRCLUSDT"),
+        _record("COINUSDT"),
+        _record("PLTRUSDT"),
         _record("NVDAUSDC", margin="USDC", quote="USDC"),
         _record("KORUUSDT", subtype=("ETF",)),
         _record("BTCUSDT", underlying="COIN", subtype=("CRYPTO",)),
@@ -58,9 +63,10 @@ def test_extracts_all_usdt_individual_equity_perpetuals_and_excludes_other_produ
         clock_ms=lambda: 1800000000000,
     )
     assert [row["symbol"] for row in result["contracts"]] == [
-        "GOOGLUSDT", "METAUSDT", "NVDAUSDT",
+        "AMZNUSDT", "COINUSDT", "CRCLUSDT", "GOOGLUSDT",
+        "METAUSDT", "MSTRUSDT", "NVDAUSDT", "PLTRUSDT",
     ]
-    assert result["count"] == 3
+    assert result["count"] == 8
     assert result["exchange_server_time_ms"] == 1800000000000
     assert result["contracts"][0]["pair"] == "GOOGLUSDT"
     assert result["tradable_count"] == 3
