@@ -175,7 +175,7 @@ class ResearchTaskQueue:
             raise ValueError("lease_seconds超出范围")
         timestamp = time.time() if now is None else float(now)
         token = secrets.token_urlsafe(24)
-        with self._connect() as connection:
+        with self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             # 过期任务回到pending；耗尽次数的任务进入failed。
             connection.execute(
@@ -234,7 +234,7 @@ class ResearchTaskQueue:
             raise ValueError("研究结果文本无效或超过长度限制")
         encoded = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
         timestamp = time.time() if now is None else float(now)
-        with self._connect() as connection:
+        with self._connection() as connection:
             cursor = connection.execute(
                 """
                 UPDATE ai_research_tasks
@@ -259,7 +259,7 @@ class ResearchTaskQueue:
         if not isinstance(error, str) or not error:
             raise ValueError("error必须是非空字符串")
         timestamp = time.time() if now is None else float(now)
-        with self._connect() as connection:
+        with self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             row = connection.execute(
                 """
@@ -284,7 +284,7 @@ class ResearchTaskQueue:
             return True
 
     def get(self, task_id: str) -> ResearchTask | None:
-        with self._connect() as connection:
+        with self._connection() as connection:
             row = connection.execute(
                 "SELECT * FROM ai_research_tasks WHERE task_id = ?", (task_id,)
             ).fetchone()
