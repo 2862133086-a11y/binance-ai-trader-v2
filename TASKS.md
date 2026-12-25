@@ -722,3 +722,10 @@
 - 公开费率来源按结算币种区分：USDT 结算只能用 USDT fee schedule；USDC/USD1 等非 USDT 稳定币按 Binance FAQ 的 USDC fee schedule；无可靠费率时只允许显式保守模拟假设，不调用私有 USER_DATA commissionRate。
 - 新提交：7fb4fb1（费率币种守卫）、bb9d18e（费率币种测试）。
 - 最新 session-aware 价格模式和 4h/8h 资金周期改动已合并；当前 CI run 51794407267 仍 queued，后续本次费率币种改动待新 CI。
+
+
+### 2026-12-25 — 研究守卫不授予交易权限
+- 市场行情守卫现在与资金/风险/资格守卫一样，明确返回 automatic_trading_allowed=false、paper_only=true；entry 条件只表示行情条件满足，不是完整开仓授权。
+- 风险模型警告已同步：资金费 cap/interval 来自公开 fundingInfo，但仍不模拟 Binance 实际结算、动态档位切换、保险基金、ADL、强平队列、交叉保证金或真实成交；只输出 isolated-margin 研究估算。
+- CI run 51794544918（提交 9cea079）测试、Docker、PWA、Git 历史密钥扫描全部 success；本轮权限标记与 warning 修正待新 CI。
+- 新提交：c9262ca（行情守卫权限标记）、1cf6cb5（测试）、db47d76（研究模型 warning）。
