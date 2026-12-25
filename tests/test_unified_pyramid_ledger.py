@@ -2,7 +2,9 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from backend.risk.unified_portfolio_risk import (\n    UnifiedPortfolioRiskLimits, UnifiedPortfolioRiskManager,\n)
+from backend.risk.unified_portfolio_risk import (
+    UnifiedPortfolioRiskLimits, UnifiedPortfolioRiskManager,
+)
 from backend.trading.unified_portfolio_ledger import UnifiedPaperPortfolioLedger
 from backend.trading.unified_pyramid_ledger import UnifiedPortfolioPyramidLedger
 
