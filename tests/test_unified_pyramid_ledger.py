@@ -28,8 +28,11 @@ def _setup(tmp_path, *, enabled=False, clock=1_800_000_000_000):
         ledger, feature_enabled=enabled, risk_manager=UnifiedPortfolioRiskManager(),
         clock_ms=lambda: clock,
     )
+    ledger.reserve_cash("reserve-btc-event", reservation_id="btc-margin",
+                       asset_class="crypto", currency="USDT", amount="100")
     pyramid.register_position(
-        position_id="btc-position", risk_position=_risk_position(),
+        position_id="btc-position", reservation_id="btc-margin",
+        risk_position=_risk_position(),
         quantity=1, entry_price=100, mark_price=100, stop_price=99.5,
     )
     pyramid.attest_portfolio_snapshot(snapshot_id="snap-1",
@@ -69,6 +72,7 @@ def test_add_fill_and_unified_cash_fee_are_atomic_and_idempotent(tmp_path):
     assert result["position"]["quantity"] == pytest.approx(1.1)
     assert result["position"]["average_entry_price"] == pytest.approx(100.9090909091)
     assert ledger.snapshot()["cash"]["USDT"]["balance"] == "199.99"
+    assert float(ledger.snapshot()["cash"]["USDT"]["reserved"]) == pytest.approx(111.0)
     assert ledger.get_event("pyr-event-1")["event_type"] == "trend_pyramid_paper_fill"
     assert pyramid.apply_add_fill(**_fill())["status"] == "duplicate"
     assert ledger.snapshot()["cash"]["USDT"]["balance"] == "199.99"
@@ -103,7 +107,7 @@ def test_conflicting_replay_stale_version_and_bad_stop_fail_closed(tmp_path):
 def test_atomic_rollback_on_insufficient_fee_cash_and_bad_snapshot(tmp_path):
     ledger, pyramid = _setup(tmp_path, enabled=True)
     result = pyramid.apply_add_fill(**_fill(fee_quote=300))
-    assert result["reason"] == "insufficient_available_cash_for_fee"
+    assert result["reason"] == "insufficient_available_cash_for_margin_and_fee"
     assert pyramid.get_position("btc-position")["version"] == 0
     assert ledger.snapshot()["cash"]["USDT"]["balance"] == "200"
 
@@ -189,8 +193,11 @@ def test_add_recomputes_risk_across_every_attested_open_position(tmp_path):
         ledger, feature_enabled=True, risk_manager=risk_manager,
         clock_ms=lambda: clock,
     )
+    ledger.reserve_cash("reserve-btc-event", reservation_id="btc-margin",
+                       asset_class="crypto", currency="USDT", amount="100")
     pyramid.register_position(
-        position_id="btc-position", risk_position=_risk_position(),
+        position_id="btc-position", reservation_id="btc-margin",
+        risk_position=_risk_position(),
         quantity=1, entry_price=100, mark_price=100, stop_price=99.5,
     )
     second_risk = _risk_position()
@@ -198,8 +205,11 @@ def test_add_recomputes_risk_across_every_attested_open_position(tmp_path):
         "symbol": "ETHUSDT", "notional_base": 50.0,
         "margin_required_base": 50.0,
     })
+    ledger.reserve_cash("reserve-eth-event", reservation_id="eth-margin",
+                       asset_class="crypto", currency="USDT", amount="50")
     pyramid.register_position(
-        position_id="eth-position", risk_position=second_risk,
+        position_id="eth-position", reservation_id="eth-margin",
+        risk_position=second_risk,
         quantity=1, entry_price=50, mark_price=50, stop_price=49.5,
     )
     pyramid.attest_portfolio_snapshot(
