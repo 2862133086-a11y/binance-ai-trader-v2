@@ -14,7 +14,7 @@ def test_default_risk_config():
 
     assert config.max_risk_per_trade == 0.005
     assert config.max_position_ratio == 0.20
-    assert config.max_leverage == 5.0
+    assert config.max_leverage == 3.0
 
 
 @pytest.mark.parametrize(
@@ -25,7 +25,7 @@ def test_default_risk_config():
         {"max_position_ratio": 0},
         {"max_position_ratio": 0.21},
         {"max_leverage": 0},
-        {"max_leverage": 5.1},
+        {"max_leverage": 3.1},
     ],
 )
 def test_risk_config_rejects_invalid_limits(kwargs):
@@ -211,21 +211,21 @@ def test_check_trade_risk(entry, stop, side, expected):
 @pytest.mark.parametrize(
     "leverage,max_leverage,expected",
     [
-        (1, 5, True),
-        (2, 5, True),
-        (5, 5, True),
-        (5.1, 5, False),
-        (0, 5, False),
-        (-1, 5, False),
-        (True, 5, False),
+        (1, 3, True),
+        (2, 3, True),
+        (3, 3, True),
+        (3.01, 3, False),
+        (0, 3, False),
+        (-1, 3, False),
+        (True, 3, False),
         (1, True, False),
-        (float("nan"), 5, False),
-        (float("inf"), 5, False),
-        (1, 6, False),
+        (float("nan"), 3, False),
+        (float("inf"), 3, False),
+        (1, 4, False),
         (1, 0, False),
         pytest.param(
             10**10000,
-            5,
+            3,
             False,
             id="extremely_large_leverage",
         ),
