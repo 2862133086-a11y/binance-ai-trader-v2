@@ -117,6 +117,14 @@ def test_websocket_rejects_crossed_quote():
         })
 
 
+def test_websocket_rejects_invalid_quote_sizes():
+    with pytest.raises(ValueError):
+        AlpacaStockWebSocket._parse_event({
+            "T": "q", "S": "AAPL", "bp": 100, "ap": 101,
+            "bs": True, "as": 1, "t": "2026-12-25T15:30:00Z",
+        })
+
+
 def test_provider_requires_market_data_credentials_and_supported_feed():
     with pytest.raises(ValueError):
         AlpacaStockDataProvider("", "secret")
