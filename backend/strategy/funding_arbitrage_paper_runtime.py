@@ -725,6 +725,8 @@ def build_funding_paper_margin_provider(margin_assumptions, *, max_loss_usdt):
 
 
 def main(argv=None):
+    from backend.security.redaction import install_secret_redaction
+    install_secret_redaction()
     """启动统一纸面总控：空仓研究入场，有仓位先结算再监控风险。"""
     del argv
     import json
