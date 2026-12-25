@@ -117,7 +117,7 @@ class SQLiteAlertAuditLog:
             not isinstance(category, str) or not category or len(category) > 64
         ):
             raise AlertAuditError("category无效")
-        if delivery_status is not None and delivery_status not in {"recorded", "delivered", "failed"}:
+        if delivery_status is not None and (not isinstance(delivery_status, str) or delivery_status not in {"recorded", "delivered", "failed"}):
             raise AlertAuditError("delivery_status无效")
         clauses, values = [], []
         if category is not None:
