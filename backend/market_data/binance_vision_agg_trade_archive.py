@@ -184,8 +184,15 @@ def archive_monthly_agg_trades(
     payload = download_monthly_agg_trades(
         symbol, year, month, opener=opener,
     )
+    archive_store = store or AggTradeArchiveStore(database_path)
     result = import_monthly_agg_trades_zip(
-        payload, symbol, store=store, database_path=database_path,
+        payload, symbol, store=archive_store, database_path=database_path,
         batch_size=batch_size,
     )
-    return {**result, "year": year, "month": month}
+    filename = f"{symbol}-aggTrades-{year:04d}-{month:02d}.zip"
+    manifest = archive_store.record_source_file(
+        symbol, filename, result["sha256"], result["rows"],
+        first_trade_id=result.get("first_trade_id"),
+        last_trade_id=result.get("last_trade_id"),
+    )
+    return {**result, "year": year, "month": month, "manifest": manifest}
