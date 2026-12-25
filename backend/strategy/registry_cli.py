@@ -89,7 +89,11 @@ def main(argv=None):
     experiments.add_argument("--version", type=int)
 
     args = parser.parse_args(argv)
-    registry = StrategyRegistry(args.database)
+    needs_approval_secret = args.command in {"sign-approval", "promote", "rollback"}
+    registry = StrategyRegistry(
+        args.database,
+        approver_keys=None if needs_approval_secret else {},
+    )
     try:
         if args.command == "candidate":
             result = registry.register_candidate(
