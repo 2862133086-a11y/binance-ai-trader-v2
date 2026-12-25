@@ -8,6 +8,7 @@ import math
 
 from backend.strategy.funding_rate_arbitrage import evaluate_funding_arbitrage
 from backend.trading.funding_arbitrage_paper_trader import FundingArbitragePaperTrader
+from backend.market_data.archive_activity_guard import activity_lease
 
 
 def _valid_number(value):
@@ -22,7 +23,7 @@ def _timestamp(value):
     return isinstance(value, int) and not isinstance(value, bool) and value > 0
 
 
-def build_funding_arbitrage_backtest_signal_from_store(
+def _build_funding_arbitrage_backtest_signal_from_store(
     history_store,
     *,
     symbol,
@@ -182,6 +183,24 @@ def build_funding_arbitrage_backtest_signal_from_store(
             "actual_funding_events": actual_events,
         },
     }
+
+
+def build_funding_arbitrage_backtest_signal_from_store(
+    history_store,
+    *,
+    activity_lock_database="data/archive_activity.sqlite3",
+    **kwargs,
+):
+    """在读取预测快照和结算历史期间登记跨进程研究租约。"""
+    with activity_lease(
+        activity_lock_database,
+        "funding-arbitrage-backtest-signal",
+    ):
+        return _build_funding_arbitrage_backtest_signal_from_store(
+            history_store,
+            **kwargs,
+        )
+
 
 
 def run_funding_arbitrage_backtest(
