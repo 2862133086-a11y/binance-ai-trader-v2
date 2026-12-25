@@ -24,8 +24,8 @@ import uuid
  
 from backend.security.runtime_mode import enforce_paper_only_mode
 from functools import wraps
-from dataclasses import asdict
-from backend.risk.position_change_guard import evaluate_risk_increase, dataclass, field
+from dataclasses import asdict, dataclass, field
+from backend.risk.position_change_guard import evaluate_risk_increase
 from pathlib import Path
 
 from backend.risk.position_sizer import (
