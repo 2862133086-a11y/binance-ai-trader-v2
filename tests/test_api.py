@@ -331,6 +331,7 @@ def test_emergency_close_fails_closed_when_service_action_is_unavailable():
         service=SimpleNamespace(),
         api_key=READ_KEY,
         admin_key=ADMIN_KEY,
+        admin_operator_keys={"risk-operator": OPERATOR_KEY},
     ))
     headers = auth(OPERATOR_KEY)
     response = client.post(
@@ -344,6 +345,7 @@ def test_emergency_close_fails_closed_when_service_action_is_unavailable():
 def test_emergency_close_rejects_invalid_reason():
     client = TestClient(create_app(
         service=FakeService(), api_key=READ_KEY, admin_key=ADMIN_KEY,
+        admin_operator_keys={"risk-operator": OPERATOR_KEY},
     ))
     headers = auth(OPERATOR_KEY)
     response = client.post(
