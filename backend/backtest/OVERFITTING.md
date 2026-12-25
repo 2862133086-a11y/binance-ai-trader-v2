@@ -68,3 +68,10 @@ point yet.
 `backend.backtest.funding_forecast_drift.evaluate_funding_forecast_drift`按实际结算事件的时间顺序，将样本分为较早基准窗口和最近窗口。每个目标结算只选用结算前最新可用的预测，避免同一结算事件的多个快照被重复计为独立事件。模块比较两段窗口的MAE和平均误差偏移；样本不足时返回 `insufficient_data`。
 
 该功能只对已经发生的结算做事后监测，不会自动重训模型、修改风险参数或授权交易。不同预测提前量、市场制度变化和数据源变化可能影响窗口可比性；当前尚未接入长期运行监控和告警分发。
+
+
+## Holm-Bonferroni多重检验校正
+
+`backend.backtest.data_snooping.apply_holm_bonferroni`对调用方提交的固定假设检验家族执行Holm step-down校正，返回原顺序下的校正p值和拒绝结果，控制family-wise error rate。该方法适用于多候选策略/参数检验的保守多重比较控制。
+
+调用方必须预先定义并完整登记检验家族，不能在看到结果后缩小家族或遗漏失败尝试。该校正不能修复候选池遗漏、幸存者偏差、时间泄漏或非独立样本，也不意味着经济收益显著；结果不自动晋级或部署策略。
