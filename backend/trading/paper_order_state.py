@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 from typing import Any
+from backend.security.sqlite_filesystem import assert_local_sqlite_filesystem
 
 
 class PaperTradingPausedError(RuntimeError):
@@ -143,6 +144,7 @@ class PaperOrderStateStore:
         self.database_path = str(database_path)
         if self.database_path != ":memory:":
             Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
+        assert_local_sqlite_filesystem(self.database_path)
         self._initialize()
 
     @contextmanager
