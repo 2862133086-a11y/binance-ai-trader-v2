@@ -17,7 +17,7 @@ class AlertRetryWorker:
                  maximum_delay_seconds=3600.0):
         if not callable(getattr(audit_log, "claim_due_retries", None)) or not callable(
             getattr(audit_log, "retry_failed", None)
-        ):
+        ) or not callable(getattr(audit_log, "finish_retry_attempt", None)):
             raise ValueError("audit_log不支持持久化告警重试")
         if (not isinstance(actor, str)
                 or re.fullmatch(r"[A-Za-z0-9_.@-]{1,64}", actor) is None):
