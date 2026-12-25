@@ -120,8 +120,8 @@ def build_research_provider(environ=None, *, client_factory=None):
 
     if primary_name not in {"openai", "deepseek", "kimi"}:
         raise AIProviderError("AI已启用，但AI_PRIMARY_PROVIDER必须为openai、deepseek或kimi")
-    if backup_name and backup_name not in {"openai", "deepseek"}:
-        raise AIProviderError("AI_FALLBACK_PROVIDER必须为openai或deepseek")
+    if backup_name and backup_name not in {"openai", "deepseek", "kimi"}:
+        raise AIProviderError("AI_FALLBACK_PROVIDER必须为openai、deepseek或kimi")
     if backup_name == primary_name:
         raise AIProviderError("AI主模型和备用模型不能相同")
 
