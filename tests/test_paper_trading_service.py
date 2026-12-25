@@ -4517,3 +4517,42 @@ def test_execution_readiness_rejects_unified_ledger_without_persistent_shared_st
     readiness = service.get_execution_readiness()
 
     assert readiness["status"] == "reconciliation_required"
+
+
+
+def test_execution_readiness_stays_closed_until_atomic_position_registry_is_integrated(
+    monkeypatch, tmp_path,
+):
+    from backend.trading.unified_portfolio_ledger import UnifiedPaperPortfolioLedger
+
+    database = tmp_path / "shared-paper.sqlite3"
+    store = PaperOrderStateStore(database)
+    trader = PaperTrader(
+        initial_balance=200, fee_rate=0, slippage_rate=0,
+        state_store=store, account_key="paper-main",
+    )
+    engine = TradingEngine(
+        paper_trader=trader,
+        min_risk_reward_ratio=0.1,
+        min_altcoin_risk_reward_ratio=0.1,
+    )
+    ledger = UnifiedPaperPortfolioLedger(database, account_id="paper-main")
+    service = PaperTradingService(
+        trading_engine=engine,
+        order_state_store=store,
+        account_key="paper-main",
+        unified_portfolio_ledger=ledger,
+    )
+
+    readiness = service.get_execution_readiness()
+
+    assert readiness["status"] == "reconciliation_required"
+    audit = readiness["paper_reference_audit"]
+    assert audit["same_database_file"] is True
+    assert audit["account_identity_matches"] is True
+    assert audit["atomic_strategy_position_integration"] is False
+    assert audit["new_entries_allowed"] is False
+    assert any(
+        issue["code"] == "atomic_strategy_position_integration_missing"
+        for issue in audit["issues"]
+    )
