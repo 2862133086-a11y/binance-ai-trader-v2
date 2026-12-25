@@ -1864,3 +1864,17 @@ def test_prior_trade_risk_survives_restart_and_blocks_risk_escalation(tmp_path):
             entry_price=100, stop_loss=94,
         )
     assert restored.position is None
+
+
+
+def test_closed_trade_history_preserves_position_and_order_references():
+    trader = PaperTrader(initial_balance=200, fee_rate=0, slippage_rate=0)
+    trader.open_position(
+        "BTCUSDT", "long", 0.1, 100, stop_loss=95,
+    )
+    position_id = trader.position.position_id
+    entry_order_id = trader.position.entry_order_id
+    trader.close_position(110, reason="manual")
+    trade = trader.history[-1]
+    assert trade["position_id"] == position_id
+    assert trade["entry_order_id"] == entry_order_id
