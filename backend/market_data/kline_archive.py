@@ -338,27 +338,34 @@ class KlineArchiveStore:
         return {"deleted": deleted, "cutoff_time_ms": cutoff_time_ms}
 
     def verify_integrity(self):
+        """以有界内存校验SQLite结构和K线内容哈希。"""
         errors = []
+        row_count = 0
         with self._connect() as db:
             integrity = db.execute("PRAGMA integrity_check").fetchone()[0]
             if integrity != "ok":
                 errors.append(f"sqlite_integrity:{integrity}")
-            rows = db.execute(
+            cursor = db.execute(
                 """SELECT market, symbol, interval, open_time,
                           payload_json, payload_sha256
                    FROM archived_klines"""
-            ).fetchall()
-        for row in rows:
-            digest = hashlib.sha256(
-                row["payload_json"].encode("utf-8")
-            ).hexdigest()
-            if digest != row["payload_sha256"]:
-                errors.append(
-                    f"checksum:{row['market']}/{row['symbol']}/"
-                    f"{row['interval']}/{row['open_time']}"
-                )
+            )
+            while True:
+                rows = cursor.fetchmany(1000)
+                if not rows:
+                    break
+                for row in rows:
+                    row_count += 1
+                    digest = hashlib.sha256(
+                        row["payload_json"].encode("utf-8")
+                    ).hexdigest()
+                    if digest != row["payload_sha256"]:
+                        errors.append(
+                            f"checksum:{row['market']}/{row['symbol']}/"
+                            f"{row['interval']}/{row['open_time']}"
+                        )
         return {
             "valid": not errors,
-            "row_count": len(rows),
+            "row_count": row_count,
             "errors": errors,
         }
