@@ -137,6 +137,15 @@ class FundingArbitrageExecutionCoordinator:
                         "automatic_retry_allowed": False,
                         "mode": "paper_only",
                     }
+                # The recovery gate is not yet an execution/accounting adapter:
+                # do not proceed into the legacy standalone-balance trader.
+                return {
+                    "status": "unified_ledger_execution_not_integrated",
+                    "reason": "统一账本尚未接管双腿成交、资金预留消费、持仓及费用结算；禁止回退到独立套利余额",
+                    "new_entries_allowed": False,
+                    "automatic_retry_allowed": False,
+                    "mode": "paper_only",
+                }
             if self.paper_trader.get_state().get("has_open_position"):
                 return self._reject("模拟账户已有未平仓套利仓位")
             spot_notional = candidate.get("spot_notional_usdt")
