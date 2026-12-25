@@ -372,3 +372,17 @@ def test_archive_activity_coordination_systemd_templates_share_database_and_grou
     assert "binance-funding-archive" in setup
     assert "binance-trader" in setup
     assert "binance-funding-research" in setup
+
+
+
+def test_public_market_retention_cli_prunes_research_flows_under_one_guard(tmp_path):
+    from backend.market_data.archive_retention_cli import main
+    now = 1_800_000_000_200
+    result = main([
+        "--only", "public-market", "--now-ms", str(now),
+        "--kline-database", str(tmp_path / "klines.sqlite3"),
+        "--agg-trade-database", str(tmp_path / "trades.sqlite3"),
+        "--research-flow-database", str(tmp_path / "flows.sqlite3"),
+        "--activity-lock-database", str(tmp_path / "activity.sqlite3"),
+    ])
+    assert result == 0
