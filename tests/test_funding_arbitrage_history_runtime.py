@@ -307,3 +307,24 @@ def test_funding_history_archive_cycle_holds_activity_lease(tmp_path, monkeypatc
         assert observed == [True]
     finally:
         store.close()
+
+
+def test_funding_archive_cycle_defers_cleanly_during_retention(tmp_path, monkeypatch):
+    import backend.market_data.funding_arbitrage_history_runtime as runtime_module
+
+    coordination_db = str(tmp_path / "archive-activity.sqlite3")
+    monkeypatch.setattr(runtime_module, "DEFAULT_ACTIVITY_LOCK_DATABASE", coordination_db)
+    store = FundingArbitrageHistoryStore(tmp_path / "funding.sqlite3")
+    runtime = FundingHistoryArchiveRuntime(
+        make_config(tmp_path),
+        history_store=store,
+        fetcher=lambda *_args, **_kwargs: pytest.fail("must not fetch during retention"),
+        clock_ms=lambda: 1_800_000_000_000,
+    )
+    try:
+        with retention_guard(coordination_db):
+            result = runtime.run_once()
+        assert result["status"] == "blocked"
+        assert "历史数据正在清理" in result["reason"]
+    finally:
+        store.close()
