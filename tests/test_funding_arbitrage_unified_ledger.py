@@ -373,18 +373,18 @@ def test_atomic_full_close_books_both_legs_cash_flows_and_releases_reserve(tmp_p
     )
     bridge.record_leg_fill(
         event_id="close-spot-entry", pair_id="close-pair", leg="spot",
-        fill_id="close-spot-fill", notional="50", cash_consumption="40",
+        fill_id="close-spot-fill", notional="50", cash_consumption="40", quantity="0.5", average_price="100",
     )
     bridge.record_leg_fill(
         event_id="close-perp-entry", pair_id="close-pair", leg="perpetual",
-        fill_id="close-perp-fill", notional="50.2", cash_consumption="40",
+        fill_id="close-perp-fill", notional="50.2", cash_consumption="40", quantity="0.5", average_price="100.4",
     )
 
     result = bridge.close_pair(
         event_id="close-pair-event-final",
         pair_id="close-pair",
-        spot_closed_notional="50",
-        perpetual_closed_notional="50.2",
+        spot_closed_quantity="0.5",
+        perpetual_closed_quantity="0.5",
         cash_flows=[
             {"event_id": "close-funding", "amount": "2", "flow_type": "funding_income", "reference_id": "funding-1"},
             {"event_id": "close-fee", "amount": "-1", "flow_type": "trading_fee", "reference_id": "exit-fee-1"},
@@ -408,18 +408,18 @@ def test_atomic_full_close_books_both_legs_cash_flows_and_releases_reserve(tmp_p
     with sqlite3.connect(tmp_path / "unified.sqlite3") as db:
         with pytest.raises(sqlite3.IntegrityError, match="immutable"):
             db.execute(
-                "UPDATE portfolio_arbitrage_closures SET spot_closed_notional='1' WHERE pair_id='close-pair'"
+                "UPDATE portfolio_arbitrage_closures_v2 SET spot_closed_quantity='1' WHERE pair_id='close-pair'"
             )
         with pytest.raises(sqlite3.IntegrityError, match="immutable"):
             db.execute(
-                "DELETE FROM portfolio_arbitrage_closures WHERE pair_id='close-pair'"
+                "DELETE FROM portfolio_arbitrage_closures_v2 WHERE pair_id='close-pair'"
             )
 
     replay = bridge.close_pair(
         event_id="close-pair-event-final",
         pair_id="close-pair",
-        spot_closed_notional="50",
-        perpetual_closed_notional="50.2",
+        spot_closed_quantity="0.5",
+        perpetual_closed_quantity="0.5",
         cash_flows=[
             {"event_id": "close-funding", "amount": "2", "flow_type": "funding_income", "reference_id": "funding-1"},
             {"event_id": "close-fee", "amount": "-1", "flow_type": "trading_fee", "reference_id": "exit-fee-1"},
@@ -443,19 +443,19 @@ def test_atomic_close_rejects_partial_unwind_and_preserves_open_exposure(tmp_pat
     )
     bridge.record_leg_fill(
         event_id="partial-close-spot-entry", pair_id="partial-close-pair", leg="spot",
-        fill_id="partial-close-spot-fill", notional="50", cash_consumption="40",
+        fill_id="partial-close-spot-fill", notional="50", cash_consumption="40", quantity="0.5", average_price="100",
     )
     bridge.record_leg_fill(
         event_id="partial-close-perp-entry", pair_id="partial-close-pair", leg="perpetual",
-        fill_id="partial-close-perp-fill", notional="50", cash_consumption="40",
+        fill_id="partial-close-perp-fill", notional="50", cash_consumption="40", quantity="0.5", average_price="100",
     )
     before = bridge.snapshot()
     with pytest.raises(ValueError, match="fully cover"):
         bridge.close_pair(
             event_id="partial-close-attempt",
             pair_id="partial-close-pair",
-            spot_closed_notional="25",
-            perpetual_closed_notional="50",
+            spot_closed_quantity="0.25",
+            perpetual_closed_quantity="0.5",
             cash_flows=[],
         )
     assert bridge.snapshot() == before
@@ -474,19 +474,19 @@ def test_atomic_close_rolls_back_all_cash_flows_when_a_later_debit_breaks_invari
     )
     bridge.record_leg_fill(
         event_id="rollback-close-spot-entry", pair_id="rollback-close-pair", leg="spot",
-        fill_id="rollback-close-spot-fill", notional="50", cash_consumption="40",
+        fill_id="rollback-close-spot-fill", notional="50", cash_consumption="40", quantity="0.5", average_price="100",
     )
     bridge.record_leg_fill(
         event_id="rollback-close-perp-entry", pair_id="rollback-close-pair", leg="perpetual",
-        fill_id="rollback-close-perp-fill", notional="50", cash_consumption="40",
+        fill_id="rollback-close-perp-fill", notional="50", cash_consumption="40", quantity="0.5", average_price="100",
     )
     before = bridge.snapshot()
     with pytest.raises(ValueError, match="cash/reservation invariant"):
         bridge.close_pair(
             event_id="rollback-close-final",
             pair_id="rollback-close-pair",
-            spot_closed_notional="50",
-            perpetual_closed_notional="50",
+            spot_closed_quantity="0.5",
+            perpetual_closed_quantity="0.5",
             cash_flows=[
                 {"event_id": "rollback-close-profit", "amount": "1", "flow_type": "realized_pnl", "reference_id": "profit"},
                 {"event_id": "rollback-close-loss", "amount": "-1000", "flow_type": "realized_pnl", "reference_id": "loss"},
@@ -515,13 +515,15 @@ def test_single_filled_leg_can_be_atomically_unwound_after_peer_leg_failure(tmp_
         fill_id="single-leg-spot-fill",
         notional="50",
         cash_consumption="40",
+        quantity="0.5",
+        average_price="100",
     )
 
     result = bridge.close_pair(
         event_id="single-leg-emergency-close",
         pair_id="single-leg-pair",
-        spot_closed_notional="50",
-        perpetual_closed_notional="0",
+        spot_closed_quantity="0.5",
+        perpetual_closed_quantity="0",
         cash_flows=[
             {"event_id": "single-leg-unwind-fee", "amount": "-0.5", "flow_type": "trading_fee", "reference_id": "emergency-unwind-fee"},
         ],
