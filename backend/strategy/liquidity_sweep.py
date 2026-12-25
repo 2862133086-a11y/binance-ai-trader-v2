@@ -23,6 +23,40 @@ def _valid_ratio(value, *, lower, upper, lower_open=False):
     )
 
 
+
+def _cluster_levels(points, *, tolerance_ratio, min_points):
+    """将已确认pivot按相近价格聚合为流动性区域。"""
+    ordered = sorted(points, key=lambda point: point["price"])
+    clusters = []
+    for point in ordered:
+        target = None
+        for cluster in clusters:
+            center = math.fsum(item["price"] for item in cluster) / len(cluster)
+            if abs(point["price"] - center) / center <= tolerance_ratio:
+                target = cluster
+                break
+        if target is None:
+            clusters.append([point])
+        else:
+            target.append(point)
+
+    result = []
+    for cluster in clusters:
+        if len(cluster) < min_points:
+            continue
+        prices = [item["price"] for item in cluster]
+        result.append({
+            "price_low": min(prices),
+            "price_high": max(prices),
+            "price_mid": math.fsum(prices) / len(prices),
+            "points_count": len(cluster),
+            "first_index": min(item["index"] for item in cluster),
+            "last_index": max(item["index"] for item in cluster),
+            "confirmed_at": max(item["confirmed_at"] for item in cluster),
+        })
+    return sorted(result, key=lambda item: item["confirmed_at"])
+
+
 def analyze_liquidity_sweep(
     klines,
     *,
@@ -32,6 +66,8 @@ def analyze_liquidity_sweep(
     min_sweep_ratio=0.001,
     min_wick_ratio=0.35,
     min_volume_ratio=1.2,
+    cluster_tolerance_ratio=0.001,
+    min_cluster_points=2,
 ):
     """识别上破回落/下破收回的扫流动性形态。"""
     if not isinstance(klines, list) or len(klines) < 4:
@@ -48,6 +84,16 @@ def analyze_liquidity_sweep(
         raise ValueError("min_wick_ratio必须大于0且不超过1")
     if not _valid_ratio(min_volume_ratio, lower=0, upper=100, lower_open=True):
         raise ValueError("min_volume_ratio必须大于0且不超过100")
+
+    if not _valid_ratio(cluster_tolerance_ratio, lower=0, upper=0.05):
+        raise ValueError("cluster_tolerance_ratio必须大于0且不超过5%")
+    if (
+        isinstance(min_cluster_points, bool)
+        or not isinstance(min_cluster_points, int)
+        or min_cluster_points < 2
+        or min_cluster_points > 20
+    ):
+        raise ValueError("min_cluster_points必须是2到20之间的整数")
 
     if len(klines) < volume_period + 1:
         return {
@@ -105,18 +151,40 @@ def analyze_liquidity_sweep(
     ]
     latest_high = confirmed_highs[-1] if confirmed_highs else None
     latest_low = confirmed_lows[-1] if confirmed_lows else None
+    high_clusters = _cluster_levels(
+        confirmed_highs, tolerance_ratio=cluster_tolerance_ratio,
+        min_points=min_cluster_points,
+    )
+    low_clusters = _cluster_levels(
+        confirmed_lows, tolerance_ratio=cluster_tolerance_ratio,
+        min_points=min_cluster_points,
+    )
 
+    bearish_cluster = next((
+        zone for zone in reversed(high_clusters)
+        if high > zone["price_high"] * (1 + min_sweep_ratio)
+        and close < zone["price_low"]
+    ), None)
+    bullish_cluster = next((
+        zone for zone in reversed(low_clusters)
+        if low < zone["price_low"] * (1 - min_sweep_ratio)
+        and close > zone["price_high"]
+    ), None)
     bearish = (
-        latest_high is not None
-        and high > latest_high["price"] * (1 + min_sweep_ratio)
-        and close < latest_high["price"]
+        (bearish_cluster is not None or (
+            latest_high is not None
+            and high > latest_high["price"] * (1 + min_sweep_ratio)
+            and close < latest_high["price"]
+        ))
         and upper_wick_ratio >= min_wick_ratio
         and volume_ratio >= min_volume_ratio
     )
     bullish = (
-        latest_low is not None
-        and low < latest_low["price"] * (1 - min_sweep_ratio)
-        and close > latest_low["price"]
+        (bullish_cluster is not None or (
+            latest_low is not None
+            and low < latest_low["price"] * (1 - min_sweep_ratio)
+            and close > latest_low["price"]
+        ))
         and lower_wick_ratio >= min_wick_ratio
         and volume_ratio >= min_volume_ratio
     )
@@ -154,6 +222,15 @@ def analyze_liquidity_sweep(
                 "confirmed_at": latest_low["confirmed_at"],
                 "price": latest_low["price"],
             } if bullish and latest_low is not None else None
+        ),
+        "liquidity_clusters": {
+            "swing_highs": high_clusters,
+            "swing_lows": low_clusters,
+        },
+        "swept_cluster": (
+            {"side": "high", **bearish_cluster} if bearish and bearish_cluster
+            else {"side": "low", **bullish_cluster} if bullish and bullish_cluster
+            else None
         ),
         "lookahead_safe": True,
         "executable_signal": False,
