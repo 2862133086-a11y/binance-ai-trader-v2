@@ -38,14 +38,7 @@ an active WebSocket push feed. Invalid, stale, crossed, out-of-order,
 or incomplete data must be rejected before strategy use. A paginated bar
 response is rejected rather than silently treated as complete.
 
-This adapter is a data-ingestion foundation only. It is not yet connected to
-the crypto PaperTradingService, does not create an equity paper account, does
-not model USD settlement, market sessions/holidays, halts, corporate actions,
-odd lots, fractional shares, short-sale restrictions, borrow, or equity
-execution. Those must be implemented in a separate equity paper-trading
-ledger/engine before enabling simulated orders. No Alpaca brokerage or trading
-credentials are needed or accepted by this adapter.
-
+This adapter is a data-ingestion foundation only. The product requirement is one unified multi-asset paper account, not separate crypto and equity accounts. It must share one account identity, total portfolio equity, available-capital control and risk budget, while tagging positions/orders/fills by asset class. USD and USDT must remain explicit cash sub-balances with auditable simulated FX conversion; never hardcode parity or double-count converted cash. The existing 200 USDT remains the sole initial simulated capital. Equity orders must remain disabled until this shared ledger, US equity market sessions/holidays, halts, corporate actions, settlement, lot sizes, short-sale restrictions/borrow and equity-specific fill/fee models are implemented and tested. No Alpaca brokerage or trading credentials are needed or accepted by this adapter.
 
 ## Cross-market research context
 
