@@ -21,7 +21,10 @@ def _selected_stores(args):
         stores["klines"] = KlineArchiveStore(args.kline_database)
         stores["agg_trades"] = AggTradeArchiveStore(args.agg_trade_database)
     if args.only in {"all", "market", "borrow"}:
-        stores["borrow_rate_history"] = BorrowRateHistoryStore(args.borrow_database)
+        stores["borrow_rate_history"] = BorrowRateHistoryStore(
+            args.borrow_database,
+            activity_lock_database=args.activity_lock_database,
+        )
     if args.only in {"all", "funding"}:
         stores["funding_history"] = FundingArbitrageHistoryStore(args.funding_database)
     return stores
@@ -65,7 +68,11 @@ def main(argv=None):
                 # 避免某个库已损坏时其他库先被部分清理。
                 for name, store in stores.items():
                     try:
-                        result = store.verify_integrity()
+                        result = (
+                            store.verify_integrity(activity_guard=False)
+                            if name == "borrow_rate_history"
+                            else store.verify_integrity()
+                        )
                     except (OSError, RuntimeError, ValueError, sqlite3.Error) as error:
                         result = {"valid": False, "reason": str(error)}
                     report["integrity_preflight"][name] = result
