@@ -1065,7 +1065,6 @@ class PaperTrader:
         )
         previous_risk_state = self.account_risk_manager.snapshot()
         try:
-            self.account_risk_manager.last_approved_trade_risk = risk_amount
             self.account_risk_manager.record_equity(
                 self._estimate_liquidation_equity(
                     new_balance, new_position, reference_price,
@@ -1587,6 +1586,7 @@ class PaperTrader:
 
         previous_risk_state = self.account_risk_manager.snapshot()
         try:
+            self.account_risk_manager.last_approved_trade_risk = risk_amount
             self.account_risk_manager.record_equity(
                 self._estimate_liquidation_equity(
                     new_balance, position, entry_price,
@@ -1724,6 +1724,8 @@ class PaperTrader:
             ),
         )
         if not guard["allowed"]:
+            if "add_position_increases_stop_risk" in guard["breaches"]:
+                raise ValueError("加仓会扩大原持仓止损风险预算，拒绝执行")
             raise ValueError(
                 "统一仓位变更风控拒绝加仓：" + ",".join(guard["breaches"])
             )
