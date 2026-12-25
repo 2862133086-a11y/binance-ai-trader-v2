@@ -32,7 +32,8 @@ def test_discovers_stock_candidate_but_marks_classification_unverified():
     assert len(found) == 1
     assert found[0].symbol == "NVDAUSDT"
     assert found[0].margin_asset == "USDT"
-    assert found[0].settlement_asset is None
+    assert found[0].settlement_asset == "USDT"
+    assert found[0].settlement_asset_source == "binance_usdm_marginAsset_semantics"
     assert found[0].tradable is True
     assert found[0].classification_evidence == "candidate_only_live_value_unverified"
 
@@ -117,8 +118,8 @@ def test_snapshot_keeps_all_tradfi_contracts_for_catalog_change_audit():
     snapshot = build_catalog_snapshot(payload, observed_at_ms=1800000000000)
     assert snapshot["count"] == 4
     assert snapshot["candidate_count"] == 1
-    assert snapshot["symbols"][0]["settlement_asset"] is None
-    assert snapshot["symbols"][0]["settlement_asset_verified"] is False
+    assert snapshot["symbols"][0]["settlement_asset"] == "USDT"
+    assert snapshot["symbols"][0]["settlement_asset_verified"] is True
     assert snapshot["automatic_trading_allowed"] is False
 
 
