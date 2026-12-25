@@ -172,8 +172,13 @@ def classify_market_regimes(
     }
 
 
-def summarize_trades_by_regime(backtest_result, regime_result):
-    """按开仓K线所属环境汇总已完成交易，不按平仓环境错配。"""
+def summarize_trades_by_regime(
+    backtest_result,
+    regime_result,
+    *,
+    index_field="entry_index",
+):
+    """按指定的已收盘归因K线汇总交易；pipeline使用信号生成K线避免开仓K线收盘数据泄漏。"""
     if not isinstance(backtest_result, dict):
         raise ValueError("回测结果必须是字典")
     if not isinstance(regime_result, dict) or not isinstance(
@@ -184,6 +189,8 @@ def summarize_trades_by_regime(backtest_result, regime_result):
     regimes = regime_result["regimes"]
     if not isinstance(trades, list):
         raise ValueError("交易记录必须是列表")
+    if index_field not in {"entry_index", "regime_index"}:
+        raise ValueError("index_field必须是entry_index或regime_index")
 
     grouped = {}
     for index, trade in enumerate(trades):
@@ -204,7 +211,7 @@ def summarize_trades_by_regime(backtest_result, regime_result):
         if not _valid_number(net_pnl) or not _valid_number(fees) or fees < 0:
             raise ValueError(f"第{index + 1}笔交易盈亏或手续费无效")
 
-        regime = regimes[entry_index].get("regime")
+        regime = regimes[regime_index].get("regime")
         if not isinstance(regime, str) or not regime:
             raise ValueError("市场环境标签无效")
         group = grouped.setdefault(regime, {
@@ -256,6 +263,10 @@ def summarize_trades_by_regime(backtest_result, regime_result):
         "status": "success",
         "trade_count": len(trades),
         "groups": summaries,
-        "attribution": "entry_candle_regime",
+        "attribution": (
+            "signal_candle_regime"
+            if index_field == "regime_index"
+            else "entry_candle_regime"
+        ),
         "automatic_strategy_selection": False,
     }
