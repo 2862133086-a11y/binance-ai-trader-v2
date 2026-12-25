@@ -167,6 +167,7 @@ def build_conservative_tiers_from_contract_info(
 def evaluate_tradfi_position_risk(
     *, symbol: str, side: str, quantity: float, entry_price: float,
     mark_price: float, isolated_margin: float, margin_tiers: list,
+    leverage: float, project_max_leverage: float = 3.0,
     taker_fee_rate: float, funding_rate: float, funding_periods: int,
     adverse_gap_fraction: float, exit_slippage_fraction: float,
     funding_events: list | None = None,
@@ -198,6 +199,8 @@ def evaluate_tradfi_position_risk(
         entry = _finite(entry_price, "entry_price", positive=True)
         mark = _finite(mark_price, "mark_price", positive=True)
         margin = _finite(isolated_margin, "isolated_margin", positive=True)
+        used_leverage = _finite(leverage, "leverage", positive=True)
+        project_leverage_cap = _finite(project_max_leverage, "project_max_leverage", positive=True)
         fee_rate = _finite(taker_fee_rate, "taker_fee_rate", nonnegative=True)
         funding = _finite(funding_rate, "funding_rate")
         if abs(funding) > 1:
@@ -291,6 +294,12 @@ def evaluate_tradfi_position_risk(
         )
         if maintenance_tier is None:
             raise ValueError("no maintenance-margin tier covers the current notional")
+        exchange_initial_margin_rate = float(maintenance_tier["initial_margin_rate"])
+        if not math.isfinite(exchange_initial_margin_rate) or exchange_initial_margin_rate <= 0 or exchange_initial_margin_rate > 1:
+            raise ValueError("exchange initial margin rate is invalid")
+        exchange_max_leverage = 1.0 / exchange_initial_margin_rate
+        if used_leverage > min(project_leverage_cap, exchange_max_leverage):
+            raise ValueError("requested leverage exceeds project or exchange contract limit")
         maintenance_margin = (
             current_notional * float(maintenance_tier["maintenance_margin_rate"])
             - float(maintenance_tier.get("maintenance_amount", 0.0))
@@ -329,6 +338,9 @@ def evaluate_tradfi_position_risk(
             "settlement_currency": settlement_currency,
             "notional_entry": notional_entry,
             "current_notional": current_notional,
+            "leverage": used_leverage,
+            "project_max_leverage": project_leverage_cap,
+            "exchange_max_leverage": exchange_max_leverage,
             "entry_taker_fee_reserve": entry_fee,
             "exit_taker_fee_reserve": exit_fee_reserve,
             "exit_slippage_reserve": slippage_reserve,
