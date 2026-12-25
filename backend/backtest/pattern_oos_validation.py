@@ -61,6 +61,20 @@ def _distribution(values):
     }
 
 
+def _wilson_interval(successes, trials, *, z=1.959963984540054):
+    """95% Wilson score interval for a binomial rate."""
+    if trials <= 0:
+        return None
+    proportion = successes / trials
+    denominator = 1 + z * z / trials
+    center = (proportion + z * z / (2 * trials)) / denominator
+    margin = z * math.sqrt(
+        proportion * (1 - proportion) / trials + z * z / (4 * trials * trials)
+    ) / denominator
+    return [round(max(0.0, center - margin), 8),
+            round(min(1.0, center + margin), 8)]
+
+
 def _metrics(rows, positive_r_threshold):
     tp = fp = fn = tn = false_breakouts = 0
     returns = []
@@ -104,6 +118,11 @@ def _metrics(rows, positive_r_threshold):
         "precision": _rate(tp, tp + fp),
         "recall": _rate(tp, tp + fn),
         "false_breakout_rate": _rate(false_breakouts, tp + fp),
+        "confidence_intervals_95_wilson": {
+            "precision": _wilson_interval(tp, tp + fp),
+            "recall": _wilson_interval(tp, tp + fn),
+            "false_breakout_rate": _wilson_interval(false_breakouts, tp + fp),
+        },
         "confusion": {"tp": tp, "fp": fp, "fn": fn, "tn": tn},
         "event_detection_definition": "candidate versus future >= 1 ATR excursion in either direction; not directional accuracy",
         "directional_metrics": {
@@ -111,6 +130,11 @@ def _metrics(rows, positive_r_threshold):
             "directional_precision": _rate(directional_tp, directional_candidates),
             "directional_recall": _rate(directional_tp, directional_outcomes),
             "directional_accuracy_on_labeled_candidates": _rate(directional_correct, directional_candidates),
+            "confidence_intervals_95_wilson": {
+                "directional_precision": _wilson_interval(directional_tp, directional_candidates),
+                "directional_recall": _wilson_interval(directional_tp, directional_outcomes),
+                "directional_accuracy_on_labeled_candidates": _wilson_interval(directional_correct, directional_candidates),
+            },
             "labeled_future_direction_count": directional_outcomes,
             "candidate_with_labeled_future_direction_count": directional_candidates,
             "confusion": {"tp": directional_tp, "fp": directional_fp, "fn": directional_fn},
