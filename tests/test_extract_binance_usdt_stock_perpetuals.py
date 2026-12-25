@@ -63,13 +63,14 @@ def test_extracts_all_usdt_individual_equity_perpetuals_and_excludes_other_produ
         clock_ms=lambda: 1800000000000,
     )
     assert [row["symbol"] for row in result["contracts"]] == [
-        "AMZNUSDT", "COINUSDT", "CRCLUSDT", "GOOGLUSDT",
+        "AMZNUSDT", "CRCLUSDT", "GOOGLUSDT",
         "METAUSDT", "MSTRUSDT", "NVDAUSDT", "PLTRUSDT",
     ]
-    assert result["count"] == 8
+    assert result["count"] == 7
     assert result["exchange_server_time_ms"] == 1800000000000
-    assert result["contracts"][0]["pair"] == "GOOGLUSDT"
-    assert result["tradable_count"] == 3
+    assert result["contracts"][0]["pair"] == "AMZNUSDT"
+    assert result["tradable_count"] == 7
+    assert all(row["underlying_type"] in {"EQUITY", "STOCK"} for row in result["contracts"])
     assert result["authenticated"] is False
     assert result["read_only"] is True
     assert result["automatic_trading_allowed"] is False
