@@ -160,7 +160,9 @@ class BinanceFuturesDepthWebSocket:
                         return
                     last_error = result.get("message", "REST 深度快照无法与事件序列衔接")
                 except Exception as error:
-                    last_error = str(error)
+                    # Provider exceptions may contain URLs, response bodies or secrets.
+                    # Expose only a stable class code to downstream audit/status callbacks.
+                    last_error = f"snapshot_fetch_error:{type(error).__name__}"
                 if attempt < self.snapshot_retries:
                     self._stop_event.wait(min(0.25 * (2 ** attempt), 2.0))
             with self._lock:
