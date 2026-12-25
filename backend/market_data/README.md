@@ -354,3 +354,24 @@ Binance公开历史数据文件可能存在未发布月份或已知缺失/ID跳�
 `get_futures_contract_metadata(symbol=None)` 读取公开 `/fapi/v1/exchangeInfo`，输出合约状态、合约类型、报价资产、上线/交割时间、上市天数及原始交易过滤器。可传入单个交易对筛选；无匹配交易对、无效serverTime、重复symbol或畸形过滤器会返回错误，不把未知状态当作可交易。
 
 `tradable` 仅表示公开元数据中合约处于TRADING、属于USDT报价永续且未到交割时间；它不证明账户可交易，不包含私有杠杆档位、维持保证金、借币额度或强平规则，也不能识别市场操纵。当前尚未自动接入山寨币扫描器。
+
+
+### Binance USD-M 强平公开流研究归档
+
+`binance_force_order_research.py` 提供 `<symbol>@forceOrder` 公开 WebSocket 研究采集器。它不读取账户、不创建订单，归档在 `data/force_order_research.sqlite3`，并按复合事件键幂等去重。调用方负责选择研究交易对、运行线程和监控 `snapshot/stats` 等状态；当前模块不自动启动，也不把强平数据注入交易决策。
+
+示例（仅在独立研究进程中运行）：
+
+```python
+from backend.market_data.binance_force_order_research import (
+    BinanceForceOrderResearchStream,
+)
+
+collector = BinanceForceOrderResearchStream(["BTCUSDT", "ETHUSDT"])
+try:
+    collector.run_forever()
+finally:
+    collector.stop()
+```
+
+注意：Binance forceOrder 是 Binance USD-M 自身公开、采样/合并的强平订单事件，不是全市场完整强平清算带。连接断开/静默期间必须记录覆盖缺口，不得将缺失事件补成零。按需调用 `ForceOrderResearchStore.prune_before(now_ms - 2 * 365 * 24 * 60 * 60 * 1000)` 执行两年研究数据保留清理。研究统计只能与相同时间窗的行情、主动成交和波动状态对齐后使用。
