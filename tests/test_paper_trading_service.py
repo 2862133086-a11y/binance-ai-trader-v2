@@ -65,6 +65,9 @@ def make_service(
     price_source=None,
     order_book_source=None,
     market_event_filter=None,
+    spot_price_source=None,
+    cross_source_price_guard=None,
+    account_key=None,
 ):
     provider = BinanceKlineProvider()
     klines = make_trending_klines()
@@ -110,7 +113,10 @@ def make_service(
                 current_price,
             )
         ),
+        spot_price_source=spot_price_source,
+        cross_source_price_guard=cross_source_price_guard,
         market_event_filter=market_event_filter,
+        account_key=account_key,
     )
 
     return service, trader
@@ -1667,6 +1673,7 @@ def test_full_execution_is_blocked_when_recovery_finds_active_order(monkeypatch)
         monkeypatch,
         price_source=lambda symbol: calls.append("ticker"),
         order_book_source=lambda symbol: calls.append("order_book"),
+        account_key=f"cross-source-{time.time_ns()}",
     )
     service.order_state_store.register_order_with_intent(
         "startup-active-order", "BTCUSDT", "BUY", 0.01,
@@ -4287,4 +4294,85 @@ def test_service_market_event_filter_blocks_before_fetching_execution_quotes(mon
     assert result["status"] == "hold"
     assert "高影响市场事件风险窗口" in result["reasons"][0]
     assert calls == []
+    assert trader.position is None
+
+
+
+def test_service_blocks_cross_source_basis_deviation_before_order_book(monkeypatch):
+    now_ms = int(time.time() * 1000)
+    calls = []
+    service, trader = make_service(
+        monkeypatch,
+        price_source=lambda symbol: {
+            "status": "success",
+            "symbol": symbol,
+            "price": 120,
+            "timestamp": now_ms,
+        },
+        spot_price_source=lambda symbol: {
+            "status": "success",
+            "symbol": symbol,
+            "price": 100,
+            "timestamp_ms": now_ms,
+        },
+        order_book_source=lambda symbol: calls.append("order_book"),
+        account_key=f"cross-source-{time.time_ns()}",
+    )
+
+    result = service.evaluate_symbol("BTCUSDT", execute=True)
+
+    assert result["status"] == "rejected"
+    assert result["stage"] == "cross_source"
+    assert "基差偏离" in result["reason"]
+    assert calls == []
+    assert trader.position is None
+
+
+def test_service_rejects_aligned_spot_quote_without_source_timestamp(monkeypatch):
+    now_ms = int(time.time() * 1000)
+    calls = []
+    service, trader = make_service(
+        monkeypatch,
+        price_source=lambda symbol: {
+            "status": "success",
+            "symbol": symbol,
+            "price": 100,
+            "timestamp": now_ms,
+        },
+        # Matching prices must not make a timestamp-less source trustworthy.
+        spot_price_source=lambda symbol: {
+            "status": "success",
+            "symbol": symbol,
+            "price": 100,
+        },
+        order_book_source=lambda symbol: calls.append("order_book"),
+        account_key=f"cross-source-missing-time-{time.time_ns()}",
+    )
+
+    result = service.evaluate_symbol("BTCUSDT", execute=True)
+
+    assert result["status"] == "rejected"
+    assert result["stage"] == "cross_source"
+    assert "时间戳无效" in result["reason"]
+    assert calls == []
+    assert trader.position is None
+
+
+
+def test_service_fails_closed_when_optional_spot_source_fails(monkeypatch):
+    service, trader = make_service(
+        monkeypatch,
+        spot_price_source=lambda symbol: {
+            "status": "error",
+            "symbol": symbol,
+            "message": "spot source unavailable",
+        },
+        account_key=f"cross-source-{time.time_ns()}",
+    )
+
+    result = service.evaluate_symbol("BTCUSDT", execute=True)
+
+    assert result["status"] == "rejected"
+    assert result["stage"] == "cross_source"
+    assert "spot source unavailable" in result["reason"]
     assert trader.position is None
