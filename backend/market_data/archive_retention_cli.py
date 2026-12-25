@@ -12,6 +12,7 @@ from backend.market_data.kline_archive import KlineArchiveStore
 from backend.market_data.agg_trade_archive import AggTradeArchiveStore
 from backend.market_data.borrow_rate_history_store import BorrowRateHistoryStore
 from backend.market_data.funding_arbitrage_history_store import FundingArbitrageHistoryStore
+from backend.market_data.research_flow_archive import ResearchFlowArchiveStore
 
 
 def _selected_stores(args):
@@ -20,6 +21,7 @@ def _selected_stores(args):
     if args.only in {"all", "market", "public-market"}:
         stores["klines"] = KlineArchiveStore(args.kline_database)
         stores["agg_trades"] = AggTradeArchiveStore(args.agg_trade_database)
+        stores["research_flows"] = ResearchFlowArchiveStore(args.research_flow_database)
     if args.only in {"all", "market", "borrow"}:
         stores["borrow_rate_history"] = BorrowRateHistoryStore(
             args.borrow_database,
@@ -38,6 +40,7 @@ def main(argv=None):
     parser.add_argument("--only", choices=("all", "market", "public-market", "borrow", "funding"), default="all")
     parser.add_argument("--kline-database", default="data/market_history.sqlite3")
     parser.add_argument("--agg-trade-database", default="data/agg_trade_history.sqlite3")
+    parser.add_argument("--research-flow-database", default="data/research_flow_archive.sqlite3")
     parser.add_argument("--funding-database", default="data/funding_arbitrage_history.sqlite3")
     parser.add_argument("--borrow-database", default="data/borrow_rate_history.sqlite3")
     parser.add_argument(
@@ -86,6 +89,8 @@ def main(argv=None):
                     report["klines"] = stores["klines"].prune_before(cutoff)
                 if "agg_trades" in stores:
                     report["agg_trades"] = stores["agg_trades"].prune_before(cutoff)
+                if "research_flows" in stores:
+                    report["research_flows"] = stores["research_flows"].prune_before(cutoff)
                 if "borrow_rate_history" in stores:
                     report["borrow_rate_history"] = stores["borrow_rate_history"].prune_before(cutoff)
                 if "funding_history" in stores:
