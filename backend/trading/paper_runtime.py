@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import copy
 import logging
 import os
 import signal
@@ -281,11 +282,11 @@ class PaperTradingRuntime:
                 "mode": "paper_only",
                 "account_key": self.config.account_key,
                 "execute_enabled": self.config.execute,
-                "active_strategy": self.active_strategy,
+                "active_strategy": copy.deepcopy(self.active_strategy),
                 "cycles": self._cycles,
                 "scanned_symbol_count": self._scanned_symbol_count,
                 "last_scan_at_ms": self._last_scan_at_ms,
-                "results": [dict(item) for item in self._last_scan_results],
+                "results": copy.deepcopy(self._last_scan_results),
             }
 
     def _run_background(self, name: str, target) -> None:
@@ -340,7 +341,7 @@ class PaperTradingRuntime:
                 self.stop_event.set()
                 break
         with self._status_lock:
-            self._last_scan_results = [dict(item) for item in results]
+            self._last_scan_results = copy.deepcopy(results)
             self._last_scan_at_ms = int(time.time() * 1000)
         return results
 
