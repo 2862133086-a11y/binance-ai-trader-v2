@@ -20,7 +20,7 @@ def test_paper_fill_slippage_report_uses_temporal_holdout_and_never_updates_exec
     assert group["validation_count"] == 9
     assert group["calibration_evidence_sufficient"] is True
     assert group["training_median_slippage_bps"] == pytest.approx(10)
-    assert group["training_median_fee_bps"] == pytest.approx(4)
+    assert group["training_median_fee_bps"] == pytest.approx(0.04 / 100.1 * 10_000)
     assert report["parameter_updates_applied"] is False
     assert report["trading_authorized"] is False
 
