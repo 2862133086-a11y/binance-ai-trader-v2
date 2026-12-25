@@ -67,7 +67,16 @@ def evaluate_tradfi_market_snapshot(
             raise ValueError("market symbol mismatch")
         mark_time = _timestamp(mark.get("time"), "mark.time")
         book_time = _timestamp(book.get("time"), "book.time")
-        session_time = _timestamp(session.get("updateTime"), "session.updateTime")
+        session_source = session.get("source")
+        if session_source not in {
+            "binance_usdm_trading_session_ws",
+            "binance_usdm_trading_schedule_rest",
+        }:
+            raise ValueError("session source is not the official Binance USD-M session feed")
+        session_time = _timestamp(
+            session.get("E", session.get("updateTime")),
+            "session.event_time",
+        )
         if mark_time > now_ms + 5_000 or book_time > now_ms + 5_000 or session_time > now_ms + 5_000:
             raise ValueError("market timestamp is in the future")
         mark_age, book_age, session_age = (
@@ -92,7 +101,9 @@ def evaluate_tradfi_market_snapshot(
             raise ValueError("mark/index deviation exceeds the configured guard")
         if spread > max_spread:
             raise ValueError("bid/ask spread exceeds the configured guard")
-        session_type = session.get("session")
+        session_type = session.get("S", session.get("session"))
+        if session.get("e") not in (None, "EquityUpdate"):
+            raise ValueError("session event is not the U.S. equity session")
         if session_type not in US_EQUITY_SESSIONS:
             raise ValueError("unknown US equity session type")
         entry_allowed = session_type in allowed_sessions
