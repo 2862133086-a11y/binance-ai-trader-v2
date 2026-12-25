@@ -252,6 +252,10 @@ def test_public_funding_info_normalizes_per_contract_cap_floor_and_interval():
       "adjustedFundingRateFloor": "-0.02", "fundingIntervalHours": 0}],
     [{"symbol": "NVDAUSDT", "adjustedFundingRateCap": "-0.02",
       "adjustedFundingRateFloor": "-0.02", "fundingIntervalHours": 8}],
+    [{"symbol": "NVDAUSDT", "adjustedFundingRateCap": "0.03",
+      "adjustedFundingRateFloor": "-0.02", "fundingIntervalHours": 8}],
+    [{"symbol": "NVDAUSDT", "adjustedFundingRateCap": "0.02",
+      "adjustedFundingRateFloor": "-0.02", "fundingIntervalHours": 4}],
 ])
 def test_public_funding_info_invalid_records_fail_closed(payload):
     result = normalize_funding_info(
