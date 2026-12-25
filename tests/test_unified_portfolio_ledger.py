@@ -135,3 +135,35 @@ def test_rejects_float_and_invalid_asset_class(tmp_path):
             "reserve-2", reservation_id="order-2",
             asset_class="equities", currency="USD", amount=10,
         )
+
+
+
+def test_fx_duplicate_remains_idempotent_after_quote_becomes_stale(tmp_path):
+    now = [100_000]
+    account = UnifiedPaperPortfolioLedger(
+        tmp_path / "portfolio.sqlite3", clock_ms=lambda: now[0],
+    )
+    kwargs = dict(
+        from_currency="USDT", to_currency="USD", debit_amount="25",
+        rate="1", fee_amount="0", quote_source="feed",
+        quote_timestamp_ms=100_000,
+    )
+    assert account.convert_fx("fx-stable", **kwargs)["status"] == "applied"
+    now[0] = 200_000
+    assert account.convert_fx("fx-stable", **kwargs)["status"] == "duplicate"
+    assert account.snapshot()["cash"]["USDT"]["balance"] == "175"
+
+
+def test_full_release_replay_is_idempotent_after_reservation_closes(tmp_path):
+    account = ledger(tmp_path)
+    account.reserve_cash(
+        "reserve-1", reservation_id="order-1",
+        asset_class="us_equity", currency="USDT", amount="40",
+    )
+    assert account.release_cash(
+        "release-all", reservation_id="order-1"
+    )["status"] == "released"
+    assert account.release_cash(
+        "release-all", reservation_id="order-1"
+    )["status"] == "duplicate"
+    assert account.snapshot()["cash"]["USDT"]["available"] == "200"
