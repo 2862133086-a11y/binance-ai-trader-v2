@@ -8,7 +8,10 @@ import math
 
 from backend.strategy.funding_rate_arbitrage import evaluate_funding_arbitrage
 from backend.trading.funding_arbitrage_paper_trader import FundingArbitragePaperTrader
-from backend.market_data.archive_activity_guard import activity_lease
+from backend.market_data.archive_activity_guard import (
+    DEFAULT_ACTIVITY_LOCK_DATABASE,
+    activity_lease,
+)
 
 
 def _valid_number(value):
@@ -188,7 +191,7 @@ def _build_funding_arbitrage_backtest_signal_from_store(
 def build_funding_arbitrage_backtest_signal_from_store(
     history_store,
     *,
-    activity_lock_database="data/archive_activity.sqlite3",
+    activity_lock_database=DEFAULT_ACTIVITY_LOCK_DATABASE,
     **kwargs,
 ):
     """在读取预测快照和结算历史期间登记跨进程研究租约。"""
