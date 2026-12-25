@@ -196,15 +196,15 @@ def summarize_trades_by_regime(
     for index, trade in enumerate(trades):
         if not isinstance(trade, dict):
             raise ValueError(f"第{index + 1}笔交易格式无效")
-        entry_index = trade.get("entry_index")
+        regime_index = trade.get(index_field)
         if (
-            isinstance(entry_index, bool)
-            or not isinstance(entry_index, int)
-            or entry_index < 0
-            or entry_index >= len(regimes)
+            isinstance(regime_index, bool)
+            or not isinstance(regime_index, int)
+            or regime_index < 0
+            or regime_index >= len(regimes)
         ):
             raise ValueError(
-                f"第{index + 1}笔交易缺少有效entry_index"
+                f"第{index + 1}笔交易缺少有效{index_field}"
             )
         net_pnl = trade.get("net_pnl")
         fees = trade.get("fees")
