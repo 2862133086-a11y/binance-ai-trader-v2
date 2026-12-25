@@ -326,7 +326,7 @@
 
 ### P1 — 策略与执行研究
 - [ ] 图表形态、通道和流动性扫荡的样本外验证与误报分析。
-- [~] aggTrade/订单簿路径联合回放、成交偏差校准和单腿风险演练：新增 `backend/backtest/joint_agg_trade_orderbook_replay.py`，将严格校验的公开 aggTrade 序列与同步 diff-depth 快照对齐；新增 `backend/backtest/fill_slippage_calibration.py`，仅使用到达中间价与模拟成交回报配对样本，按时间前70%训练、后30%验证，按交易对/市场状态/方向报告滑点、费用、含费实现短缺、延迟和验证误差，样本不足明确标记证据不足。两模块均仅研究，不自动修改撮合参数或授权交易。仍未完成真实 paper-fill 样本积累、跨状态/跨年份校准及单腿故障演练。
+- [~] aggTrade/订单簿路径联合回放、成交偏差校准和单腿风险演练：新增 `backend/backtest/joint_agg_trade_orderbook_replay.py` 联合回放；新增 `backend/backtest/fill_slippage_calibration.py`，仅使用到达中间价与模拟成交回报配对样本，按时间前70%训练、后30%验证；新增 `backend/backtest/single_leg_failure_drill.py`，对两种套利方向、任一腿失败、残留敞口、逆向冲击、费用/滑点缓冲、损失缓冲和行情陈旧进行静态压力演练，明确不自动补腿或下单。均为研究/演练工具，不授权交易。仍未完成真实 paper-fill 样本积累、跨状态/跨年份校准、故障注入到统一账本的端到端恢复演练及跨数据库原子性验证。
 - [ ] 市场事件可信来源、链上/大额成交/强平数据（仅研究用途）。
 - [ ] 资金费预测多模型比较、漂移告警和多年份分层验证。
 - [ ] 趋势顺势加仓的持久化状态机、原子成交和组合风险审计；验收前保持关闭。
@@ -744,3 +744,10 @@
 - 新增 `tests/test_fill_slippage_calibration.py` 覆盖买卖方向滑点符号、时间留出、样本不足、异常输入和重复时间戳。
 - 提交：`5b6d45b`（实现）、`91f2508`（测试）。CI run `51796804472` / `51796808260` 创建后排队，待结果确认。
 - 报告不会自动改写撮合滑点、费用或策略阈值；公开 aggTrade 估算成交不接受为真实 paper-fill 回报。单腿风险演练仍待开发。
+
+
+### 2026-12-25 单腿故障演练补充
+- 新增 `backend/backtest/single_leg_failure_drill.py`：分别演练 spot/perpetual 任一腿失败后的残留腿方向、名义敞口、逆向价格冲击损失、费用/滑点缓冲、最大单腿敞口和可用损失缓冲。
+- 行情陈旧时返回 `reconciliation_required`；敞口或损失缓冲超限时返回 `risk_limit_breached`；所有结果均明确 `automatic_hedging_enabled=false`、`order_submission_enabled=false`。
+- 新增专项测试覆盖两种套利方向、两条腿失败、陈旧行情、风险超限、零残余敞口和异常输入。
+- 提交：`69395dc`（实现）、`d13b380`（测试）。该演练是静态风险计算，不替代真实模拟撮合故障注入、统一账本恢复和跨数据库原子性验证。
