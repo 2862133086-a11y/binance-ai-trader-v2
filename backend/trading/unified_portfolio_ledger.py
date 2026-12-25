@@ -419,6 +419,62 @@ class UnifiedPaperPortfolioLedger:
             )
         return {"status": "consumed", "event_id": event_id, **payload, "paper_only": True}
 
+    def apply_cash_flow(
+        self,
+        event_id: str,
+        *,
+        asset_class: str,
+        currency: str,
+        amount: str | int | Decimal,
+        flow_type: str,
+        reference_id: str,
+    ) -> dict:
+        """Apply an audited funding, fee, or realized-PnL cash flow exactly once.
+
+        Positive amounts credit cash; negative amounts debit only unreserved cash.
+        This deliberately does not create a position or margin model.
+        """
+        event_id = _event_id(event_id)
+        if asset_class not in _ASSET_CLASSES:
+            raise ValueError("asset_class must be crypto or us_equity_perp")
+        currency = _currency(currency, "currency")
+        value = _decimal(amount, "amount")
+        if value == 0:
+            raise ValueError("cash flow amount cannot be zero")
+        if flow_type not in {"funding_income", "trading_fee", "realized_pnl", "borrow_cost"}:
+            raise ValueError("unsupported cash flow type")
+        if not isinstance(reference_id, str) or not reference_id.strip() or len(reference_id) > 128:
+            raise ValueError("reference_id is invalid")
+        reference_id = reference_id.strip()
+        request_payload = {
+            "asset_class": asset_class,
+            "currency": currency,
+            "amount": str(value),
+            "flow_type": flow_type,
+            "reference_id": reference_id,
+        }
+        with self._transaction() as db:
+            if self._existing_event_matches(db, event_id, request_payload):
+                return {"status": "duplicate", "event_id": event_id, "paper_only": True}
+            balance, reserved = self._cash_row(db, currency)
+            available = balance - reserved
+            if value < 0 and -value > available:
+                raise ValueError("cash flow debit exceeds unreserved cash")
+            new_balance = balance + value
+            if new_balance < reserved:
+                raise ValueError("cash flow would violate reserved cash invariant")
+            payload = {
+                **request_payload,
+                "balance_before": str(balance),
+                "balance_after": str(new_balance),
+            }
+            if not self._claim_event(
+                db, event_id, "cash_flow", request_payload, audit_payload=payload,
+            ):
+                return {"status": "duplicate", "event_id": event_id, "paper_only": True}
+            self._write_cash(db, currency, new_balance, reserved)
+        return {"status": "applied", "event_id": event_id, **payload, "paper_only": True}
+
     def release_cash(
         self,
         event_id: str,
