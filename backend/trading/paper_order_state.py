@@ -1471,8 +1471,10 @@ class PaperOrderStateStore:
         event_id: str,
         event_time: float | None = None,
         lease_owner_id: str | None = None,
+        unified_pyramid_ledger=None,
+        unified_pyramid_fill: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """同一SQLite事务内提交账户快照、订单FILLED状态和成交事件。"""
+        """同一SQLite事务内提交账户/订单与统一组合金字塔成交。"""
         key = self._account_key(account_key)
         payload = self._account_payload(account_state)
         if not isinstance(order_id, str) or not order_id.strip():
@@ -1485,6 +1487,27 @@ class PaperOrderStateStore:
         fill_qty = _number(filled_quantity, "filled_quantity")
         fill_price = _number(average_fill_price, "average_fill_price")
         timestamp = time.time() if event_time is None else _number(event_time, "event_time", allow_zero=True)
+        if (unified_pyramid_ledger is None) != (unified_pyramid_fill is None):
+            raise ValueError("unified_pyramid_ledger and unified_pyramid_fill must be provided together")
+        if unified_pyramid_fill is not None:
+            if not isinstance(unified_pyramid_fill, dict):
+                raise ValueError("unified_pyramid_fill must be a mapping")
+            unified_db_path = getattr(
+                getattr(unified_pyramid_ledger, "ledger", None), "database_path", None
+            )
+            if (not isinstance(unified_db_path, (str, Path))
+                    or os.path.realpath(str(unified_db_path)) != os.path.realpath(self.database_path)):
+                raise ValueError("paper order and unified pyramid ledgers must share one SQLite database")
+            try:
+                unified_quantity = float(unified_pyramid_fill.get("quantity", -1))
+                unified_price = float(unified_pyramid_fill.get("price", -1))
+            except (TypeError, ValueError):
+                raise ValueError("unified pyramid fill quantity/price invalid")
+            if (unified_pyramid_fill.get("event_id") != event_id
+                    or unified_pyramid_fill.get("fill_id") != event_id
+                    or not math.isclose(unified_quantity, fill_qty, rel_tol=1e-9, abs_tol=1e-12)
+                    or not math.isclose(unified_price, fill_price, rel_tol=1e-9, abs_tol=1e-12)):
+                raise ValueError("unified pyramid fill must match the paper fill event, quantity and price")
         digest_payload = {
             "account_key": key, "account_state": _load_strict_json(payload),
             "order_id": order_id, "filled_quantity": fill_qty,
@@ -1550,6 +1573,19 @@ class PaperOrderStateStore:
                 if timestamp < old.updated_at:
                     raise ValueError("成交事件时间早于订单更新时间")
 
+                unified_result = None
+                if unified_pyramid_fill is not None:
+                    fill_args = dict(unified_pyramid_fill)
+                    fill_args.setdefault("now_ms", int(timestamp * 1000))
+                    unified_result = unified_pyramid_ledger.apply_add_fill(
+                        db_connection=db, **fill_args,
+                    )
+                    if unified_result.get("status") != "success":
+                        raise RuntimeError(
+                            "统一组合金字塔成交未通过风控，纸面订单成交一并回滚："
+                            + str(unified_result.get("reason", unified_result.get("status")))
+                        )
+
                 new_account_version = actual_account_version + 1
                 if account is None:
                     db.execute(
@@ -1583,6 +1619,11 @@ class PaperOrderStateStore:
                     "account_version": new_account_version,
                     "order": self._from_row(updated_order),
                     "idempotent_replay": False,
+                    "unified_pyramid": (
+                        {"status": unified_result["status"],
+                         "risk_snapshot_hash": unified_result.get("risk_snapshot_hash")}
+                        if unified_result is not None else None
+                    ),
                 }
             except Exception:
                 db.rollback()
