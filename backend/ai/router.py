@@ -40,7 +40,7 @@ class ResearchProviderChain:
 
     def close(self):
         seen = set()
-        for provider in (self.primary, self.backup):
+        for provider in (self.primary, self.backup, getattr(self, "shadow_reviewer_provider", None)):
             if provider is not None and id(provider) not in seen:
                 seen.add(id(provider))
                 close = getattr(provider, "close", None)
@@ -59,6 +59,7 @@ def build_research_provider(environ=None, *, client_factory=None):
         env.get("AI_PRIMARY_PROVIDER", env.get("AI_PROVIDER", "disabled"))
     ).strip().lower()
     backup_name = str(env.get("AI_FALLBACK_PROVIDER", "")).strip().lower()
+    shadow_name = str(env.get("AI_SHADOW_PROVIDER", "")).strip().lower()
 
     def bounded(name, default, minimum, maximum, cast=float):
         try:
@@ -124,13 +125,22 @@ def build_research_provider(environ=None, *, client_factory=None):
         raise AIProviderError("AI_FALLBACK_PROVIDER必须为openai、deepseek或kimi")
     if backup_name == primary_name:
         raise AIProviderError("AI主模型和备用模型不能相同")
+    if shadow_name and shadow_name not in {"openai", "deepseek", "kimi"}:
+        raise AIProviderError("AI_SHADOW_PROVIDER必须为openai、deepseek或kimi")
+    if shadow_name and shadow_name in {primary_name, backup_name}:
+        raise AIProviderError("影子审查模型必须与主模型和备用模型不同")
 
     primary = make(primary_name)
+    backup = None
+    shadow = None
     try:
         backup = make(backup_name) if backup_name else None
+        shadow = make(shadow_name) if shadow_name else None
     except Exception:
-        primary.close()
+        for item in (primary, backup, shadow):
+            if item is not None:
+                item.close()
         raise
-    if backup is None:
-        return primary
-    return ResearchProviderChain(primary, backup)
+    chain = ResearchProviderChain(primary, backup)
+    chain.shadow_reviewer_provider = shadow
+    return chain
