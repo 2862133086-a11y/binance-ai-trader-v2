@@ -14,6 +14,7 @@ from backend.backtest.market_regime import (
     classify_market_regimes,
     summarize_trades_by_regime,
 )
+from backend.backtest.strategy_readiness import evaluate_strategy_readiness
 from backend.market_data.data_validator import validate_kline
 from backend.market_data.kline_integrity_checker import KlineIntegrityChecker
 
@@ -138,6 +139,7 @@ def run_registered_strategy_experiments(
     engine_config=None,
     minimum_folds=3,
     regime_config=None,
+    readiness_config=None,
 ):
     """对注册表中的多个不可变版本使用同一数据和切分执行样本外实验。"""
     if registry is None or not callable(getattr(registry, "get_version", None)):
@@ -249,6 +251,7 @@ def run_registered_strategy_experiments(
     run_id = uuid.uuid4().hex
     records = []
     regime_attributions = {}
+    readiness_results = {}
     for version in versions:
         name = f"version_{version}"
         metrics = _aggregate_metrics(result["experiments"][name])
@@ -259,6 +262,10 @@ def run_registered_strategy_experiments(
             {"trades": attributed_trades},
             regime_result,
             index_field="regime_index",
+        )
+        readiness = evaluate_strategy_readiness(
+            result["experiments"][name],
+            readiness_config,
         )
         comparison_summary = next(
             (
@@ -279,10 +286,12 @@ def run_registered_strategy_experiments(
             "market_regime_method": regime_summary["method"],
             "market_regime_attribution": regime_attribution,
             "market_regime_attribution_scope": "walk_forward_fold_signal_candle_trade_observations",
+            "promotion_readiness": readiness,
             "selected_strategy": None,
             "deployment_authorized": False,
         })
         regime_attributions[name] = regime_attribution
+        readiness_results[name] = readiness
         stored = registry.record_experiment(
             strategy_id,
             version,
@@ -304,6 +313,7 @@ def run_registered_strategy_experiments(
         "comparison": result["comparison"],
         "market_regime_summary": regime_summary,
         "market_regime_attribution": regime_attributions,
+        "promotion_readiness": readiness_results,
         "registry_records": records,
         "selected_strategy": None,
         "deployment_authorized": False,
