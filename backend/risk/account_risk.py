@@ -303,9 +303,14 @@ class AccountRiskManager:
             "reason": self.halt_reason or "账户权益盯市更新",
         }
 
-    def can_open(self, account_balance, now=None):
+    def can_open(self, account_balance, now=None, *, has_open_position=False):
         """检查账户是否允许开设新仓位。"""
 
+        if not isinstance(has_open_position, bool):
+            return {
+                "allowed": False,
+                "reason": "账户持仓状态无效，拒绝开仓",
+            }
         if not _valid_number(account_balance) or account_balance <= 0:
             return {
                 "allowed": False,
@@ -322,7 +327,9 @@ class AccountRiskManager:
             }
 
         if self.equity_tracking_enabled:
-            self.record_equity(balance, current_time, has_open_position=False)
+            self.record_equity(
+                balance, current_time, has_open_position=has_open_position,
+            )
         else:
             self._rollover(current_time, balance)
             self._update_halt_state()
