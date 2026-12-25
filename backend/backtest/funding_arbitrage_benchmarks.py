@@ -122,6 +122,8 @@ def compare_funding_arbitrage_to_benchmarks(
     """在相同信号区间比较资金费套利、现金和现货方向性做多。"""
     if not isinstance(signals, list) or not signals:
         raise ValueError("signals必须是非空列表")
+    if len(signals) > 20_000:
+        raise ValueError("signals超过基准比较上限")
     arbitrage = run_funding_arbitrage_backtest(
         signals,
         initial_balance=initial_balance,
