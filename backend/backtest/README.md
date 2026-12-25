@@ -200,3 +200,5 @@ python -m backend.backtest.strategy_pipeline_cli \\
 ```
 
 K线JSON必须来自已验证的历史归档；metadata至少包含market、symbol、interval。实验结束后仍需人工审查回撤、折间稳定性、费用和市场环境覆盖，再由具名审批人单独晋级。
+
+`strategy_readiness.py`为每个版本增加保守的人工复核门槛：默认至少6个样本外折、30笔交易、60%的折盈利、盈利因子不低于1.2、最差折回撤不超过10%、中位折收益非负、最差折亏损不超过5%，且任何一折破产都会直接阻断。可通过CLI的`--readiness-config-json`调整研究门槛。达到门槛只会标记`ready_for_manual_review`，不触发`StrategyRegistry.promote`，不自动选策略、不部署，也不代表未来收益保证。默认门槛是初始筛查参数，仍需用独立历史样本校准。
