@@ -549,16 +549,16 @@ class FundingArbitrageOrderStateMachine:
         received_at_ms,
         reason="late_fill_reconciled_after_cancel_ack",
     ):
-        """仅接纳发生于撤单确认时刻之前、但在本地之后才收到的累计成交回报。
+        """接纳发生于撤单请求/确认之前、但本地乱序收到的累计成交回报。
 
-        这不是对撤单后的新成交放行；事件交易所时间必须不晚于撤单确认时间。
+        这不是对撤单之后新成交的放行；交易所事件时间必须不晚于当前撤单状态事件。
         """
         with self._lock:
             if not isinstance(leg, str) or leg not in self.legs:
                 return {"status": "rejected", "reason": "未知套利腿"}
             current = self.legs[leg]
-            if current["status"] != "CANCELLED":
-                return {"status": "rejected", "reason": "迟到成交对账仅适用于已确认撤单的订单腿"}
+            if current["status"] not in {"CANCEL_PENDING", "CANCELLED"}:
+                return {"status": "rejected", "reason": "迟到成交对账仅适用于撤单请求中或已确认撤单的订单腿"}
             cancel_ack_timestamp = current.get("updated_at_ms")
             if (
                 isinstance(cancel_ack_timestamp, bool)
@@ -569,7 +569,7 @@ class FundingArbitrageOrderStateMachine:
                 or exchange_timestamp_ms < self.created_at_ms
                 or exchange_timestamp_ms > cancel_ack_timestamp
             ):
-                return {"status": "rejected", "reason": "迟到成交的交易所时间必须位于撤单确认之前"}
+                return {"status": "rejected", "reason": "迟到成交的交易所时间必须位于当前撤单状态事件之前"}
             last_received = current.get("last_received_at_ms")
             if last_received is None:
                 last_received = cancel_ack_timestamp
@@ -601,7 +601,9 @@ class FundingArbitrageOrderStateMachine:
             previous_events = copy.deepcopy(self.events)
             previous_execution = copy.deepcopy(self.execution)
             next_status = (
-                "FILLED" if filled_quantity == current["quantity"] else "CANCELLED"
+                "FILLED"
+                if filled_quantity == current["quantity"]
+                else current["status"]
             )
             current.update({
                 "status": next_status,
