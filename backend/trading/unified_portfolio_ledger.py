@@ -810,6 +810,46 @@ class UnifiedPaperPortfolioLedger:
                 "FROM portfolio_fills f LEFT JOIN portfolio_events e ON e.event_id=f.event_id "
                 "ORDER BY f.created_at_ms,f.fill_id"
             ).fetchall()
+            cash_flow_rows = db.execute(
+                "SELECT event_id,payload_json FROM portfolio_events "
+                "WHERE event_type='cash_flow' ORDER BY created_at_ms,event_id"
+            ).fetchall()
+
+            # Cash-flow events are immutable but may have been imported from
+            # older schemas or written by external adapters. Validate their
+            # canonical business fields before treating the ledger as healthy.
+            allowed_flow_types = {
+                "funding_income", "trading_fee", "realized_pnl", "borrow_cost",
+            }
+            for row in cash_flow_rows:
+                event_id = row["event_id"]
+                try:
+                    payload = json.loads(row["payload_json"])
+                    if not isinstance(payload, dict):
+                        raise ValueError("cash flow payload must be an object")
+                    if payload.get("asset_class") not in _ASSET_CLASSES:
+                        raise ValueError("invalid asset class")
+                    currency = payload.get("currency")
+                    if not isinstance(currency, str) or not currency or currency != currency.upper():
+                        raise ValueError("invalid currency")
+                    amount = Decimal(payload.get("amount"))
+                    if not amount.is_finite() or amount == 0:
+                        raise ValueError("invalid amount")
+                    if payload.get("flow_type") not in allowed_flow_types:
+                        raise ValueError("invalid flow type")
+                    reference_id = payload.get("reference_id")
+                    if not isinstance(reference_id, str) or not reference_id.strip() or len(reference_id) > 128:
+                        raise ValueError("invalid reference")
+                    for field_name in ("order_id", "position_id"):
+                        if field_name in payload:
+                            reference = payload[field_name]
+                            if not isinstance(reference, str) or not reference.strip() or len(reference) > 128:
+                                raise ValueError(f"invalid {field_name}")
+                except (ValueError, TypeError, KeyError, InvalidOperation, json.JSONDecodeError):
+                    issues.append({
+                        "code": "cash_flow_event_payload_invalid",
+                        "reference": event_id,
+                    })
 
             reserved_by_currency = defaultdict(Decimal)
             reservations_by_id = {}
