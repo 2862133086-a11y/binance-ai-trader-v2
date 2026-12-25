@@ -2,6 +2,8 @@
 import httpx
 import pytest
 
+from backend.ai.kimi_provider import KimiConfig, KimiResearchProvider, MOONSHOT_CHAT_URL
+
 from backend.ai.provider import AIProviderError
 from backend.ai.deepseek_provider import (
     DEEPSEEK_CHAT_URL,
@@ -108,3 +110,57 @@ def test_deepseek_factory_uses_same_bounded_configuration():
         build_research_provider({**base, "AI_MAX_OUTPUT_TOKENS": "0"})
     with pytest.raises(AIProviderError, match="AI_MAX_INPUT_CHARACTERS"):
         build_research_provider({**base, "AI_MAX_INPUT_CHARACTERS": "bad"})
+
+
+
+def test_kimi_uses_fixed_endpoint_and_research_only_payload():
+    seen = {}
+
+    def handler(request):
+        seen["url"] = str(request.url)
+        seen["auth"] = request.headers["Authorization"]
+        seen["payload"] = request.read().decode()
+        return httpx.Response(200, json={
+            "model": "kimi-k3.1-pro",
+            "choices": [{"message": {"content": "Kimi研究结果"}}],
+            "usage": {"prompt_tokens": 20, "completion_tokens": 10, "total_tokens": 30},
+        })
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    provider = KimiResearchProvider(
+        KimiConfig("kimi-test-key", "kimi-k3.1-pro"),
+        client=client,
+    )
+    result = provider.analyze("只分析脱敏证据")
+    assert seen["url"] == MOONSHOT_CHAT_URL
+    assert seen["auth"] == "Bearer kimi-test-key"
+    assert '"tools"' not in seen["payload"]
+    assert '"stream":false' in seen["payload"]
+    assert result["provider"] == "kimi"
+    assert result["usage"]["total_tokens"] == 30
+    assert result["research_only"] is True
+    assert result["trading_authorized"] is False
+    assert result["automatic_strategy_update"] is False
+    provider.close()
+
+
+def test_factory_builds_kimi_provider_with_default_model():
+    provider = build_research_provider({
+        "AI_ENABLED": "true",
+        "AI_PRIMARY_PROVIDER": "kimi",
+        "MOONSHOT_API_KEY": "kimi-test-key",
+    })
+    assert isinstance(provider, KimiResearchProvider)
+    assert provider._config.model == "kimi-k3.1-pro"
+    provider.close()
+
+
+def test_kimi_does_not_fail_over_on_auth_error():
+    class Primary:
+        def analyze(self, prompt):
+            raise AIProviderError("HTTP 401", retryable=False)
+    class Backup:
+        def analyze(self, prompt):
+            pytest.fail("backup must not be called")
+    with pytest.raises(AIProviderError):
+        ResearchProviderChain(Primary(), Backup()).analyze("research")
