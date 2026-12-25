@@ -325,3 +325,31 @@ def test_retention_cli_refuses_to_clean_when_cross_process_activity_is_registere
     output = capsys.readouterr().out
     assert '"status": "blocked"' in output
     assert "活动回测/研究任务" in output
+
+
+
+def test_archive_activity_coordination_systemd_templates_share_database_and_group():
+    from pathlib import Path
+
+    services = [
+        "binance-market-data-retention.service",
+        "binance-funding-history-retention.service",
+        "binance-borrow-history-retention.service",
+        "binance-funding-research.service",
+        "binance-paper-api.service",
+        "binance-paper-runtime.service",
+    ]
+    expected = "Environment=ARCHIVE_ACTIVITY_LOCK_DATABASE=/var/lib/binance-archive-coordination/archive_activity.sqlite3"
+    for name in services:
+        content = Path("deploy/systemd", name).read_text(encoding="utf-8")
+        assert expected in content
+        assert "SupplementaryGroups=binance-archive-coordination" in content
+        assert "/var/lib/binance-archive-coordination" in next(
+            line for line in content.splitlines() if line.startswith("ReadWritePaths=")
+        )
+
+    setup = Path("deploy/setup_archive_coordination.sh").read_text(encoding="utf-8")
+    assert "binance-market-archive" in setup
+    assert "binance-funding-archive" in setup
+    assert "binance-trader" in setup
+    assert "binance-funding-research" in setup
