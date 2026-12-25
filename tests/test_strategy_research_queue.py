@@ -157,6 +157,7 @@ def test_human_approval_claim_and_completion_never_promote_or_deploy(tmp_path):
             "experiment_ids": ["experiment-1"],
             "automatic_strategy_update": False,
             "deployment_authorized": False,
+            "strategy_promotion_authorized": False,
         },
     )
 
@@ -248,6 +249,7 @@ def test_rejects_completed_result_for_different_dataset_or_auto_promotion(tmp_pa
                 "experiment_ids": ["exp"],
                 "automatic_strategy_update": False,
                 "deployment_authorized": False,
+            "strategy_promotion_authorized": False,
             },
         )
     with pytest.raises(ValueError, match="自动策略更新"):
@@ -264,6 +266,7 @@ def test_rejects_completed_result_for_different_dataset_or_auto_promotion(tmp_pa
                 "experiment_ids": ["exp"],
                 "automatic_strategy_update": True,
                 "deployment_authorized": False,
+            "strategy_promotion_authorized": False,
             },
         )
 
