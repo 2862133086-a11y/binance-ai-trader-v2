@@ -156,6 +156,7 @@ def create_app(
     research_queue=None,
     strategy_registry=None,
     research_dataset_store=None,
+    equity_market_data_provider=None,
     allowed_hosts=None,
     cors_origins=None,
     rate_limit_requests_per_window=120,
@@ -403,6 +404,25 @@ def create_app(
         if not isinstance(status, dict):
             raise HTTPException(status_code=503, detail="运行状态源返回格式无效")
         return status
+
+    @app.get("/api/v1/equities/quotes")
+    def equity_quotes(
+        symbols: str = "SPY,QQQ,DIA,IWM,TLT,GLD,USO,XLF,XLK,NVDA,AAPL,MSFT,AMZN,META,TSLA",
+        _authenticated=Depends(require_read_access),
+    ):
+        if equity_market_data_provider is None:
+            raise HTTPException(status_code=503, detail="美股行情数据源未配置")
+        if not isinstance(symbols, str) or not symbols or len(symbols) > 512:
+            raise HTTPException(status_code=422, detail="美股代码参数无效")
+        requested = [item.strip().upper() for item in symbols.split(",")]
+        if not 1 <= len(requested) <= 30 or len(set(requested)) != len(requested):
+            raise HTTPException(status_code=422, detail="美股代码数量必须为1到30且不能重复")
+        try:
+            return equity_market_data_provider.get_latest_quotes(requested)
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from None
+        except Exception:
+            raise HTTPException(status_code=502, detail="美股行情暂不可用；未使用旧行情替代") from None
 
     @app.get("/api/v1/market-data/health")
     def market_data_health(
