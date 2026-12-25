@@ -1,4 +1,4 @@
-# Unified multi-asset paper portfolio
+# Unified crypto and Binance equity-perpetual paper portfolio
 
 ## Status and hard boundary
 
@@ -7,9 +7,9 @@ This document defines the required architecture; it is not evidence that the led
 ## One account, one portfolio
 
 - There is exactly one paper account identity and one consolidated portfolio NAV.
-- Crypto and US equities are asset classes inside that account, not separate accounts.
+- Crypto and currently listed Binance TradFi US-equity perpetuals are asset classes inside that account, not separate accounts.
 - The initial simulated capital remains exactly 200 USDT. Do not create a second USD-funded equity account or fabricate additional starting capital.
-- Positions, orders, fills, fees, corporate actions and execution state must carry an explicit `asset_class` (`crypto` or `us_equity`), symbol/instrument identity, quote currency and market-specific metadata.
+- Positions, orders, fills, fees, corporate actions and execution state must carry an explicit `asset_class` (`crypto` or `us_equity_perp`), symbol/instrument identity, quote currency and market-specific metadata.
 - Market-specific execution engines and rule sets remain separate; the account, capital pool, NAV, drawdown and portfolio risk budget remain shared.
 
 ## Currency cash sub-ledgers and FX
@@ -32,9 +32,9 @@ This document defines the required architecture; it is not evidence that the led
 
 ## Market-specific separation
 
-Crypto and US equities retain separate calendars, price/quantity precision, lot rules, fees, funding/borrow costs, halts, order types, fill simulation, settlement and risk checks. A shared account must not cause market rules to be mixed.
+Crypto and Binance equity perpetuals retain their own contract metadata, precision, tick/quantity rules, trading-session and off-hours pricing behavior, funding schedule, fees, margin tiers, mark/index price rules, liquidation model, order types, fill simulation and risk checks. A shared account must not cause market rules to be mixed.
 
-US-equity paper orders remain disabled until the unified multi-currency ledger, atomic reservations, FX valuation, US trading calendar/session handling, corporate actions, buying-power/margin model, stock fill/fee simulator, gap-risk controls and recovery tests are implemented and accepted. Equity short selling remains disabled until borrow availability/cost/recall and applicable short-sale restrictions are modeled.
+Binance equity-perpetual paper orders remain disabled until the unified ledger, atomic reservations, contract metadata discovery, TradFi mark/index/off-hours pricing, funding settlement, margin tiers, maintenance margin, liquidation and gap-risk models, fill/fee simulator and recovery tests are implemented and accepted. Both long and short exposure use the same derivatives margin/risk engine; no stock-borrow model is substituted.
 
 ## Acceptance criteria
 
@@ -48,13 +48,17 @@ US-equity paper orders remain disabled until the unified multi-currency ledger, 
 8. All tests use local simulated funds; no broker/trading API or live order path is introduced.
 
 
-## Binance bStocks research and mainland compliance boundary
+## Binance listed US-equity perpetual scope
 
-- The user's intended instrument is Binance-listed bStocks tokenized securities, not direct US shares or a conventional stock-brokerage account.
-- Model bStocks separately as `asset_class=tokenized_equity` and `instrument_type=bstocks_tokenized_security`; preserve underlying ticker, token ticker, issuer, quote currency, custody/backing disclosures, chain/contract identifier where applicable, 24/7 spot-market semantics, corporate actions, liquidity, issuer and smart-contract risks, and jurisdiction eligibility.
-- bStocks are not direct ownership of the underlying shares and do not grant ordinary shareholder voting rights. Never display them as ordinary US-equity holdings.
-- The user has stated they are in mainland China. Mainland regulatory notices maintain prohibitions on virtual-currency-related business and restrict unauthorized real-world-asset tokenization activities. This project must not provide bStocks live connectivity, order routing, real-fund operations, or mechanisms to evade geographic or regulatory restrictions for this user context.
-- Do not request, store or use credentials capable of buying, selling, converting, minting, redeeming or transferring bStocks. Do not add VPN, identity/location masking, account migration or other eligibility-evasion features.
-- Any retained bStocks research view must be offline-only: user-supplied historical samples, public research materials, or clearly synthetic data. Local simulated fills must be labelled research simulation and must not connect to a Binance account or imply mainland live-trading availability.
-- A separate ordinary-US-equity reference-data research module may use independently lawful public market data, but must be tagged `us_equity_reference` and must not be presented as bStocks quotes or a live mainland trading route.
-- Legacy Alpaca adapter code is not a bStocks price source and must not be used to infer or fabricate bStocks token prices.
+- bStocks are explicitly out of scope. The only equity instruments in scope are individual-stock perpetual contracts that Binance has officially launched and currently marks as tradable in the user's eligible Binance Futures/TradFi product catalog.
+- Exclude unlaunched contracts, Pre-IPO contracts, tokenized-stock spot products, stock spot/brokerage products, ETF/index/commodity/FX contracts, and any other product that is not an officially listed individual-stock perpetual, unless the user changes scope.
+- Model these as Binance TradFi equity perpetual derivatives, not ownership of the underlying shares. Suggested identifiers: asset_class=us_equity_perp and instrument_type=binance_tradfi_equity_perpetual. Store the Binance symbol, underlying issuer/ticker, settlement asset, contract metadata version, funding schedule, price filters, trading status, index/mark price sources and regional eligibility state.
+- Discover and refresh the eligible symbol universe from Binance's official TradFi product catalog and supported official API metadata. Historical launch announcements are examples, not a complete live whitelist. Never infer that an old symbol remains tradable; unknown, suspended, delisted, inaccessible or incomplete instruments fail closed.
+- Do not use the bStocks connector, Binance Stocks /sapi/v1/equity/* endpoints, Alpaca stock quotes, or ordinary equity reference prices as substitutes for Binance TradFi perpetual market data.
+- Model Binance-specific index/mark pricing, off-hours EWMA/price limits, funding settlements, fees, tick/quantity/notional filters, liquidity, price bands, margin tiers, maintenance margin, liquidation and gap risk. If any contract-specific rule is unknown, block risk-increasing simulated orders.
+- Equity-perpetual collateral and P&L settle in USDT as specified by the contract; post every margin reservation, fill, fee, funding payment, realized/unrealized P&L and release into the single unified account ledger. Do not create a second equity account or fabricate USD cash.
+- Preserve the user's maximum 3x simulated leverage ceiling for equity perps; 3x is a hard cap, not a target. Actual leverage is lower or zero when stop distance, volatility, liquidity, margin coverage, liquidation stress or portfolio risk budget requires it.
+- Keep equity perps mutually exclusive with altcoin exposure at the unified-account transaction/locking layer. All assets share one account NAV, capital pool, drawdown controls, pause state and portfolio risk budget.
+- Structural stops remain based on confirmed support/resistance, with ATR only as an outside buffer. Include funding, fees, slippage and off-hours gaps in risk sizing. Keep automatic equity-perpetual paper execution disabled until the full contract-specific margin/liquidation and execution model is implemented and accepted.
+- The project remains paper-only: public market data and contract metadata may be read, but no real Binance private-account connection, trading permission API key, live order, or real-fund transfer is allowed. Product availability must be checked against the account's verified location and applicable rules; do not implement location masking or eligibility evasion.
+- Legacy Alpaca adapter code may remain as a separate historical research adapter, but it is not a source for Binance equity-perpetual prices, index prices or mark prices.
