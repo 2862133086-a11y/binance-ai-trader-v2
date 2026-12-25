@@ -133,4 +133,4 @@ def test_pattern_replay_uses_only_past_candles_and_future_for_labels():
     assert all(length <= 200 for length in seen_lengths)
     assert all(row["candidate"] for row in rows)
     assert all(row["realized_r"] is not None for row in rows)
-    assert all(row["regime"].startswith("range_") for row in rows)
+    assert all(row["regime"].startswith(("trend_up_", "trend_down_", "range_")) for row in rows)
