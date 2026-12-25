@@ -257,3 +257,48 @@ def test_arbitrage_reservation_fails_closed_when_ledger_audit_raises(tmp_path, m
             event_id="audit-error-reserve", reservation_id="audit-error-order", amount="10",
         )
     assert bridge.snapshot()["cash"]["USDT"]["available"] == "200"
+
+
+
+def test_restart_recovery_lists_all_nonterminal_pairs_in_creation_order(tmp_path):
+    bridge = make_bridge(tmp_path)
+    for suffix in ("a", "b"):
+        bridge.reserve_entry(
+            event_id=f"list-reserve-{suffix}",
+            reservation_id=f"list-order-{suffix}",
+            amount="30",
+        )
+        bridge.create_pair(
+            event_id=f"list-create-{suffix}",
+            pair_id=f"list-pair-{suffix}",
+            reservation_id=f"list-order-{suffix}",
+            symbol="BTCUSDT",
+        )
+    bridge.record_leg_fill(
+        event_id="list-fill-a",
+        pair_id="list-pair-a",
+        leg="spot",
+        fill_id="list-fill-a-id",
+        notional="10",
+        cash_consumption="8",
+    )
+
+    restarted = FundingArbitrageUnifiedLedger(
+        UnifiedPaperPortfolioLedger(tmp_path / "unified.sqlite3")
+    )
+    recovered = restarted.list_open_pairs(limit=10)
+    assert [pair["pair_id"] for pair in recovered] == ["list-pair-a", "list-pair-b"]
+    assert recovered[0]["status"] == "opening"
+    assert recovered[0]["spot_filled"] == "10"
+    assert recovered[0]["reservation"]["remaining"] == "22"
+    assert recovered[1]["status"] == "opening"
+    assert recovered[1]["spot_filled"] == "0"
+    assert all(pair["paper_only"] is True for pair in recovered)
+
+
+def test_restart_recovery_pair_list_validates_limit(tmp_path):
+    bridge = make_bridge(tmp_path)
+    with pytest.raises(ValueError, match="limit"):
+        bridge.list_open_pairs(limit=0)
+    with pytest.raises(ValueError, match="limit"):
+        bridge.list_open_pairs(limit=True)
