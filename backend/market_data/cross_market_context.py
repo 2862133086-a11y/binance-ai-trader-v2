@@ -49,7 +49,6 @@ def compare_synchronized_markets(
     *,
     window=60,
     minimum_observations=20,
-    max_timestamp_skew_ms=0,
 ):
     """Compare exact-time aligned close-to-close log returns.
 
@@ -62,8 +61,6 @@ def compare_synchronized_markets(
     if (isinstance(minimum_observations, bool) or not isinstance(minimum_observations, int)
             or not 3 <= minimum_observations <= window):
         raise ValueError("minimum_observations必须在3到window之间")
-    if isinstance(max_timestamp_skew_ms, bool) or not isinstance(max_timestamp_skew_ms, int) or max_timestamp_skew_ms < 0:
-        raise ValueError("max_timestamp_skew_ms必须是非负整数")
     crypto = _series_map(crypto_bars, "加密市场")
     equity = _series_map(equity_bars, "美股市场")
     if len(crypto) < 2 or len(equity) < 2:
@@ -112,7 +109,7 @@ def compare_synchronized_markets(
         "matched_observations": len(common),
         "start_timestamp_ms": common[0],
         "end_timestamp_ms": common[-1],
-        "latest_sample_gap_ms": latest_skew,
+        "matched_bar_interval_ms": latest_skew,
         "return_correlation": correlation,
         "crypto_realized_volatility": crypto_vol,
         "equity_realized_volatility": equity_vol,
