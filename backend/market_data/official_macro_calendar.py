@@ -69,6 +69,8 @@ def _parse_ics_datetime(value, params):
 def parse_ics_events(text, *, source_id, fetched_at_ms):
     if source_id not in {"bls", "bea"} or not isinstance(text, str):
         raise ValueError("unsupported ICS source")
+    if "BEGIN:VCALENDAR" not in text or "END:VCALENDAR" not in text:
+        raise ValueError("official ICS feed envelope is missing")
     unfolded = re.sub(r"\r?\n[ \t]", "", text)
     blocks = re.findall(r"BEGIN:VEVENT\s*(.*?)\s*END:VEVENT", unfolded, re.S)
     events = []
@@ -160,6 +162,8 @@ def parse_fomc_calendar_html(html, *, start_ms, end_ms, published_at_ms):
     if not isinstance(html, str) or len(html) > MAX_FEED_BYTES:
         raise ValueError("FOMC calendar HTML is invalid or oversized")
     text = re.sub(r"<[^>]+>", " ", html)
+    if "Federal Open Market Committee" not in text or "Meeting calendars" not in text:
+        raise ValueError("official FOMC calendar marker is missing")
     text = re.sub(r"\s+", " ", text)
     text = text.replace("&ndash;", "-").replace("&mdash;", "-")
     month_names = (
