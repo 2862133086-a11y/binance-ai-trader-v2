@@ -1,0 +1,181 @@
+"""公开 USD-M aggTrade 长期 SQLite 归档；保留 ID 跳号证据，不伪造连续性。"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+from backend.trading.agg_trade_queue_replay import validate_agg_trade_batch
+
+_MAX_BATCH = 10_000
+
+
+class AggTradeArchiveStore:
+    """按交易对和聚合成交ID幂等保存公开成交事件。"""
+
+    def __init__(self, database_path="data/market_history.sqlite3"):
+        if not isinstance(database_path, (str, Path)) or not str(database_path).strip():
+            raise ValueError("database_path不能为空")
+        self.database_path = str(Path(database_path).expanduser())
+        Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
+        with self._connect() as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS archived_agg_trades (
+                    symbol TEXT NOT NULL,
+                    trade_id INTEGER NOT NULL,
+                    timestamp_ms INTEGER NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    payload_sha256 TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    archived_at REAL NOT NULL,
+                    gap_before INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY(symbol, trade_id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_archived_agg_trades_time
+                    ON archived_agg_trades(symbol, timestamp_ms, trade_id);
+            """)
+
+    @contextmanager
+    def _connect(self):
+        db = sqlite3.connect(self.database_path, timeout=10.0, isolation_level=None)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA busy_timeout=10000")
+        try:
+            yield db
+        finally:
+            db.close()
+
+    @staticmethod
+    def _raw_event(item):
+        return {
+            "s": item["symbol"], "a": item["trade_id"],
+            "T": item["timestamp_ms"], "p": str(item["price"]),
+            "q": str(item["quantity"]), "m": item["buyer_is_maker"],
+        }
+
+    def latest_trade_id(self, symbol):
+        if not isinstance(symbol, str) or not symbol.strip().isalnum():
+            raise ValueError("symbol无效")
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT MAX(trade_id) AS latest FROM archived_agg_trades WHERE symbol=?",
+                (symbol.strip().upper(),),
+            ).fetchone()
+        return row["latest"] if row and row["latest"] is not None else None
+
+    def append_events(self, events, *, expected_symbol=None, source="binance_public_aggTrade"):
+        if not isinstance(events, (list, tuple)) or not 1 <= len(events) <= _MAX_BATCH:
+            raise ValueError("events必须是1到10000条的非空列表")
+        if not isinstance(source, str) or not source.strip() or len(source) > 128:
+            raise ValueError("source无效")
+        batch = validate_agg_trade_batch(events, expected_symbol=expected_symbol)
+        symbol = batch[0]["symbol"]
+        now = time.time()
+        prepared = []
+        for item in batch:
+            payload = json.dumps({
+                "symbol": item["symbol"], "trade_id": item["trade_id"],
+                "timestamp_ms": item["timestamp_ms"], "price": str(item["price"]),
+                "quantity": str(item["quantity"]),
+                "buyer_is_maker": item["buyer_is_maker"],
+            }, sort_keys=True, separators=(",", ":"), allow_nan=False)
+            prepared.append((
+                item["trade_id"], item["timestamp_ms"], payload,
+                hashlib.sha256(payload.encode("utf-8")).hexdigest(),
+            ))
+
+        inserted = duplicates = gaps = 0
+        gap_ranges = []
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            previous = db.execute(
+                "SELECT MAX(trade_id) AS latest FROM archived_agg_trades WHERE symbol=?",
+                (symbol,),
+            ).fetchone()["latest"]
+            for trade_id, timestamp_ms, payload, digest in prepared:
+                existing = db.execute(
+                    "SELECT payload_sha256 FROM archived_agg_trades WHERE symbol=? AND trade_id=?",
+                    (symbol, trade_id),
+                ).fetchone()
+                if existing is not None:
+                    if existing["payload_sha256"] != digest:
+                        raise ValueError(f"历史聚合成交内容冲突：{symbol}/{trade_id}")
+                    duplicates += 1
+                    continue
+                gap_before = int(previous is not None and trade_id > previous + 1)
+                if gap_before:
+                    gaps += 1
+                    if len(gap_ranges) < 100:
+                        gap_ranges.append([previous, trade_id])
+                db.execute(
+                    """INSERT INTO archived_agg_trades
+                       (symbol, trade_id, timestamp_ms, payload_json,
+                        payload_sha256, source, archived_at, gap_before)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (symbol, trade_id, timestamp_ms, payload, digest, source, now, gap_before),
+                )
+                inserted += 1
+                previous = trade_id
+            db.commit()
+        return {
+            "status": "success", "symbol": symbol, "inserted": inserted,
+            "duplicates": duplicates, "id_gap_count": gaps,
+            "id_gap_ranges": gap_ranges,
+            "id_sequence_contiguous": gaps == 0,
+            "first_trade_id": batch[0]["trade_id"],
+            "last_trade_id": batch[-1]["trade_id"],
+            "latest_trade_id": self.latest_trade_id(symbol),
+        }
+
+    def query_events(self, symbol, *, start_time_ms=None, end_time_ms=None, limit=10_000):
+        if not isinstance(symbol, str) or not symbol.strip().isalnum():
+            raise ValueError("symbol无效")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= _MAX_BATCH:
+            raise ValueError("limit必须在1到10000之间")
+        for name, value in (("start_time_ms", start_time_ms), ("end_time_ms", end_time_ms)):
+            if value is not None and (
+                isinstance(value, bool) or not isinstance(value, int) or value < 0
+            ):
+                raise ValueError(f"{name}必须是非负毫秒整数")
+        if start_time_ms is not None and end_time_ms is not None and start_time_ms > end_time_ms:
+            raise ValueError("start_time_ms不能晚于end_time_ms")
+        clauses = ["symbol=?"]
+        params = [symbol.strip().upper()]
+        if start_time_ms is not None:
+            clauses.append("timestamp_ms>=?")
+            params.append(start_time_ms)
+        if end_time_ms is not None:
+            clauses.append("timestamp_ms<=?")
+            params.append(end_time_ms)
+        params.append(limit)
+        with self._connect() as db:
+            rows = db.execute(
+                f"""SELECT payload_json, gap_before FROM archived_agg_trades
+                    WHERE {' AND '.join(clauses)}
+                    ORDER BY trade_id LIMIT ?""", params,
+            ).fetchall()
+        return [
+            {**json.loads(row["payload_json"]), "gap_before": bool(row["gap_before"])}
+            for row in rows
+        ]
+
+    def verify_integrity(self):
+        checked = 0
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT symbol, trade_id, payload_json, payload_sha256 FROM archived_agg_trades"
+            ).fetchall()
+            for row in rows:
+                digest = hashlib.sha256(row["payload_json"].encode("utf-8")).hexdigest()
+                if digest != row["payload_sha256"]:
+                    return {"valid": False, "checked": checked, "reason": "SHA-256不匹配"}
+                payload = json.loads(row["payload_json"])
+                if payload.get("symbol") != row["symbol"] or payload.get("trade_id") != row["trade_id"]:
+                    return {"valid": False, "checked": checked, "reason": "主键与内容不一致"}
+                checked += 1
+        return {"valid": True, "checked": checked}
