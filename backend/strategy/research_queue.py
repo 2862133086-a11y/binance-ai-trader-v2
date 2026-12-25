@@ -478,6 +478,8 @@ class StrategyResearchQueue:
                 raise ValueError("研究结果必须显式禁止自动策略更新")
             if result.get("deployment_authorized") is not False:
                 raise ValueError("研究结果必须显式禁止部署")
+            if result.get("strategy_promotion_authorized") is not False:
+                raise ValueError("研究结果必须显式禁止策略晋级")
             db.execute(
                 """UPDATE strategy_research_jobs
                    SET status='completed', result_json=?, worker_id=NULL,
@@ -493,6 +495,7 @@ class StrategyResearchQueue:
                     "result_sha256": _digest(result_json),
                     "automatic_strategy_update": False,
                     "deployment_authorized": False,
+                    "strategy_promotion_authorized": False,
                 },
                 now,
             )
