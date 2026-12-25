@@ -174,6 +174,11 @@ def run_funding_arbitrage_walk_forward_sensitivity(
             candidate_universe_ids,
             dataset_sha256=candidate_universe_dataset_sha256,
         )
+        if any(
+            item != item.strip().upper()
+            for item in candidate_universe_ids
+        ):
+            raise ValueError("候选交易对ID必须使用规范化大写格式")
         if not set(signal_symbols).issubset(set(candidate_universe_ids)):
             raise ValueError("信号交易对不属于冻结候选池")
     elif require_candidate_universe:
