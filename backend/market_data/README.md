@@ -9,6 +9,7 @@
 ## 二、当前文件结构
 
 - `binance_public.py`：币安现货公开行情接口。
+- `alpaca_stocks.py`：Alpaca美股公开行情REST/WebSocket适配器（仅行情，不调用券商交易接口）。
 - `binance_futures.py`：币安 USDT 永续合约公开价格、订单簿深度、24小时市场统计、未平仓量和资金费率接口。
 - `binance_websocket.py`：WebSocket 实时行情接收、断线重连和异常行情处理。
 - `binance_agg_trade_history.py`：通过币安公开接口有界分页获取永续合约历史聚合成交，并校验成交ID连续性。
@@ -38,6 +39,14 @@ client = BinanceFuturesWebSocket(on_gap=handle_gap)
 ```
 
 REST 查询失败或返回交易对/时间戳无效时，该币种会继续保持隔离，直到下一次成功恢复。
+
+## 美股公开行情（独立资产类别）
+
+美股行情接入说明见 [US_EQUITIES.md](US_EQUITIES.md)。当前提供Alpaca Market Data API的最新成交、最新报价、历史K线及WebSocket成交/报价/分钟K线事件。默认使用IEX数据源；IEX是单一交易所数据，不能代表全美股市场成交量或完整盘口。SIP全市场综合行情需要对应订阅权限。行情统一标记为`asset_class=us_equity`，并记录交易所事件时间、本地接收时间和feed来源。
+
+FastAPI只读端点`GET /api/v1/equities/quotes`和React控制台美股观察表已接入。服务端需要配置`ALPACA_API_KEY`、`ALPACA_SECRET_KEY`及可选`ALPACA_STOCK_FEED`；凭据不得放在浏览器。未配置数据源时端点返回503，不伪造报价。
+
+**当前边界：** 这一步只完成行情接入和跨市场观察，不等于美股模拟交易已经完成。美股需要独立USD账本、交易日历/盘前盘后、停牌、公司行动、股数/零股、报价单位、佣金/监管费用、做空借券与限制、股票订单簿成交模拟等专用模型。完成这些并通过测试前，不允许美股自动模拟开仓，更不会接入券商真实下单。
 
 ## 三、已实现的基础功能
 
