@@ -9,6 +9,10 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from backend.market_data.archive_activity_guard import (
+    DEFAULT_ACTIVITY_LOCK_DATABASE,
+    activity_lease,
+)
 from backend.market_data.kline_archive import KlineArchiveStore
 from backend.market_data.kline_provider import (
     BinanceKlineProvider,
@@ -142,7 +146,7 @@ class KlineArchiveScheduler:
         self.clock = clock or (lambda: int(time.time() * 1000))
         self.stop_event = threading.Event()
 
-    def run_once(self):
+    def _run_once(self):
         now_ms = self.clock()
         if isinstance(now_ms, bool) or not isinstance(now_ms, int) or now_ms < 0:
             raise ValueError("归档运行时钟必须返回非负毫秒整数")
@@ -245,6 +249,13 @@ class KlineArchiveScheduler:
             "reports": reports,
             "integrity": self.store.verify_integrity(),
         }
+
+    def run_once(self):
+        with activity_lease(
+            DEFAULT_ACTIVITY_LOCK_DATABASE,
+            "kline-archive-cycle",
+        ):
+            return self._run_once()
 
     def run_forever(self, *, max_cycles=None):
         if max_cycles is not None and (
