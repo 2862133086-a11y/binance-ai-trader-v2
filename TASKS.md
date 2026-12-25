@@ -329,7 +329,7 @@
 - [~] aggTrade/订单簿路径联合回放、成交偏差校准和单腿风险演练：新增 `backend/backtest/joint_agg_trade_orderbook_replay.py` 联合回放；新增 `backend/backtest/fill_slippage_calibration.py`，仅使用到达中间价与模拟成交回报配对样本，按时间前70%训练、后30%验证；新增 `backend/backtest/single_leg_failure_drill.py`，对两种套利方向、任一腿失败、残留敞口、逆向冲击、费用/滑点缓冲、损失缓冲和行情陈旧进行静态压力演练，明确不自动补腿或下单。均为研究/演练工具，不授权交易。仍未完成真实 paper-fill 样本积累、跨状态/跨年份校准、故障注入到统一账本的端到端恢复演练及跨数据库原子性验证。
 - [~] 市场事件可信来源、链上/大额成交/强平数据（仅研究用途）：现有官方事件来源白名单、Binance aggTrade/forceOrder研究采集与独立流量评估；新增 `backend/market_data/research_observation_normalizer.py`，统一大额成交、强平、Etherscan链上交易记录的来源域名、事件/观测时间、金额、置信度、交易哈希/区块高度/确认数校验，并明确 research_only、entry_signal=false、trading_authorized=false。新增专项测试并固定链上最低12确认阈值，防止输入数据自行降低最终性门槛。仍需持续采集覆盖、源端历史修订/重组检测、链上地址标签可审计来源与样本外验证；当前仅为规范化层，不等同于生产数据接入或可靠链上信号。
 - [~] 资金费预测多模型比较、漂移告警和多年份分层验证：现有 `funding_forecast_drift.py` 提供按唯一结算事件的时间顺序漂移筛查；新增 `backend/backtest/funding_forecast_model_comparison.py`，对 last-observation、rolling mean、rolling median、EWMA 四种基线做 expanding walk-forward 比较，并按UTC年份及输入市场状态分层。新增专项测试。仍需真实多年份结算数据、跨币种/市场状态样本量审计、统计置信区间与基准稳健性验证；模型排名不自动选模、不触发交易。
-- [ ] 趋势顺势加仓的持久化状态机、原子成交和组合风险审计；验收前保持关闭。
+- [~] 趋势顺势加仓的持久化状态机、原子成交和组合风险审计：新增独立 `backend/trading/trend_pyramid_state.py`，SQLite单事务原子记录模拟成交事件、审计快照和持仓状态，含幂等事件/成交ID、版本CAS、盈利条件、每次加仓≤当前名义的25%、最多两次加仓、止损只能收紧且组合止损风险不得增加。默认 feature_enabled=false，未接入策略管线、未授权订单。当前组合风控审计是外部版本化证据，尚未与统一组合账本跨库原子提交；必须完成同库事务/账本集成、并发与崩溃恢复、全组合风险重算及最终安全验收后才可讨论启用。
 
 ### P2 — 产品化与运维
 - [ ] API/前端 OpenAPI 契约、RBAC/MFA、账户操作审计。
@@ -785,3 +785,12 @@
 ### 2026-12-25 研究观察规范化CI复核
 - 首次研究观察规范化提交 `ea940a6` 对应 Actions run `51797364900` 已全绿：test、Docker build、React PWA build、Git历史密钥扫描均 success；测试覆盖率 82.26%，超过80%门槛。
 - 后续固定链上确认阈值、回归测试、通道/扫荡OOS适配及任务记录的 Actions runs 在检查时仍有队列/执行中的任务，尚不标记通过，待最终结果复核。
+
+
+### 2026-12-25 趋势金字塔加仓研究状态机初版
+- 新增 `backend/trading/trend_pyramid_state.py` 与 `tests/test_trend_pyramid_state.py`。
+- 使用SQLite `BEGIN IMMEDIATE` 在单个数据库事务内原子提交模拟成交记录、不可变风险审计记录和持仓状态；支持事件ID/成交ID幂等、冲突重放拒绝、版本检查、加仓次数上限、单次加仓不超过当前名义25%、净浮盈计算、加权均价及基于新止损价/新数量重新计算组合止损风险。
+- 止损只允许向盈利方向收紧；加仓后计算的止损风险不得高于加仓前。每次加仓必须提供组合风险审计证据且预计组合风险不超过预算。
+- **默认关闭**（`feature_enabled=False`），不接入策略管线、不生成订单、不授权交易。文档明确当前审计证据与统一组合账本不是跨库原子事务，不能视为完整验收。
+- 提交：`047b85e`（初版）、`5cf67d1`（由标记价格/加权均价推导净浮盈与止损风险）、`5152130` / `c8d7f06` / `7d33817`（测试及修正）。
+- 后续必须完成统一账本同库原子集成、跨进程并发、崩溃/重启恢复、重复/乱序部分成交、全组合风险预算重算和端到端安全测试，完成前保持关闭。
