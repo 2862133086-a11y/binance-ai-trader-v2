@@ -37,11 +37,50 @@ class AlertResolveRequest(BaseModel):
     note: str = Field(min_length=1, max_length=512)
 
 
+def normalize_key_ring(value, fallback=None, label="API_KEYS"):
+    """解析最多5把轮换密钥；新密钥与旧密钥可短期并行接受。"""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        value = fallback
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return ()
+    if isinstance(value, str):
+        parts = value.split(",")
+    elif isinstance(value, (list, tuple)):
+        parts = list(value)
+    else:
+        raise ValueError(f"{label}必须是逗号分隔字符串或字符串序列")
+    if not 1 <= len(parts) <= 5:
+        raise ValueError(f"{label}必须包含1到5把密钥")
+    keys = []
+    for part in parts:
+        if not isinstance(part, str):
+            raise ValueError(f"{label}中的密钥必须是字符串")
+        key = part.strip()
+        if len(key) < 24:
+            raise ValueError(f"{label}中的每把密钥必须至少24个字符")
+        keys.append(key)
+    if len(set(keys)) != len(keys):
+        raise ValueError(f"{label}不能包含重复密钥")
+    return tuple(keys)
+
+
 def _bearer_matches(authorization, expected):
     if not isinstance(authorization, str) or not authorization.startswith("Bearer "):
         return False
     supplied = authorization[7:]
     return bool(supplied) and hmac.compare_digest(supplied, expected)
+
+
+def _bearer_matches_any(authorization, expected_keys):
+    if not isinstance(authorization, str) or not authorization.startswith("Bearer "):
+        return False
+    supplied = authorization[7:]
+    if not supplied:
+        return False
+    matched = False
+    for expected in expected_keys:
+        matched = hmac.compare_digest(supplied, expected) | matched
+    return matched
 
 
 def create_app(
@@ -50,6 +89,8 @@ def create_app(
     runtime_status_provider: Callable[[], dict] | None = None,
     api_key=None,
     admin_key=None,
+    api_keys=None,
+    admin_keys=None,
     operator_keys=None,
     funding_history_store=None,
     alert_audit_log=None,
@@ -57,22 +98,36 @@ def create_app(
     cors_origins=None,
 ):
     """创建注入式API；没有服务实例时，业务接口返回503而不是模拟成功。"""
-    expected_api_key = api_key if api_key is not None else os.getenv("PAPER_API_KEY")
-    expected_admin_key = admin_key if admin_key is not None else os.getenv("PAPER_ADMIN_KEY")
-    if expected_api_key is not None and (
-        not isinstance(expected_api_key, str) or len(expected_api_key) < 24
+    if api_key is not None and api_keys is not None:
+        raise ValueError("api_key与api_keys不能同时设置")
+    if admin_key is not None and admin_keys is not None:
+        raise ValueError("admin_key与admin_keys不能同时设置")
+    if api_keys is not None:
+        expected_api_keys = normalize_key_ring(api_keys, label="PAPER_API_KEYS")
+    elif api_key is not None:
+        expected_api_keys = normalize_key_ring(api_key, label="PAPER_API_KEY")
+    else:
+        expected_api_keys = normalize_key_ring(
+            os.getenv("PAPER_API_KEYS"),
+            os.getenv("PAPER_API_KEY"),
+            "PAPER_API_KEYS",
+        )
+    if admin_keys is not None:
+        expected_admin_keys = normalize_key_ring(admin_keys, label="PAPER_ADMIN_KEYS")
+    elif admin_key is not None:
+        expected_admin_keys = normalize_key_ring(admin_key, label="PAPER_ADMIN_KEY")
+    else:
+        expected_admin_keys = normalize_key_ring(
+            os.getenv("PAPER_ADMIN_KEYS"),
+            os.getenv("PAPER_ADMIN_KEY"),
+            "PAPER_ADMIN_KEYS",
+        )
+    if any(
+        hmac.compare_digest(read_key, admin_secret)
+        for read_key in expected_api_keys
+        for admin_secret in expected_admin_keys
     ):
-        raise ValueError("PAPER_API_KEY必须至少24个字符")
-    if expected_admin_key is not None and (
-        not isinstance(expected_admin_key, str) or len(expected_admin_key) < 24
-    ):
-        raise ValueError("PAPER_ADMIN_KEY必须至少24个字符")
-    if (
-        expected_api_key is not None
-        and expected_admin_key is not None
-        and hmac.compare_digest(expected_api_key, expected_admin_key)
-    ):
-        raise ValueError("PAPER_API_KEY与PAPER_ADMIN_KEY必须使用不同密钥")
+        raise ValueError("PAPER_API_KEYS与PAPER_ADMIN_KEYS必须使用不同密钥")
 
     if operator_keys is not None:
         if not isinstance(operator_keys, dict) or not operator_keys:
@@ -90,10 +145,10 @@ def create_app(
                 raise ValueError("每个操作员密钥必须至少24个字符")
             if operator_secret in seen_operator_secrets:
                 raise ValueError("不同操作员必须使用不同密钥")
-            if expected_api_key and hmac.compare_digest(operator_secret, expected_api_key):
-                raise ValueError("操作员密钥不能与PAPER_API_KEY相同")
-            if expected_admin_key and hmac.compare_digest(operator_secret, expected_admin_key):
-                raise ValueError("操作员密钥不能与PAPER_ADMIN_KEY相同")
+            if any(hmac.compare_digest(operator_secret, key) for key in expected_api_keys):
+                raise ValueError("操作员密钥不能与PAPER_API_KEYS相同")
+            if any(hmac.compare_digest(operator_secret, key) for key in expected_admin_keys):
+                raise ValueError("操作员密钥不能与PAPER_ADMIN_KEYS相同")
             seen_operator_secrets.add(operator_secret)
         # Snapshot credentials at app construction; caller mutation must not
         # silently add, remove, or reassign audited operator identities.
@@ -121,9 +176,9 @@ def create_app(
     def require_read_access(
         authorization: str | None = Header(default=None),
     ):
-        if not expected_api_key:
-            raise HTTPException(status_code=503, detail="PAPER_API_KEY未配置")
-        if not _bearer_matches(authorization, expected_api_key):
+        if not expected_api_keys:
+            raise HTTPException(status_code=503, detail="PAPER_API_KEYS未配置")
+        if not _bearer_matches_any(authorization, expected_api_keys):
             raise HTTPException(status_code=401, detail="API认证失败")
         return True
 
@@ -131,9 +186,9 @@ def create_app(
         authorization: str | None = Header(default=None),
         x_operator_id: str | None = Header(default=None),
     ):
-        if not expected_admin_key:
-            raise HTTPException(status_code=503, detail="PAPER_ADMIN_KEY未配置")
-        if not _bearer_matches(authorization, expected_admin_key):
+        if not expected_admin_keys:
+            raise HTTPException(status_code=503, detail="PAPER_ADMIN_KEYS未配置")
+        if not _bearer_matches_any(authorization, expected_admin_keys):
             raise HTTPException(status_code=401, detail="管理员认证失败")
         if (
             not isinstance(x_operator_id, str)
