@@ -24,6 +24,7 @@ def test_research_flow_archive_cli_imports_only_normalized_jsonl(tmp_path, capsy
     assert result == 0, report
     assert report["inserted"] == 1
     assert report["duplicates"] == 1
+    assert report["rejected_reasons"] == []
     assert report["network_access"] is False
     assert report["trading_authorized"] is False
 
