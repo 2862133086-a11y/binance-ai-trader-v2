@@ -952,3 +952,68 @@ def test_order_book_execution_passes_latency_and_depth_stress_assumptions():
     assert result["spot_fill"]["arrival_latency_ms"] == 100
     assert result["perpetual_fill"]["pre_arrival_depth_consumption_fraction"] == 0.1
     assert result["execution_source"] == "latency_aware_order_book_stress_simulation"
+
+
+
+def test_order_book_single_leg_repair_uses_fresh_snapshot_before_unwind():
+    coordinator, trader = make_coordinator()
+    initial_spot = depth_book(timestamp_ms=1_000, ask_quantity=0.0001)
+    initial_perpetual = depth_book(timestamp_ms=1_000, bid_quantity=0.001)
+    repair_spot = depth_book(timestamp_ms=1_002, ask_quantity=0.001)
+    repair_perpetual = depth_book(timestamp_ms=1_002, bid_quantity=0.001)
+
+    result = coordinator.execute_from_order_books(
+        make_candidate(),
+        timestamp_ms=1_001,
+        spot_order_book=initial_spot,
+        perpetual_order_book=initial_perpetual,
+        repair_order_books=[{
+            "timestamp_ms": 1_002,
+            "spot": repair_spot,
+            "perpetual": repair_perpetual,
+        }],
+        max_repair_attempts=1,
+    )
+
+    assert result["status"] == "opened"
+    assert result["repair_attempt_count"] == 1
+    assert result["repair_attempts"][0]["leg"] == "spot"
+    assert result["repair_attempts"][0]["status"] in {"filled", "partial"}
+    assert trader.position["spot_quantity"] == pytest.approx(
+        trader.position["perpetual_quantity"]
+    )
+
+
+def test_order_book_single_leg_repair_is_bounded_and_unwinds_if_still_imbalanced():
+    coordinator, trader = make_coordinator()
+    result = coordinator.execute_from_order_books(
+        make_candidate(),
+        timestamp_ms=1_001,
+        spot_order_book=depth_book(ask_quantity=0.0001),
+        perpetual_order_book=depth_book(bid_quantity=0.001),
+        repair_order_books=[{
+            "timestamp_ms": 1_002,
+            "spot": depth_book(timestamp_ms=1_002, ask_quantity=0.0001),
+            "perpetual": depth_book(timestamp_ms=1_002),
+        }],
+        max_repair_attempts=1,
+    )
+    assert result["status"] == "emergency_unwind"
+    assert result["repair_attempt_count"] == 1
+    assert result["repair_exhausted"] is True
+    assert trader.position is None
+
+
+def test_order_book_repair_rejects_unbounded_retry_configuration():
+    coordinator, trader = make_coordinator()
+    result = coordinator.execute_from_order_books(
+        make_candidate(),
+        timestamp_ms=1_001,
+        spot_order_book=depth_book(),
+        perpetual_order_book=depth_book(),
+        repair_order_books=[],
+        max_repair_attempts=4,
+    )
+    assert result["status"] == "rejected"
+    assert "0到3次" in result["reason"]
+    assert trader.position is None
