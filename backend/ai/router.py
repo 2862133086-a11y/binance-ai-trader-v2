@@ -95,9 +95,9 @@ def build_research_provider(environ=None, *, client_factory=None):
             config = DeepSeekConfig(
                 api_key=key,
                 model=model,
-                timeout_seconds=float(env.get("AI_TIMEOUT_SECONDS", 20)),
-                max_output_tokens=int(env.get("AI_MAX_OUTPUT_TOKENS", 1200)),
-                max_input_characters=int(env.get("AI_MAX_INPUT_CHARACTERS", 20000)),
+                timeout_seconds=timeout,
+                max_output_tokens=output_tokens,
+                max_input_characters=input_chars,
             )
             client = client_factory() if client_factory else None
             return DeepSeekResearchProvider(config, client=client)
