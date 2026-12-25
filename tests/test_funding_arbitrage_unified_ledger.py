@@ -494,4 +494,5 @@ def test_atomic_close_rolls_back_all_cash_flows_when_a_later_debit_breaks_invari
         )
     assert bridge.snapshot() == before
     assert bridge.get_pair_state(pair_id="rollback-close-pair")["status"] == "balanced"
-    assert bridge.ledger.get_event("rollback-close-profit") is None
+    with pytest.raises(ValueError, match="does not exist"):
+        bridge.ledger.get_event("rollback-close-profit")
