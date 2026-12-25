@@ -1367,6 +1367,7 @@ class UnifiedPaperPortfolioLedger:
                 "SELECT pair_id,reservation_id,max_leg_mismatch,spot_filled,perpetual_filled,status "
                 "FROM portfolio_arbitrage_pairs ORDER BY pair_id"
             ).fetchall()
+            known_pair_ids = {row["pair_id"] for row in pair_rows}
             closure_rows = db.execute(
                 "SELECT c.pair_id,c.event_id,c.spot_closed_quantity,c.perpetual_closed_quantity,"
                 "c.cash_flows_json,e.event_type,e.payload_json FROM portfolio_arbitrage_closures_v2 c "
@@ -1420,6 +1421,8 @@ class UnifiedPaperPortfolioLedger:
                             reference = payload[field_name]
                             if not isinstance(reference, str) or not reference.strip() or len(reference) > 128:
                                 raise ValueError(f"invalid {field_name}")
+                    if "pair_id" in payload and payload["pair_id"] not in known_pair_ids:
+                        raise ValueError("unknown arbitrage pair reference")
                     if row["event_id"] and payload.get("reservation_id") is not None:
                         if payload.get("flow_type") not in {"trading_fee", "borrow_cost"}:
                             raise ValueError("reserved cash flow type is invalid")
