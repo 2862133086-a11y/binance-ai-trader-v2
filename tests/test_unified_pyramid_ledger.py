@@ -595,7 +595,7 @@ def test_paper_order_account_and_pyramid_fill_share_one_sqlite_transaction(tmp_p
          "entry_order_id": "pyramid-order", "quantity": 1.1}, "history": []},
         expected_account_version=1, order_id="pyramid-order",
         expected_order_version=1, fill_quantity=0.1, fill_price=110,
-        event_id="paper-pyramid-fill", event_time=3,
+        event_id="paper-pyramid-fill", event_time=1_800_000_000,
         unified_pyramid_ledger=pyramid, unified_pyramid_fill=unified_fill,
     )
     assert result["order"].status == "FILLED"
@@ -620,7 +620,7 @@ def test_failed_pyramid_risk_check_rolls_back_paper_order_and_account_fill(tmp_p
              "entry_order_id": "pyramid-order", "quantity": 1.1}, "history": []},
             expected_account_version=1, order_id="pyramid-order",
             expected_order_version=1, fill_quantity=0.1, fill_price=110,
-            event_id="paper-pyramid-blocked", event_time=3,
+            event_id="paper-pyramid-blocked", event_time=1_800_000_000,
             unified_pyramid_ledger=pyramid, unified_pyramid_fill=unified_fill,
         )
     assert store.load_account_snapshot("paper-main")["version"] == 1
