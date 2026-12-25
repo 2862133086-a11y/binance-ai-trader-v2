@@ -252,7 +252,7 @@ class TradFiWebSocketRuntime:
         self._started = False
 
     def _url(self, channel: str) -> str:
-        if channel not in self.plan:
+        if channel not in {"market", "public"}:
             raise ValueError("unknown WebSocket channel")
         item = self.plan[channel]
         return item["url"] + "?streams=" + "/".join(item["streams"])
@@ -304,9 +304,17 @@ class TradFiWebSocketRuntime:
         while not self._stop_event.is_set():
             app = None
             try:
+                def on_open(ws):
+                    nonlocal delay
+                    if self._stop_event.is_set():
+                        ws.close()
+                        return
+                    delay = 1
+                    self.state.set_connected(channel, True)
+
                 app = self._factory(
                     url,
-                    on_open=lambda _ws, ch=channel: self.state.set_connected(ch, True),
+                    on_open=on_open,
                     on_message=lambda _ws, msg, ch=channel: self._dispatch_message(ch, msg),
                     on_error=lambda _ws, _error, ch=channel: self.state.set_connected(ch, False),
                     on_close=lambda _ws, _code, _message, ch=channel: self.state.set_connected(ch, False),
