@@ -21,6 +21,32 @@ from backend.strategy.flag_pattern import analyze_flag_breakout
 from backend.strategy.head_shoulders_pattern import analyze_head_shoulders_breakout
 from backend.strategy.triangle_pattern import analyze_triangle_breakout
 from backend.strategy.wedge_pattern import analyze_wedge_breakout
+from backend.strategy.price_channel import analyze_price_channel
+from backend.strategy.liquidity_sweep import analyze_liquidity_sweep
+
+def _channel_candidate(pattern, signal, direction):
+    def detector(history, **kwargs):
+        result = analyze_price_channel(history, **kwargs)
+        candidate = result.get("status") == "confirmed" and result.get("signal") == signal
+        return {
+            **result, "status": "confirmed" if candidate else "no_candidate",
+            "pattern": pattern, "direction": direction,
+            "lookahead_safe": result.get("lookahead_safe") is True,
+        }
+    return detector
+
+
+def _sweep_candidate(pattern, signal, direction):
+    def detector(history, **kwargs):
+        result = analyze_liquidity_sweep(history, **kwargs)
+        candidate = result.get("status") == "success" and result.get("signal") == signal
+        return {
+            **result, "status": "confirmed" if candidate else "no_candidate",
+            "pattern": pattern, "direction": direction,
+            "lookahead_safe": result.get("lookahead_safe") is True,
+        }
+    return detector
+
 
 DETECTORS = {
     "bull_flag": analyze_flag_breakout,
@@ -35,6 +61,18 @@ DETECTORS = {
     "inverse_head_and_shoulders": analyze_head_shoulders_breakout,
     "double_top": analyze_double_top_bottom,
     "double_bottom": analyze_double_top_bottom,
+    "channel_upside_breakout": _channel_candidate(
+        "channel_upside_breakout", "upside_breakout", "bullish"
+    ),
+    "channel_downside_breakout": _channel_candidate(
+        "channel_downside_breakout", "downside_breakout", "bearish"
+    ),
+    "bullish_liquidity_sweep": _sweep_candidate(
+        "bullish_liquidity_sweep", "bullish_sweep", "bullish"
+    ),
+    "bearish_liquidity_sweep": _sweep_candidate(
+        "bearish_liquidity_sweep", "bearish_sweep", "bearish"
+    ),
 }
 TWO_YEARS_MS = 730 * 24 * 60 * 60 * 1000
 
