@@ -506,3 +506,51 @@ pyramid.apply_add_fill(
     replay = reopened.apply_add_fill(**_fill())
     assert replay["status"] == "duplicate"
     assert reopened.get_position("btc-position")["version"] == 1
+
+
+
+def test_non_usdt_position_refresh_requires_fresh_fx_and_updates_atomically(tmp_path):
+    from decimal import Decimal
+
+    clock = 1_800_000_000_000
+    ledger = UnifiedPaperPortfolioLedger(
+        tmp_path / "eur.sqlite3", clock_ms=lambda: clock,
+    )
+    with ledger._transaction() as db:
+        ledger._write_cash(db, "EUR", Decimal("200"), Decimal("0"))
+    ledger.reserve_cash(
+        "eur-reserve-event", reservation_id="eur-margin",
+        asset_class="crypto", currency="EUR", amount="100",
+    )
+    risk = _risk_position()
+    risk.update({
+        "symbol": "ETHEUR", "quote_currency": "EUR",
+        "quote_to_base_rate": 1.1, "fx_timestamp_ms": clock,
+        "notional_base": 110.0, "margin_required_base": 110.0,
+        "stop_risk_base": 0.55,
+    })
+    pyramid = UnifiedPortfolioPyramidLedger(
+        ledger, feature_enabled=True,
+        risk_manager=UnifiedPortfolioRiskManager(),
+        clock_ms=lambda: clock,
+    )
+    pyramid.register_position(
+        position_id="eth-position", reservation_id="eur-margin",
+        risk_position=risk, quantity=1, entry_price=100,
+        mark_price=100, stop_price=99.5,
+    )
+    later = clock + 6_000
+    stale_fx = pyramid.refresh_position_mark(
+        position_id="eth-position", event_id="eur-mark-stale-fx",
+        mark_price=101, mark_time_ms=later, expected_version=0,
+        quote_to_base_rate=1.2, fx_timestamp_ms=clock, now_ms=later,
+    )
+    assert stale_fx["reason"] == "stale_or_missing_fx_mark"
+    refreshed = pyramid.refresh_position_mark(
+        position_id="eth-position", event_id="eur-mark-fresh-fx",
+        mark_price=101, mark_time_ms=later, expected_version=0,
+        quote_to_base_rate=1.2, fx_timestamp_ms=later, now_ms=later,
+    )
+    assert refreshed["status"] == "success"
+    assert refreshed["position"]["risk_position"]["fx_timestamp_ms"] == later
+    assert refreshed["position"]["risk_position"]["quote_to_base_rate"] == pytest.approx(1.2)
