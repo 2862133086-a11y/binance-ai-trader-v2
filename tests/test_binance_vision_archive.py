@@ -41,6 +41,9 @@ def test_monthly_url_uses_only_official_binance_vision_hosts():
     )
     with pytest.raises(ValueError):
         monthly_klines_url("other", "BTCUSDT", "1m", 2024, 1)
+    assert monthly_klines_url(
+        "spot", "BTCUSDT", "1M", 2024, 1,
+    ).endswith("/BTCUSDT/1mo/BTCUSDT-1mo-2024-01.zip")
     with pytest.raises(ValueError):
         monthly_klines_url("spot", "../BTCUSDT", "1m", 2024, 1)
 
