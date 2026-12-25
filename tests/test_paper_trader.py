@@ -1795,3 +1795,40 @@ def test_trend_pyramid_fails_closed_when_order_event_store_is_configured(tmp_pat
             trend_confirmed=True, structure_confirmed=True,
         )
     assert trader.position.quantity == pytest.approx(0.1)
+
+
+def test_new_trade_cannot_increase_risk_after_a_loss():
+    trader = PaperTrader(initial_balance=200)
+    trader.account_risk_manager.consecutive_losses = 1
+    trader.account_risk_manager.last_approved_trade_risk = 0.2
+    with pytest.raises(ValueError, match="连续亏损后的仓位风险限制"):
+        trader.open_position(
+            symbol="BTCUSDT", side="long", quantity=0.1,
+            entry_price=100, stop_loss=95,
+        )
+    assert trader.position is None
+    assert trader.account_risk_manager.last_approved_trade_risk == pytest.approx(0.2)
+
+
+def test_new_trade_after_loss_may_keep_or_reduce_prior_risk():
+    trader = PaperTrader(initial_balance=200)
+    trader.account_risk_manager.consecutive_losses = 1
+    trader.account_risk_manager.last_approved_trade_risk = 1.0
+    position = trader.open_position(
+        symbol="BTCUSDT", side="long", quantity=0.1,
+        entry_price=100, stop_loss=95,
+    )
+    assert position.symbol == "BTCUSDT"
+    assert trader.account_risk_manager.last_approved_trade_risk < 1.0
+
+
+def test_legacy_loss_state_without_prior_risk_fails_closed():
+    trader = PaperTrader(initial_balance=200)
+    trader.account_risk_manager.consecutive_losses = 1
+    trader.account_risk_manager.last_approved_trade_risk = None
+    with pytest.raises(ValueError, match="missing_post_loss_risk_evidence"):
+        trader.open_position(
+            symbol="BTCUSDT", side="long", quantity=0.1,
+            entry_price=100, stop_loss=95,
+        )
+    assert trader.position is None
