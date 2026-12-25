@@ -183,6 +183,9 @@ def test_public_archive_and_funding_research_services_are_isolated_from_paper_ac
     assert "ReadWritePaths=/var/lib/binance-ai-trader /var/lib/binance-funding-research" in api
     assert "Wants=network-online.target binance-funding-research.service" in api
     assert "After=network-online.target binance-funding-research.service" in api
+    assert "PAPER_STRATEGY_REGISTRY_DB_PATH=/var/lib/binance-ai-trader/strategy_registry.sqlite3" in api
+    assert "PAPER_STRATEGY_RESEARCH_QUEUE_DB_PATH=/var/lib/binance-ai-trader/strategy_research_queue.sqlite3" in api
+    assert "PAPER_FUNDING_DATASET_DB_PATH=/var/lib/binance-funding-research/funding_datasets.sqlite3" in api
 
     archive_env = Path("deploy/data-archive.env.example").read_text()
     research_env = Path("deploy/funding-research.env.example").read_text()
