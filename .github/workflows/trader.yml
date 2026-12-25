@@ -1,6 +1,9 @@
 
 name: 自动化测试
 
+permissions:
+  contents: read
+
 on:
   push:
     branches: [main]
@@ -10,6 +13,21 @@ on:
     - cron: "17 5 * * 1"
 
 jobs:
+  secret-scan:
+    name: Git历史密钥扫描
+    runs-on: ubuntu-latest
+    steps:
+      - name: 获取完整Git历史
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Gitleaks全历史密钥扫描
+        uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_ENABLE_COMMENTS: "false"
+
   test:
     runs-on: ubuntu-latest
 
