@@ -114,7 +114,7 @@ def run(args):
         31 * 24 * 60 * 60 * 1000 if args.interval == "1M"
         else KlineIntegrityChecker(args.interval).interval_ms
     )
-    if final_close_time > now_ms or now_ms - final_close_time > interval_slack_ms * 2:
+    if final_close_time > now_ms or now_ms - final_close_time > interval_slack_ms + 5_000:
         raise ValueError("本地K线归档末端过旧或时间异常，不能代表最近两年")
     available_coverage_ms = final_close_time - coverage["first_open_time"]
     if available_coverage_ms < TWO_YEARS_MS:
