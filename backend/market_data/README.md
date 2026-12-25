@@ -297,7 +297,7 @@ python -m backend.market_data.agg_trade_archive_runtime
 实时成交库与K线库分开保存，默认路径分别为 `data/agg_trade_history.sqlite3` 和 `data/market_history.sqlite3`，避免高频逐笔写入与K线归档互相争用同一个SQLite文件。aggTrade写入默认保留512 MiB磁盘余量；空间不足时停止写入并告警，不静默丢弃或伪报成功。
 
 
-Linux长期运行可使用 `deploy/systemd/binance-agg-trade-archive.service`，它与现有K线归档服务分开运行，使用专用服务用户、独立持久化目录、只读系统路径和最小网络地址族，并读取独立的 `/etc/binance-ai-trader/data-archive.env`，不继承模拟交易服务的账户/操作员凭证。可参考 `deploy/data-archive.env.example` 创建该环境文件；安装前必须明确设置 `AGG_TRADE_ARCHIVE_ENABLED=true` 与交易对列表；服务模板不会替用户自动启用。安装后可通过 `systemctl status binance-agg-trade-archive` 和 `journalctl -u binance-agg-trade-archive` 检查连接、延迟和缺口告警。
+Linux长期运行可使用 `deploy/systemd/binance-agg-trade-archive.service`，它与现有K线归档服务分开运行，二者均使用独立于模拟账户的 `binance-market-archive` 服务用户和 `/var/lib/binance-market-archive` 目录，并读取只含公开行情配置的 `/etc/binance-ai-trader/data-archive.env`，不继承模拟交易服务的账户/操作员凭证。可参考 `deploy/data-archive.env.example` 创建该环境文件；安装前必须明确设置 `AGG_TRADE_ARCHIVE_ENABLED=true` 与交易对列表；服务模板不会替用户自动启用。安装后可通过 `systemctl status binance-agg-trade-archive` 和 `journalctl -u binance-agg-trade-archive` 检查连接、延迟和缺口告警。
 
 
 ### Binance Vision 多年历史 aggTrades
@@ -322,8 +322,11 @@ Binance公开历史数据文件可能存在未发布月份或已知缺失/ID跳�
 
 项目公开市场历史数据统一按UTC日历滚动保留最近两年。archive_retention.py计算两年前的精确UTC截止时间（闰日安全处理）；archive_retention_cli.py按截止时间清理现货/永续K线、公开aggTrade、资金费率结算/预测/机会快照及借币历史快照。清理使用SQLite事务，截止时间边界本身保留。
 
-默认部署了两个独立权限的systemd清理服务和每日定时器：
-- binance-market-data-retention.timer：由binance-trader账户清理K线、aggTrade和借币历史库。
+默认提供三个独立权限的systemd清理服务和每日定时器：
+- binance-market-data-retention.timer：由binance-market-archive账户清理K线和aggTrade历史库。
+- binance-borrow-history-retention.timer：由binance-trader账户清理借币历史库。
 - binance-funding-history-retention.timer：由binance-funding-archive账户清理独立资金费历史库。
+
+资金费率研究扫描器使用独立的binance-funding-research账户和数据目录；Paper API仅通过专用SupplementaryGroups访问该研究数据库，不与研究服务共享模拟账户目录。
 
 安装后分别启用对应timer。清理服务只访问本服务账户拥有的数据目录，不联网；aggTrade来源文件SHA-256清单保留为不可变来源证据。模拟账户/订单账本、风险与告警审计、策略审批和实验注册表不会被清理。执行清理前，运维方仍需确保没有正在使用超过两年数据的回测/研究任务；若任务需要旧数据，应先完成任务或使用独立的受控数据副本。清理代码提交不代表已在用户服务器启用定时器。
