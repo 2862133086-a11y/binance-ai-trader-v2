@@ -28,6 +28,7 @@ def evaluate_tradfi_position_risk(
     mark_price: float, isolated_margin: float, margin_tiers: list,
     taker_fee_rate: float, funding_rate: float, funding_periods: int,
     adverse_gap_fraction: float, exit_slippage_fraction: float,
+    funding_events: list | None = None,
     liquidation_fee_rate: float, settlement_currency: str,
     margin_tier_source: str, fee_source: str, funding_source: str,
     inputs_as_of_ms: int,
@@ -57,6 +58,8 @@ def evaluate_tradfi_position_risk(
         margin = _finite(isolated_margin, "isolated_margin", positive=True)
         fee_rate = _finite(taker_fee_rate, "taker_fee_rate", nonnegative=True)
         funding = _finite(funding_rate, "funding_rate")
+        if abs(funding) > 1:
+            raise ValueError("funding_rate magnitude cannot exceed 100% per interval")
         gap = _finite(adverse_gap_fraction, "adverse_gap_fraction", nonnegative=True)
         slip = _finite(exit_slippage_fraction, "exit_slippage_fraction", nonnegative=True)
         liq_fee = _finite(liquidation_fee_rate, "liquidation_fee_rate", nonnegative=True)
@@ -68,9 +71,42 @@ def evaluate_tradfi_position_risk(
         stressed_exit_notional = current_notional * (1 + gap)
         exit_fee_reserve = stressed_exit_notional * fee_rate
         slippage_reserve = stressed_exit_notional * slip
-        funding_cash_flow = (
-            -1.0 if side == "long" else 1.0
-        ) * current_notional * funding * funding_periods
+        funding_event_count = 0
+        funding_type_counts = {"Regular": 0, "Special": 0}
+        if funding_events is None:
+            funding_cash_flow = (
+                -1.0 if side == "long" else 1.0
+            ) * current_notional * funding * funding_periods
+            funding_method = "source_stamped_rate_projection"
+        else:
+            if not isinstance(funding_events, list):
+                raise ValueError("funding_events must be a list")
+            funding_cash_flow = 0.0
+            previous_funding_time = 0
+            for event in funding_events:
+                if not isinstance(event, dict) or event.get("symbol") != symbol:
+                    raise ValueError("funding event symbol or payload is invalid")
+                rate = _finite(event.get("fundingRate"), "funding event fundingRate")
+                event_mark = _finite(event.get("markPrice"), "funding event markPrice", positive=True)
+                event_time = event.get("fundingTime")
+                if (
+                    isinstance(event_time, bool) or not isinstance(event_time, int)
+                    or event_time <= previous_funding_time
+                ):
+                    raise ValueError("funding event times must be strictly increasing")
+                rate_type = event.get("rateType", "Regular")
+                if rate_type not in funding_type_counts:
+                    raise ValueError("funding event rateType is unknown")
+                if abs(rate) > 1:
+                    raise ValueError("funding event rate magnitude cannot exceed 100%")
+                previous_funding_time = event_time
+                funding_type_counts[rate_type] += 1
+                funding_event_count += 1
+                funding_cash_flow += (
+                    (-1.0 if side == "long" else 1.0)
+                    * qty * event_mark * rate
+                )
+            funding_method = "official_funding_rate_history_events"
         funding_debit_reserve = max(0.0, -funding_cash_flow)
         unrealized = (mark - entry) * qty if side == "long" else (entry - mark) * qty
         gap_loss = current_notional * gap
@@ -128,6 +164,9 @@ def evaluate_tradfi_position_risk(
             "exit_slippage_reserve": slippage_reserve,
             "funding_cash_flow_estimate": funding_cash_flow,
             "funding_debit_reserve": funding_debit_reserve,
+            "funding_method": funding_method,
+            "funding_event_count": funding_event_count,
+            "funding_rate_type_counts": funding_type_counts,
             "unrealized_pnl": unrealized,
             "adverse_gap_loss": gap_loss,
             "stressed_equity_after_costs": stressed_equity,
