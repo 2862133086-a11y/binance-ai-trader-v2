@@ -11,6 +11,8 @@ from backend.market_data.kline_provider import (
 
 
 def main(argv=None):
+    from backend.security.redaction import install_secret_redaction
+    install_secret_redaction()
     parser = argparse.ArgumentParser(description="归档币安现货/USDT永续历史K线")
     parser.add_argument("--market", choices=("spot", "futures"), required=True)
     parser.add_argument("--symbol", required=True)
