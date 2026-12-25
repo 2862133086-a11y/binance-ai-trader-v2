@@ -404,3 +404,71 @@ def test_cash_flow_rejects_invalid_correlation_ids(tmp_path, field, value):
     kwargs[field] = value
     with pytest.raises(ValueError, match=field):
         account.apply_cash_flow("invalid-correlation", **kwargs)
+
+
+
+def test_cross_store_reference_audit_accepts_account_owned_order_and_position(tmp_path):
+    from backend.trading.paper_order_state import PaperOrderStateStore
+
+    account = ledger(tmp_path)
+    paper_store = PaperOrderStateStore(tmp_path / "paper-orders.sqlite3")
+    paper_store.register_order_with_intent(
+        "paper-order-linked", "BTCUSDT", "BUY", 0.1,
+        account_key="paper-main",
+        intent={
+            "intent_type": "OPEN", "symbol": "BTCUSDT", "side": "long",
+            "quantity": 0.1, "stop_loss": 95, "take_profit": None,
+            "is_altcoin": False, "short_approved": False,
+        },
+    )
+    paper_store.save_account_snapshot(
+        "paper-main",
+        {"balance": 200.0, "position": {"position_id": "paper-position-linked"}, "history": []},
+        expected_version=0,
+    )
+    account.apply_cash_flow(
+        "linked-cash-flow", asset_class="crypto", currency="USDT",
+        amount="-0.1", flow_type="trading_fee", reference_id="execution-linked",
+        order_id="paper-order-linked", position_id="paper-position-linked",
+    )
+
+    report = account.audit_paper_references(paper_store, account_key="paper-main")
+
+    assert report["status"] == "healthy"
+    assert report["cash_flow_events_checked"] == 1
+    assert report["cross_database_atomicity"] is False
+    assert report["new_entries_allowed"] is True
+
+
+def test_cross_store_reference_audit_blocks_missing_or_foreign_order(tmp_path):
+    from backend.trading.paper_order_state import PaperOrderStateStore
+
+    account = ledger(tmp_path)
+    paper_store = PaperOrderStateStore(tmp_path / "paper-orders.sqlite3")
+    paper_store.save_account_snapshot(
+        "paper-main", {"balance": 200.0, "position": None, "history": []},
+        expected_version=0,
+    )
+    paper_store.register_order_with_intent(
+        "foreign-order", "BTCUSDT", "BUY", 0.1,
+        account_key="another-account",
+        intent={
+            "intent_type": "OPEN", "symbol": "BTCUSDT", "side": "long",
+            "quantity": 0.1, "stop_loss": 95, "take_profit": None,
+            "is_altcoin": False, "short_approved": False,
+        },
+    )
+    account.apply_cash_flow(
+        "foreign-cash-flow", asset_class="crypto", currency="USDT",
+        amount="-0.1", flow_type="trading_fee", reference_id="execution-foreign",
+        order_id="foreign-order", position_id="missing-position",
+    )
+
+    report = account.audit_paper_references(paper_store, account_key="paper-main")
+
+    assert report["status"] == "reconciliation_required"
+    assert report["new_entries_allowed"] is False
+    assert {item["code"] for item in report["issues"]} == {
+        "cash_flow_order_reference_missing",
+        "cash_flow_position_reference_missing",
+    }
