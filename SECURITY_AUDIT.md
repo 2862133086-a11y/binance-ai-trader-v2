@@ -121,3 +121,7 @@
 - K线归档scheduler和历史资金费分页归档runtime现已在每个有限运行周期取得活动租约，覆盖归档游标读取、公开接口下载和SQLite写入；不会在两次轮询等待期间持有租约。
 - 对应systemd服务`binance-kline-archive.service`与`binance-funding-history-archive.service`现已配置共享协调库环境变量、专用共享组和协调目录访问权限。
 - 自动化测试验证运行周期活动时清理租约会被拒绝。真实服务器组权限、SQLite锁和进程故障演练仍待部署验收。
+
+
+- 实时aggTrade归档WebSocket已按每条消息获取/释放活动租约，覆盖成交ID游标读取、REST缺口补漏和事件写入；租约失败时关闭当前WebSocket连接并记录错误，不在清理期间继续写入。对应systemd服务统一使用共享协调数据库。
+- 该租约不覆盖连接空闲期，因此不会阻止定时两年清理长期运行；真实服务账户组权限与网络运行仍需主机验收。
