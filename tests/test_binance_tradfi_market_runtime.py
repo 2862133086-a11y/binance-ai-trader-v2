@@ -5,6 +5,7 @@ import pytest
 
 from backend.market_data.binance_tradfi_market_runtime import (
     TradFiMarketDataError,
+    collect_all_listed_usdt_equity_perpetual_snapshots,
     collect_many_symbol_snapshots,
     collect_symbol_snapshot,
 )
@@ -116,3 +117,50 @@ def test_rejects_duplicate_and_noncanonical_symbol_lists():
         collect_many_symbol_snapshots(["NVDAUSDT", "NVDAUSDT"])
     with pytest.raises(ValueError, match="uppercase"):
         collect_many_symbol_snapshots(["nvdausdt"])
+
+
+def test_discovers_and_collects_every_exchange_listed_equity_symbol_dynamically():
+    payload = {
+        "serverTime": NOW,
+        "timezone": "UTC",
+        "rateLimits": [],
+        "exchangeFilters": [],
+        "assets": [],
+        "symbols": [
+            {"symbol": "NVDAUSDT", "pair": "NVDAUSDT", "contractType": "TRADIFI_PERPETUAL",
+             "status": "TRADING", "baseAsset": "NVDA", "quoteAsset": "USDT",
+             "marginAsset": "USDT", "underlyingType": "EQUITY",
+             "underlyingSubType": ["COMMON_STOCK"],
+             "filters": [{"filterType": "PRICE_FILTER", "tickSize": "0.01"}]},
+            {"symbol": "METAUSDT", "pair": "METAUSDT", "contractType": "TRADIFI_PERPETUAL",
+             "status": "TRADING", "baseAsset": "META", "quoteAsset": "USDT",
+             "marginAsset": "USDT", "underlyingType": "EQUITY",
+             "underlyingSubType": ["COMMON_STOCK"],
+             "filters": [{"filterType": "PRICE_FILTER", "tickSize": "0.01"}]},
+            {"symbol": "NVDAUSDC", "pair": "NVDAUSDC", "contractType": "TRADIFI_PERPETUAL",
+             "status": "TRADING", "baseAsset": "NVDA", "quoteAsset": "USDC",
+             "marginAsset": "USDC", "underlyingType": "EQUITY",
+             "underlyingSubType": ["COMMON_STOCK"],
+             "filters": [{"filterType": "PRICE_FILTER", "tickSize": "0.01"}]},
+        ],
+    }
+    class ExchangeInfoResponse:
+        def __enter__(self):
+            return self
+        def __exit__(self, *_):
+            return False
+        def read(self):
+            return json.dumps(payload).encode()
+
+    result = collect_all_listed_usdt_equity_perpetual_snapshots(
+        exchange_info_opener=lambda *_args, **_kwargs: ExchangeInfoResponse(),
+        market_opener=_opener_factory(),
+        clock_ms=lambda: NOW,
+    )
+    assert result["requested_symbols"] == ["METAUSDT", "NVDAUSDT"]
+    assert result["candidate_count"] == 2
+    assert result["success_count"] == 2
+    assert result["error_count"] == 0
+    assert [row["symbol"] for row in result["contract_metadata"]] == ["METAUSDT", "NVDAUSDT"]
+    assert result["classification_evidence"] == "candidate_only_live_value_unverified"
+    assert result["automatic_trading_allowed"] is False
