@@ -47,6 +47,8 @@ def _normalize_approver_keys(value):
             value = json.loads(value, object_pairs_hook=_reject_duplicate_approver_pairs)
         except json.JSONDecodeError:
             raise ValueError("PAPER_STRATEGY_APPROVER_KEYS必须是JSON对象") from None
+    if value == {}:
+        return {}
     if not isinstance(value, dict) or not 1 <= len(value) <= 100:
         raise ValueError("策略审批密钥映射必须包含1到100个审批人")
     normalized = {}
