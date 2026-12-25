@@ -412,8 +412,10 @@ class FundingArbitrageExecutionCoordinator:
         arrival_latency_ms=0,
         latency_slippage_bps_per_100ms=0.0,
         pre_arrival_depth_consumption_fraction=0.0,
+        repair_order_books=None,
+        max_repair_attempts=2,
     ):
-        """拉取并行现货/永续公开盘口后，只执行纸面深度撮合。"""
+        """拉取并行公开盘口并执行纸面深度撮合，可选使用调用方新快照做有界修复。"""
         from backend.market_data.funding_arbitrage_market_data import (
             get_funding_arbitrage_order_books,
         )
@@ -438,6 +440,11 @@ class FundingArbitrageExecutionCoordinator:
             max_book_age_ms=max_book_age_ms,
             max_slippage_bps=max_slippage_bps,
             max_levels=max_levels,
+            arrival_latency_ms=arrival_latency_ms,
+            latency_slippage_bps_per_100ms=latency_slippage_bps_per_100ms,
+            pre_arrival_depth_consumption_fraction=pre_arrival_depth_consumption_fraction,
+            repair_order_books=repair_order_books,
+            max_repair_attempts=max_repair_attempts,
         )
         return {
             **result,
@@ -542,7 +549,7 @@ class FundingArbitrageExecutionCoordinator:
                 not isinstance(item, dict)
                 or isinstance(item.get("timestamp_ms"), bool)
                 or not isinstance(item.get("timestamp_ms"), int)
-                or item["timestamp_ms"] < previous_repair_timestamp
+                or item["timestamp_ms"] <= previous_repair_timestamp
                 or not isinstance(item.get("spot"), dict)
                 or not isinstance(item.get("perpetual"), dict)
             ):
@@ -694,7 +701,7 @@ class FundingArbitrageExecutionCoordinator:
             **result,
             "spot_fill": spot_fill,
             "perpetual_fill": perpetual_fill,
-            "execution_source": "latency_aware_order_book_stress_simulation",
+            "execution_source": "latency_aware_order_book_stress_simulation_with_bounded_repair",
             "repair_attempts": repair_attempts,
             "repair_attempt_count": len(repair_attempts),
             "repair_exhausted": bool(repair_attempts) and (
