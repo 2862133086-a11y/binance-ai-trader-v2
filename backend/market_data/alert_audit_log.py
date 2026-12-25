@@ -7,11 +7,21 @@ import sqlite3
 import threading
 import time
 from pathlib import Path
+
+from backend.security.redaction import redact_sensitive_data
 from typing import Callable
 
 
 class AlertAuditError(RuntimeError):
     """告警审计配置、数据或存储操作无效。"""
+
+
+class AlertDeliveryError(RuntimeError):
+    """通知投递失败，并保留已经创建的投递审计事件ID。"""
+
+    def __init__(self, message, event_id):
+        super().__init__(message)
+        self.event_id = event_id
 
 
 class SQLiteAlertAuditLog:
@@ -128,12 +138,14 @@ class SQLiteAlertAuditLog:
         try:
             self._notifier(dict(event))
         except Exception as error:
-            error_text = f"{type(error).__name__}: {error}"[:512]
+            error_text = str(redact_sensitive_data(
+                f"{type(error).__name__}: {error}"
+            ))[:512]
             with self._lock, self._connect() as db:
                 db.execute("""UPDATE alert_audit_events
                     SET delivery_status='failed', delivery_error=?, updated_at=? WHERE id=?""",
                     (error_text, float(self._clock()), event_id))
-            raise
+            raise AlertDeliveryError(error_text, event_id) from None
         with self._lock, self._connect() as db:
             db.execute("""UPDATE alert_audit_events
                 SET delivery_status='delivered', delivery_error=NULL, updated_at=? WHERE id=?""",
@@ -197,7 +209,8 @@ class SQLiteAlertAuditLog:
             status = "delivered" if result["status"] == "delivered" else "failed"
             if status != "delivered":
                 raise AlertAuditError("重试未完成外部通知投递")
-        except Exception:
+        except Exception as error:
+            retry_event_id = getattr(error, "event_id", retry_event_id)
             if actor is not None:
                 with self._connect() as db:
                     db.execute(
