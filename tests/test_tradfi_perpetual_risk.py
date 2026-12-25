@@ -78,8 +78,8 @@ def test_fee_and_funding_reserves_can_exhaust_margin_and_block():
     result = _risk(
         isolated_margin=0.1,
         taker_fee_rate=0.01,
-        funding_rate=0.1,
-        funding_periods=10,
+        funding_rate=0.02,
+        funding_periods=100,
     )
     assert result["status"] == "success"
     assert result["allowed"] is False
