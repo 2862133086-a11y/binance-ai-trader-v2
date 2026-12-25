@@ -156,17 +156,22 @@ class AggTradeArchiveStore:
                 ).fetchone()
                 if following is not None:
                     should_mark_gap = int(following["trade_id"] > trade_id + 1)
-                    if following["gap_before"] != should_mark_gap:
+                    if should_mark_gap:
+                        unresolved_gap_predecessors[following["trade_id"]] = trade_id
+                        if not following["gap_before"]:
+                            db.execute(
+                                """UPDATE archived_agg_trades SET gap_before=1
+                                   WHERE symbol=? AND trade_id=?""",
+                                (symbol, following["trade_id"]),
+                            )
+                    elif following["gap_before"]:
                         db.execute(
-                            """UPDATE archived_agg_trades SET gap_before=?
+                            """UPDATE archived_agg_trades SET gap_before=0
                                WHERE symbol=? AND trade_id=?""",
-                            (should_mark_gap, symbol, following["trade_id"]),
+                            (symbol, following["trade_id"]),
                         )
-                        if should_mark_gap:
-                            unresolved_gap_predecessors[following["trade_id"]] = trade_id
-                        else:
-                            unresolved_gap_predecessors.pop(following["trade_id"], None)
-                            gaps_resolved += 1
+                        unresolved_gap_predecessors.pop(following["trade_id"], None)
+                        gaps_resolved += 1
                 if previous is None or trade_id > previous:
                     previous = trade_id
             db.commit()
