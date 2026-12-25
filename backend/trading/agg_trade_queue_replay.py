@@ -65,8 +65,8 @@ def validate_agg_trade_batch(events, *, expected_symbol=None):
             if seen[trade_id] != item:
                 raise ValueError("相同成交ID对应不同内容")
             continue
-        if previous_id is not None and trade_id != previous_id + 1:
-            raise ValueError("聚合成交ID存在缺口或倒退，拒绝回放")
+        if previous_id is not None and trade_id < previous_id:
+            raise ValueError("聚合成交ID倒退，拒绝回放")
         if previous_time is not None and item["timestamp_ms"] < previous_time:
             raise ValueError("成交事件时间倒退，拒绝回放")
         seen[trade_id] = item
@@ -96,6 +96,11 @@ def replay_limit_queue_from_agg_trades(
     filled = Decimal("0")
     matched_volume = Decimal("0")
     matched_events = 0
+    id_gaps = [
+        [left["trade_id"], right["trade_id"]]
+        for left, right in zip(batch, batch[1:])
+        if right["trade_id"] > left["trade_id"] + 1
+    ]
     for trade in batch:
         if trade["price"] != price:
             continue
@@ -132,6 +137,13 @@ def replay_limit_queue_from_agg_trades(
         "last_trade_id": batch[-1]["trade_id"],
         "first_trade_time_ms": batch[0]["timestamp_ms"],
         "last_trade_time_ms": batch[-1]["timestamp_ms"],
+        "id_gap_count": len(id_gaps),
+        "id_gap_ranges": id_gaps[:100],
+        "id_sequence_contiguous": not id_gaps,
         "source": "binance_public_aggTrade",
-        "warning": "成交量来自历史公开聚合成交；前置队列数量仍是研究假设，未包含同价位排队优先级变化、隐藏流动性及订单撤改单历史，不代表真实可成交保证。",
+        "warning": (
+            "成交量来自历史公开聚合成交；前置队列数量仍是研究假设，未包含同价位排队优先级变化、"
+            "隐藏流动性及订单撤改单历史，不代表真实可成交保证。"
+            + ("；观测到聚合成交ID跳号，可能存在未覆盖事件，成交量估算需谨慎。" if id_gaps else "")
+        ),
     }
