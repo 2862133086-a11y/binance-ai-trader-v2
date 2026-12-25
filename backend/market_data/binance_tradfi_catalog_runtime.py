@@ -18,6 +18,52 @@ EXCHANGE_INFO_PATH = "/fapi/v1/exchangeInfo"
 REQUEST_TIMEOUT_SECONDS = 10
 
 
+def build_sanitized_live_fixture(
+    payload: dict, *, symbols: list[str], captured_at_ms: int,
+) -> dict:
+    """Build a deterministic, public-field-only fixture from a captured live response."""
+    import hashlib
+    import json
+
+    if not isinstance(payload, dict) or not isinstance(payload.get("symbols"), list):
+        raise ValueError("captured exchangeInfo payload is invalid")
+    if (
+        not isinstance(symbols, list) or not symbols
+        or any(not isinstance(item, str) or not item or item != item.strip().upper() for item in symbols)
+    ):
+        raise ValueError("symbols must be a nonempty list of uppercase contract symbols")
+    if isinstance(captured_at_ms, bool) or not isinstance(captured_at_ms, int) or captured_at_ms <= 0:
+        raise ValueError("captured_at_ms is invalid")
+    by_symbol = {}
+    for item in payload["symbols"]:
+        if isinstance(item, dict) and isinstance(item.get("symbol"), str):
+            by_symbol[item["symbol"]] = item
+    missing = sorted(set(symbols) - set(by_symbol))
+    if missing:
+        raise ValueError("captured response is missing requested symbols: " + ",".join(missing))
+    public_fields = (
+        "symbol", "pair", "contractType", "status", "baseAsset", "quoteAsset",
+        "marginAsset", "underlyingType", "underlyingSubType", "onboardDate",
+        "deliveryDate", "filters", "orderTypes", "timeInForce",
+        "liquidationFee", "marketTakeBound",
+    )
+    selected = []
+    for symbol in sorted(set(symbols)):
+        raw = by_symbol[symbol]
+        selected.append({
+            field: raw[field] for field in public_fields if field in raw
+        })
+    canonical = json.dumps(selected, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return {
+        "_fixture_provenance": "sanitized live public Binance USD-M exchangeInfo capture",
+        "_source_endpoint": EXCHANGE_INFO_PATH,
+        "_captured_at_ms": captured_at_ms,
+        "_selected_symbols": sorted(set(symbols)),
+        "_selected_payload_sha256": hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
+        "symbols": selected,
+    }
+
+
 def refresh_tradfi_catalog(
     store: TradFiCatalogStore, *, opener=urlopen, clock_ms=None,
 ) -> dict:
