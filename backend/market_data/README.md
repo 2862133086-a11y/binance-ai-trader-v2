@@ -287,8 +287,11 @@ python -m backend.market_data.binance_vision_archive_cli \
 ```bash
 export AGG_TRADE_ARCHIVE_ENABLED=true
 export AGG_TRADE_ARCHIVE_SYMBOLS=BTCUSDT,ETHUSDT
-export AGG_TRADE_ARCHIVE_DB_PATH=data/market_history.sqlite3
+export AGG_TRADE_ARCHIVE_DB_PATH=data/agg_trade_history.sqlite3
 python -m backend.market_data.agg_trade_archive_runtime
 ```
 
 该归档只读取公开行情，无需API密钥，不连接账户、不发送订单。监控输出包含连接状态、最后事件时间、事件延迟、静默时长和未恢复缺口。K线周期归档仍由现有 `kline_archive_runtime` 负责；历史Vision下载与实时WebSocket归档是互补数据源，不应把任一来源的成功等同于所有交易对/周期完整。
+
+
+实时成交库与K线库分开保存，默认路径分别为 `data/agg_trade_history.sqlite3` 和 `data/market_history.sqlite3`，避免高频逐笔写入与K线归档互相争用同一个SQLite文件。aggTrade写入默认保留512 MiB磁盘余量；空间不足时停止写入并告警，不静默丢弃或伪报成功。
