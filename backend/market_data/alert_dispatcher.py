@@ -54,7 +54,7 @@ class MarketAlertDispatcher:
         message = event.get("message")
         if not isinstance(category, str) or not category.strip() or len(category) > 64:
             raise AlertDispatchError("category必须是1到64字符")
-        if severity not in {"info", "warning", "critical"}:
+        if not isinstance(severity, str) or severity not in {"info", "warning", "critical"}:
             raise AlertDispatchError("severity无效")
         if symbol is not None and (
             not isinstance(symbol, str)
