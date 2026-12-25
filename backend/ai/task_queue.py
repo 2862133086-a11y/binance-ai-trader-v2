@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import hashlib
+from contextlib import contextmanager
 import json
 import secrets
 import sqlite3
@@ -59,8 +60,20 @@ class ResearchTaskQueue:
         connection.execute(f"PRAGMA busy_timeout={self.busy_timeout_ms}")
         return connection
 
+    @contextmanager
+    def _connection(self):
+        connection = self._connect()
+        try:
+            yield connection
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+
     def _initialize(self):
-        with self._connect() as connection:
+        with self._connection() as connection:
             connection.execute("""
                 CREATE TABLE IF NOT EXISTS ai_research_tasks (
                     task_id TEXT PRIMARY KEY,
@@ -121,7 +134,7 @@ class ResearchTaskQueue:
             raise ValueError("max_attempts必须在1到10之间")
         timestamp = time.time() if now is None else float(now)
         digest = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
-        with self._connect() as connection:
+        with self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             connection.execute(
                 """
