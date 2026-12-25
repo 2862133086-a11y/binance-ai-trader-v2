@@ -99,7 +99,7 @@ class BinanceAggTradeArchiveStream:
                 pass
 
     def _on_open(self, ws):
-        self._retry_delay = 1.0
+        self._connected_at = time.monotonic()
         self._status(connected=True, last_error=None)
 
     def _on_message(self, ws, message):
@@ -203,12 +203,20 @@ class BinanceAggTradeArchiveStream:
                 with self._lock:
                     self._app = None
                 self._status(connected=False)
+            uptime = (
+                time.monotonic() - self._connected_at
+                if self._connected_at is not None else 0
+            )
+            self._connected_at = None
+            if uptime >= 60:
+                self._retry_delay = 1.0
+            else:
+                self._retry_delay = min(self.max_retry_delay, self._retry_delay * 2)
             connections += 1
             if max_connections is not None and connections >= max_connections:
                 break
             if self.stop_event.wait(self._retry_delay):
                 break
-            self._retry_delay = min(self.max_retry_delay, self._retry_delay * 2)
         return {"status": "stopped", "connections": connections, "snapshot": self.snapshot()}
 
     def stop(self):
