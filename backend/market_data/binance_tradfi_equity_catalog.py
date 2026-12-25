@@ -116,7 +116,7 @@ def discover_listed_equity_perpetuals(payload: dict[str, Any]) -> tuple[EquityPe
 
 
 def build_catalog_snapshot(payload: dict[str, Any], *, observed_at_ms: int) -> dict[str, Any]:
-    """Capture non-COIN USD-M perpetual candidates for versioned change auditing."""
+    """Capture all non-COIN USD-M symbols for versioned product change auditing."""
     if isinstance(observed_at_ms, bool) or not isinstance(observed_at_ms, int) or observed_at_ms <= 0:
         raise ValueError("observed_at_ms must be a positive integer")
     if not isinstance(payload, dict) or not isinstance(payload.get("symbols"), list):
@@ -128,7 +128,7 @@ def build_catalog_snapshot(payload: dict[str, Any], *, observed_at_ms: int) -> d
             continue
         contract_type = _text(item.get("contractType"))
         underlying_type = _text(item.get("underlyingType"))
-        if contract_type not in {"TRADIFI_PERPETUAL", "PERPETUAL"} or underlying_type == "COIN":
+        if underlying_type == "COIN":
             continue
         symbol = _text(item.get("symbol"))
         if not symbol or symbol in seen:
