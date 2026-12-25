@@ -6,10 +6,10 @@ This document defines the required architecture; it is not evidence that the led
 
 ## Exactly two Binance asset classes, one account, one portfolio
 
-The only supported top-level trading asset classes are (1) cryptocurrencies traded on Binance and (2) individual-stock perpetual contracts officially listed and currently tradable on Binance. No third asset class or other venue is in scope. bStocks, stock spot, ETFs, indices, commodities, FX, Pre-IPO and unlisted products are excluded.
+The only supported top-level trading asset classes are (1) cryptocurrencies traded on Binance and (2) individual-stock perpetual contracts officially listed and currently tradable on Binance. Funding-rate arbitrage is a strategy within the crypto asset class, not a third asset class or a separate account. No third asset class or other venue is in scope. bStocks, stock spot, ETFs, indices, commodities, FX, Pre-IPO and unlisted products are excluded.
 
 - There is exactly one paper account identity and one consolidated portfolio NAV.
-- Cryptocurrencies and currently listed Binance TradFi individual-stock perpetuals are the only two asset classes inside that account, not separate accounts.
+- Cryptocurrencies (including directional/spot/perpetual strategies and funding-rate arbitrage) and currently listed Binance TradFi individual-stock perpetuals are the only two asset classes inside that account, not separate accounts.
 - The initial simulated capital remains exactly 200 USDT. Do not create a second USD-funded equity account or fabricate additional starting capital.
 - Positions, orders, fills, fees and execution state must carry an explicit `asset_class` (`crypto` or `us_equity_perp`), Binance symbol, underlying stock ticker where applicable, USDT settlement currency and market-specific metadata.
 - Market-specific execution engines and rule sets remain separate; the account, capital pool, NAV, drawdown and portfolio risk budget remain shared.
@@ -29,6 +29,12 @@ The only supported top-level trading asset classes are (1) cryptocurrencies trad
 - Capital allocation between asset classes must go through a guarded reservation/allocation API; strategies may not mutate cash balances directly.
 - Every position and pending order contributes to consolidated exposure and worst-case risk, including cross-market correlated positions.
 - Account-level kill switch, pause state, bankruptcy state and recovery checks apply across both asset classes.
+
+## Funding-rate arbitrage is a crypto strategy
+
+- Funding-rate arbitrage remains in scope as a Binance crypto strategy. It must share the same unified 200 USDT account, NAV, available cash, reservations, fees, funding settlements, drawdown limits, risk budget, kill switch and pause state as all other crypto and equity-perpetual strategies.
+- Any legacy isolated arbitrage ledger/runtime is research-only and must not function as a second spendable account or carry separately allocated principal/NAV. Its positions and events must be migrated/represented as strategy-tagged sub-ledger events inside the unified account.
+- Arbitrage must not bypass the global risk engine, asset-class exposure limits, order/fill idempotency, loss controls or the user's prohibition on martingale and loss-recovery sizing.
 
 ## Market-specific separation
 
