@@ -54,10 +54,21 @@ def get_futures_price(symbol="BTCUSDT"):
         if not math.isfinite(price) or price <= 0:
             raise ValueError("返回的价格无效")
 
+        received_at_ms = int(time.time() * 1000)
+        exchange_time = data.get("time")
+        if (isinstance(exchange_time, bool) or not isinstance(exchange_time, int)
+                or exchange_time <= 0 or exchange_time > received_at_ms + 60_000):
+            exchange_time = received_at_ms
+            timestamp_kind = "local_received"
+        else:
+            timestamp_kind = "exchange"
         return {
             "symbol": returned_symbol,
             "price": price,
-            "timestamp": int(time.time() * 1000),
+            "timestamp": exchange_time,
+            "received_at_ms": received_at_ms,
+            "timestamp_kind": timestamp_kind,
+            "source": "binance_usdm_rest",
             "status": "success",
         }
 
