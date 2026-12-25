@@ -231,6 +231,8 @@ class AccountRiskManager:
             last_equity is None or last_equity_timestamp_ms is None
         ):
             raise ValueError("启用权益盯市时必须保存最近权益和时间")
+        if not daily_attribution_complete and not daily_halted:
+            raise ValueError("日内盈亏归属不完整时必须暂停新开仓")
 
         self.current_day = current_day
         self.day_start_balance = day_start_balance
@@ -257,16 +259,33 @@ class AccountRiskManager:
             raise ValueError("账户权益盯市参数无效") from None
 
         if not self.equity_tracking_enabled:
-            # 兼容旧版仅记录已实现盈亏的状态，升级时保留当日既有盈亏。
-            if self.current_day == current_time.date() and self.day_start_balance is not None:
-                self.day_start_balance = equity - self.daily_net_pnl
+            # 先按旧状态完成日期切换，再启用盯市；避免首次迁移时把旧持仓
+            # 的跨日未知区间误判为完整。
+            legacy_day = self.current_day
+            legacy_day_start = self.day_start_balance
+            legacy_daily_pnl = self.daily_net_pnl
+            same_legacy_day = (
+                legacy_day == current_time.date()
+                and legacy_day_start is not None
+            )
+            self._rollover(current_time, equity)
+            if same_legacy_day:
+                self.day_start_balance = equity - legacy_daily_pnl
+                self.daily_net_pnl = legacy_daily_pnl
             else:
                 self.day_start_balance = equity
+                self.daily_net_pnl = 0.0
             self.equity_tracking_enabled = True
-
-        self._rollover(
-            current_time, equity, has_open_position=has_open_position,
-        )
+            if has_open_position:
+                self.daily_attribution_complete = False
+                self.daily_halted = True
+                self.halt_reason = (
+                    "首次启用权益盯市时已有持仓，缺少跨日基准，暂停新开仓"
+                )
+        else:
+            self._rollover(
+                current_time, equity, has_open_position=has_open_position,
+            )
         if self.day_start_balance is None:
             self.day_start_balance = equity
         daily_net_pnl = math.fsum((equity, -self.day_start_balance))
