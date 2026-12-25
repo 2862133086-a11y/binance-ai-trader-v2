@@ -25,6 +25,18 @@ from backend.market_data.alpaca_stocks import AlpacaStockDataProvider
 LOGGER = logging.getLogger("backend.api.server")
 
 
+def _runtime_error_status(error_code, active_strategy):
+    """Return a non-sensitive public status; never serialize exception text."""
+    if not isinstance(error_code, str) or not error_code.isascii() or not error_code.isidentifier():
+        error_code = "RuntimeError"
+    return {
+        "status": "runtime_error",
+        "mode": "paper_only",
+        "error_code": error_code,
+        "active_strategy": active_strategy,
+    }
+
+
 from backend.trading.paper_runtime import (
     PaperRuntimeConfig, PaperTradingRuntime, runtime_exit_code,
 )
@@ -125,12 +137,9 @@ def main():
 
     def status_provider():
         if runtime_error:
-            return {
-                "status": "runtime_error",
-                "mode": "paper_only",
-                "error_code": runtime_error["error_code"],
-                "active_strategy": runtime.active_strategy,
-            }
+            return _runtime_error_status(
+                runtime_error["error_code"], runtime.active_strategy
+            )
         if runtime_result:
             return runtime_result
         return runtime.status_snapshot()
