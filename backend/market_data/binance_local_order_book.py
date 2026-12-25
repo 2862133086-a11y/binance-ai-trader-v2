@@ -154,6 +154,8 @@ class LocalUsdMOrderBook:
     def buffer_event(self, payload: dict) -> bool:
         event = normalize_depth_event(payload, expected_symbol=self.symbol)
         if self.synchronized:
+            if event["final_update_id"] <= self.last_update_id:
+                return False
             if event["previous_final_update_id"] != self.last_update_id:
                 self._invalidate("sequence_gap", keep_event=event)
                 return False
@@ -199,6 +201,12 @@ class LocalUsdMOrderBook:
             self._invalidate("invalid_snapshot")
             return False
 
+        if len(bids) > self.max_levels_per_side:
+            keep = sorted(bids, key=Decimal, reverse=True)[:self.max_levels_per_side]
+            bids = {price: bids[price] for price in keep}
+        if len(asks) > self.max_levels_per_side:
+            keep = sorted(asks, key=Decimal)[:self.max_levels_per_side]
+            asks = {price: asks[price] for price in keep}
         self.bids, self.asks = bids, asks
         self.last_update_id = snapshot_id
         events = [event for event in self.buffer if event["final_update_id"] >= snapshot_id]
