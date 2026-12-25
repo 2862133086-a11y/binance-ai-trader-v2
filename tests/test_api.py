@@ -370,6 +370,7 @@ def test_alert_audit_api_requires_read_and_admin_access_and_tracks_review(tmp_pa
     )
     assert reviews.status_code == 200
     assert reviews.json()["status"] == "resolved"
+    assert reviews.json()["retry_operations"] == []
     assert [row["action"] for row in reviews.json()["reviews"]] == [
         "resolved", "acknowledged",
     ]
@@ -413,6 +414,8 @@ def test_alert_audit_api_explicit_retry_is_admin_only_and_preserves_history(tmp_
     response = client.post(path, headers=headers)
     assert response.status_code == 200
     assert response.json()["status"] == "retried"
+    assert response.json()["actor"] == "risk-operator"
+    assert audit.list_retry_operations(failed_id)[0]["actor"] == "risk-operator"
     rows = audit.list_events()
     assert len(rows) == 2
     assert {row["delivery_status"] for row in rows} == {"failed", "delivered"}
