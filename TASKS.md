@@ -662,4 +662,13 @@
 
 - [x] 为 PaperTrader.open_position 补齐账户级可重入锁装饰器，串行化并发开仓状态检查、风险审核、持仓写入与持久化。
 - [x] 清理账户快照恢复方法上重复的同步装饰器。
-- [!] 既有并发回归测试和完整后端CI需在修复分支重新通过后再验收；多进程/多实例仍依赖SQLite账户版本CAS与租约，不把进程内锁当作跨进程保护。
+- [x] PR #118合并；CI #51700463278通过（2142 passed），Docker非root/只读文件系统检查、pip-audit及CycloneDX SBOM上传全部成功；主分支合并后CI #51700632929再次全绿。多进程/多实例仍依赖SQLite账户版本CAS与租约，不把进程内锁当作跨进程保护。
+
+
+### 2026-12-25 Walk-forward实验报告导出
+
+- [x] strategy_pipeline_cli新增可选--output-json，将完整实验报告写入指定文件。
+- [x] 报告在目标目录创建临时文件，flush/fsync后原子替换；非有限JSON值拒绝写入，失败时清理临时文件。
+- [x] 报告显式保留数据集SHA-256、策略版本、样本外比较、市场环境归因、人工复核门槛和注册表实验记录。
+- [x] 明确selected_strategy=null、deployment_authorized=false、automatic_strategy_update=false；导出不代表自动选策略、晋级或部署。
+- [x] PR #117已合并；PR CI #51700272948：2144 passed，Docker构建、pip-audit及CycloneDX SBOM生成/上传成功；主分支合并后CI #51700653268待最终确认。
