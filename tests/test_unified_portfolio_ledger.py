@@ -351,7 +351,7 @@ def test_arbitrage_pair_flags_leg_mismatch_and_rejects_further_fills(tmp_path):
 
 def test_arbitrage_pair_requires_open_reservation_and_stable_unique_ids(tmp_path):
     account = ledger(tmp_path)
-    with pytest.raises(ValueError, match="open unified reservation"):
+    with pytest.raises(ValueError, match="open crypto reservation"):
         account.create_arbitrage_pair(
             "pair-create", pair_id="arb-3", reservation_id="missing",
             symbol="BTCUSDT",
