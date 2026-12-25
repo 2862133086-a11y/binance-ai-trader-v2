@@ -769,6 +769,61 @@ def test_order_intent_rejects_account_mismatch_and_invalid_risk_fields(tmp_path)
         )
 
 
+def _tradfi_open_intent(**overrides):
+    value = {
+        "intent_type": "OPEN", "asset_class": "us_equity_perp",
+        "symbol": "NVDAUSDT", "side": "long", "quantity": 1,
+        "stop_loss": 95, "take_profit": 110, "is_altcoin": False,
+        "short_approved": False, "contract_type": "TRADIFI_PERPETUAL",
+        "underlying_type": "EQUITY", "underlying_subtype": ["STOCK"],
+        "classification_evidence": "binance_live_exchange_info_verified",
+        "contract_status": "TRADING", "margin_asset": "USDT",
+        "settlement_asset": "USDT", "leverage": 2,
+        "project_max_leverage": 3, "exchange_max_leverage": 10,
+        "market_gate": {"status": "success", "allowed": True,
+                        "paper_only": True, "automatic_trading_allowed": False},
+        "risk_gate": {"status": "success", "allowed": True,
+                      "paper_only": True, "automatic_trading_allowed": False},
+        "market_snapshot_sha256": "a" * 64,
+        "risk_snapshot_sha256": "b" * 64,
+    }
+    value.update(overrides)
+    return value
+
+
+def test_stock_perpetual_open_intent_requires_verified_binance_contract_and_risk_evidence(tmp_path):
+    store = make_store(tmp_path)
+    intent = _tradfi_open_intent()
+    order = store.register_order_with_intent(
+        "stock-perp-open", "NVDAUSDT", "BUY", 1,
+        account_key="paper-main", intent=intent,
+    )
+    assert store.get_order_intent("paper-main", order.order_id)["payload"] == intent
+
+
+@pytest.mark.parametrize("overrides,match", [
+    ({"classification_evidence": "candidate_only_live_value_unverified"}, "实时exchangeInfo验证"),
+    ({"underlying_subtype": ["ETF"]}, "不在允许范围"),
+    ({"settlement_asset": "USDC"}, "USDT保证金及USDT结算"),
+    ({"contract_status": "PENDING_TRADING"}, "当前不可交易"),
+    ({"leverage": 4, "project_max_leverage": 3}, "人工策略上限"),
+    ({"leverage": 11, "exchange_max_leverage": 10}, "Binance合约档位"),
+    ({"market_gate": {"status": "success", "allowed": False,
+                      "paper_only": True, "automatic_trading_allowed": False}}, "market_gate"),
+    ({"risk_snapshot_sha256": "invalid"}, "risk_snapshot_sha256"),
+])
+def test_stock_perpetual_open_intent_fails_closed_on_unverified_or_unsafe_inputs(
+    tmp_path, overrides, match
+):
+    store = make_store(tmp_path)
+    intent = _tradfi_open_intent(**overrides)
+    with pytest.raises(ValueError, match=match):
+        store.register_order_with_intent(
+            "stock-perp-rejected", "NVDAUSDT", "BUY", 1,
+            account_key="paper-main", intent=intent,
+        )
+
+
 def test_close_intent_requires_position_identity_and_reason(tmp_path):
     store = make_store(tmp_path)
     intent = {
