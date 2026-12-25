@@ -412,8 +412,10 @@ class FundingArbitrageExecutionCoordinator:
         arrival_latency_ms=0,
         latency_slippage_bps_per_100ms=0.0,
         pre_arrival_depth_consumption_fraction=0.0,
+        repair_order_books=None,
+        max_repair_attempts=2,
     ):
-        """拉取并行现货/永续公开盘口后，只执行纸面深度撮合。"""
+        """拉取并行公开盘口并执行纸面深度撮合，可选使用调用方新快照做有界修复。"""
         from backend.market_data.funding_arbitrage_market_data import (
             get_funding_arbitrage_order_books,
         )
@@ -438,6 +440,11 @@ class FundingArbitrageExecutionCoordinator:
             max_book_age_ms=max_book_age_ms,
             max_slippage_bps=max_slippage_bps,
             max_levels=max_levels,
+            arrival_latency_ms=arrival_latency_ms,
+            latency_slippage_bps_per_100ms=latency_slippage_bps_per_100ms,
+            pre_arrival_depth_consumption_fraction=pre_arrival_depth_consumption_fraction,
+            repair_order_books=repair_order_books,
+            max_repair_attempts=max_repair_attempts,
         )
         return {
             **result,
@@ -445,6 +452,60 @@ class FundingArbitrageExecutionCoordinator:
             "execution_timestamp_ms": execution_time_ms,
             "execution_source": "binance_public_order_books_paper_only",
         }
+
+    @staticmethod
+    def _order_book_mid_price(order_book):
+        try:
+            bid = float(order_book["bids"][0][0])
+            ask = float(order_book["asks"][0][0])
+        except (KeyError, IndexError, TypeError, ValueError, OverflowError):
+            return None
+        if not _positive(bid) or not _positive(ask) or bid >= ask:
+            return None
+        midpoint = bid / 2 + ask / 2
+        return midpoint if _positive(midpoint) else None
+
+    @staticmethod
+    def _merge_repair_fill(fill, repair_fill, *, attempts):
+        original_quantity = fill["filled_quantity"]
+        repair_quantity = repair_fill["filled_quantity"]
+        combined_quantity = original_quantity + repair_quantity
+        if (
+            not _finite_number(combined_quantity)
+            or combined_quantity <= 0
+            or not _positive(repair_fill.get("average_fill_price"))
+        ):
+            return False
+        original_price = fill.get("average_fill_price") or 0.0
+        combined_notional = (
+            original_quantity * original_price
+            + repair_quantity * repair_fill["average_fill_price"]
+        )
+        if not _finite_number(combined_notional):
+            return False
+        average_price = combined_notional / combined_quantity
+        if not _positive(average_price):
+            return False
+        target_quantity = fill["target_quantity"]
+        remaining = max(0.0, target_quantity - combined_quantity)
+        fill["filled_quantity"] = combined_quantity
+        fill["filled_notional_usdt"] = combined_notional
+        fill["average_fill_price"] = average_price
+        fill["fill_ratio"] = min(1.0, combined_quantity / target_quantity)
+        fill["unfilled_quantity"] = remaining
+        fill["unfilled_notional_usdt"] = remaining * fill["mid_price"]
+        fill["status"] = (
+            "filled" if remaining <= max(1e-12, target_quantity * 1e-9)
+            else "partial"
+        )
+        fill["levels_used"] = fill.get("levels_used", 0) + repair_fill.get("levels_used", 0)
+        fill["repair_attempts"] = list(attempts)
+        fill["market_impact_bps"] = (
+            (average_price / fill["mid_price"] - 1) * 10_000
+            if fill["side"] == "BUY"
+            else (1 - average_price / fill["mid_price"]) * 10_000
+        )
+        return _finite_number(fill["market_impact_bps"])
 
     def execute_from_order_books(
         self,
@@ -459,8 +520,41 @@ class FundingArbitrageExecutionCoordinator:
         arrival_latency_ms=0,
         latency_slippage_bps_per_100ms=0.0,
         pre_arrival_depth_consumption_fraction=0.0,
+        repair_order_books=None,
+        max_repair_attempts=2,
     ):
-        """分别撮合双腿订单簿，并应用明确标注的延迟/深度压力假设。"""
+        """撮合双腿订单簿；单腿落后时只按新快照做有界修复，失败则撤退。"""
+        if (
+            isinstance(timestamp_ms, bool)
+            or not isinstance(timestamp_ms, int)
+            or timestamp_ms <= 0
+        ):
+            return self._reject("模拟成交时间戳无效")
+        if (
+            isinstance(max_repair_attempts, bool)
+            or not isinstance(max_repair_attempts, int)
+            or not 0 <= max_repair_attempts <= 3
+        ):
+            return self._reject("单腿修复次数必须在0到3次之间")
+        if repair_order_books is None:
+            repair_order_books = []
+        if (
+            not isinstance(repair_order_books, list)
+            or len(repair_order_books) > max_repair_attempts
+        ):
+            return self._reject("单腿修复快照必须是有序、有效的双腿快照列表")
+        previous_repair_timestamp = timestamp_ms
+        for item in repair_order_books:
+            if (
+                not isinstance(item, dict)
+                or isinstance(item.get("timestamp_ms"), bool)
+                or not isinstance(item.get("timestamp_ms"), int)
+                or item["timestamp_ms"] <= previous_repair_timestamp
+                or not isinstance(item.get("spot"), dict)
+                or not isinstance(item.get("perpetual"), dict)
+            ):
+                return self._reject("单腿修复快照必须是有序、有效的双腿快照列表")
+            previous_repair_timestamp = item["timestamp_ms"]
         if not isinstance(candidate, dict):
             return self._reject("套利候选数据格式无效")
         direction = candidate.get("direction")
@@ -504,6 +598,85 @@ class FundingArbitrageExecutionCoordinator:
                 "spot_fill": spot_fill,
                 "perpetual_fill": perpetual_fill,
             }
+        repair_attempts = []
+        final_timestamp_ms = timestamp_ms
+        for repair_snapshot in repair_order_books:
+            spot_quantity = spot_fill["filled_quantity"]
+            perpetual_quantity = perpetual_fill["filled_quantity"]
+            if spot_quantity == perpetual_quantity:
+                break
+            underfilled_leg = "spot" if spot_quantity < perpetual_quantity else "perpetual"
+            underfilled_fill = spot_fill if underfilled_leg == "spot" else perpetual_fill
+            other_quantity = perpetual_quantity if underfilled_leg == "spot" else spot_quantity
+            target_match_quantity = min(
+                spot_fill["target_quantity"], perpetual_fill["target_quantity"]
+            )
+            desired_quantity = min(target_match_quantity, other_quantity)
+            deficit = max(0.0, desired_quantity - underfilled_fill["filled_quantity"])
+            if deficit <= max(1e-12, target_match_quantity * 1e-9):
+                break
+            repair_book = repair_snapshot[underfilled_leg]
+            repair_mid = self._order_book_mid_price(repair_book)
+            repair_time = repair_snapshot["timestamp_ms"]
+            if repair_mid is None:
+                repair_attempts.append({
+                    "attempt": len(repair_attempts) + 1,
+                    "leg": underfilled_leg,
+                    "timestamp_ms": repair_time,
+                    "status": "rejected",
+                    "reason": "修复订单簿中间价无效",
+                })
+                continue
+            repair_notional = deficit * repair_mid
+            if not _positive(repair_notional):
+                repair_attempts.append({
+                    "attempt": len(repair_attempts) + 1,
+                    "leg": underfilled_leg,
+                    "timestamp_ms": repair_time,
+                    "status": "rejected",
+                    "reason": "修复名义金额无效",
+                })
+                continue
+            repair_fill = simulate_market_order(
+                repair_book,
+                side=spot_side if underfilled_leg == "spot" else perpetual_side,
+                notional_usdt=repair_notional,
+                now_ms=repair_time,
+                max_age_ms=max_book_age_ms,
+                max_slippage_bps=max_slippage_bps,
+                max_levels=max_levels,
+                arrival_latency_ms=arrival_latency_ms,
+                latency_slippage_bps_per_100ms=latency_slippage_bps_per_100ms,
+                pre_arrival_depth_consumption_fraction=pre_arrival_depth_consumption_fraction,
+            )
+            attempt = {
+                "attempt": len(repair_attempts) + 1,
+                "leg": underfilled_leg,
+                "timestamp_ms": repair_time,
+                "status": repair_fill.get("status"),
+                "filled_quantity": repair_fill.get("filled_quantity", 0.0),
+                "reason": repair_fill.get("reason"),
+            }
+            repair_attempts.append(attempt)
+            final_timestamp_ms = max(final_timestamp_ms, repair_time)
+            repair_quantity = repair_fill.get("filled_quantity", 0.0)
+            if (
+                repair_fill.get("status") == "rejected"
+                or not _finite_number(repair_quantity)
+                or repair_quantity <= 0
+            ):
+                continue
+            if repair_quantity > deficit + max(1e-12, deficit * 1e-9):
+                attempt["status"] = "rejected"
+                attempt["reason"] = "修复成交数量超过目标缺口，拒绝引入反向单腿敞口"
+                continue
+            if not self._merge_repair_fill(
+                underfilled_fill, repair_fill, attempts=repair_attempts
+            ):
+                attempt["status"] = "rejected"
+                attempt["reason"] = "修复成交合并计算无效"
+                continue
+
         spot_ratio = (
             spot_fill["filled_quantity"] / spot_fill["target_quantity"]
             if spot_fill["target_quantity"] > 0 else 0.0
@@ -514,7 +687,7 @@ class FundingArbitrageExecutionCoordinator:
         )
         result = self.execute_open(
             candidate,
-            timestamp_ms=timestamp_ms,
+            timestamp_ms=final_timestamp_ms,
             spot_reference_price=spot_fill["mid_price"],
             perpetual_reference_price=perpetual_fill["mid_price"],
             spot_fill_fraction=min(1.0, spot_ratio),
@@ -524,11 +697,27 @@ class FundingArbitrageExecutionCoordinator:
             spot_filled_quantity=spot_fill["filled_quantity"],
             perpetual_filled_quantity=perpetual_fill["filled_quantity"],
         )
+        quantity_denominator = max(
+            spot_fill["filled_quantity"], perpetual_fill["filled_quantity"]
+        )
+        remaining_mismatch = (
+            abs(spot_fill["filled_quantity"] - perpetual_fill["filled_quantity"])
+            / quantity_denominator
+            if quantity_denominator > 0 else 0.0
+        )
         return {
             **result,
             "spot_fill": spot_fill,
             "perpetual_fill": perpetual_fill,
-            "execution_source": "latency_aware_order_book_stress_simulation",
+            "execution_source": "latency_aware_order_book_stress_simulation_with_bounded_repair",
+            "repair_policy": "underfilled_leg_first",
+            "max_repair_attempts": max_repair_attempts,
+            "repair_attempts": repair_attempts,
+            "repair_attempt_count": len(repair_attempts),
+            "repair_remaining_mismatch_percent": remaining_mismatch * 100,
+            "repair_exhausted": bool(repair_attempts) and (
+                remaining_mismatch > self.max_leg_mismatch_percent
+            ),
         }
 
     def execute_from_order_state(
