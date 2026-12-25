@@ -1572,3 +1572,41 @@ def test_paper_order_failure_rolls_back_unified_pyramid_cash_fill_and_audit(tmp_
         assert db.execute("SELECT COUNT(*) FROM portfolio_trend_pyramid_fills").fetchone()[0] == 0
         assert db.execute("SELECT COUNT(*) FROM portfolio_pyramid_risk_audits").fetchone()[0] == 0
         assert db.execute("SELECT COUNT(*) FROM portfolio_events WHERE event_id='injected-pyramid-failure'").fetchone()[0] == 0
+
+
+
+def test_concurrent_paper_pyramid_fills_allow_only_one_atomic_commit(tmp_path):
+    store, ledger, pyramid, base_kwargs = setup_integrated_pyramid_order(tmp_path)
+    barrier = threading.Barrier(2)
+    outcomes = []
+
+    def worker(event_id):
+        kwargs = dict(base_kwargs)
+        kwargs["event_id"] = event_id
+        kwargs["unified_pyramid_fill"] = {
+            **base_kwargs["unified_pyramid_fill"],
+            "event_id": event_id, "fill_id": event_id,
+        }
+        barrier.wait(timeout=5)
+        try:
+            result = store.commit_account_partial_fill(**kwargs)
+            outcomes.append(("success", result))
+        except RuntimeError as error:
+            outcomes.append(("conflict", str(error)))
+
+    threads = [
+        threading.Thread(target=worker, args=("concurrent-pyramid-a",)),
+        threading.Thread(target=worker, args=("concurrent-pyramid-b",)),
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+    assert all(not thread.is_alive() for thread in threads)
+    assert [kind for kind, _ in outcomes].count("success") == 1
+    assert [kind for kind, _ in outcomes].count("conflict") == 1
+    assert pyramid.get_position("base-btc-position")["version"] == 1
+    assert pyramid.get_position("base-btc-position")["quantity"] == pytest.approx(1.05)
+    assert float(ledger.snapshot()["cash"]["USDT"]["reserved"]) == pytest.approx(105.5)
+    with ledger._connect() as db:
+        assert db.execute("SELECT COUNT(*) FROM portfolio_trend_pyramid_fills").fetchone()[0] == 1
