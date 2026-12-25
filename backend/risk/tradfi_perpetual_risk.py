@@ -173,7 +173,8 @@ def evaluate_tradfi_position_risk(
     funding_events: list | None = None,
     funding_info: dict | None = None,
     liquidation_fee_rate: float, settlement_currency: str,
-    margin_tier_source: str, fee_source: str, funding_source: str,
+    margin_tier_source: str, margin_tier_as_of_ms: int,
+    fee_source: str, fee_as_of_ms: int, funding_source: str,
     inputs_as_of_ms: int,
 ) -> dict:
     """Estimate fee/funding/margin/liquidation and adverse gap loss for paper review."""
@@ -184,15 +185,27 @@ def evaluate_tradfi_position_risk(
             raise ValueError("side must be long or short")
         if not isinstance(settlement_currency, str) or not settlement_currency.isalnum() or settlement_currency != settlement_currency.upper():
             raise ValueError("settlement_currency is invalid")
-        for field, source in (
-            ("margin_tier_source", margin_tier_source),
-            ("fee_source", fee_source),
-            ("funding_source", funding_source),
-        ):
-            if not isinstance(source, str) or not source.strip():
-                raise ValueError(f"{field} is required")
+        if margin_tier_source != "binance_public_contract_info_ws_conservative":
+            raise ValueError("margin tiers must come from the public conservative contractInfo normalizer")
+        if fee_source not in {
+            "binance_published_tradfi_fee_schedule",
+            "explicit_conservative_paper_assumption",
+        }:
+            raise ValueError("fee source must be a published Binance schedule or explicit conservative paper assumption")
+        if funding_source != "binance_public_funding_rate_history":
+            raise ValueError("funding source must be Binance public funding rate history")
         if isinstance(inputs_as_of_ms, bool) or not isinstance(inputs_as_of_ms, int) or inputs_as_of_ms <= 0:
             raise ValueError("inputs_as_of_ms is invalid")
+        for field, timestamp, max_age in (
+            ("margin_tier_as_of_ms", margin_tier_as_of_ms, 30 * 86_400_000),
+            ("fee_as_of_ms", fee_as_of_ms, 30 * 86_400_000),
+        ):
+            if (
+                isinstance(timestamp, bool) or not isinstance(timestamp, int)
+                or timestamp <= 0 or timestamp > inputs_as_of_ms
+                or inputs_as_of_ms - timestamp > max_age
+            ):
+                raise ValueError(f"{field} is stale or invalid")
         if isinstance(funding_periods, bool) or not isinstance(funding_periods, int) or not 0 <= funding_periods <= 100:
             raise ValueError("funding_periods must be between 0 and 100")
         qty = _finite(quantity, "quantity", positive=True)
