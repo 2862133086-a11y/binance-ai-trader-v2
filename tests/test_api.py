@@ -474,3 +474,52 @@ def test_alert_operator_credentials_are_required_unique_and_distinct():
         })
     with pytest.raises(ValueError, match="不能与PAPER_ADMIN_KEY相同"):
         create_app(admin_key=ADMIN_KEY, operator_keys={"risk-operator": ADMIN_KEY})
+
+
+
+def test_alert_operator_credentials_are_snapshotted_when_app_is_created():
+    operator_keys = {"risk-operator": OPERATOR_KEY}
+    client = TestClient(create_app(
+        service=FakeService(),
+        api_key=READ_KEY,
+        admin_key=ADMIN_KEY,
+        operator_keys=operator_keys,
+    ))
+
+    # Mutating the caller-owned mapping after app creation must not change
+    # which credential is bound to the audited operator identity.
+    operator_keys.clear()
+    operator_keys["attacker"] = "x" * 32
+
+    event_id = 1
+    from backend.market_data.alert_audit_log import SQLiteAlertAuditLog
+    import tempfile
+    from pathlib import Path
+    with tempfile.TemporaryDirectory() as directory:
+        audit = SQLiteAlertAuditLog(Path(directory) / "alerts.sqlite3")
+        actual_event_id = audit({
+            "category": "account_risk",
+            "severity": "warning",
+            "message": "snapshot test",
+            "fingerprint": "e" * 64,
+        })["event_id"]
+        # Recreate with the audit store while keeping the original snapshot.
+        operator_keys = {"risk-operator": OPERATOR_KEY}
+        client = TestClient(create_app(
+            service=FakeService(),
+            api_key=READ_KEY,
+            admin_key=ADMIN_KEY,
+            operator_keys=operator_keys,
+            alert_audit_log=audit,
+        ))
+        operator_keys.clear()
+        operator_keys["attacker"] = "x" * 32
+
+        path = f"/api/v1/alerts/audit/{actual_event_id}/acknowledge"
+        assert client.post(
+            path, headers=auth(OPERATOR_KEY), json={"note": "review"},
+        ).status_code == 200
+        assert client.post(
+            path, headers=auth("x" * 32), json={"note": "spoof"},
+        ).status_code == 401
+        assert audit.list_reviews(actual_event_id)[0]["actor"] == "risk-operator"
