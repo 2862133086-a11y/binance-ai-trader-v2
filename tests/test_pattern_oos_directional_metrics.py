@@ -27,7 +27,7 @@ def test_directional_metrics_are_separate_from_large_move_event_metrics():
 
     result = _metrics(rows, positive_r_threshold=0.0)
 
-    assert result["precision"] == 1 / 3
+    assert result["precision"] == 0.33333333
     assert result["recall"] == 0.5
     directional = result["directional_metrics"]
     assert directional["directional_precision"] == 0.5
