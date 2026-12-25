@@ -137,6 +137,8 @@ export default function App() {
   const [health, setHealth] = useState(null);
   const [equityQuotes, setEquityQuotes] = useState([]);
   const [equityError, setEquityError] = useState("");
+  const [crossMarketContext, setCrossMarketContext] = useState(null);
+  const [crossMarketError, setCrossMarketError] = useState("");
   const [orders, setOrders] = useState([]);
   const [review, setReview] = useState(null);
   const [reviewError, setReviewError] = useState("");
@@ -150,7 +152,7 @@ export default function App() {
 
   const loadDashboard = useCallback(async (token, signal) => {
     const headers = signal ? { signal } : {};
-    const [runtimeData, accountData, healthData, orderData, reviewResult, fundingResult, equityResult] = await Promise.all([
+    const [runtimeData, accountData, healthData, orderData, reviewResult, fundingResult, equityResult, crossMarketResult] = await Promise.all([
       request("/api/v1/runtime/status", token, headers),
       request("/api/v1/paper/account", token, headers),
       request("/api/v1/market-data/health", token, headers),
@@ -164,6 +166,9 @@ export default function App() {
       request("/api/v1/equities/quotes", token, headers)
         .then((data) => ({ data }))
         .catch((error) => ({ error })),
+      request("/api/v1/market-data/cross-market-context?crypto_symbol=BTCUSDT&equity_symbol=SPY&interval=5m&limit=60", token, headers)
+        .then((data) => ({ data }))
+        .catch((error) => ({ error })),
     ]);
     setRuntime(runtimeData);
     setAccount(accountData);
@@ -175,6 +180,8 @@ export default function App() {
     setFundingError(fundingResult.error?.message || "");
     setEquityQuotes(equityResult.data?.quotes || []);
     setEquityError(equityResult.error?.message || "");
+    setCrossMarketContext(crossMarketResult.data || null);
+    setCrossMarketError(crossMarketResult.error?.message || "");
     setConnected(true);
     setError("");
   }, []);
@@ -356,6 +363,8 @@ export default function App() {
     setHealth(null);
     setEquityQuotes([]);
     setEquityError("");
+    setCrossMarketContext(null);
+    setCrossMarketError("");
     setOrders([]);
     setReview(null);
     setReviewError("");
@@ -454,6 +463,23 @@ export default function App() {
               </>
             ) : (
               <p className="empty">{equityError || "尚未配置美股行情源。服务端配置Alpaca Market Data API密钥后显示报价；不会调用券商下单接口。"}</p>
+            )}
+          </Panel>
+
+          <Panel title="加密市场与美股联动观察（研究用途）" className="review-panel">
+            {crossMarketContext ? (
+              <>
+                <div className="review-summary">
+                  <div><span>同步样本</span><strong>{crossMarketContext.matched_observations ?? 0}</strong></div>
+                  <div><span>收益相关性</span><strong>{formatNumber(crossMarketContext.return_correlation, 3)}</strong></div>
+                  <div><span>加密实现波动</span><strong>{formatNumber(crossMarketContext.crypto_realized_volatility, 4)}</strong></div>
+                  <div><span>美股实现波动</span><strong>{formatNumber(crossMarketContext.equity_realized_volatility, 4)}</strong></div>
+                </div>
+                <p className="hint">状态：{crossMarketContext.status} · 市场状态：{crossMarketContext.regime || "样本不足"} · 周期：{crossMarketContext.interval} · 美股数据源：{crossMarketContext.equity_feed || "—"}</p>
+                <p className="hint">只使用双方完全对齐的已收盘K线；不补值、不推断资金流向，也不直接触发交易。</p>
+              </>
+            ) : (
+              <p className="empty">{crossMarketError || "等待足够的同步美股/加密市场K线样本。"}</p>
             )}
           </Panel>
 
