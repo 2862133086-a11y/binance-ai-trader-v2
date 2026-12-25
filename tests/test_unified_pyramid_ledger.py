@@ -73,6 +73,12 @@ def test_add_fill_and_unified_cash_fee_are_atomic_and_idempotent(tmp_path):
     assert result["position"]["average_entry_price"] == pytest.approx(100.9090909091)
     assert ledger.snapshot()["cash"]["USDT"]["balance"] == "199.99"
     assert float(ledger.snapshot()["cash"]["USDT"]["reserved"]) == pytest.approx(111.0)
+    with ledger._connect() as db:
+        reservation = db.execute(
+            "SELECT amount,remaining FROM portfolio_reservations WHERE reservation_id='btc-margin'"
+        ).fetchone()
+    assert float(reservation["amount"]) == pytest.approx(111.0)
+    assert float(reservation["remaining"]) == pytest.approx(111.0)
     assert ledger.get_event("pyr-event-1")["event_type"] == "trend_pyramid_paper_fill"
     assert pyramid.apply_add_fill(**_fill())["status"] == "duplicate"
     assert ledger.snapshot()["cash"]["USDT"]["balance"] == "199.99"
@@ -179,6 +185,7 @@ def test_partial_fills_share_one_intent_and_cumulative_size_cap(tmp_path):
         ).fetchone()
     assert intent["cumulative_notional"] == pytest.approx(23.0)
     assert intent["status"] == "completed"
+    assert float(ledger.snapshot()["cash"]["USDT"]["reserved"]) == pytest.approx(122.0)
 
 
 
@@ -226,3 +233,16 @@ def test_add_recomputes_risk_across_every_attested_open_position(tmp_path):
     ))
     assert allowed["status"] == "success"
     assert len(allowed["risk_result"]["positions"]) == 2
+
+
+
+def test_position_registration_requires_preexisting_unified_margin_reservation(tmp_path):
+    ledger = UnifiedPaperPortfolioLedger(tmp_path / "missing-reservation.sqlite3")
+    pyramid = UnifiedPortfolioPyramidLedger(ledger)
+    with pytest.raises(ValueError, match="matching open unified-ledger margin reservation"):
+        pyramid.register_position(
+            position_id="btc-position", reservation_id="missing",
+            risk_position=_risk_position(), quantity=1, entry_price=100,
+            mark_price=100, stop_price=99.5,
+        )
+    assert pyramid.get_position("btc-position") is None
