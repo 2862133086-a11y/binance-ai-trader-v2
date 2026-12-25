@@ -340,3 +340,25 @@ def test_public_funding_info_accepts_four_hour_or_eight_hour_contract_interval()
     assert result["status"] == "success"
     assert result["funding_interval_hours"] == 4
     assert result["funding_rate_cap"] == 0.005
+
+
+def test_published_fee_schedule_must_match_settlement_currency():
+    usdt = _risk(
+        fee_source="binance_published_tradfi_fee_schedule_usdt",
+        settlement_currency="USDT",
+    )
+    usdc = _risk(
+        fee_source="binance_published_tradfi_fee_schedule_usdc",
+        margin_currency="USDC", settlement_currency="USDC",
+    )
+    usd1 = _risk(
+        fee_source="binance_published_tradfi_fee_schedule_usdc",
+        margin_currency="USD1", settlement_currency="USD1",
+    )
+    assert usdt["status"] == "success"
+    assert usdc["status"] == "success"
+    assert usd1["status"] == "success"
+    assert _risk(
+        fee_source="binance_published_tradfi_fee_schedule_usdt",
+        margin_currency="USDC", settlement_currency="USDC",
+    )["status"] == "rejected"
