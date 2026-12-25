@@ -19,6 +19,7 @@ Environment=PAPER_FUNDING_DATASET_DB_PATH=/var/lib/binance-funding-research/fund
 Environment=FUNDING_RESEARCH_DB_PATH=/var/lib/binance-funding-research/funding_arbitrage_history.sqlite3
 Environment=FUNDING_RESEARCH_SHARED_GROUP_ACCESS=true
 Environment=PAPER_REQUIRE_ACCOUNT_LEASE=true
+Environment=PAPER_REQUIRE_INDIVIDUAL_ADMIN_KEYS=true
 Environment=PYTHONUNBUFFERED=1
 Environment=PYTHONDONTWRITEBYTECODE=1
 StateDirectory=binance-ai-trader
