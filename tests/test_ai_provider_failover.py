@@ -93,3 +93,18 @@ def test_factory_rejects_same_primary_and_backup():
             "AI_FALLBACK_PROVIDER": "deepseek",
             "DEEPSEEK_API_KEY": "key",
         })
+
+
+
+def test_deepseek_factory_uses_same_bounded_configuration():
+    base = {
+        "AI_ENABLED": "true",
+        "AI_PRIMARY_PROVIDER": "deepseek",
+        "DEEPSEEK_API_KEY": "test-key",
+    }
+    with pytest.raises(AIProviderError, match="AI_TIMEOUT_SECONDS"):
+        build_research_provider({**base, "AI_TIMEOUT_SECONDS": "999"})
+    with pytest.raises(AIProviderError, match="AI_MAX_OUTPUT_TOKENS"):
+        build_research_provider({**base, "AI_MAX_OUTPUT_TOKENS": "0"})
+    with pytest.raises(AIProviderError, match="AI_MAX_INPUT_CHARACTERS"):
+        build_research_provider({**base, "AI_MAX_INPUT_CHARACTERS": "bad"})
