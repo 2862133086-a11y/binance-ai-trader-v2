@@ -75,3 +75,15 @@ def test_market_stress_guard_rejects_accumulation_overflow():
     result = MarketStressGuard().evaluate(rows)
     assert result["status"] == "error"
     assert result["allowed"] is False
+
+
+def test_market_stress_guard_rejects_unclosed_or_nonchronological_candles():
+    rows = _klines()
+    assert MarketStressGuard().evaluate(rows, now_ms=rows[-1]["close_time"])["allowed"] is False
+    rows = _klines()
+    rows[-1]["open_time"] = rows[-2]["open_time"]
+    assert MarketStressGuard().evaluate(rows)["allowed"] is False
+
+
+def test_market_stress_guard_rejects_invalid_clock():
+    assert MarketStressGuard().evaluate(_klines(), now_ms=True)["allowed"] is False
