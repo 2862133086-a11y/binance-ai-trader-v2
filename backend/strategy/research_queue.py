@@ -595,7 +595,6 @@ class StrategyResearchQueue:
         for row in jobs:
             if _digest(row["report_json"]) != row["report_sha256"]:
                 errors.append(f"report_hash:{row['job_id']}")
-            candidate_digest = _digest(row["candidate_json"])
             expected_job_id = hashlib.sha256(
                 f"{row['report_sha256']}:{row['candidate_index']}:{row['candidate_json']}".encode("utf-8")
             ).hexdigest()[:32]
