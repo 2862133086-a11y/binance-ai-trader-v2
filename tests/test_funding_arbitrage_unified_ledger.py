@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 import pytest
 
 from backend.trading.funding_arbitrage_unified_ledger import (
@@ -50,7 +52,7 @@ def test_arbitrage_fill_funding_fee_and_borrow_cost_are_idempotent(tmp_path):
         event_id="borrow-1", borrow_interval_id="borrow:BTC:1h", amount="0.1",
     )
     cash = bridge.snapshot()["cash"]["USDT"]
-    assert cash["balance"] == "161.9999999999999999999999999" or float(cash["balance"]) == 162.0
+    assert Decimal(cash["balance"]) == Decimal("162")
     assert cash["reserved"] == "60"
 
 
