@@ -569,3 +569,31 @@ def test_alert_operator_credentials_are_snapshotted_when_app_is_created():
             path, headers=auth("x" * 32), json={"note": "spoof"},
         ).status_code == 401
         assert audit.list_reviews(actual_event_id)[0]["actor"] == "risk-operator"
+
+
+
+def test_api_rate_limit_returns_429_and_health_check_is_exempt():
+    client = TestClient(create_app(
+        service=FakeService(),
+        api_key=READ_KEY,
+        admin_key=ADMIN_KEY,
+        rate_limit_requests_per_window=2,
+        rate_limit_window_seconds=60,
+    ))
+    headers = auth(READ_KEY)
+    assert client.get("/healthz").status_code == 200
+    assert client.get("/api/v1/runtime/status", headers=headers).status_code == 200
+    assert client.get("/api/v1/runtime/status", headers=headers).status_code == 200
+    limited = client.get("/api/v1/runtime/status", headers=headers)
+    assert limited.status_code == 429
+    assert int(limited.headers["Retry-After"]) >= 1
+    assert client.get("/healthz").status_code == 200
+
+
+def test_api_rate_limit_configuration_rejects_unsafe_values():
+    with pytest.raises(ValueError, match="每窗口请求上限"):
+        create_app(rate_limit_requests_per_window=0)
+    with pytest.raises(ValueError, match="限流窗口"):
+        create_app(rate_limit_window_seconds=0)
+    with pytest.raises(ValueError, match="客户端缓存上限"):
+        create_app(rate_limit_max_clients=0)

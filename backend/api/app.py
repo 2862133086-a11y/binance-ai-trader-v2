@@ -10,6 +10,9 @@ from types import MappingProxyType
 from typing import Callable
 
 from fastapi import Depends, FastAPI, Header, HTTPException
+from starlette.responses import JSONResponse
+
+from backend.api.rate_limit import InMemoryTokenBucketRateLimiter
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.middleware.cors import CORSMiddleware
@@ -96,6 +99,9 @@ def create_app(
     alert_audit_log=None,
     allowed_hosts=None,
     cors_origins=None,
+    rate_limit_requests_per_window=120,
+    rate_limit_window_seconds=60.0,
+    rate_limit_max_clients=10_000,
 ):
     """创建注入式API；没有服务实例时，业务接口返回503而不是模拟成功。"""
     if api_key is not None and api_keys is not None:
@@ -172,6 +178,30 @@ def create_app(
             allow_methods=["GET", "POST"],
             allow_headers=["Authorization", "Content-Type", "X-Operator-ID"],
         )
+
+    limiter = InMemoryTokenBucketRateLimiter(
+        requests_per_window=rate_limit_requests_per_window,
+        window_seconds=rate_limit_window_seconds,
+        max_clients=rate_limit_max_clients,
+    )
+
+    @app.middleware("http")
+    async def enforce_api_rate_limit(request, call_next):
+        if request.url.path == "/healthz":
+            return await call_next(request)
+        client_key = (
+            request.client.host
+            if request.client is not None and request.client.host
+            else "unknown"
+        )
+        allowed, retry_after = limiter.allow(client_key)
+        if not allowed:
+            return JSONResponse(
+                status_code=429,
+                content={"detail": "请求过于频繁，请稍后重试"},
+                headers={"Retry-After": str(max(1, int(retry_after + 0.999)))},
+            )
+        return await call_next(request)
 
     def require_read_access(
         authorization: str | None = Header(default=None),
