@@ -10,6 +10,7 @@
 
 - `binance_public.py`：币安现货公开行情接口。
 - `alpaca_stocks.py`：Alpaca美股公开行情REST/WebSocket适配器（仅行情，不调用券商交易接口）。
+- `cross_market_context.py`：严格按共同UTC时间戳对齐的加密/美股收益相关性研究工具，不补值、不推断资金流。
 - `binance_futures.py`：币安 USDT 永续合约公开价格、订单簿深度、24小时市场统计、未平仓量和资金费率接口。
 - `binance_websocket.py`：WebSocket 实时行情接收、断线重连和异常行情处理。
 - `binance_agg_trade_history.py`：通过币安公开接口有界分页获取永续合约历史聚合成交，并校验成交ID连续性。
