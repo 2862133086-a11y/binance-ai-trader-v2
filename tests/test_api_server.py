@@ -27,7 +27,7 @@ def test_invalid_server_config_does_not_start_runtime_and_closes_store(tmp_path,
             return True
 
     class Store:
-        def __init__(self, _path):
+        def __init__(self, _path, **_kwargs):
             pass
 
         def close(self):
