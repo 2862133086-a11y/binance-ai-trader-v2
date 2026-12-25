@@ -140,6 +140,11 @@ export default function App() {
   const [reviewError, setReviewError] = useState("");
   const [fundingOpportunities, setFundingOpportunities] = useState([]);
   const [fundingError, setFundingError] = useState("");
+  const [researchJobs, setResearchJobs] = useState([]);
+  const [researchForms, setResearchForms] = useState({});
+  const [researchError, setResearchError] = useState("");
+  const [researchLoading, setResearchLoading] = useState(false);
+  const [researchBusyJob, setResearchBusyJob] = useState("");
 
   const loadDashboard = useCallback(async (token, signal) => {
     const headers = signal ? { signal } : {};
@@ -249,6 +254,91 @@ export default function App() {
     }
   };
 
+  const loadResearchJobs = async () => {
+    if (!adminKey.trim()) {
+      setResearchError("需要具名研究审批管理员密钥；共享管理员密钥不具备研究审批权限。");
+      return;
+    }
+    setResearchLoading(true);
+    setResearchError("");
+    try {
+      const result = await request(
+        "/api/v1/research/jobs?status=proposed&limit=20",
+        adminKey.trim(),
+      );
+      setResearchJobs(Array.isArray(result.jobs) ? result.jobs : []);
+    } catch (cause) {
+      setResearchError(cause.message || "研究审批队列读取失败");
+      setResearchJobs([]);
+    } finally {
+      setResearchLoading(false);
+    }
+  };
+
+  const updateResearchForm = (jobId, field, value) => {
+    setResearchForms((current) => ({
+      ...current,
+      [jobId]: { ...(current[jobId] || {}), [field]: value },
+    }));
+  };
+
+  const approveResearchJob = async (jobId) => {
+    const form = researchForms[jobId] || {};
+    const candidateVersion = Number(form.candidate_version);
+    if (
+      !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(form.strategy_id || "")
+      || !Number.isSafeInteger(candidateVersion)
+      || candidateVersion <= 0
+      || !/^[0-9a-f]{64}$/.test(form.dataset_sha256 || "")
+      || !["spot", "perpetual"].includes(form.price_market || "")
+      || !(form.approval_note || "").trim()
+    ) {
+      setResearchError("请填写有效的策略ID、正整数版本、64位数据集哈希、行情市场和审批理由。");
+      return;
+    }
+    setResearchBusyJob(jobId);
+    setResearchError("");
+    setNotice("");
+    try {
+      await request("/api/v1/research/jobs/" + jobId + "/approve", adminKey.trim(), {
+        method: "POST",
+        body: JSON.stringify({
+          strategy_id: form.strategy_id,
+          candidate_version: candidateVersion,
+          dataset_sha256: form.dataset_sha256,
+          price_market: form.price_market,
+          approval_note: form.approval_note.trim(),
+        }),
+      });
+      setNotice("已批准研究作业进入回测队列；不会自动晋级策略或部署。");
+      await loadResearchJobs();
+    } catch (cause) {
+      setResearchError(cause.message || "研究作业审批失败");
+    } finally {
+      setResearchBusyJob("");
+    }
+  };
+
+  const rejectResearchJob = async (jobId) => {
+    const reason = window.prompt("请输入拒绝该研究作业的原因");
+    if (!reason || !reason.trim()) return;
+    setResearchBusyJob(jobId);
+    setResearchError("");
+    setNotice("");
+    try {
+      await request("/api/v1/research/jobs/" + jobId + "/reject", adminKey.trim(), {
+        method: "POST",
+        body: JSON.stringify({ reason: reason.trim() }),
+      });
+      setNotice("研究作业已拒绝并记录审批人和原因。");
+      await loadResearchJobs();
+    } catch (cause) {
+      setResearchError(cause.message || "拒绝研究作业失败");
+    } finally {
+      setResearchBusyJob("");
+    }
+  };
+
   const disconnect = () => {
     setConnected(false);
     setRuntime(null);
@@ -259,6 +349,10 @@ export default function App() {
     setReviewError("");
     setFundingOpportunities([]);
     setFundingError("");
+    setResearchJobs([]);
+    setResearchForms({});
+    setResearchError("");
+    setAdminKey("");
     setReadKey("");
     setAdminKey("");
     setNotice("");
@@ -429,6 +523,75 @@ export default function App() {
               </div>
             </div>
             <p className="hint">暂停不会自动撤销已有订单或平仓。紧急平仓仅使用新鲜有效公开REST报价执行模拟平仓；行情无效、过期或不可用时拒绝操作。所有管理操作记录操作员标识。</p>
+          </Panel>
+
+          <Panel title="AI研究作业人工审批（仅回测）" className="review-panel">
+            <div className="research-toolbar">
+              <p className="hint">需要具名研究审批管理员密钥。批准只会将任务放入回测队列，不会修改风控参数、晋级策略、部署或下单。</p>
+              <button className="button-secondary" disabled={researchLoading || !adminKey.trim()} onClick={loadResearchJobs}>
+                {researchLoading ? "读取中…" : "刷新待审批任务"}
+              </button>
+            </div>
+            {researchError && <p className="empty" role="alert">{researchError}</p>}
+            {researchJobs.length ? (
+              <div className="research-job-list">
+                {researchJobs.map((job) => {
+                  const form = researchForms[job.job_id] || {};
+                  const candidate = job.candidate || {};
+                  return (
+                    <article className="research-job" key={job.job_id}>
+                      <div className="research-job-heading">
+                        <strong>{candidate.hypothesis || "未命名研究假设"}</strong>
+                        <span className="mono">{job.job_id}</span>
+                      </div>
+                      <p className="hint">创建者：{job.created_by || "—"} · {formatTimestamp(job.created_at)}</p>
+                      <p>{candidate.scope ? JSON.stringify(candidate.scope) : "未提供研究范围"}</p>
+                      <p className="hint">证据引用：{Array.isArray(candidate.evidence_refs) ? candidate.evidence_refs.join("、") : "—"}</p>
+                      {Array.isArray(candidate.required_validation) && (
+                        <ul className="validation-list">
+                          {candidate.required_validation.map((item, index) => <li key={index}>{item}</li>)}
+                        </ul>
+                      )}
+                      <div className="research-approval-fields">
+                        <label>
+                          策略ID
+                          <input value={form.strategy_id ?? ""} onChange={(event) => updateResearchForm(job.job_id, "strategy_id", event.target.value)} placeholder="例如 trend_following" />
+                        </label>
+                        <label>
+                          候选版本
+                          <input type="number" min="1" step="1" value={form.candidate_version ?? ""} onChange={(event) => updateResearchForm(job.job_id, "candidate_version", event.target.value)} placeholder="正整数版本号" />
+                        </label>
+                        <label className="field-wide">
+                          数据集 SHA-256
+                          <input value={form.dataset_sha256 ?? ""} onChange={(event) => updateResearchForm(job.job_id, "dataset_sha256", event.target.value)} placeholder="64位小写哈希" autoComplete="off" />
+                        </label>
+                        <label>
+                          行情市场
+                          <select value={form.price_market ?? "spot"} onChange={(event) => updateResearchForm(job.job_id, "price_market", event.target.value)}>
+                            <option value="spot">现货</option>
+                            <option value="perpetual">永续合约</option>
+                          </select>
+                        </label>
+                        <label className="field-wide">
+                          人工审批理由
+                          <textarea value={form.approval_note ?? ""} onChange={(event) => updateResearchForm(job.job_id, "approval_note", event.target.value)} maxLength={1000} rows={2} placeholder="说明证据审查和进入回测的原因" />
+                        </label>
+                      </div>
+                      <div className="admin-buttons">
+                        <button disabled={busy || researchBusyJob === job.job_id || !adminKey.trim()} onClick={() => approveResearchJob(job.job_id)}>
+                          {researchBusyJob === job.job_id ? "处理中…" : "批准进入回测"}
+                        </button>
+                        <button className="button-danger" disabled={busy || researchBusyJob === job.job_id || !adminKey.trim()} onClick={() => rejectResearchJob(job.job_id)}>
+                          拒绝
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="empty">{researchLoading ? "正在读取待审批任务…" : "尚未加载研究任务，或当前没有待审批任务。"}</p>
+            )}
           </Panel>
 
           <Panel title="证据化交易复盘" className="review-panel">
