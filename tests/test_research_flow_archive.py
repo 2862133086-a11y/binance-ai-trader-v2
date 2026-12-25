@@ -1,6 +1,7 @@
 import pytest
 
-from backend.market_data.research_flow_archive import ResearchFlowArchiveStore
+from backend.market_data.archive_activity_guard import activity_lease
+from backend.market_data.research_flow_archive import ResearchFlowArchiveStore, RETENTION_MS
 from backend.market_data.research_flow_sources import (
     normalize_chain_transfer, normalize_wallet_attribution,
 )
@@ -81,3 +82,31 @@ def test_archive_query_filters_by_event_time_range(tmp_path):
     assert len(store.query(start_time_ms=1_800_000_000_000,
                            end_time_ms=1_800_000_000_000)) == 1
     assert store.query(start_time_ms=1_800_000_000_101) == []
+
+
+
+def test_pruning_obeys_two_year_retention_and_waits_for_active_research(tmp_path):
+    now = 1_800_000_000_200
+    store = ResearchFlowArchiveStore(
+        tmp_path / "flows.sqlite3",
+        activity_lock_database=tmp_path / "activity.sqlite3",
+        clock_ms=lambda: now,
+    )
+    old_time = now - RETENTION_MS - 1_000
+    old = normalize_chain_transfer(
+        "etherscan_v2",
+        {"tx_hash": "0x" + "c" * 64, "chain": "ethereum",
+         "asset_symbol": "USDT", "from_address": "0x" + "1" * 40,
+         "to_address": "0x" + "2" * 40, "amount": "1000000",
+         "token_decimals": 6, "amount_is_base_units": True,
+         "block_height": 100, "block_hash": "0x" + "d" * 64,
+         "block_time_ms": old_time, "confirmations": 12},
+        source_url="https://api.etherscan.io/v2/api",
+        observed_at_ms=old_time + 100,
+    )
+    store.append(old)
+    with activity_lease(tmp_path / "activity.sqlite3", "active-backtest"):
+        with pytest.raises(RuntimeError, match="活动回测/研究任务"):
+            store.prune_before()
+    assert store.prune_before() == 1
+    assert store.query() == []
