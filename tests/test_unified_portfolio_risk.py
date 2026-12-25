@@ -39,7 +39,7 @@ def test_shared_portfolio_risk_aggregates_both_asset_classes():
     )
     result = manager.evaluate(
         [position("crypto", "BTCUSDT"), position("us_equity", "SPY")],
-        account_equity=100,
+        account_equity=100, available_buying_power_base=100,
     )
     assert result["allowed"] is False
     assert "total_gross_exposure_limit" in result["breaches"]
@@ -94,7 +94,7 @@ def test_stale_fx_and_unapproved_short_are_blocked():
     manager = UnifiedPortfolioRiskManager()
     result = manager.evaluate(
         [position("us_equity", "SPY", side="short", fx_rate_fresh=False)],
-        account_equity=100,
+        account_equity=100, available_buying_power_base=100,
     )
     assert "stale_or_missing_fx:us_equity:SPY" in result["breaches"]
     assert "short_not_approved:us_equity:SPY" in result["breaches"]
@@ -107,7 +107,7 @@ def test_altcoin_gets_stricter_exposure_and_stop_risk_limits():
             "crypto", "DOGEUSDT", is_altcoin=True,
             notional_base=10, stop_risk_base=0.6,
         )],
-        account_equity=100,
+        account_equity=100, available_buying_power_base=100,
     )
     assert "altcoin_exposure_limit" in result["breaches"]
     assert "altcoin_stop_risk_limit" in result["breaches"]
@@ -119,7 +119,7 @@ def test_position_count_and_invalid_asset_class_are_rejected():
         manager.evaluate([position("stock", "SPY")], account_equity=100)
     result = manager.evaluate(
         [position("crypto", "BTCUSDT"), position("us_equity", "SPY")],
-        account_equity=100,
+        account_equity=100, available_buying_power_base=100,
     )
     assert "position_count_limit" in result["breaches"]
 
@@ -130,3 +130,21 @@ def test_missing_required_boolean_is_rejected():
     item["fx_rate_fresh"] = "yes"
     with pytest.raises(ValueError, match="fx_rate_fresh"):
         manager.evaluate([item], account_equity=100)
+
+
+def test_shared_buying_power_blocks_overcommitted_margin(tmp_path=None):
+    manager = UnifiedPortfolioRiskManager(
+        UnifiedPortfolioRiskLimits(
+            max_total_gross_exposure_fraction=0.6,
+            max_equity_gross_exposure_fraction=0.6,
+            max_total_stop_risk_fraction=0.02,
+            max_equity_stop_risk_fraction=0.02,
+        )
+    )
+    leveraged = position(
+        "us_equity", "SPY", notional_base=40, margin_required_base=40,
+    )
+    result = manager.evaluate(
+        [leveraged], account_equity=100, available_buying_power_base=20,
+    )
+    assert "insufficient_buying_power" in result["breaches"]
