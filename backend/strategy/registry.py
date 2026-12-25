@@ -29,8 +29,12 @@ _PROTECTED_RISK_KEYS = {
     "positionsize", "positionratio", "allowshort", "shortenabled",
     "shortapproval", "shortapproved", "initialbalance", "accountbalance",
     "stoploss", "stoplossdistance", "stoplosspct", "maxdrawdown",
-    "maxdaily_loss", "maxdailyloss", "maxconsecutivelosses",
-    "maxpositions", "maxpositioncount", "maxgross_exposure",
+    "maxdailyloss", "dailylosslimit", "maxconsecutivelosses",
+    "consecutivelosslimit", "maxpositions", "maxpositioncount",
+    "maxgrossexposure", "maxaltcoinriskpercent",
+    "maxaltcoinpositionpercent", "maxportfolioexposure",
+    "maxsinglepositionexposure", "maxcorrelatedexposure",
+    "correlationthreshold",
 }
 
 
