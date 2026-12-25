@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.middleware.cors import CORSMiddleware
 from backend.trading.ai_review_report import generate_ai_review_report
+from backend.market_data.alert_audit_log import AlertAuditError
 
 
 class PauseRequest(BaseModel):
@@ -41,6 +42,7 @@ def create_app(
     api_key=None,
     admin_key=None,
     funding_history_store=None,
+    alert_audit_log=None,
     allowed_hosts=None,
     cors_origins=None,
 ):
@@ -232,6 +234,104 @@ def create_app(
             "account_key": account_key,
             "orders": getter(account_key=account_key),
         }
+
+    def require_alert_audit():
+        if alert_audit_log is None:
+            raise HTTPException(status_code=503, detail="告警审计库未连接")
+        return alert_audit_log
+
+    @app.get("/api/v1/alerts/audit")
+    def alert_audit_events(
+        limit: int = 100,
+        category: str | None = None,
+        delivery_status: str | None = None,
+        _authenticated=Depends(require_read_access),
+        audit=Depends(require_alert_audit),
+    ):
+        if not 1 <= limit <= 1000:
+            raise HTTPException(status_code=422, detail="limit必须在1到1000之间")
+        if delivery_status is not None and delivery_status not in {
+            "recorded", "delivered", "failed",
+        }:
+            raise HTTPException(status_code=422, detail="delivery_status无效")
+        try:
+            events = audit.list_events(
+                limit=limit,
+                category=category,
+                delivery_status=delivery_status,
+            )
+            return {"count": len(events), "events": events}
+        except AlertAuditError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from None
+        except Exception:
+            raise HTTPException(status_code=503, detail="告警审计查询暂不可用") from None
+
+    @app.get("/api/v1/alerts/audit/{event_id}/reviews")
+    def alert_audit_reviews(
+        event_id: int,
+        _authenticated=Depends(require_read_access),
+        audit=Depends(require_alert_audit),
+    ):
+        try:
+            return {
+                "event_id": event_id,
+                "status": audit.review_status(event_id),
+                "reviews": audit.list_reviews(event_id),
+            }
+        except AlertAuditError as error:
+            status = 404 if "不存在" in str(error) else 422
+            raise HTTPException(status_code=status, detail=str(error)) from None
+        except Exception:
+            raise HTTPException(status_code=503, detail="告警复核记录暂不可用") from None
+
+    @app.post("/api/v1/alerts/audit/{event_id}/acknowledge")
+    def acknowledge_alert(
+        event_id: int,
+        request: AlertReviewRequest,
+        operator_id=Depends(require_admin_access),
+        audit=Depends(require_alert_audit),
+    ):
+        try:
+            return audit.acknowledge(
+                event_id, actor=operator_id, note=request.note,
+            )
+        except AlertAuditError as error:
+            status = 404 if "不存在" in str(error) else 409
+            raise HTTPException(status_code=status, detail=str(error)) from None
+        except Exception:
+            raise HTTPException(status_code=503, detail="告警确认记录失败") from None
+
+    @app.post("/api/v1/alerts/audit/{event_id}/resolve")
+    def resolve_alert(
+        event_id: int,
+        request: AlertResolveRequest,
+        operator_id=Depends(require_admin_access),
+        audit=Depends(require_alert_audit),
+    ):
+        try:
+            return audit.resolve(
+                event_id, actor=operator_id, note=request.note,
+            )
+        except AlertAuditError as error:
+            status = 404 if "不存在" in str(error) else 409
+            raise HTTPException(status_code=status, detail=str(error)) from None
+        except Exception:
+            raise HTTPException(status_code=503, detail="告警解决记录失败") from None
+
+    @app.post("/api/v1/alerts/audit/{event_id}/retry")
+    def retry_alert(
+        event_id: int,
+        operator_id=Depends(require_admin_access),
+        audit=Depends(require_alert_audit),
+    ):
+        try:
+            return audit.retry_failed(event_id)
+        except AlertAuditError as error:
+            status = 404 if "不存在" in str(error) else 409
+            raise HTTPException(status_code=status, detail=str(error)) from None
+        except Exception:
+            # retry_failed已将失败尝试写入审计日志；不向API响应泄露通知服务异常细节。
+            raise HTTPException(status_code=502, detail="告警通知重试失败，已保留失败审计记录") from None
 
     @app.post("/api/v1/paper/pause")
     def pause_entries(
