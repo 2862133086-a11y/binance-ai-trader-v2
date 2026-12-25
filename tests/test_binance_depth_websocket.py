@@ -2,6 +2,7 @@ import json
 import time
 
 from backend.market_data.binance_depth_websocket import BinanceFuturesDepthWebSocket
+from backend.market_data.latency_metrics import LatencyMetrics
 
 
 def depth_event(first, final, previous, bids=None, asks=None):
@@ -260,3 +261,18 @@ def test_get_book_rejects_invalid_age_threshold():
         snapshot_fetcher=lambda symbol: rest_snapshot(),
     )
     assert client.get_book("BTCUSDT", max_age_ms=True)["status"] == "error"
+
+
+
+def test_depth_stream_records_event_to_receive_latency():
+    metrics = LatencyMetrics()
+    client = BinanceFuturesDepthWebSocket(
+        ["BTCUSDT"],
+        snapshot_fetcher=lambda symbol: rest_snapshot(),
+        snapshot_retries=0,
+        latency_metrics=metrics,
+    )
+    client.handle_message(depth_event(101, 102, 100))
+    record = metrics.snapshot()["market_data_event_to_receive"]["BTCUSDT"]
+    assert record["count"] == 1
+    assert record["p50_ms"] >= 0
