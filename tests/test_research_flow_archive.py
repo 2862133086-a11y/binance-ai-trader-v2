@@ -49,7 +49,7 @@ def test_research_flow_archive_preserves_provider_revisions(tmp_path):
 
 def test_research_flow_archive_rejects_nonresearch_and_future_records(tmp_path):
     store = ResearchFlowArchiveStore(
-        tmp_path / "flows.sqlite3", clock_ms=lambda: 1_800_000_000_200,
+        tmp_path / "flows.sqlite3", activity_lock_database=tmp_path / "activity.sqlite3", clock_ms=lambda: 1_800_000_000_200,
     )
     record = _record()
     with pytest.raises(ValueError, match="research-only"):
