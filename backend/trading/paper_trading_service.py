@@ -24,6 +24,7 @@ from backend.market_data.price_anomaly import is_price_jump
 from backend.market_data.cross_source_monitor import CrossSourcePriceGuard
 from backend.trading.paper_trader import PaperTrader
 from backend.risk.market_event_filter import MarketEventRiskFilter
+from backend.risk.market_stress_guard import MarketStressGuard
 from backend.trading.trading_engine import TradingEngine
 
 
@@ -101,6 +102,7 @@ class PaperTradingService:
         market_event_filter=None,
         spot_price_source=None,
         cross_source_price_guard=None,
+        market_stress_guard=None,
     ):
         if (
             market_event_filter is not None
@@ -126,6 +128,15 @@ class PaperTradingService:
                 if spot_price_source is not None
                 else None
             )
+        )
+        if market_stress_guard is not None and not isinstance(
+            market_stress_guard, MarketStressGuard,
+        ):
+            raise ValueError("market_stress_guard必须是MarketStressGuard实例")
+        self.market_stress_guard = (
+            market_stress_guard
+            if market_stress_guard is not None
+            else MarketStressGuard()
         )
         self.kline_provider = (
             kline_provider
@@ -899,6 +910,27 @@ class PaperTradingService:
             return {
                 "status": "rejected",
                 "reason": "模拟账户已有持仓，单仓位模式禁止重复开仓",
+                "analysis": analysis,
+            }
+
+        stress_check = self.market_stress_guard.evaluate(
+            klines_result.get("data"),
+            is_altcoin=is_altcoin,
+        )
+        if (
+            not isinstance(stress_check, dict)
+            or stress_check.get("status") != "success"
+            or stress_check.get("allowed") is not True
+        ):
+            return {
+                "status": "rejected",
+                "reason": (
+                    stress_check.get("reason", "市场压力检测未通过")
+                    if isinstance(stress_check, dict)
+                    else "市场压力检测返回格式无效"
+                ),
+                "stage": "market_stress",
+                "market_stress": stress_check,
                 "analysis": analysis,
             }
 
