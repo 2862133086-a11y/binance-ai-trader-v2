@@ -48,7 +48,7 @@ def analyze_triangle_breakout(
     atr_period=14,
     min_contraction=0.20,
     max_boundary_slope_atr=0.15,
-    flat_slope_atr=0.025,
+    flat_slope_atr=0.01,
     breakout_buffer_atr=0.10,
     min_breakout_volume_ratio=1.20,
 ):
