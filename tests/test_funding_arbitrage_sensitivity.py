@@ -151,3 +151,13 @@ def test_sensitivity_rejects_duplicate_values_and_invalid_haircut_bounds():
             train_signal_count=1,
             test_signal_count=1,
         )
+
+
+def test_sensitivity_rejects_unrepresentable_integer_parameter():
+    with pytest.raises(ValueError, match="有限数字"):
+        run_funding_arbitrage_walk_forward_sensitivity(
+            [signal(i) for i in range(3)],
+            parameter_grid={"fee_rate": [10 ** 1000]},
+            train_signal_count=1,
+            test_signal_count=1,
+        )
