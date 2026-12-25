@@ -328,7 +328,7 @@
 - [ ] 图表形态、通道和流动性扫荡的样本外验证与误报分析。
 - [~] aggTrade/订单簿路径联合回放、成交偏差校准和单腿风险演练：新增 `backend/backtest/joint_agg_trade_orderbook_replay.py` 联合回放；新增 `backend/backtest/fill_slippage_calibration.py`，仅使用到达中间价与模拟成交回报配对样本，按时间前70%训练、后30%验证；新增 `backend/backtest/single_leg_failure_drill.py`，对两种套利方向、任一腿失败、残留敞口、逆向冲击、费用/滑点缓冲、损失缓冲和行情陈旧进行静态压力演练，明确不自动补腿或下单。均为研究/演练工具，不授权交易。仍未完成真实 paper-fill 样本积累、跨状态/跨年份校准、故障注入到统一账本的端到端恢复演练及跨数据库原子性验证。
 - [ ] 市场事件可信来源、链上/大额成交/强平数据（仅研究用途）。
-- [ ] 资金费预测多模型比较、漂移告警和多年份分层验证。
+- [~] 资金费预测多模型比较、漂移告警和多年份分层验证：现有 `funding_forecast_drift.py` 提供按唯一结算事件的时间顺序漂移筛查；新增 `backend/backtest/funding_forecast_model_comparison.py`，对 last-observation、rolling mean、rolling median、EWMA 四种基线做 expanding walk-forward 比较，并按UTC年份及输入市场状态分层。新增专项测试。仍需真实多年份结算数据、跨币种/市场状态样本量审计、统计置信区间与基准稳健性验证；模型排名不自动选模、不触发交易。
 - [ ] 趋势顺势加仓的持久化状态机、原子成交和组合风险审计；验收前保持关闭。
 
 ### P2 — 产品化与运维
@@ -751,3 +751,9 @@
 - 行情陈旧时返回 `reconciliation_required`；敞口或损失缓冲超限时返回 `risk_limit_breached`；所有结果均明确 `automatic_hedging_enabled=false`、`order_submission_enabled=false`。
 - 新增专项测试覆盖两种套利方向、两条腿失败、陈旧行情、风险超限、零残余敞口和异常输入。
 - 提交：`69395dc`（实现）、`d13b380`（测试）。该演练是静态风险计算，不替代真实模拟撮合故障注入、统一账本恢复和跨数据库原子性验证。
+
+
+### 2026-12-25 资金费率多模型比较补充
+- 新增 `backend/backtest/funding_forecast_model_comparison.py`：对 last-observation、rolling mean、rolling median、EWMA 四种可解释基线进行 expanding walk-forward；每个目标结算预测只使用此前已结算数据，输出 MAE/RMSE/偏差/方向准确率，并按UTC年份和输入的点时市场状态分层。
+- 新增 `tests/test_funding_forecast_model_comparison.py`：覆盖时间顺序、分层计数、时间区间、样本不足、混合交易对、重复时间戳、无效费率和参数边界。
+- 提交：`9e01aea`（实现）、`06bbb26`（测试）。该模块不自动选模、不更新线上预测器、不授权交易。真实多年份数据覆盖、置信区间和跨市场稳健性仍未验收。
