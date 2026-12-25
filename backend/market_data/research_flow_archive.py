@@ -169,7 +169,7 @@ class ResearchFlowArchiveStore:
         return [json.loads(row["payload_json"]) for row in rows]
 
     def prune_before(self, cutoff_ms=None):
-        cutoff = self.clock_ms() - RETENTION_MS if cutoff_ms is None else cutoff_ms
+        cutoff = two_year_cutoff_ms(self.clock_ms()) if cutoff_ms is None else cutoff_ms
         if isinstance(cutoff, bool) or not isinstance(cutoff, int) or cutoff < 0:
             raise ValueError("cutoff_ms invalid")
         with retention_guard(self.activity_lock_database):
