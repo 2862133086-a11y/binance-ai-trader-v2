@@ -133,6 +133,13 @@ class UnifiedPaperPortfolioLedger:
                     payload_json TEXT NOT NULL,
                     created_at_ms INTEGER NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS portfolio_fills (
+                    fill_id TEXT PRIMARY KEY,
+                    event_id TEXT NOT NULL UNIQUE,
+                    payload_hash TEXT NOT NULL,
+                    reservation_id TEXT NOT NULL,
+                    created_at_ms INTEGER NOT NULL
+                );
                 CREATE TRIGGER IF NOT EXISTS portfolio_events_no_update
                 BEFORE UPDATE ON portfolio_events BEGIN
                     SELECT RAISE(ABORT, 'portfolio events are immutable');
@@ -377,6 +384,14 @@ class UnifiedPaperPortfolioLedger:
             ).fetchone()
             if row is None:
                 raise ValueError("reservation does not exist")
+            fill_hash, _ = self._payload_hash(request_payload)
+            prior_fill = db.execute(
+                "SELECT payload_hash FROM portfolio_fills WHERE fill_id=?", (fill_id,)
+            ).fetchone()
+            if prior_fill is not None:
+                if prior_fill["payload_hash"] != fill_hash:
+                    raise ValueError("fill_id was already used with a different payload")
+                return {"status": "duplicate", "event_id": event_id, "paper_only": True}
             remaining = Decimal(row["remaining"])
             if row["status"] != "open" or value > remaining:
                 raise ValueError("reservation is not open or fill exceeds remaining amount")
@@ -389,6 +404,10 @@ class UnifiedPaperPortfolioLedger:
                 db, event_id, "cash_consumption", request_payload, audit_payload=payload,
             ):
                 return {"status": "duplicate", "event_id": event_id, "paper_only": True}
+            db.execute(
+                "INSERT INTO portfolio_fills(fill_id,event_id,payload_hash,reservation_id,created_at_ms) VALUES(?,?,?,?,?)",
+                (fill_id, event_id, fill_hash, reservation_id, self._now()),
+            )
             balance, reserved = self._cash_row(db, row["currency"])
             if value > reserved or value > balance:
                 raise ValueError("reserved cash invariant violated")
