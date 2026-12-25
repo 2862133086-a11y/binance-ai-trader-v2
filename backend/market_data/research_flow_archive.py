@@ -43,6 +43,23 @@ def _contains_secret_field(value):
     return False
 
 
+def _source_url_allowed(url, domain):
+    if not isinstance(url, str):
+        return False
+    try:
+        parts = urlsplit(url)
+        return (
+            parts.scheme == "https" and parts.hostname is not None
+            and parts.username is None and parts.password is None
+            and not parts.query and not parts.fragment
+            and parts.port in {None, 443}
+            and (parts.hostname.lower() == domain
+                 or parts.hostname.lower().endswith("." + domain))
+        )
+    except ValueError:
+        return False
+
+
 class ResearchFlowArchiveStore:
     """Persist only normalized research records; no strategy/order integration."""
 
@@ -120,12 +137,7 @@ class ResearchFlowArchiveStore:
         if record.get("source_domain") != policy["domain"]:
             raise ValueError("source domain does not match allowlist")
         source_url = record.get("source_url")
-        parts = urlsplit(source_url) if isinstance(source_url, str) else None
-        if (parts is None or parts.scheme != "https" or not parts.hostname
-                or parts.username is not None or parts.password is not None
-                or parts.query or parts.fragment or parts.port not in {None, 443}
-                or (parts.hostname.lower() != policy["domain"]
-                    and not parts.hostname.lower().endswith("." + policy["domain"]))):
+        if not _source_url_allowed(source_url, policy["domain"]):
             raise ValueError("source URL is not sanitized or allowlisted")
         for value, name in ((event_time, "event_time_ms"), (observed, "observed_at_ms")):
             if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
@@ -225,19 +237,13 @@ class ResearchFlowArchiveStore:
             source_id = payload.get("source_id")
             policy = source_catalog().get(source_id) if isinstance(source_id, str) else None
             source_url = payload.get("source_url")
-            parts = urlsplit(source_url) if isinstance(source_url, str) else None
             provenance_valid = (
                 isinstance(record_type, str) and record_type in _RECORD_TYPES
                 and isinstance(source_id, str)
                 and source_id in _ALLOWED_RECORD_SOURCES.get(record_type, set())
                 and policy is not None
                 and payload.get("source_domain") == policy["domain"]
-                and parts is not None and parts.scheme == "https"
-                and parts.hostname is not None and not parts.query and not parts.fragment
-                and parts.username is None and parts.password is None
-                and parts.port in {None, 443}
-                and (parts.hostname.lower() == policy["domain"]
-                     or parts.hostname.lower().endswith("." + policy["domain"]))
+                and _source_url_allowed(source_url, policy["domain"])
             )
             if (payload.get("research_only") is not True
                     or payload.get("trading_authorized") is not False
