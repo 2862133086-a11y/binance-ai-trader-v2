@@ -267,3 +267,38 @@ def test_monitor_reset_metrics_preserves_latest_market_state():
     assert result["received_count"] == 0
     assert result["accepted_count"] == 0
     assert result["symbols"]["BTCUSDT"]["last_price"] == 100
+
+
+def test_monitor_dispatches_stale_alerts_only_when_explicitly_requested():
+    from backend.market_data.alert_dispatcher import MarketAlertDispatcher
+
+    monitor = MarketDataMonitor(max_delay=1)
+    now = time.time()
+    now_ms = int(now * 1000)
+    assert monitor.check({
+        "symbol": "BTCUSDT", "price": 100, "timestamp": now - 0.5,
+    })
+    sent = []
+    dispatcher = MarketAlertDispatcher(
+        sent.append, cooldown_seconds=60, clock=lambda: 10.0,
+    )
+
+    # 普通快照仍然只读，不会触发外部sink。
+    assert monitor.snapshot(now_ms=now_ms + 2_000)["status"] == "degraded"
+    assert sent == []
+
+    first = monitor.dispatch_alerts(dispatcher, now_ms=now_ms + 2_000)
+    second = monitor.dispatch_alerts(dispatcher, now_ms=now_ms + 2_000)
+
+    assert first[0]["status"] == "sent"
+    assert second[0]["status"] == "suppressed"
+    assert len(sent) == 1
+    assert sent[0]["category"] == "stale_market_data"
+    assert sent[0]["symbol"] == "BTCUSDT"
+    assert sent[0]["details"]["age_ms"] == pytest.approx(2500, abs=5)
+
+
+def test_monitor_alert_dispatch_requires_valid_dispatcher():
+    monitor = MarketDataMonitor()
+    with pytest.raises(ValueError, match="dispatcher"):
+        monitor.dispatch_alerts(object())
