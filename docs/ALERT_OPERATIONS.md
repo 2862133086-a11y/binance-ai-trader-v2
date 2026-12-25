@@ -11,7 +11,34 @@
 - 告警投递状态 `delivered` 仅表示注入的回调正常返回，不代表第三方客户端已阅读或确认。
 - 分发器冷却状态是进程内存状态；进程重启后会重置。审计日志持久化，但当前不提供跨重启的自动补发队列或 exactly-once 保证。
 
-## 2. 显式配置方式
+
+## 2.1 告警管理API的操作员凭据
+
+告警查询使用独立的 `PAPER_API_KEY`；告警确认、解决和失败重试必须使用逐人独立的操作员Bearer凭据。应用创建时通过 `operator_keys` 注入操作员ID到密钥的映射：
+
+```python
+import os
+from backend.api.app import create_app
+
+app = create_app(
+    service=paper_trading_service,
+    api_key=os.environ["PAPER_API_KEY"],
+    admin_key=os.environ["PAPER_ADMIN_KEY"],
+    operator_keys={
+        "ops.alice": os.environ["PAPER_OPERATOR_ALICE_KEY"],
+        "ops.bob": os.environ["PAPER_OPERATOR_BOB_KEY"],
+    },
+    alert_audit_log=audit,
+)
+```
+
+- 每位操作员使用不同的高熵密钥，至少24个字符；不得与读取密钥、管理员密钥或其他操作员密钥复用。
+- 操作员ID由服务端根据已验证的Bearer密钥映射得出；告警管理API不再信任客户端提交的 `X-Operator-ID`。
+- 未配置 `operator_keys` 时，告警确认、解决和重试接口返回503并拒绝操作；共享管理员密钥不能替代个人操作员凭据。
+- 凭据应通过部署平台Secret管理注入，严禁写入代码仓库、日志或告警details；人员离岗时应撤销对应密钥。
+- 告警确认/解决及重试记录均持久化服务端识别出的操作员ID。管理员密钥仍用于其他管理控制接口，不应与个人操作员凭据混用。
+
+## 3. 显式配置方式
 
 将SQLite审计sink注入告警分发器。数据库路径必须位于持久化、可写的数据卷中；不要放在只读容器根文件系统中。
 
@@ -43,7 +70,7 @@ dispatcher.dispatch({
 
 未设置 `notifier` 时，事件状态为 `recorded`，代表已写入本地SQLite，不代表外部已通知。接入真实通知服务前，必须先验证凭据管理、网络超时、限流、隐私和失败策略；不要把token、API key、密码或个人信息写入details。
 
-## 3. 查询审计记录
+## 4. 查询审计记录
 
 ```python
 from backend.market_data.alert_audit_log import SQLiteAlertAuditLog
@@ -63,7 +90,7 @@ print(audit.list_events(category="paper_order_stale", limit=100))
 | `delivered` | 注入的通知回调正常返回 | 仍应检查通知平台侧投递/送达状态 |
 | `failed` | 通知回调抛出异常，失败原因已写入 | 检查网络、凭据、限流和服务状态，再显式重试 |
 
-## 4. 故障处理流程
+## 5. 故障处理流程
 
 ### 通知失败
 
@@ -115,7 +142,7 @@ print(result)
 - 不要自动重试下单、自动反手或擅自解除暂停；按照已有模拟账户恢复流程核验。
 
 
-## 5. 人工确认与解决记录
+## 6. 人工确认与解决记录
 
 SQLite审计日志支持追加式人工复核记录：
 
@@ -134,7 +161,7 @@ audit.resolve(
     note="已核实订单状态并完成模拟账户复核",
 )
 print(audit.review_status(123))
-print(audit.list_reviews(123))
+print(audit.list_reviews(123))\nprint(audit.list_retry_operations(123))
 ```
 
 - 事件必须先被确认，才能标记为已解决；同一事件不允许重复确认。
@@ -143,7 +170,7 @@ print(audit.list_reviews(123))
 - 当前模块不负责身份认证和权限管理。将这些方法接入API/控制台前，必须由上层验证操作者身份、权限并限制可操作账户。
 - 当原始告警因有界保留策略被清理时，其关联复核历史也会随之清理；重要事故需按组织审计策略归档备份。
 
-## 6. 运维检查清单
+## 7. 运维检查清单
 
 - [ ] 数据库位于持久化可写卷，权限仅授予运行服务所需用户。
 - [ ] 监控磁盘空间、SQLite写入错误和数据库可读性。
@@ -153,6 +180,6 @@ print(audit.list_reviews(123))
 - [ ] 通知服务故障不会关闭、放宽或绕过交易风控。
 - [ ] 保持模拟交易；在独立完成安全审核前，不启用真实账户和真实下单。
 
-## 7. 尚未实现的运维能力
+## 8. 尚未实现的运维能力
 
 当前不包含自动补发worker、跨重启冷却状态持久化、外部通知平台送达回执、告警确认/升级机制、审计日志异地备份调度和在线仪表盘。上述能力需要独立设计、测试和验收，不能把当前SQLite记录能力误认为完整生产级告警平台。
