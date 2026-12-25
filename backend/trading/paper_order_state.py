@@ -1741,11 +1741,11 @@ class PaperOrderStateStore:
             "order_id": order_id,
             "fill_quantity": increment,
             "fill_price": price,
-            "unified_pyramid_fill": (
-                _load_strict_json(json.dumps(unified_pyramid_fill, sort_keys=True))
-                if unified_pyramid_fill is not None else None
-            ),
         }
+        if unified_pyramid_fill is not None:
+            digest_payload["unified_pyramid_fill"] = _load_strict_json(
+                json.dumps(unified_pyramid_fill, sort_keys=True)
+            )
         digest = hashlib.sha256(
             json.dumps(digest_payload, sort_keys=True, separators=(",", ":")).encode()
         ).hexdigest()
