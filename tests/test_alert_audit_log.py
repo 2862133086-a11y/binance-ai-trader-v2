@@ -166,7 +166,6 @@ def test_notifier_exception_is_redacted_and_retry_event_is_linked(tmp_path):
     assert "very-secret-token" not in original["delivery_error"]
     scheduled = log.schedule_retry(original["id"], initial_delay_seconds=1)
     assert scheduled["status"] == "pending"
-    claimed = log.claim_due_retries()
     with pytest.raises(RuntimeError):
         log.retry_failed(original["id"], actor="alert-worker")
     operations = log.list_retry_operations(original["id"])
