@@ -5,7 +5,11 @@ an exchange-wide liquidation tape. This module validates and aggregates the
 public stream for research only. It has no account or execution capability.
 """
 from __future__ import annotations
-import json, math, sqlite3, threading, time
+import json
+import math
+import sqlite3
+import threading
+import time
 from pathlib import Path
 from urllib.parse import quote
 import websocket
@@ -33,7 +37,8 @@ def normalize_force_order(payload, *, received_at_ms=None):
         raw = order.get(key)
         if isinstance(raw, bool):
             raise ValueError(f"invalid {key}")
-        try: value = float(raw)
+        try:
+            value = float(raw)
         except (TypeError, ValueError, OverflowError):
             raise ValueError(f"invalid {key}") from None
         if not math.isfinite(value) or value < 0 or (positive and value <= 0):
@@ -125,12 +130,17 @@ class BinanceForceOrderResearchStream:
         for symbol in symbols:
             if not isinstance(symbol,str) or not symbol.strip().isalnum() or len(symbol.strip())>30:
                 raise ValueError("invalid symbol")
-            if symbol.strip().upper() not in normalized: normalized.append(symbol.strip().upper())
+            if symbol.strip().upper() not in normalized:
+                normalized.append(symbol.strip().upper())
         if not callable(sleeper) or (on_event is not None and not callable(on_event)):
             raise ValueError("invalid callback")
-        self.symbols=tuple(normalized); self.store=store or ForceOrderResearchStore(database_path)
-        self.on_event=on_event; self.factory=websocket_app_factory or websocket.WebSocketApp
-        self.sleeper=sleeper; self.stop_event=threading.Event(); self._app=None
+        self.symbols = tuple(normalized)
+        self.store = store or ForceOrderResearchStore(database_path)
+        self.on_event = on_event
+        self.factory = websocket_app_factory or websocket.WebSocketApp
+        self.sleeper = sleeper
+        self.stop_event = threading.Event()
+        self._app = None
         self.stats={"connected":False,"received":0,"inserted":0,"duplicates":0,"invalid":0,"last_event_time_ms":None}
     @property
     def url(self):
@@ -139,12 +149,16 @@ class BinanceForceOrderResearchStream:
     def _on_message(self, ws, message):
         try:
             event=normalize_force_order(json.loads(message))
-            if event["symbol"] not in self.symbols: raise ValueError("unsubscribed symbol")
-            inserted=self.store.insert(event); self.stats["received"]+=1
-            self.stats["inserted" if inserted else "duplicates"]+=1
-            self.stats["last_event_time_ms"]=event["event_time_ms"]
-            if inserted and self.on_event: self.on_event(event)
-        except (ValueError,TypeError,json.JSONDecodeError): self.stats["invalid"]+=1
+            if event["symbol"] not in self.symbols:
+                raise ValueError("unsubscribed symbol")
+            inserted = self.store.insert(event)
+            self.stats["received"] += 1
+            self.stats["inserted" if inserted else "duplicates"] += 1
+            self.stats["last_event_time_ms"] = event["event_time_ms"]
+            if inserted and self.on_event:
+                self.on_event(event)
+        except (ValueError, TypeError, json.JSONDecodeError):
+            self.stats["invalid"] += 1
     def run_forever(self):
         delay=1.0
         while not self.stop_event.is_set():
