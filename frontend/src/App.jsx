@@ -387,11 +387,11 @@ export default function App() {
     <main className="shell">
       <header className="topbar">
         <div>
-          <p className="eyebrow">BINANCE AI TRADER · PAPER ONLY</p>
+          <p className="eyebrow">AI量化交易平台 · 仅模拟</p>
           <h1>模拟交易控制台</h1>
           <p className="subhead">只读监控与人工暂停控制，不提供真实交易入口。</p>
         </div>
-        <div className="mode-tag"><span /> PAPER MODE</div>
+        <div className="mode-tag"><span /> 模拟模式</div>
       </header>
 
       {!connected ? (
@@ -724,7 +724,7 @@ export default function App() {
                       <tr key={order.order_id || index}>
                         <td className="mono">{order.order_id || "—"}</td>
                         <td>{order.symbol || "—"}</td>
-                        <td>{order.side || "—"}</td>
+                        <td>{order.side ? translateStatus(order.side) : "—"}</td>
                         <td><StatusPill value={order.status} /></td>
                         <td>{formatNumber(order.filled_quantity, 6)}</td>
                       </tr>
