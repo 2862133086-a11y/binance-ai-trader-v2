@@ -57,6 +57,9 @@ def normalize_official_event(source_id, payload):
         raise ValueError("invalid event timestamps")
     if published > event_time + 365 * 24 * 60 * 60_000:
         raise ValueError("publication timestamp is implausibly late")
+    severity = payload.get("severity", "medium")
+    if severity not in {"low", "medium", "high", "critical"}:
+        raise ValueError("invalid event severity")
     upstream_id = str(payload.get("source_event_id") or "").strip()
     if upstream_id and not _ID_RE.fullmatch(upstream_id):
         raise ValueError("invalid upstream event id")
@@ -65,7 +68,7 @@ def normalize_official_event(source_id, payload):
     window = IMPACT_WINDOWS_MS[event_type]
     return {
         "event_id": event_id, "event_type": event_type,
-        "title": title.strip(), "source": source_id,
+        "title": title.strip(), "source": source_id, "severity": severity,
         "source_domain": domain, "source_trust": policy["trust"],
         "source_url": url, "published_at_ms": published,
         "event_time_ms": event_time,
@@ -114,7 +117,7 @@ def to_market_event_filter_payload(event):
     return {
         "event_id": event["event_id"],
         "event_type": event_type,
-        "severity": "high" if event["source_trust"] >= 0.95 else "medium",
+        "severity": event["severity"],
         "title": event["title"],
         "start_time_ms": start,
         "end_time_ms": end,
