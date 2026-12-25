@@ -246,3 +246,26 @@ def test_position_registration_requires_preexisting_unified_margin_reservation(t
             mark_price=100, stop_price=99.5,
         )
     assert pyramid.get_position("btc-position") is None
+
+
+
+def test_open_partial_intent_is_recovered_read_only_after_restart(tmp_path):
+    ledger, pyramid = _setup(tmp_path, enabled=True)
+    partial = pyramid.apply_add_fill(**_fill(intent_complete=False))
+    assert partial["status"] == "success"
+    reopened_ledger = UnifiedPaperPortfolioLedger(
+        tmp_path / "unified.sqlite3", clock_ms=lambda: 1_800_000_000_000,
+    )
+    reopened = UnifiedPortfolioPyramidLedger(
+        reopened_ledger, feature_enabled=True,
+        risk_manager=UnifiedPortfolioRiskManager(),
+        clock_ms=lambda: 1_800_000_000_000,
+    )
+    pending = reopened.list_open_intents()
+    assert len(pending) == 1
+    assert pending[0]["intent_id"] == "intent-1"
+    assert pending[0]["cumulative_quantity"] == pytest.approx(0.1)
+    assert len(pending[0]["fills"]) == 1
+    assert pending[0]["recovery_required"] is True
+    assert pending[0]["automatic_order_resubmission"] is False
+    assert pending[0]["trading_authorized"] is False
