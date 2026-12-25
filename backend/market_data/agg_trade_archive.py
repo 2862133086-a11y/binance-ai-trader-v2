@@ -120,7 +120,8 @@ class AggTradeArchiveStore:
                     (symbol, trade_id, timestamp_ms, payload, digest, source, now, gap_before),
                 )
                 inserted += 1
-                previous = trade_id
+                if previous is None or trade_id > previous:
+                    previous = trade_id
             db.commit()
         return {
             "status": "success", "symbol": symbol, "inserted": inserted,
