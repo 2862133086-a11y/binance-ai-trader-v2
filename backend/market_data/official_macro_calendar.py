@@ -6,6 +6,7 @@ incomplete so callers must not silently treat missing events as no events.
 """
 from __future__ import annotations
 
+import hashlib
 import re
 from datetime import datetime, timezone
 from urllib.request import Request, urlopen
@@ -35,9 +36,18 @@ _HIGH_IMPACT = re.compile(
 
 
 def _unescape_ics(value):
-    return (value.replace("\
-", " ").replace("\\N", " ")
-            .replace("\\,", ",").replace("\\;", ";").replace("\\\\", "\\"))
+    return (
+        value.replace("\\n", " ")
+        .replace("\\N", " ")
+        .replace("\\,", ",")
+        .replace("\\;", ";")
+        .replace("\\\\", "\\")
+    )
+
+
+def _stable_event_uid(prefix, value):
+    digest = hashlib.sha256(str(value).encode("utf-8")).hexdigest()
+    return f"{prefix}:{digest}"
 
 
 def _parse_ics_datetime(value, params):
@@ -90,7 +100,7 @@ def parse_ics_events(text, *, source_id, fetched_at_ms):
                 "event_type": "macro",
                 "event_time_ms": event_time_ms,
                 "published_at_ms": published,
-                "source_event_id": uid or f"{source_id}:{event_time_ms}:{title}",
+                "source_event_id": _stable_event_uid(source_id, uid or f"{event_time_ms}:{title}"),
                 "url": OFFICIAL_URLS[source_id],
                 "severity": "high" if _HIGH_IMPACT.search(title) else "medium",
                 "market_wide": True,
@@ -134,7 +144,7 @@ def parse_federal_reserve_calendar(payload, *, fetched_at_ms):
                     "event_type": "macro",
                     "event_time_ms": event_time_ms,
                     "published_at_ms": fetched_at_ms,
-                    "source_event_id": f"fed:{month}:{day}:{title}",
+                    "source_event_id": _stable_event_uid("fed", f"{month}:{day}:{title}"),
                     "url": FED_URL,
                     "severity": "high" if _HIGH_IMPACT.search(title) else "medium",
                     "market_wide": True,
