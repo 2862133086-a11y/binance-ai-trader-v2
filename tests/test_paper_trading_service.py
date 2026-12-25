@@ -1119,6 +1119,30 @@ def test_paused_account_keeps_market_analysis_but_never_enters_or_fetches_execut
     assert store.list_orders(account_key="partial-service-test") == []
 
 
+def test_paused_account_marks_analysis_failure_as_observe_only(tmp_path, monkeypatch):
+    service, trader, store = make_store_backed_service(tmp_path)
+    service.pause_new_entries("analysis should continue")
+    monkeypatch.setattr(
+        service.kline_provider,
+        "fetch_and_cache",
+        lambda **kwargs: {"status": "success", "data": make_trending_klines()},
+    )
+
+    def fail_analysis(**kwargs):
+        raise RuntimeError("strategy unavailable")
+
+    monkeypatch.setattr(service.trading_engine, "analyze", fail_analysis)
+    result = service.evaluate_symbol("BTCUSDT", execute=True)
+
+    assert result["status"] == "hold"
+    assert result["decision"] == "HOLD"
+    assert result["execution_blocked"] is True
+    assert result["execution_block_reason"] == "analysis should continue"
+    assert result["execution_block_stage"] == "account_pause"
+    assert trader.position is None
+    assert store.list_orders(account_key="partial-service-test") == []
+
+
 def test_resume_new_entries_clears_persistent_pause_and_cas_version(tmp_path):
     service, trader, store = make_store_backed_service(tmp_path)
     service.pause_new_entries("test pause")
