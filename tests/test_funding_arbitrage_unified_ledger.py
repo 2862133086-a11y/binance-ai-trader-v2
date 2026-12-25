@@ -578,3 +578,46 @@ def test_close_fails_closed_when_entry_fill_lacks_quantity_price_evidence(tmp_pa
         )
     assert bridge.snapshot() == before
     assert bridge.get_pair_state(pair_id="legacy-close-pair")["status"] == "balanced"
+
+
+def test_funding_cash_flow_is_linked_to_existing_arbitrage_pair(tmp_path):
+    bridge = make_bridge(tmp_path)
+    bridge.reserve_entry(
+        event_id="pair-funding-reserve",
+        reservation_id="pair-funding-reservation",
+        amount="50",
+    )
+    bridge.create_pair(
+        event_id="pair-funding-create",
+        pair_id="pair-funding-id",
+        reservation_id="pair-funding-reservation",
+        symbol="BTCUSDT",
+    )
+
+    result = bridge.record_funding(
+        event_id="pair-funding-cash-event",
+        funding_event_id="BTCUSDT:funding:pair-linked",
+        amount="0.75",
+        position_id="paper-position-funding",
+        pair_id="pair-funding-id",
+    )
+
+    assert result["status"] == "applied"
+    payload = bridge.ledger.get_event("pair-funding-cash-event")["payload"]
+    assert payload["pair_id"] == "pair-funding-id"
+    assert payload["position_id"] == "paper-position-funding"
+    assert bridge.ledger.audit_integrity()["status"] == "healthy"
+
+
+def test_cash_flow_rejects_unknown_arbitrage_pair_reference(tmp_path):
+    bridge = make_bridge(tmp_path)
+    with pytest.raises(ValueError, match="unknown arbitrage pair"):
+        bridge.record_funding(
+            event_id="orphan-pair-funding",
+            funding_event_id="BTCUSDT:funding:orphan",
+            amount="0.5",
+            pair_id="pair-does-not-exist",
+        )
+    assert bridge.snapshot()["cash"]["USDT"]["balance"] == "200"
+    with pytest.raises(ValueError, match="does not exist"):
+        bridge.ledger.get_event("orphan-pair-funding")
