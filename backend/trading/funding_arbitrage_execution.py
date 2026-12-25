@@ -456,8 +456,11 @@ class FundingArbitrageExecutionCoordinator:
         max_book_age_ms=1500,
         max_slippage_bps=25.0,
         max_levels=100,
+        arrival_latency_ms=0,
+        latency_slippage_bps_per_100ms=0.0,
+        pre_arrival_depth_consumption_fraction=0.0,
     ):
-        """分别撮合现货和永续静态盘口，再将实际VWAP/成交额交给模拟账户。"""
+        """分别撮合双腿订单簿，并应用明确标注的延迟/深度压力假设。"""
         if not isinstance(candidate, dict):
             return self._reject("套利候选数据格式无效")
         direction = candidate.get("direction")
