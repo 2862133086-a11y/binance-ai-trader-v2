@@ -5,6 +5,10 @@ import json
 import sqlite3
 import time
 
+from backend.market_data.archive_activity_guard import (
+    DEFAULT_ACTIVITY_LOCK_DATABASE,
+    activity_lease,
+)
 from backend.market_data.borrow_rate_history_store import BorrowRateHistoryStore
 from backend.market_data.funding_arbitrage_history_store import (
     FundingArbitrageHistoryStore,
@@ -20,7 +24,7 @@ def _positive_int(value, label):
         raise ValueError(f"{label}必须是正整数")
 
 
-def build_market_data_quality_report(
+def _build_market_data_quality_report(
     kline_store,
     funding_store,
     borrow_store,
@@ -333,6 +337,21 @@ def build_market_data_quality_report(
         "automatic_repair": False,
         "missing_data_filled": False,
     }
+
+
+
+def build_market_data_quality_report(
+    *args,
+    activity_lock_database=DEFAULT_ACTIVITY_LOCK_DATABASE,
+    **kwargs,
+):
+    """在检查K线/资金费/借币归档期间登记活动租约，避免与两年清理并发。"""
+    with activity_lease(
+        activity_lock_database,
+        "market-data-quality-report",
+    ):
+        return _build_market_data_quality_report(*args, **kwargs)
+
 
 
 
