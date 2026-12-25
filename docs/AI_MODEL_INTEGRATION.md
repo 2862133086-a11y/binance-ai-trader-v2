@@ -39,7 +39,7 @@
     if provider is not None:
         report = provider.analyze("只提供脱敏后的研究证据。")
 
-仓库现已提供SQLite持久化研究任务队列（幂等入队、worker租约、过期回收、有限重试）和SQLite费用预算账本（调用前预留、按token usage结算、UTC月度预算锁定）。但它们尚未由后台worker串联到模型调用：没有worker调度器、没有自动费用预留/结算闭环，也没有完成脱敏、速率限制、审计告警和人工审批UI。当前仍不得将适配器或队列直接当作24/7 AI代理。
+仓库现已提供SQLite持久化研究任务队列、输入白名单脱敏、费用预算账本和一次性研究worker。worker只接受重新验证过的安全提示；调用前为主备模型预留最大token预算，按实际usage结算，主模型失败usage未知时按最大预留保守记账。已提供systemd oneshot服务和10分钟timer模板，但timer默认不启用。当前仍缺少任务生产者/API、速率限制、人工审批UI、告警与账单核对；未配置费率/预算时worker拒绝调用。
 
 ## DeepSeek 官方接口依据
 
@@ -68,10 +68,23 @@ DeepSeek 官方文档说明其 API 兼容 OpenAI Chat Completions 格式，官�
 API 定价随模型变化，部署时必须以供应商当期官方价格为准；不要将估算费用写成固定套餐价格。
 
 
-## 研究输入脱敏基础组件（尚未接入worker）
+## 研究输入脱敏与worker边界
 
 - `backend/ai/sanitizer.py` 只允许白名单市场字段（K线、指标、盘口摘要、资金费率、聚合成交和形态证据等）；账户余额、订单、钱包、API凭据等未知字段默认丢弃。
 - 对自由文本中的Bearer/API secret/JWT/私钥/疑似密钥、邮箱和电话号码进行脱敏；过滤常见中英文提示注入语句；限制字符串、数组、嵌套深度和总payload字节数。
 - `build_safe_research_prompt` 将筛选后的JSON证据放在明确的不可信数据边界内。
 - 这属于纵深防御而非完美检测：不能保证识别所有秘密格式或提示注入。生产worker仍须只从受控数据结构构建prompt，禁止把原始用户文本、日志、账户数据或外部网页指令直接拼接进模型上下文。
-- 目前provider仍可被代码直接传入普通字符串；必须在worker接线时强制经过sanitizer，并增加端到端测试后才允许启用AI。
+- 研究worker已在模型调用前重新解析并校验提示词结构，拒绝被篡改或未脱敏的队列任务。底层provider仍是通用文本适配器，其他代码路径若绕过worker直接调用provider，仍可能发送未经脱敏的内容。
+
+
+## 定时worker配置
+
+worker每次systemd激活最多处理 `AI_WORKER_MAX_TASKS_PER_RUN` 个任务，默认3；timer每10分钟触发一次，模板默认不启用。必须先由应用的受控任务生产者调用 `ResearchTaskQueue.enqueue_research(question, evidence, task_id=...)` 写入结构化市场证据任务。当前仓库尚未提供面向前端的任务提交API。
+
+启用前必须：
+1. 核实模型供应商对实际使用者和账户所在地的服务资格与数据条款。
+2. 在服务器密钥环境文件配置 `AI_ENABLED=true`、供应商API Key/模型、月度预算及当期官方输入/输出token价格；不得使用猜测费率。
+3. 建立专用系统用户并确保只有该用户能读AI环境文件和数据库。
+4. 先手动运行一次性worker并检查审计结果，再由管理员决定是否启用systemd timer。
+
+`AI_ENABLED=false`、缺少预算、缺少任何已启用主备模型费率、或任务提示未通过白名单验证时均fail-closed。不要因为安装了timer就认为AI已启用。
