@@ -152,6 +152,10 @@ class AccountRiskManager:
             "consecutive_losses": self.consecutive_losses,
             "daily_halted": self.daily_halted,
             "halt_reason": self.halt_reason,
+            "equity_tracking_enabled": self.equity_tracking_enabled,
+            "last_equity": self.last_equity,
+            "last_equity_timestamp_ms": self.last_equity_timestamp_ms,
+            "daily_attribution_complete": self.daily_attribution_complete,
         }
 
     def restore(self, state):
@@ -205,12 +209,39 @@ class AccountRiskManager:
         if daily_halted and not halt_reason:
             raise ValueError("账户熔断原因缺失")
 
+        equity_tracking_enabled = state.get("equity_tracking_enabled", False)
+        if not isinstance(equity_tracking_enabled, bool):
+            raise ValueError("权益盯市状态无效")
+        last_equity = state.get("last_equity")
+        if last_equity is not None and not _valid_number(last_equity):
+            raise ValueError("最近账户权益无效")
+        if last_equity is not None:
+            last_equity = float(last_equity)
+        last_equity_timestamp_ms = state.get("last_equity_timestamp_ms")
+        if last_equity_timestamp_ms is not None and (
+            isinstance(last_equity_timestamp_ms, bool)
+            or not isinstance(last_equity_timestamp_ms, int)
+            or last_equity_timestamp_ms <= 0
+        ):
+            raise ValueError("最近权益盯市时间无效")
+        daily_attribution_complete = state.get("daily_attribution_complete", True)
+        if not isinstance(daily_attribution_complete, bool):
+            raise ValueError("日内盈亏归属状态无效")
+        if equity_tracking_enabled and (
+            last_equity is None or last_equity_timestamp_ms is None
+        ):
+            raise ValueError("启用权益盯市时必须保存最近权益和时间")
+
         self.current_day = current_day
         self.day_start_balance = day_start_balance
         self.daily_net_pnl = daily_net_pnl
         self.consecutive_losses = consecutive_losses
         self.daily_halted = daily_halted
         self.halt_reason = halt_reason
+        self.equity_tracking_enabled = equity_tracking_enabled
+        self.last_equity = last_equity
+        self.last_equity_timestamp_ms = last_equity_timestamp_ms
+        self.daily_attribution_complete = daily_attribution_complete
 
     def can_open(self, account_balance, now=None):
         """检查账户是否允许开设新仓位。"""
