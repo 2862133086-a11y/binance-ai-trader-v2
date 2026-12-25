@@ -360,3 +360,55 @@ def test_late_fill_reconciliation_survives_persisted_order_state_restore(tmp_pat
     assert state["legs"]["spot"]["filled_quantity"] == pytest.approx(0.0003)
     assert state["legs"]["spot"]["last_received_at_ms"] == 1_006
     assert state["events"][-1]["event_type"] == "late_fill_reconciliation"
+
+
+
+def test_late_fill_reconciliation_reopens_completed_execution_and_preserves_result():
+    machine = make_machine()
+    update(machine, "spot", "SUBMITTED", 0, None, 1_001)
+    update(machine, "spot", "CANCEL_PENDING", 0, None, 1_002)
+    update(machine, "spot", "CANCELLED", 0, None, 1_003, "cancel ack")
+    assert machine.claim_execution()["status"] == "claimed"
+    assert machine.complete_execution({"status": "emergency_unwind"})["status"] == "completed"
+
+    result = machine.reconcile_late_fill(
+        "spot",
+        filled_quantity=0.0002,
+        average_fill_price=100_000,
+        exchange_timestamp_ms=1_002,
+        received_at_ms=1_004,
+    )
+    state = machine.get_state()
+    assert result["status"] == "accepted"
+    assert state["execution"]["status"] == "pending"
+    assert result["superseded_execution"]["result"]["status"] == "emergency_unwind"
+    assert state["events"][-1]["superseded_execution"]["status"] == "completed"
+
+
+def test_late_fill_reconciliation_is_deferred_while_execution_is_processing():
+    machine = make_machine()
+    update(machine, "spot", "SUBMITTED", 0, None, 1_001)
+    update(machine, "spot", "CANCEL_PENDING", 0, None, 1_002)
+    update(machine, "spot", "CANCELLED", 0, None, 1_003, "cancel ack")
+    assert machine.claim_execution()["status"] == "claimed"
+
+    deferred = machine.reconcile_late_fill(
+        "spot",
+        filled_quantity=0.0002,
+        average_fill_price=100_000,
+        exchange_timestamp_ms=1_002,
+        received_at_ms=1_004,
+    )
+    assert deferred["status"] == "deferred"
+    assert machine.get_state()["legs"]["spot"]["filled_quantity"] == 0
+
+    machine.complete_execution({"status": "emergency_unwind"})
+    retried = machine.reconcile_late_fill(
+        "spot",
+        filled_quantity=0.0002,
+        average_fill_price=100_000,
+        exchange_timestamp_ms=1_002,
+        received_at_ms=1_004,
+    )
+    assert retried["status"] == "accepted"
+    assert machine.get_state()["execution"]["status"] == "pending"
