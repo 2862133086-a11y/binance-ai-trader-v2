@@ -104,6 +104,8 @@ def _write_report_atomic(path, report):
 
 
 def main(argv=None):
+    from backend.security.redaction import install_secret_redaction
+    install_secret_redaction()
     parser = argparse.ArgumentParser(description="策略注册版本Walk-forward样本外实验")
     parser.add_argument("--registry", default="data/strategy_registry.sqlite3")
     parser.add_argument("--strategy-id", required=True)
