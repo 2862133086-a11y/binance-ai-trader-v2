@@ -328,3 +328,13 @@
 - 为兼容本地测试和旧版开发环境，API代码仍支持显式选择的共享管理员密钥兼容模式；但生产 `binance-paper-api.service` 现强制 `PAPER_REQUIRE_INDIVIDUAL_ADMIN_KEYS=true`，必须配置 `PAPER_ADMIN_OPERATOR_KEYS` 独立身份映射，并拒绝同时配置共享 `PAPER_ADMIN_KEYS/PAPER_ADMIN_KEY`。
 - 策略开关只接受明确的 `true/false`，缺省为开发兼容模式；生产systemd模板显式开启。新增配置解析与systemd模板回归测试。
 - 部署前必须为每位管理员配置至少24字符、彼此不同且不与只读/告警密钥复用的Bearer密钥。模板改动尚未在真实服务器生效，不能声称现网已经强制执行。
+
+
+## 本轮补充：SQLite 本地文件系统边界（2026-12-26）
+
+- 新增 `backend/security/sqlite_filesystem.py`，在 `PAPER_REQUIRE_LOCAL_SQLITE_FILESYSTEM=true` 时读取 Linux `/proc/self/mountinfo`，按数据库父目录所在的最长匹配挂载点识别文件系统。
+- 生产 Paper Runtime 与 API 的 systemd 模板均强制启用该策略；普通订单状态库和统一组合现金账本在初始化时执行检查。
+- 对 NFS/NFS4、CIFS/SMB、9p、Ceph、GlusterFS、SSHFS、DAVFS 等网络/共享文件系统，以及未知文件系统类型，采取 fail-closed；只接受明确列出的本地文件系统类型。数据库文件本身为符号链接时拒绝启动。
+- 这项措施的目标是防止误把 SQLite WAL 数据库放在共享挂载上，**不是分布式锁**。跨主机 active-active 仍不受支持；不能把共享SQLite文件当作跨主机一致性协调服务。当前账户租约只适用于同一主机、本地受支持文件系统上的进程协调。
+- 本地文件系统检查仍不是完整的抗恶意本机用户 TOCTOU 防护：生产安全仍依赖 systemd 的私有状态目录权限（0700）、服务账户隔离、目录不可被非特权用户写入及主机完整性。若要跨主机运行，必须迁移到具备事务和 fencing-token 语义的集中式协调/数据库方案，并单独做故障注入验收。
+- 新增测试覆盖本地 ext4 接受、NFS/CIFS/9p/SSHFS/未知文件系统拒绝、数据库符号链接拒绝、开发模式兼容和配置歧义拒绝。CI 尚待执行；本条不代表真实 Linux 主机已验收。
