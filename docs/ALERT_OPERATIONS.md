@@ -1,0 +1,113 @@
+# 告警运行与故障处理手册
+
+## 1. 当前能力与边界
+
+系统已有有界告警分发器、冷却去重、行情质量/陈旧行情告警、模拟账户风险告警、模拟订单执行异常告警，以及SQLite持久化审计sink。
+
+- 所有通知均由调用方显式触发；普通状态查询不发送通知。
+- SQLite审计日志默认只记录，不会自动配置外部推送。
+- 只有显式传入 `notifier` 回调时才会调用外部通知实现。
+- 这是模拟交易告警，不会连接交易所私有API，不会创建、撤销或平仓订单。
+- 告警投递状态 `delivered` 仅表示注入的回调正常返回，不代表第三方客户端已阅读或确认。
+- 分发器冷却状态是进程内存状态；进程重启后会重置。审计日志持久化，但当前不提供跨重启的自动补发队列或 exactly-once 保证。
+
+## 2. 显式配置方式
+
+将SQLite审计sink注入告警分发器。数据库路径必须位于持久化、可写的数据卷中；不要放在只读容器根文件系统中。
+
+```python
+from backend.market_data.alert_audit_log import SQLiteAlertAuditLog
+from backend.market_data.alert_dispatcher import MarketAlertDispatcher
+
+audit = SQLiteAlertAuditLog(
+    "/app/data/alert_audit.sqlite3",
+    # 可选：传入由部署方维护的通知回调。
+    # notifier=your_notification_callback,
+    max_rows=100_000,
+)
+dispatcher = MarketAlertDispatcher(
+    audit,
+    cooldown_seconds=300,
+    max_entries=10_000,
+)
+
+# 在应用显式触发告警的路径调用：
+dispatcher.dispatch({
+    "category": "operations_check",
+    "severity": "warning",
+    "symbol": "BTCUSDT",
+    "message": "示例运行告警",
+    "details": {"source": "manual_check"},
+})
+```
+
+未设置 `notifier` 时，事件状态为 `recorded`，代表已写入本地SQLite，不代表外部已通知。接入真实通知服务前，必须先验证凭据管理、网络超时、限流、隐私和失败策略；不要把token、API key、密码或个人信息写入details。
+
+## 3. 查询审计记录
+
+```python
+from backend.market_data.alert_audit_log import SQLiteAlertAuditLog
+
+audit = SQLiteAlertAuditLog("/app/data/alert_audit.sqlite3")
+print(audit.status())
+print(audit.list_events(limit=100))
+print(audit.list_events(delivery_status="failed", limit=100))
+print(audit.list_events(category="paper_order_stale", limit=100))
+```
+
+状态含义：
+
+| 状态 | 含义 | 处理 |
+| --- | --- | --- |
+| `recorded` | 事件已持久化，未配置外部通知回调 | 若需要外部通知，检查部署配置 |
+| `delivered` | 注入的通知回调正常返回 | 仍应检查通知平台侧投递/送达状态 |
+| `failed` | 通知回调抛出异常，失败原因已写入 | 检查网络、凭据、限流和服务状态，再显式重试 |
+
+## 4. 故障处理流程
+
+### 通知失败
+
+1. 查询 `delivery_status="failed"` 的记录，记录event_id、category、fingerprint和错误摘要。
+2. 检查通知回调依赖的网络连通性、凭据有效期、目标地址、服务限流和超时配置。
+3. 先用非交易类测试事件验证通知通道。
+4. 修复原因后，通过应用的显式告警入口重新分发原事件；不要直接修改或删除审计记录。
+5. 确认新投递记录状态为 `delivered`，并在外部通知服务可用时核对平台侧结果。
+
+当前实现不会自动重试失败事件。手动重新分发会生成新的审计尝试记录。外部服务可能在回调抛错前已接收请求，因此重试存在重复通知可能；通知回调应尽可能使用fingerprint实现幂等。
+
+### SQLite不可写、磁盘满或数据库损坏
+
+1. 不要通过关闭风控或绕过告警来恢复服务。
+2. 检查数据卷挂载、目录权限、剩余空间、文件系统只读状态和SQLite错误。
+3. 在停止写入或确保一致性后，备份数据库文件；启用WAL时应使用SQLite一致性备份方式，不要只复制主数据库文件而忽略WAL状态。
+4. 在副本上执行完整性检查与恢复演练，确认后再切换。
+5. 修复后发送测试告警并确认审计记录可读取。
+
+审计写入失败时sink会向调用方抛错，分发器不会把该事件标记为已发送；应由上层监控捕获并告警。不要让审计sink异常阻断或修改交易风控状态。
+
+### 告警重复或短时间未再次出现
+
+- 检查分发器冷却时间及事件fingerprint。相同规范化事件在冷却期内会被抑制。
+- 冷却记录仅存在于当前进程内，重启后可能再次发送。
+- 不要为了消除重复而删除审计证据；应先确认是否为相同事件、状态是否恢复，以及通知平台是否重复投递。
+
+### 严重模拟账户风险或订单异常
+
+- 账户破产、连续亏损/每日亏损熔断、人工暂停、订单拒绝/过期、长时间未完成等告警只用于提示。
+- 先查看模拟账户快照、账户暂停状态、订单状态和恢复/对账报告。
+- 不要因告警通知成功就认为订单已成交、撤单已完成或账户风险已解除。
+- 不要自动重试下单、自动反手或擅自解除暂停；按照已有模拟账户恢复流程核验。
+
+## 5. 运维检查清单
+
+- [ ] 数据库位于持久化可写卷，权限仅授予运行服务所需用户。
+- [ ] 监控磁盘空间、SQLite写入错误和数据库可读性。
+- [ ] 定期检查 `audit.status()` 和失败记录数量。
+- [ ] 对审计数据库进行一致性备份并定期恢复演练。
+- [ ] 外部通知回调使用安全的secret管理、有限超时和幂等键。
+- [ ] 通知服务故障不会关闭、放宽或绕过交易风控。
+- [ ] 保持模拟交易；在独立完成安全审核前，不启用真实账户和真实下单。
+
+## 6. 尚未实现的运维能力
+
+当前不包含自动补发worker、跨重启冷却状态持久化、外部通知平台送达回执、告警确认/升级机制、审计日志异地备份调度和在线仪表盘。上述能力需要独立设计、测试和验收，不能把当前SQLite记录能力误认为完整生产级告警平台。
