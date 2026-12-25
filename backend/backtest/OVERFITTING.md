@@ -50,3 +50,14 @@ were suspended, removed, or became inactive. The snapshot explicitly reports
 `survivorship_bias_corrected=false`; it cannot prove that the upstream source
 was complete and is not integrated automatically into every research entry
 point yet.
+
+
+## Deflated Sharpe Ratio（DSR）
+
+`backend.backtest.data_snooping.evaluate_deflated_sharpe_ratio`根据扣除交易成本后的周期收益、收益分布偏度/峰度，以及调用方估计的有效独立试验次数，估算多重试验调整后的Sharpe统计显著性。风险自由利率必须与收益使用相同周期单位。
+
+- `effective_trials` 是有效独立试验次数，不应机械地把高度相关参数组合全部当作独立试验。
+- 输入必须是净周期收益；调用方应先扣除手续费、滑点、资金费、借贷成本及其他相关费用。
+- 输出的DSR概率不是未来盈利概率，不是策略晋级门槛，也不自动选择、晋级或部署策略。
+- 短样本、非平稳市场、收益分布厚尾、有效试验次数估计偏差及候选池遗漏都会影响估计。
+- DSR与CSCV/PBO互补，但不能替代点时资产全集、独立样本外验证和人工审查。
