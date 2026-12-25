@@ -417,13 +417,14 @@ class TradFiWebSocketRuntime:
         url = self._url(channel)
         while not self._stop_event.is_set():
             app = None
+            opened_at = None
             try:
                 def on_open(ws):
-                    nonlocal delay
+                    nonlocal opened_at
                     if self._stop_event.is_set():
                         ws.close()
                         return
-                    delay = 1
+                    opened_at = time.monotonic()
                     self.state.set_connected(channel, True)
 
                 app = self._factory(
@@ -439,6 +440,8 @@ class TradFiWebSocketRuntime:
             except Exception:
                 self.state.set_connected(channel, False)
             finally:
+                if opened_at is not None and time.monotonic() - opened_at >= 30:
+                    delay = 1
                 self.state.set_connected(channel, False)
                 with self._lock:
                     if self._apps.get(channel) is app:
