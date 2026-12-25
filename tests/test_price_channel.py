@@ -22,7 +22,8 @@ def _candles(count=80, direction=1):
 def test_channel_warmup_does_not_emit_signal():
     result = analyze_price_channel(_candles(10))
     assert result["status"] == "warmup"
-    assert result["executable_signal"] if "executable_signal" in result else result["signal"] == "none"
+    assert result["signal"] == "none"
+    assert result["executable_signal"] is False
 
 
 def test_rising_and_falling_channel_classification():
