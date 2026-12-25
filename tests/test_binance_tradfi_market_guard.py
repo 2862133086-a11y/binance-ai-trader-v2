@@ -194,6 +194,8 @@ def test_no_trading_underlying_session_can_still_trade_24x7_contract_with_verifi
     assert result["perpetual_contract_trades_24x7"] is True
     assert result["underlying_market_closed"] is True
     assert result["additional_gap_risk_required"] is True
+    assert result["automatic_trading_allowed"] is False
+    assert result["paper_only"] is True
 
 
 def test_nontrading_equity_session_without_verified_orderbook_ewma_is_rejected():
