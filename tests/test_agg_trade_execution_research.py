@@ -53,7 +53,7 @@ def test_groups_scenarios_by_supplied_market_regime():
 
 @pytest.mark.parametrize("bad", [
     None, [], {}, [sample(regime="")], [sample(queue="-1")],
-    [sample(events=[event(1), event(3)])],
+    [sample(events=[event(3), event(1)])],
 ])
 def test_rejects_invalid_or_incomplete_research_samples(bad):
     with pytest.raises(ValueError):
