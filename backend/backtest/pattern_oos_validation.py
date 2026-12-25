@@ -15,6 +15,8 @@ SUPPORTED_PATTERNS = frozenset({
     "descending_triangle", "horizontal_box", "rising_wedge", "falling_wedge",
     "head_and_shoulders_top", "inverse_head_and_shoulders",
     "double_top", "double_bottom",
+    "channel_upside_breakout", "channel_downside_breakout",
+    "bullish_liquidity_sweep", "bearish_liquidity_sweep",
 })
 MAX_ROWS = 500_000
 
