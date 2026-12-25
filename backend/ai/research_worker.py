@@ -80,31 +80,36 @@ class ResearchWorker:
         ):
             raise BudgetError("任务未通过安全研究提示格式校验")
         reservations = []
-        for provider in self._providers(self.provider):
-            name, config = self._provider_config(provider)
-            prices = self.price_table.get(name, {}).get(config.model)
-            if not isinstance(prices, dict):
-                raise BudgetError(f"{name}/{config.model}缺少管理员配置的token费率")
-            request_id = self._request_id(task.task_id, task.attempts, name)
-            reserved = self.budget.reserve(
-                request_id=request_id,
-                provider=name,
-                model=config.model,
-                input_tokens=prompt_bytes,
-                output_tokens=config.max_output_tokens,
-                input_rate_per_million_usd=prices.get("input_per_million_usd"),
-                output_rate_per_million_usd=prices.get("output_per_million_usd"),
-                monthly_budget_usd=self.monthly_budget_usd,
-            )
-            reservations.append({
-                "provider": name,
-                "request_id": request_id,
-                "input_tokens": prompt_bytes,
-                "output_tokens": config.max_output_tokens,
-            })
-        if not reservations:
-            raise BudgetError("没有可用模型provider")
-        return reservations
+        try:
+            for provider in self._providers(self.provider):
+                name, config = self._provider_config(provider)
+                prices = self.price_table.get(name, {}).get(config.model)
+                if not isinstance(prices, dict):
+                    raise BudgetError(f"{name}/{config.model}缺少管理员配置的token费率")
+                request_id = self._request_id(task.task_id, task.attempts, name)
+                self.budget.reserve(
+                    request_id=request_id,
+                    provider=name,
+                    model=config.model,
+                    input_tokens=prompt_bytes,
+                    output_tokens=config.max_output_tokens,
+                    input_rate_per_million_usd=prices.get("input_per_million_usd"),
+                    output_rate_per_million_usd=prices.get("output_per_million_usd"),
+                    monthly_budget_usd=self.monthly_budget_usd,
+                )
+                reservations.append({
+                    "provider": name,
+                    "request_id": request_id,
+                    "input_tokens": prompt_bytes,
+                    "output_tokens": config.max_output_tokens,
+                })
+            if not reservations:
+                raise BudgetError("没有可用模型provider")
+            return reservations
+        except Exception:
+            for item in reservations:
+                self.budget.cancel(item["request_id"])
+            raise
 
     def _settle_reservations(self, reservations, result=None, failover=False):
         used_provider = result.get("provider") if isinstance(result, dict) else None
@@ -156,6 +161,15 @@ class ResearchWorker:
                 retryable=retryable, now=now,
             )
             return {"status": "retry" if retryable else "failed", "task_id": task.task_id}
+
+        if not isinstance(result, dict):
+            self._settle_reservations(reservations, result=None)
+            self.queue.fail(
+                task.task_id, task.lease_token,
+                "provider_returned_invalid_result",
+                retryable=False, now=now,
+            )
+            return {"status": "rejected", "task_id": task.task_id}
 
         self._settle_reservations(
             reservations,
