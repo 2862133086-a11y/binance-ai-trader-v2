@@ -262,3 +262,29 @@ def test_legacy_open_position_without_equity_baseline_blocks_new_entries():
     assert state["daily_attribution_complete"] is False
     assert state["halted"] is True
     assert "暂停新开仓" in state["reason"]
+
+
+
+def test_last_approved_trade_risk_round_trips_in_snapshot():
+    manager = AccountRiskManager()
+    manager.last_approved_trade_risk = 0.75
+    restored = AccountRiskManager()
+    restored.restore(manager.snapshot())
+    assert restored.last_approved_trade_risk == pytest.approx(0.75)
+
+
+def test_legacy_snapshot_without_trade_risk_restores_as_unknown():
+    manager = AccountRiskManager()
+    state = manager.snapshot()
+    state.pop("last_approved_trade_risk")
+    restored = AccountRiskManager()
+    restored.restore(state)
+    assert restored.last_approved_trade_risk is None
+
+
+def test_invalid_last_approved_trade_risk_is_rejected():
+    manager = AccountRiskManager()
+    state = manager.snapshot()
+    state["last_approved_trade_risk"] = -0.1
+    with pytest.raises(ValueError, match="上笔已批准交易风险"):
+        manager.restore(state)
