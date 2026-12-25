@@ -58,6 +58,7 @@ def main(argv=None):
     promote.add_argument("--approved-by", required=True)
     promote.add_argument("--expected-active-version", type=int)
     promote.add_argument("--reason", required=True)
+    promote.add_argument("--approval-signature", required=True)
 
     rollback = sub.add_parser("rollback", help="人工批准回滚到历史版本")
     rollback.add_argument("--strategy-id", required=True)
@@ -65,6 +66,15 @@ def main(argv=None):
     rollback.add_argument("--approved-by", required=True)
     rollback.add_argument("--expected-active-version", type=int, required=True)
     rollback.add_argument("--reason", required=True)
+    rollback.add_argument("--approval-signature", required=True)
+
+    approval = sub.add_parser("sign-approval", help="由已配置审批人密钥签署单次晋级/回滚请求")
+    approval.add_argument("--action", choices=["promote", "rollback"], required=True)
+    approval.add_argument("--strategy-id", required=True)
+    approval.add_argument("--version", type=int, required=True)
+    approval.add_argument("--approved-by", required=True)
+    approval.add_argument("--expected-active-version", type=int)
+    approval.add_argument("--reason", required=True)
 
     experiment = sub.add_parser("experiment", help="绑定策略版本登记实验结果")
     experiment.add_argument("--strategy-id", required=True)
@@ -100,6 +110,7 @@ def main(argv=None):
                 approved_by=args.approved_by,
                 expected_active_version=args.expected_active_version,
                 reason=args.reason,
+                approval_signature=args.approval_signature,
             )
         elif args.command == "rollback":
             result = registry.rollback(
@@ -107,7 +118,18 @@ def main(argv=None):
                 approved_by=args.approved_by,
                 expected_active_version=args.expected_active_version,
                 reason=args.reason,
+                approval_signature=args.approval_signature,
             )
+        elif args.command == "sign-approval":
+            result = {
+                "action": args.action,
+                "approval_signature": registry.create_approval_signature(
+                    args.action, args.strategy_id, args.version,
+                    approved_by=args.approved_by,
+                    expected_active_version=args.expected_active_version,
+                    reason=args.reason,
+                ),
+            }
         elif args.command == "experiment":
             result = registry.record_experiment(
                 args.strategy_id, args.version, args.dataset_sha256,
