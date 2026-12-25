@@ -55,6 +55,27 @@ class FundingArbitrageUnifiedLedger:
             amount=amount,
         )
 
+    def create_pair(self, *, event_id: str, pair_id: str, reservation_id: str, symbol: str, max_leg_mismatch="0.01"):
+        """Persist a paired-leg intent in the same SQLite ledger as shared cash."""
+        return self.ledger.create_arbitrage_pair(
+            self._identifier(event_id, "event_id"),
+            pair_id=self._identifier(pair_id, "pair_id"),
+            reservation_id=self._identifier(reservation_id, "reservation_id"),
+            symbol=self._identifier(symbol, "symbol"),
+            max_leg_mismatch=max_leg_mismatch,
+        )
+
+    def record_leg_fill(self, *, event_id: str, pair_id: str, leg: str, fill_id: str, notional, cash_consumption):
+        """Atomically account a simulated leg fill and update pair imbalance state."""
+        return self.ledger.record_arbitrage_leg_fill(
+            self._identifier(event_id, "event_id"),
+            pair_id=self._identifier(pair_id, "pair_id"),
+            leg=leg,
+            fill_id=self._identifier(fill_id, "fill_id"),
+            notional=notional,
+            cash_consumption=cash_consumption,
+        )
+
     def record_funding(self, *, event_id: str, funding_event_id: str, amount):
         """Record a settled funding payment; negative values represent payments."""
         return self._cash_flow(
