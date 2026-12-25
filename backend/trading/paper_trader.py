@@ -1614,6 +1614,10 @@ class PaperTrader:
         p = self.position
         if p is None:
             raise ValueError("没有现有持仓，禁止顺势加仓")
+        if self.state_store is not None:
+            raise ValueError(
+                "持久化运行时的ADD订单事件与统一账户结算尚未接入，当前禁止顺势加仓"
+            )
         if not isinstance(trend_confirmed, bool) or not isinstance(structure_confirmed, bool):
             raise ValueError("趋势和结构确认标记必须是布尔值")
         if not trend_confirmed or not structure_confirmed:

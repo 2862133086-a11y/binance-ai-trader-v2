@@ -1775,3 +1775,23 @@ def test_trend_pyramid_rejects_addition_that_increases_stop_risk():
             trend_confirmed=True, structure_confirmed=True,
         )
     assert trader.position.quantity == pytest.approx(0.1)
+
+
+
+def test_trend_pyramid_fails_closed_when_order_event_store_is_configured(tmp_path):
+    store = PaperOrderStateStore(tmp_path / "paper.sqlite3")
+    trader = PaperTrader(
+        initial_balance=200,
+        state_store=store,
+        account_key="paper-main",
+    )
+    trader.open_position(
+        symbol="BTCUSDT", side="long", quantity=0.1,
+        entry_price=100, stop_loss=95,
+    )
+    with pytest.raises(ValueError, match="ADD订单事件与统一账户结算尚未接入"):
+        trader.add_trend_position(
+            quantity=0.01, market_price=110, new_stop_loss=102,
+            trend_confirmed=True, structure_confirmed=True,
+        )
+    assert trader.position.quantity == pytest.approx(0.1)
