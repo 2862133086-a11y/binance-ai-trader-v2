@@ -1,7 +1,9 @@
 import pytest
 
 from backend.market_data.research_flow_archive import ResearchFlowArchiveStore
-from backend.market_data.research_flow_sources import normalize_chain_transfer
+from backend.market_data.research_flow_sources import (
+    normalize_chain_transfer, normalize_wallet_attribution,
+)
 
 
 def _record():
@@ -52,3 +54,30 @@ def test_research_flow_archive_rejects_nonresearch_and_future_records(tmp_path):
         store.append(dict(record, trading_authorized=True))
     with pytest.raises(ValueError, match="future-dated"):
         store.append(dict(record, observed_at_ms=1_800_000_010_000))
+
+
+
+def test_wallet_attribution_versions_are_archived_without_promoting_labels_to_facts(tmp_path):
+    store = ResearchFlowArchiveStore(
+        tmp_path / "flows.sqlite3", clock_ms=lambda: 1_800_000_000_200,
+    )
+    label = normalize_wallet_attribution(
+        provider_id="whale_alert", address="0x" + "1" * 40,
+        label="Example Custodian", category="custodian", confidence=0.75,
+        label_as_of_ms=1_800_000_000_000, observed_at_ms=1_800_000_000_100,
+        source_url="https://leviathan.whale-alert.io/v1/status?api_key=SECRET",
+    )
+    assert label["attribution_is_fact"] is False
+    assert store.append(label)["status"] == "inserted"
+    assert "SECRET" not in store.query()[0]["source_url"]
+    assert store.verify_integrity()["valid"] is True
+
+
+def test_archive_query_filters_by_event_time_range(tmp_path):
+    store = ResearchFlowArchiveStore(
+        tmp_path / "flows.sqlite3", clock_ms=lambda: 1_800_000_000_200,
+    )
+    store.append(_record())
+    assert len(store.query(start_time_ms=1_800_000_000_000,
+                           end_time_ms=1_800_000_000_000)) == 1
+    assert store.query(start_time_ms=1_800_000_000_101) == []
