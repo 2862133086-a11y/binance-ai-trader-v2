@@ -266,9 +266,17 @@ class AIUsageBudget:
                 """,
                 (month,),
             ).fetchone()
+            limit_row = conn.execute(
+                "SELECT budget_micros FROM ai_usage_monthly_limits WHERE month_utc = ?",
+                (month,),
+            ).fetchone()
+            limit = limit_row["budget_micros"] if limit_row else None
+            committed = row["actual"] + row["reserved"]
             return {
                 "month_utc": month,
                 "actual_micros": row["actual"],
                 "reserved_micros": row["reserved"],
-                "committed_micros": row["actual"] + row["reserved"],
+                "committed_micros": committed,
+                "budget_limit_micros": limit,
+                "over_budget": limit is not None and committed > limit,
             }
