@@ -74,6 +74,16 @@ def test_registered_strategy_pipeline_uses_same_data_and_records_hashes(tmp_path
         item["attribution"] == "signal_candle_regime"
         for item in result["market_regime_attribution"].values()
     )
+    assert set(result["promotion_readiness"]) == {"version_1", "version_2"}
+    assert all(
+        item["automatic_promotion"] is False
+        and item["automatic_deployment"] is False
+        for item in result["promotion_readiness"].values()
+    )
+    assert all(
+        item["decision"] == "not_ready"
+        for item in result["promotion_readiness"].values()
+    )
     assert all(
         item["trade_count"] > 0
         for item in result["market_regime_attribution"].values()
