@@ -63,6 +63,20 @@ class UnifiedPortfolioPyramidLedger:
                     version INTEGER NOT NULL DEFAULT 0,
                     updated_at_ms INTEGER NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS portfolio_risk_snapshot_attestations (
+                    snapshot_id TEXT PRIMARY KEY,
+                    positions_hash TEXT NOT NULL,
+                    positions_json TEXT NOT NULL,
+                    created_at_ms INTEGER NOT NULL
+                );
+                CREATE TRIGGER IF NOT EXISTS portfolio_risk_snapshot_no_update
+                BEFORE UPDATE ON portfolio_risk_snapshot_attestations BEGIN
+                    SELECT RAISE(ABORT, 'risk snapshot attestations are immutable');
+                END;
+                CREATE TRIGGER IF NOT EXISTS portfolio_risk_snapshot_no_delete
+                BEFORE DELETE ON portfolio_risk_snapshot_attestations BEGIN
+                    SELECT RAISE(ABORT, 'risk snapshot attestations are immutable');
+                END;
                 CREATE TABLE IF NOT EXISTS portfolio_trend_pyramid_state (
                     position_id TEXT PRIMARY KEY REFERENCES portfolio_risk_positions(position_id),
                     add_count INTEGER NOT NULL DEFAULT 0 CHECK(add_count BETWEEN 0 AND 2),
@@ -141,6 +155,36 @@ class UnifiedPortfolioPyramidLedger:
                 VALUES(?,0,?,?)""", (position_id.strip(), notional, notional))
         return self.get_position(position_id)
 
+    def attest_portfolio_snapshot(self, *, snapshot_id, expected_position_versions,
+                                  now_ms=None):
+        """Attest the complete open-position ID/version set from the portfolio orchestrator."""
+        if not isinstance(snapshot_id, str) or not snapshot_id.strip() or len(snapshot_id) > 128:
+            raise ValueError("snapshot_id invalid")
+        if not isinstance(expected_position_versions, dict):
+            raise ValueError("expected_position_versions must be a mapping")
+        normalized = {}
+        for position_id, version in expected_position_versions.items():
+            if (not isinstance(position_id, str) or not position_id.strip()
+                    or isinstance(version, bool) or not isinstance(version, int) or version < 0):
+                raise ValueError("invalid expected position version")
+            normalized[position_id] = version
+        now = self.clock_ms() if now_ms is None else now_ms
+        if isinstance(now, bool) or not isinstance(now, int) or now <= 0:
+            raise ValueError("now_ms invalid")
+        encoded = json.dumps(normalized, sort_keys=True, separators=(",", ":"))
+        digest = hashlib.sha256(encoded.encode()).hexdigest()
+        with self.ledger._transaction() as db:
+            rows = db.execute("""SELECT position_id,version FROM portfolio_risk_positions
+                WHERE status='open' ORDER BY position_id""").fetchall()
+            actual = {item["position_id"]: item["version"] for item in rows}
+            if actual != normalized:
+                raise ValueError("portfolio position snapshot does not match unified registry")
+            db.execute("""INSERT INTO portfolio_risk_snapshot_attestations
+                (snapshot_id,positions_hash,positions_json,created_at_ms) VALUES(?,?,?,?)""",
+                (snapshot_id.strip(), digest, encoded, now))
+        return {"snapshot_id": snapshot_id.strip(), "positions_hash": digest,
+                "position_count": len(normalized), "created_at_ms": now}
+
     def get_position(self, position_id):
         with self.ledger._connect() as db:
             row = db.execute("""SELECT p.*,s.add_count,s.base_notional,s.current_notional
@@ -156,13 +200,13 @@ class UnifiedPortfolioPyramidLedger:
                        mark_price, proposed_stop_price, fee_quote,
                        accrued_costs_quote, margin_increment_base,
                        account_equity_base, expected_version,
-                       portfolio_snapshot_complete=False, now_ms=None):
+                       portfolio_snapshot_id, now_ms=None):
         blocked = {"order_submission_enabled": False, "trading_authorized": False,
                    "paper_only": True}
         if not self.feature_enabled:
             return {"status": "blocked", "reason": "trend_pyramid_feature_disabled", **blocked}
-        if portfolio_snapshot_complete is not True:
-            return {"status": "blocked", "reason": "portfolio_snapshot_incomplete", **blocked}
+        if not isinstance(portfolio_snapshot_id, str) or not portfolio_snapshot_id.strip():
+            return {"status": "blocked", "reason": "portfolio_snapshot_missing", **blocked}
         for name, value in (("event_id", event_id), ("fill_id", fill_id)):
             if not isinstance(value, str) or not value.strip() or len(value) > 128:
                 raise ValueError(f"{name} invalid")
@@ -185,6 +229,7 @@ class UnifiedPortfolioPyramidLedger:
             "proposed_stop_price": proposed_stop, "fee_quote": fee,
             "accrued_costs_quote": accrued, "margin_increment_base": margin_increment,
             "account_equity_base": equity, "expected_version": expected_version,
+            "portfolio_snapshot_id": portfolio_snapshot_id,
         }
         digest = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
         success_payload = None
@@ -202,6 +247,18 @@ class UnifiedPortfolioPyramidLedger:
                 raise ValueError("open unified risk position not found")
             if row["version"] != expected_version:
                 raise ValueError("stale unified position version")
+            snapshot = db.execute("""SELECT positions_hash,positions_json,created_at_ms
+                FROM portfolio_risk_snapshot_attestations WHERE snapshot_id=?""",
+                (portfolio_snapshot_id,)).fetchone()
+            if (snapshot is None or snapshot["created_at_ms"] > now
+                    or now - snapshot["created_at_ms"] > 5_000):
+                return {"status": "blocked", "reason": "portfolio_snapshot_stale_or_missing", **blocked}
+            snapshot_positions = json.loads(snapshot["positions_json"])
+            current_rows = db.execute("""SELECT position_id,version FROM portfolio_risk_positions
+                WHERE status='open' ORDER BY position_id""").fetchall()
+            current_positions = {item["position_id"]: item["version"] for item in current_rows}
+            if snapshot_positions != current_positions:
+                return {"status": "blocked", "reason": "portfolio_snapshot_version_mismatch", **blocked}
             if row["add_count"] >= self.max_add_count:
                 return {"status": "blocked", "reason": "maximum_add_count_reached", **blocked}
             risk = json.loads(row["risk_payload_json"])
