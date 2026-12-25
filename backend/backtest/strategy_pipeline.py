@@ -296,7 +296,15 @@ def run_registered_strategy_experiments(
             for version in versions
         ])
         multiple_testing = {
-            f"version_{version}": holm_result["results"][index]
+            f"version_{version}": {
+                **holm_result["results"][index],
+                "status": holm_result["status"],
+                "family_wise_error_control": holm_result["family_wise_error_control"],
+                "family_size": holm_result["family_size"],
+                "automatic_strategy_selection": False,
+                "strategy_promotion_authorized": False,
+                "deployment_authorized": False,
+            }
             for index, version in enumerate(versions)
         }
     else:
