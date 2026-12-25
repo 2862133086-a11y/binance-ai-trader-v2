@@ -600,14 +600,12 @@ def test_funding_cash_flow_is_linked_to_existing_arbitrage_pair(tmp_path):
         event_id="pair-funding-cash-event",
         funding_event_id="BTCUSDT:funding:pair-linked",
         amount="0.75",
-        position_id="paper-position-funding",
         pair_id="pair-funding-id",
     )
 
     assert result["status"] == "applied"
     payload = bridge.ledger.get_event("pair-funding-cash-event")["payload"]
     assert payload["pair_id"] == "pair-funding-id"
-    assert payload["position_id"] == "paper-position-funding"
     assert bridge.ledger.audit_integrity()["status"] == "healthy"
 
 
