@@ -220,3 +220,16 @@ python -m backend.strategy.registry_cli rollback --strategy-id trend --version 1
 `analyze_aggressive_order_flow`根据归一化公开aggTrade计算主动买入和主动卖出的名义金额、占比及有符号失衡。Binance `buyer_is_maker=true` 表示买方为被动方，因此卖方是主动成交方。可选 `price_change_pct` 只用于事后标记买压被吸收/卖压被承接等背景，传入后 `lookahead_safe=false`，不得当作决策时可用特征。
 
 该诊断不构成交易信号。公开aggTrade可能包含RPI成交，无法拆分RPI，也不包含完整订单簿增量、撤单、隐藏流动性或自身订单回报。当前尚未自动加入所有回测和实时策略报告。
+
+
+## 策略晋级/回滚的签名审批
+
+StrategyRegistry默认启用审批认证。部署环境需通过 `PAPER_STRATEGY_APPROVER_KEYS` 配置审批人ID到独立随机密钥的JSON映射，每把密钥至少32字符，不同审批人不能复用密钥。候选创建、实验登记和只读查询不需要审批密钥；晋级/回滚没有有效签名时fail closed。
+
+操作流程：
+
+1. 审批人在受控环境中运行 `registry_cli sign-approval`，指定动作、策略、目标版本、预期当前版本、审批人和理由。
+2. CLI使用该审批人的环境密钥生成HMAC签名。
+3. 将签名随完全相同的参数提交给 `promote` 或 `rollback`。签名绑定上述所有字段，并受当前激活版本CAS保护，修改理由或目标版本后签名失效。
+
+签名证明持有对应审批密钥，不等同于MFA或外部身份提供方认证。审批密钥必须由部署方保存在受控秘密管理系统中，不能交给AI研究worker；当前尚无多人投票、硬件密钥或密钥轮换工作流。开发/测试可显式关闭认证，但生产不得关闭。
