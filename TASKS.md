@@ -688,3 +688,10 @@
 - 模拟 taker 平仓滑点不得超过合约 marketTakeBound；强平费用使用该合约 liquidationFee，不再采用全市场统一常量。
 - 新提交：b8dd1ee（目录字段）、b63acb8（风险模型）、1c4f1a0（风险测试）、af0a270（目录测试）。
 - CI run 51793007106（提交 a9951c4）测试、Docker、PWA、Git 历史密钥扫描全部 success；本轮清算费用/市场单保护参数变更待新 CI。
+
+
+### 2026-12-25 — 真实 fixture 捕获命令
+- runtime 新增 CLI 参数 --fixture-symbol（可重复）和 --fixture-output：从公开完整 exchangeInfo 实时响应提取白名单 symbol，生成脱敏 JSON fixture，临时文件写入后原子替换；仅包含公开字段，不写 API Key/签名。
+- 当前环境无法访问 Binance 公共 endpoint，因此没有执行真实捕获；CLI 与 sanitizer 只经过 mock 响应测试，不能把测试样例称为 live fixture。
+- 新提交：09a7c98（fixture CLI）、32121ab（换行修复）、8984d5c（实时捕获文件测试）。
+- CI run 51793325583（提交 e79ec6a）Docker、PWA、密钥扫描 success，自动化测试仍 in_progress；后续 fixture CLI 提交等待新 CI。
