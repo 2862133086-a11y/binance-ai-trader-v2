@@ -82,7 +82,7 @@ def create_app(
                 not isinstance(operator_id, str)
                 or not operator_id
                 or len(operator_id) > 64
-                or any(not (char.isalnum() or char in "_.@-") for char in operator_id)
+                or any(not (char.isascii() and (char.isalnum() or char in "_.@-")) for char in operator_id)
             ):
                 raise ValueError("operator_keys包含无效操作员ID")
             if not isinstance(operator_secret, str) or len(operator_secret) < 24:
