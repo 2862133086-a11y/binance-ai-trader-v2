@@ -5,6 +5,7 @@ from pathlib import Path
 
 from backend.market_data.binance_tradfi_catalog_runtime import (
     build_sanitized_live_fixture,
+    capture_sanitized_live_fixture,
     refresh_tradfi_catalog,
 )
 from backend.market_data.binance_tradfi_equity_catalog_store import TradFiCatalogStore
@@ -133,3 +134,43 @@ def test_sanitized_fixture_rejects_missing_symbols_and_invalid_timestamp():
         build_sanitized_live_fixture(
             payload, symbols=["NVDAUSDT"], captured_at_ms=0,
         )
+
+
+def test_capture_sanitized_fixture_writes_atomic_reproducible_public_response(tmp_path):
+    payload = {
+        "symbols": [{
+            "symbol": "MSTRUSDT",
+            "contractType": "TRADIFI_PERPETUAL",
+            "status": "TRADING",
+            "baseAsset": "MSTR",
+            "quoteAsset": "USDT",
+            "marginAsset": "USDT",
+            "underlyingType": "EQUITY",
+            "underlyingSubType": ["COMMON_STOCK"],
+            "liquidationFee": "0.01",
+            "marketTakeBound": "0.30",
+            "filters": [{"filterType": "PRICE_FILTER", "tickSize": "0.01"}],
+        }]
+    }
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+        def read(self):
+            return json.dumps(payload).encode("utf-8")
+
+    output = tmp_path / "fixtures" / "stock-live.json"
+    result = capture_sanitized_live_fixture(
+        symbols=["MSTRUSDT"], output_path=str(output),
+        opener=lambda *_args, **_kwargs: Response(),
+        clock_ms=lambda: 1800000000000,
+    )
+    fixture = json.loads(output.read_text(encoding="utf-8"))
+    assert result["status"] == "fixture_written"
+    assert result["authenticated"] is False
+    assert fixture["_fixture_provenance"].startswith("sanitized live public")
+    assert fixture["symbols"][0]["symbol"] == "MSTRUSDT"
