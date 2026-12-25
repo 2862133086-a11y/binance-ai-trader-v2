@@ -74,7 +74,7 @@ def normalize_official_event(source_id, payload):
         "event_time_ms": event_time,
         "impact_start_ms": max(0, event_time - window["pre"]),
         "impact_end_ms": event_time + window["post"],
-        "market_wide": bool(payload.get("market_wide", False)),
+        "market_wide": bool(payload.get("market_wide", event_type == "macro")),
         "symbols": tuple(sorted(set(str(s).upper() for s in payload.get("symbols", ())))),
         "point_in_time_safe": True,
         "requires_human_review": True,
@@ -122,6 +122,6 @@ def to_market_event_filter_payload(event):
         "start_time_ms": start,
         "end_time_ms": end,
         "symbols": list(symbols),
-        "market_wide": bool(event.get("market_wide", False)),
+        "market_wide": bool(event.get("market_wide", event_type == "macro")),
         "source": event["source"],
     }
