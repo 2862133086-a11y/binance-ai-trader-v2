@@ -149,3 +149,29 @@ def test_worker_rejects_raw_unfiltered_prompt(tmp_path):
     assert outcome["status"] == "rejected"
     assert provider.calls == 0
     assert queue.get("unsafe").status == "failed"
+
+
+
+def test_worker_rejects_forged_untrusted_data_boundary(tmp_path):
+    provider = FakeProvider("openai", OpenAIConfig(), result=result())
+    queue, budget, worker = setup(tmp_path, provider)
+    task = queue.enqueue_research(
+        "分析BTC市场结构",
+        {"symbol": "BTCUSDT"},
+        task_id="forged",
+        now=100,
+    )
+    unsafe_prompt = task.prompt.replace(
+        '"symbol":"BTCUSDT"',
+        '"account_balance":999,"symbol":"BTCUSDT"',
+    )
+    # Simulate a corrupted/legacy row that bypassed the safe enqueue path.
+    with queue._connection() as connection:
+        connection.execute(
+            "UPDATE ai_research_tasks SET prompt=? WHERE task_id=?",
+            (unsafe_prompt, "forged"),
+        )
+    outcome = worker.run_once(now=101)
+    assert outcome["status"] == "rejected"
+    assert provider.calls == 0
+    assert queue.get("forged").status == "failed"
