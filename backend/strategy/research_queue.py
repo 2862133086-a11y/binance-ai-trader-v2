@@ -316,8 +316,12 @@ class StrategyResearchQueue:
             raise ValueError("dataset_sha256无效")
         if not isinstance(price_market, str) or price_market not in {"spot", "perpetual"}:
             raise ValueError("price_market必须是spot或perpetual")
-        if not isinstance(approval_note, str) or len(approval_note) > 1000:
-            raise ValueError("approval_note必须是不超过1000字符的字符串")
+        if (
+            not isinstance(approval_note, str)
+            or not approval_note.strip()
+            or len(approval_note.strip()) > 1000
+        ):
+            raise ValueError("approval_note必须是1到1000字符的非空审批理由")
         if strategy_registry is None or dataset_store is None:
             raise ValueError("审批必须提供策略注册表和数据集存储")
         version = strategy_registry.get_version(strategy_id, candidate_version)
