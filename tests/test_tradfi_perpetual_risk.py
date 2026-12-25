@@ -166,7 +166,7 @@ def _contract_info(**overrides):
 def test_public_contract_info_builds_conservative_margin_tiers_without_private_api():
     payload = _contract_info()
     result = build_conservative_tiers_from_contract_info(
-        payload, symbol="NVDAUSDT", notional=1000,
+        payload, symbol="NVDAUSDT", underlying_type="EQUITY", notional=1000,
         now_ms=1800000000100, max_age_ms=5000,
     )
     assert result["status"] == "success"
@@ -182,7 +182,7 @@ def test_public_contract_info_builds_conservative_margin_tiers_without_private_a
 
 def test_public_contract_info_uses_next_bracket_at_exact_boundary():
     result = build_conservative_tiers_from_contract_info(
-        _contract_info(), symbol="NVDAUSDT", notional=5000,
+        _contract_info(), symbol="NVDAUSDT", underlying_type="EQUITY", notional=5000,
         now_ms=1800000000100, max_age_ms=5000,
     )
     assert result["status"] == "success"
@@ -209,7 +209,7 @@ def test_public_contract_info_rejects_overlapping_brackets():
     payload = _contract_info()
     payload["bks"][1]["bnf"] = "4000"
     result = build_conservative_tiers_from_contract_info(
-        payload, symbol="NVDAUSDT", notional=1000,
+        payload, symbol="NVDAUSDT", underlying_type="EQUITY", notional=1000,
         now_ms=1800000000100, max_age_ms=5000,
     )
     assert result["status"] == "rejected"
@@ -219,7 +219,7 @@ def test_public_contract_info_without_usdm_symbol_type_is_rejected():
     payload = _contract_info()
     payload.pop("st")
     result = build_conservative_tiers_from_contract_info(
-        payload, symbol="NVDAUSDT", notional=1000,
+        payload, symbol="NVDAUSDT", underlying_type="EQUITY", notional=1000,
         now_ms=1800000000100, max_age_ms=5000,
     )
     assert result["status"] == "rejected"
