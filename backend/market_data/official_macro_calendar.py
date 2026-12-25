@@ -12,7 +12,7 @@ from email.utils import parsedate_to_datetime
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
-from backend.market_data.research_event_sources import normalize_official_event
+from backend.market_data.research_event_sources import (\n    normalize_official_event,\n    to_market_event_filter_payload,\n)
 
 FED_URL = "https://www.federalreserve.gov/json/calendar.json"
 BLS_URL = "https://www.bls.gov/schedule/news_release/bls.ics"
@@ -207,4 +207,56 @@ def fetch_official_macro_events(
         "events": events,
         "entry_filter_eligible": complete,
         "execution_enabled": False,
+    }
+
+
+
+def refresh_market_event_filter(
+    risk_filter, *, start_ms, end_ms, now_ms=None,
+    fetch_text=_fetch_text, fetch_json=None,
+):
+    """Replace the risk filter snapshot only when every official source succeeds.
+
+    Any source failure clears the prior snapshot, causing the existing market
+    event filter to fail closed for new entries until a complete refresh.
+    """
+    from backend.risk.market_event_filter import MarketEventRiskFilter
+
+    if not isinstance(risk_filter, MarketEventRiskFilter):
+        raise ValueError("risk_filter must be a MarketEventRiskFilter")
+    now_ms = int(datetime.now(UTC).timestamp() * 1000) if now_ms is None else now_ms
+    snapshot = fetch_official_macro_events(
+        start_ms=start_ms,
+        end_ms=end_ms,
+        now_ms=now_ms,
+        fetch_text=fetch_text,
+        fetch_json=fetch_json,
+    )
+    if not snapshot["snapshot_complete"]:
+        risk_filter.clear()
+        return {
+            "status": "blocked",
+            "reason": "one or more official macro calendar sources failed",
+            "source_results": snapshot["source_results"],
+            "entry_filter_status": risk_filter.status(),
+        }
+    payloads = [
+        to_market_event_filter_payload(event)
+        for event in snapshot["events"]
+    ]
+    try:
+        status = risk_filter.replace_events(payloads, updated_at_ms=now_ms)
+    except (ValueError, TypeError):
+        risk_filter.clear()
+        return {
+            "status": "blocked",
+            "reason": "official event snapshot failed risk-filter validation",
+            "source_results": snapshot["source_results"],
+            "entry_filter_status": risk_filter.status(),
+        }
+    return {
+        "status": "success",
+        "source_results": snapshot["source_results"],
+        "event_count": len(payloads),
+        "entry_filter_status": status,
     }
