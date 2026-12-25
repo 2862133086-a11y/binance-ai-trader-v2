@@ -54,21 +54,46 @@ def redact_sensitive_data(value):
     return value
 
 
+_STANDARD_RECORD_FIELDS = frozenset(
+    logging.LogRecord("", 0, "", 0, "", (), None).__dict__
+)
+
+
+def _redact_log_record(record):
+    """Redact rendered text, traceback text, stack text and structured extras."""
+    try:
+        record.msg = redact_sensitive_data(record.getMessage())
+        record.args = ()
+    except (TypeError, ValueError, KeyError):
+        record.msg = redact_sensitive_data(record.msg)
+        if record.args:
+            record.args = redact_sensitive_data(record.args)
+    if record.exc_info:
+        try:
+            record.exc_text = redact_sensitive_data(
+                logging.Formatter().formatException(record.exc_info)
+            )
+        except (TypeError, ValueError, KeyError):
+            record.exc_text = "[REDACTED_EXCEPTION]"
+    elif record.exc_text:
+        record.exc_text = redact_sensitive_data(record.exc_text)
+    if record.stack_info:
+        record.stack_info = redact_sensitive_data(record.stack_info)
+    for key, value in tuple(record.__dict__.items()):
+        if key not in _STANDARD_RECORD_FIELDS and key not in {
+            "msg", "args", "exc_info", "exc_text", "stack_info",
+        }:
+            record.__dict__[key] = redact_sensitive_data(value)
+    return record
+
+
 class SecretRedactionFilter(logging.Filter):
     """对 LogRecord 的消息和参数执行脱敏，保留原始记录结构。"""
 
     def filter(self, record):
-        try:
-            # Format first so values passed through %s are associated with the
-            # sensitive key in the final message, then remove consumed args.
-            rendered = record.getMessage()
-            record.msg = redact_sensitive_data(rendered)
-            record.args = ()
-        except (TypeError, ValueError, KeyError):
-            record.msg = redact_sensitive_data(record.msg)
-            if record.args:
-                record.args = redact_sensitive_data(record.args)
+        _redact_log_record(record)
         return True
+
 
 
 
@@ -80,15 +105,8 @@ def install_secret_redaction():
 
     def redacting_factory(*args, **kwargs):
         record = current_factory(*args, **kwargs)
-        try:
-            rendered = record.getMessage()
-            record.msg = redact_sensitive_data(rendered)
-            record.args = ()
-        except (TypeError, ValueError, KeyError):
-            record.msg = redact_sensitive_data(record.msg)
-            if record.args:
-                record.args = redact_sensitive_data(record.args)
-        return record
+        return _redact_log_record(record)
+
 
     redacting_factory._secret_redaction_installed = True
     logging.setLogRecordFactory(redacting_factory)
