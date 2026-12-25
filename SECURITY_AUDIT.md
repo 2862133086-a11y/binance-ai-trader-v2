@@ -262,3 +262,11 @@
 - p值、alpha和家族大小严格校验；输出不授权策略选择、晋级或部署。
 - 依赖调用方完整登记所有尝试；遗漏检验、事后挑选检验家族和候选池偏差不能由该函数修复。
 - 新增测试等待CI。
+
+
+## 2026-12-25 PWA缓存与iOS安装安全
+
+- React前端新增Web App Manifest、主屏幕元数据和生产Service Worker。
+- Service Worker只缓存静态应用外壳及静态资源；API、健康检查、带Authorization/Cookie请求和非GET请求明确绕过缓存，避免将账户/订单/凭证写入Cache Storage。
+- PWA离线时仅提供静态壳，不展示伪造的行情、账户或订单数据。
+- GitHub Actions新增前端生产构建检查；真实iOS设备安装、图标兼容、HTTPS、CSP和反向代理仍需部署验收。
