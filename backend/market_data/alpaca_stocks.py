@@ -156,6 +156,49 @@ class AlpacaStockDataProvider:
             "source": f"alpaca_{self.feed}", "asset_class": "us_equity",
         }
 
+    def get_latest_quotes(self, symbols):
+        if not isinstance(symbols, (list, tuple)) or not 1 <= len(symbols) <= 30:
+            raise ValueError("symbols必须包含1到30个美股代码")
+        normalized = tuple(validate_stock_symbol(item) for item in symbols)
+        if len(set(normalized)) != len(normalized):
+            raise ValueError("symbols不能重复")
+        payload = self._get_json("/v2/stocks/quotes/latest", {
+            "symbols": ",".join(normalized), "feed": self.feed,
+        })
+        quotes = payload.get("quotes")
+        if not isinstance(quotes, dict):
+            raise AlpacaMarketDataError("最新报价响应缺少quotes对象")
+        result = []
+        received = int(time.time() * 1000)
+        for symbol in normalized:
+            quote = quotes.get(symbol)
+            if quote is None:
+                result.append({"symbol": symbol, "status": "missing", "source": f"alpaca_{self.feed}"})
+                continue
+            if not isinstance(quote, dict):
+                raise AlpacaMarketDataError(f"{symbol}报价结构无效")
+            try:
+                bid = _finite_positive(quote.get("bp"), "买价")
+                ask = _finite_positive(quote.get("ap"), "卖价")
+                timestamp = _timestamp_ms(quote.get("t"))
+                bid_size, ask_size = quote.get("bs"), quote.get("as")
+                if (isinstance(bid_size, bool) or not isinstance(bid_size, int) or bid_size < 0
+                        or isinstance(ask_size, bool) or not isinstance(ask_size, int) or ask_size < 0):
+                    raise ValueError("报价数量无效")
+                if ask < bid:
+                    raise ValueError("报价交叉，拒绝使用")
+            except ValueError as error:
+                raise AlpacaMarketDataError(f"{symbol}报价校验失败：{error}") from None
+            result.append({
+                "symbol": symbol, "status": "success", "bid": bid, "ask": ask,
+                "bid_size": bid_size, "ask_size": ask_size, "price": (bid + ask) / 2,
+                "timestamp": timestamp, "timestamp_kind": "exchange",
+                "received_at_ms": received, "source": f"alpaca_{self.feed}",
+                "asset_class": "us_equity",
+            })
+        return {"feed": self.feed, "asset_class": "us_equity", "quotes": result,
+                "received_at_ms": received}
+
     def get_bars(self, symbols, *, timeframe="1Min", start, end=None, limit=1000):
         if not isinstance(symbols, (list, tuple)) or not 1 <= len(symbols) <= 100:
             raise ValueError("symbols必须包含1到100个美股代码")
