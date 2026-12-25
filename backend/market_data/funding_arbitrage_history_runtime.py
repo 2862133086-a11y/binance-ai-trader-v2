@@ -193,11 +193,24 @@ class FundingHistoryArchiveRuntime:
         }
 
     def run_once(self):
-        with activity_lease(
-            DEFAULT_ACTIVITY_LOCK_DATABASE,
-            "funding-history-archive-cycle",
-        ):
-            return self._run_once()
+        try:
+            with activity_lease(
+                DEFAULT_ACTIVITY_LOCK_DATABASE,
+                "funding-history-archive-cycle",
+            ):
+                return self._run_once()
+        except RuntimeError as error:
+            reason = str(error)
+            if "历史数据正在清理" in reason or "另一个历史数据清理任务正在运行" in reason:
+                return {
+                    "status": "blocked",
+                    "mode": "public_market_data_only",
+                    "execution_enabled": False,
+                    "database": self.config.database_path,
+                    "symbols": [],
+                    "reason": reason,
+                }
+            raise
 
     def _archive_symbol(self, symbol, now_ms):
         try:
