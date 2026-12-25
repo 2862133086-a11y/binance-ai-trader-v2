@@ -6,6 +6,7 @@ import pytest
 import backend.trading.trading_engine as trading_engine_module
 from backend.trading.paper_trader import PaperTrader
 from backend.trading.trading_engine import TradingEngine
+from backend.risk.market_event_filter import MarketEventRiskFilter
 
 
 def make_klines(close_time=None):
@@ -1349,3 +1350,74 @@ def test_execute_rejects_second_position_before_order_intent_registration():
     assert result["status"] == "rejected"
     assert "单仓位规则" in result["reason"]
     assert registered == []
+
+
+
+def _active_market_event(now_ms, event_id="macro-cpi"):
+    return {
+        "event_id": event_id,
+        "event_type": "macro",
+        "severity": "critical",
+        "title": "高影响宏观数据公布",
+        "start_time_ms": now_ms - 1_000,
+        "end_time_ms": now_ms + 60_000,
+        "symbols": [],
+        "market_wide": True,
+        "source": "test-feed",
+    }
+
+
+def test_market_event_filter_blocks_analysis_during_high_impact_window(monkeypatch):
+    patch_analysis(monkeypatch)
+    now_ms = int(time.time() * 1000)
+    event_filter = MarketEventRiskFilter(clock=lambda: now_ms)
+    event_filter.replace_events(
+        [_active_market_event(now_ms)],
+        updated_at_ms=now_ms,
+    )
+    engine = TradingEngine(market_event_filter=event_filter)
+
+    result = engine.analyze(
+        "BTCUSDT",
+        make_klines(now_ms - 1_000),
+        current_time=now_ms,
+    )
+
+    assert result["status"] == "hold"
+    assert result["decision"] == "HOLD"
+    assert "高影响市场事件风险窗口" in result["reasons"][0]
+    assert result["details"]["events"][0]["event_id"] == "macro-cpi"
+    assert engine.paper_trader.position is None
+
+
+def test_execute_rechecks_market_events_after_analysis(monkeypatch):
+    patch_analysis(monkeypatch)
+    now_ms = int(time.time() * 1000)
+    trader = PaperTrader(fee_rate=0, slippage_rate=0)
+    engine = TradingEngine(paper_trader=trader)
+    analysis = engine.analyze(
+        "BTCUSDT",
+        make_klines(now_ms - 1_000),
+        current_time=now_ms,
+    )
+    assert analysis["status"] == "success"
+
+    event_filter = MarketEventRiskFilter(clock=lambda: now_ms)
+    event_filter.replace_events(
+        [_active_market_event(now_ms, event_id="exchange-halt")],
+        updated_at_ms=now_ms,
+    )
+    engine.market_event_filter = event_filter
+
+    result = engine.execute(
+        analysis,
+        entry_price=100,
+        entry_timestamp=now_ms,
+        entry_symbol="BTCUSDT",
+        order_book=make_order_book(mid=100),
+    )
+
+    assert result["status"] == "rejected"
+    assert "高影响市场事件风险窗口" in result["reason"]
+    assert result["market_event_risk"]["events"][0]["event_id"] == "exchange-halt"
+    assert trader.position is None
