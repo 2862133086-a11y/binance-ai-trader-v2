@@ -79,3 +79,54 @@ def test_fed_calendar_expands_every_day_in_stat_release_series():
     events = parse_federal_reserve_calendar(payload, fetched_at_ms=1)
     assert len(events) == 3
     assert len({event["event_time_ms"] for event in events}) == 3
+
+
+def test_complete_macro_snapshot_refreshes_fail_closed_risk_filter():
+    from backend.risk.market_event_filter import MarketEventRiskFilter
+    from backend.market_data.official_macro_calendar import refresh_market_event_filter
+
+    now_ms = 1_800_000_000_000
+    feed = """BEGIN:VCALENDAR
+BEGIN:VEVENT
+SUMMARY:CPI Consumer Price Index
+DTSTART:20270115T120000Z
+UID:cpi-1
+END:VEVENT
+END:VCALENDAR
+"""
+    risk_filter = MarketEventRiskFilter(clock=lambda: now_ms)
+
+    def text_fetch(url):
+        return feed if "bea.gov" in url else "BEGIN:VCALENDAR\nEND:VCALENDAR"
+
+    result = refresh_market_event_filter(
+        risk_filter, start_ms=1_700_000_000_000,
+        end_ms=1_900_000_000_000, now_ms=now_ms,
+        fetch_text=text_fetch, fetch_json=lambda url: {"events": []},
+    )
+    assert result["status"] == "success"
+    assert result["event_count"] == 1
+    blocked = risk_filter.check_entry("BTCUSDT", now_ms=1_800_000_000_000)
+    assert blocked["allowed"] is False
+
+
+def test_incomplete_macro_refresh_clears_previous_risk_snapshot():
+    from backend.risk.market_event_filter import MarketEventRiskFilter
+    from backend.market_data.official_macro_calendar import refresh_market_event_filter
+
+    now_ms = 1_800_000_000_000
+    risk_filter = MarketEventRiskFilter(clock=lambda: now_ms)
+    risk_filter.replace_events([], updated_at_ms=now_ms)
+
+    def text_fetch(url):
+        if "bls.gov" in url:
+            raise RuntimeError("BLS unavailable")
+        return "BEGIN:VCALENDAR\nEND:VCALENDAR"
+
+    result = refresh_market_event_filter(
+        risk_filter, start_ms=1_700_000_000_000,
+        end_ms=1_900_000_000_000, now_ms=now_ms,
+        fetch_text=text_fetch, fetch_json=lambda url: {"events": []},
+    )
+    assert result["status"] == "blocked"
+    assert risk_filter.status()["updated_at_ms"] is None
