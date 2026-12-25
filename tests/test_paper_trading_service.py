@@ -4139,6 +4139,7 @@ def _register_alert_test_order(service, order_id, *, created_at=None):
 
 def test_order_execution_alerts_report_rejected_and_expired_orders(monkeypatch):
     service, _ = make_service(monkeypatch)
+    service.account_key = "test-order-alert-terminal"
     rejected = _register_alert_test_order(service, "rejected-order")
     service.order_state_store.apply_event(
         rejected.order_id,
@@ -4176,6 +4177,7 @@ def test_order_execution_alerts_report_rejected_and_expired_orders(monkeypatch):
 
 def test_order_execution_alerts_report_stale_pending_orders_read_only(monkeypatch):
     service, _ = make_service(monkeypatch)
+    service.account_key = "test-order-alert-stale"
     now = time.time()
     order = _register_alert_test_order(
         service, "stale-order", created_at=now - 120,
@@ -4199,7 +4201,7 @@ def test_order_execution_alerts_report_stale_pending_orders_read_only(monkeypatc
 
 def test_order_execution_alerts_ignore_fresh_and_filled_orders(monkeypatch):
     service, _ = make_service(monkeypatch)
-    fresh = _register_alert_test_order(service, "fresh-order")
+    service.account_key = "test-order-alert-fresh-filled"
     filled = _register_alert_test_order(service, "filled-order")
     service.order_state_store.apply_event(
         filled.order_id,
@@ -4218,6 +4220,7 @@ def test_order_execution_alerts_ignore_fresh_and_filled_orders(monkeypatch):
         expected_version=submitted.version,
         account_key=service.account_key,
     )
+    _register_alert_test_order(service, "fresh-order")
     sent = []
 
     service.dispatch_order_execution_alerts(
@@ -4231,6 +4234,7 @@ def test_order_execution_alerts_ignore_fresh_and_filled_orders(monkeypatch):
 
 def test_order_execution_alerts_validate_inputs_and_dispatcher(monkeypatch):
     service, _ = make_service(monkeypatch)
+    service.account_key = "test-order-alert-validation"
     with pytest.raises(ValueError, match="dispatcher必须提供dispatch方法"):
         service.dispatch_order_execution_alerts(object())
     with pytest.raises(ValueError, match="max_pending_seconds"):
