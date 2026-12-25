@@ -236,7 +236,8 @@ def fetch_official_macro_events(
         raise ValueError("now_ms is invalid")
     if fetch_json is None:
         from backend.market_data.http_client import request_json
-        fetch_json = lambda url: request_json(url, timeout=15, opener=urlopen)
+        def fetch_json(url):
+            return request_json(url, timeout=15, opener=urlopen)
     source_results = {}
     raw_by_source = {}
     for source_id, url in OFFICIAL_URLS.items():
