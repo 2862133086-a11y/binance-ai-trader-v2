@@ -28,8 +28,38 @@ class FundingArbitrageUnifiedLedger:
             raise ValueError(f"{field} must be a non-empty string of at most 128 chars")
         return value.strip()
 
+    def get_execution_readiness(self):
+        """Fail closed when the shared ledger cannot prove its cash invariants."""
+        try:
+            audit = self.ledger.audit_integrity()
+        except Exception as exc:
+            return {
+                "status": "reconciliation_required",
+                "new_entries_allowed": False,
+                "issues": [{"code": "ledger_audit_failed", "reference": type(exc).__name__}],
+                "read_only": True,
+                "paper_only": True,
+            }
+        allowed = (
+            isinstance(audit, dict)
+            and audit.get("status") == "healthy"
+            and audit.get("new_entries_allowed") is True
+        )
+        return {
+            "status": "ready" if allowed else "reconciliation_required",
+            "new_entries_allowed": allowed,
+            "issues": audit.get("issues", []) if isinstance(audit, dict) else [
+                {"code": "ledger_audit_invalid", "reference": "invalid_audit_result"}
+            ],
+            "read_only": True,
+            "paper_only": True,
+        }
+
     def reserve_entry(self, *, event_id: str, reservation_id: str, amount):
-        """Reserve shared account cash before either simulated leg is submitted."""
+        """Reserve shared account cash only after a healthy-ledger audit."""
+        readiness = self.get_execution_readiness()
+        if not readiness["new_entries_allowed"]:
+            raise RuntimeError("unified ledger reconciliation required; arbitrage entry blocked")
         return self.ledger.reserve_cash(
             self._identifier(event_id, "event_id"),
             reservation_id=self._identifier(reservation_id, "reservation_id"),
