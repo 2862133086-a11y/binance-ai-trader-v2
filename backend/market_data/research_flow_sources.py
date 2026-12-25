@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, localcontext
 from urllib.parse import urlsplit, urlunsplit
 
 SOURCE_CATALOG = {
@@ -142,7 +142,12 @@ def normalize_chain_transfer(source_id, payload, *, source_url, observed_at_ms):
     amount_is_base_units = payload.get("amount_is_base_units", False)
     if not isinstance(amount_is_base_units, bool):
         raise ValueError("amount_is_base_units must be boolean")
-    amount = raw_amount / (Decimal(10) ** decimals) if amount_is_base_units else raw_amount
+    if amount_is_base_units:
+        with localcontext() as context:
+            context.prec = 100
+            amount = raw_amount / (Decimal(10) ** decimals)
+    else:
+        amount = raw_amount
     direction = payload.get("direction", "transfer")
     if direction not in {"inbound", "outbound", "transfer", "unknown"}:
         raise ValueError("direction invalid")
