@@ -21,7 +21,8 @@ async function request(path, token, options = {}) {
 
 function formatTimestamp(value) {
   if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return "—";
-  return new Date(value).toLocaleString("zh-CN", { hour12: false });
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "—" : date.toLocaleString("zh-CN", { hour12: false });
 }
 
 function formatNumber(value, digits = 2) {
