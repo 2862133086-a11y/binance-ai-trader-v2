@@ -86,6 +86,12 @@ class AIUsageBudget:
                 CREATE INDEX IF NOT EXISTS idx_ai_usage_budget_month
                 ON ai_usage_budget(month_utc, status)
             """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS ai_usage_monthly_limits (
+                    month_utc TEXT PRIMARY KEY,
+                    budget_micros INTEGER NOT NULL CHECK (budget_micros > 0)
+                )
+            """)
 
     @staticmethod
     def _month(timestamp):
@@ -138,6 +144,16 @@ class AIUsageBudget:
         ).hexdigest()
         with self._connection() as conn:
             conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                "INSERT OR IGNORE INTO ai_usage_monthly_limits(month_utc, budget_micros) VALUES (?, ?)",
+                (month, limit),
+            )
+            configured_limit = conn.execute(
+                "SELECT budget_micros FROM ai_usage_monthly_limits WHERE month_utc = ?",
+                (month,),
+            ).fetchone()["budget_micros"]
+            if configured_limit != limit:
+                raise BudgetError("本月预算上限已锁定，不能通过单次请求修改")
             existing = conn.execute(
                 "SELECT * FROM ai_usage_budget WHERE request_id = ?", (request_id,)
             ).fetchone()
