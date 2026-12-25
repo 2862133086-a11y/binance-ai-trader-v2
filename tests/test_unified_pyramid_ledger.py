@@ -12,6 +12,7 @@ from backend.risk.unified_portfolio_risk import (
 )
 from backend.trading.unified_portfolio_ledger import UnifiedPaperPortfolioLedger
 from backend.trading.unified_pyramid_ledger import UnifiedPortfolioPyramidLedger
+from backend.trading.paper_order_state import PaperOrderStateStore
 
 
 def _risk_position():
@@ -554,3 +555,77 @@ def test_non_usdt_position_refresh_requires_fresh_fx_and_updates_atomically(tmp_
     assert refreshed["status"] == "success"
     assert refreshed["position"]["risk_position"]["fx_timestamp_ms"] == later
     assert refreshed["position"]["risk_position"]["quote_to_base_rate"] == pytest.approx(1.2)
+
+
+
+def _prepare_paper_order_on_shared_ledger(database_path):
+    store = PaperOrderStateStore(database_path)
+    store.save_account_snapshot(
+        "paper-main",
+        {"balance": 200.0, "position": {"position_id": "btc-position",
+         "entry_order_id": "pyramid-order"}, "history": []},
+        expected_version=0,
+    )
+    store.register_order_with_intent(
+        "pyramid-order", "BTCUSDT", "BUY", 0.1,
+        account_key="paper-main",
+        intent={
+            "intent_type": "OPEN", "symbol": "BTCUSDT", "side": "long",
+            "quantity": 0.1, "stop_loss": 100.5, "take_profit": None,
+            "is_altcoin": False, "short_approved": False,
+        },
+        created_at=1,
+    )
+    store.apply_event(
+        "pyramid-order", event_id="pyramid-order:submitted",
+        status="SUBMITTED", expected_version=0, event_time=2,
+    )
+    return store
+
+
+def test_paper_order_account_and_pyramid_fill_share_one_sqlite_transaction(tmp_path):
+    ledger, pyramid = _setup(tmp_path, enabled=True)
+    store = _prepare_paper_order_on_shared_ledger(ledger.database_path)
+    unified_fill = _fill(
+        event_id="paper-pyramid-fill", fill_id="paper-pyramid-fill",
+    )
+    result = store.commit_account_partial_fill(
+        "paper-main",
+        {"balance": 199.99, "position": {"position_id": "btc-position",
+         "entry_order_id": "pyramid-order", "quantity": 1.1}, "history": []},
+        expected_account_version=1, order_id="pyramid-order",
+        expected_order_version=1, fill_quantity=0.1, fill_price=110,
+        event_id="paper-pyramid-fill", event_time=3,
+        unified_pyramid_ledger=pyramid, unified_pyramid_fill=unified_fill,
+    )
+    assert result["order"].status == "FILLED"
+    assert result["unified_pyramid"]["status"] == "success"
+    assert store.load_account_snapshot("paper-main")["version"] == 2
+    assert pyramid.get_position("btc-position")["version"] == 1
+    assert ledger.snapshot()["cash"]["USDT"]["balance"] == "199.99"
+
+
+def test_failed_pyramid_risk_check_rolls_back_paper_order_and_account_fill(tmp_path):
+    ledger, pyramid = _setup(tmp_path, enabled=True)
+    store = _prepare_paper_order_on_shared_ledger(ledger.database_path)
+    before_cash = ledger.snapshot()
+    unified_fill = _fill(
+        event_id="paper-pyramid-blocked", fill_id="paper-pyramid-blocked",
+        portfolio_snapshot_id="missing-snapshot",
+    )
+    with pytest.raises(RuntimeError, match="统一组合金字塔成交未通过风控"):
+        store.commit_account_partial_fill(
+            "paper-main",
+            {"balance": 199.99, "position": {"position_id": "btc-position",
+             "entry_order_id": "pyramid-order", "quantity": 1.1}, "history": []},
+            expected_account_version=1, order_id="pyramid-order",
+            expected_order_version=1, fill_quantity=0.1, fill_price=110,
+            event_id="paper-pyramid-blocked", event_time=3,
+            unified_pyramid_ledger=pyramid, unified_pyramid_fill=unified_fill,
+        )
+    assert store.load_account_snapshot("paper-main")["version"] == 1
+    order = store.get_order("pyramid-order")
+    assert order.status == "SUBMITTED"
+    assert order.filled_quantity == 0
+    assert pyramid.get_position("btc-position")["version"] == 0
+    assert ledger.snapshot() == before_cash
