@@ -27,7 +27,7 @@ def _record(**overrides):
     return value
 
 
-def test_discovers_currently_trading_individual_stock_perpetual():
+def test_discovers_stock_candidate_but_marks_classification_unverified():
     found = discover_listed_equity_perpetuals({"symbols": [_record()]})
     assert len(found) == 1
     assert found[0].symbol == "NVDAUSDT"
@@ -38,7 +38,6 @@ def test_discovers_currently_trading_individual_stock_perpetual():
 
 
 @pytest.mark.parametrize("overrides", [
-    {"contractType": "PERPETUAL"},
     {"underlyingType": "ETF"},
     {"underlyingSubType": ["ETF"]},
     {"underlyingType": None},
@@ -118,3 +117,12 @@ def test_snapshot_keeps_all_tradfi_contracts_for_catalog_change_audit():
     assert snapshot["symbols"][0]["settlement_asset"] is None
     assert snapshot["symbols"][0]["settlement_asset_verified"] is False
     assert snapshot["automatic_trading_allowed"] is False
+
+
+def test_standard_perpetual_contract_type_can_be_a_noncoin_equity_candidate():
+    found = discover_listed_equity_perpetuals({
+        "symbols": [_record(contractType="PERPETUAL")]
+    })
+    assert len(found) == 1
+    assert found[0].contract_type == "PERPETUAL"
+    assert found[0].classification_evidence == "candidate_only_live_value_unverified"
