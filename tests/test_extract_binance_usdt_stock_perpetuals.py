@@ -61,11 +61,26 @@ def test_extracts_all_usdt_individual_equity_perpetuals_and_excludes_other_produ
         "GOOGLUSDT", "METAUSDT", "NVDAUSDT",
     ]
     assert result["count"] == 3
+    assert result["exchange_server_time_ms"] == 1800000000000
+    assert result["contracts"][0]["pair"] == "GOOGLUSDT"
     assert result["tradable_count"] == 3
     assert result["authenticated"] is False
     assert result["read_only"] is True
     assert result["automatic_trading_allowed"] is False
     assert all(row["paper_only"] for row in result["contracts"])
+
+
+def test_extract_rejects_invalid_capture_clock_before_network_request():
+    for invalid in (0, -1, True, "1800000000000"):
+        try:
+            extract_live_stock_contracts(
+                opener=lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("network must not run")),
+                clock_ms=lambda value=invalid: value,
+            )
+        except ValueError as error:
+            assert "positive integer" in str(error)
+        else:
+            raise AssertionError("invalid clock must be rejected")
 
 
 def test_extract_keeps_paused_stock_contract_for_audit_but_marks_not_tradable():
