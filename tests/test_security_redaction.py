@@ -55,7 +55,10 @@ def test_logging_filter_redacts_message_and_format_arguments(caplog):
 
 
 
-def test_process_wide_install_redacts_child_loggers_and_future_handlers(caplog):
+def test_process_wide_install_redacts_child_loggers_and_future_handlers(caplog, monkeypatch):
+    # Other runtime-entrypoint tests may already have installed the process-wide
+    # factory. Reset only this test's logging factory and restore it afterward.
+    monkeypatch.setattr(logging, "_logRecordFactory", logging.LogRecord)
     assert install_secret_redaction() is True
     assert install_secret_redaction() is False
     logger = logging.getLogger("redaction-process-wide.child")
