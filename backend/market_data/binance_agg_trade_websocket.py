@@ -62,6 +62,7 @@ class BinanceAggTradeArchiveStream:
         self._lock = threading.RLock()
         self._app = None
         self._retry_delay = 1.0
+        self._connected_at = None
         self._stats = {
             "connected": False, "messages": 0, "inserted": 0,
             "duplicates": 0, "gaps": 0, "errors": 0,
