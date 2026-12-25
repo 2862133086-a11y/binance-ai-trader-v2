@@ -239,6 +239,35 @@ class UnifiedPaperPortfolioLedger:
             (currency, str(balance), str(reserved)),
         )
 
+    def get_arbitrage_pair(self, pair_id: str) -> dict:
+        """Read the durable paired-leg state for restart reconciliation."""
+        if not isinstance(pair_id, str) or not pair_id.strip() or len(pair_id.strip()) > 128:
+            raise ValueError("pair_id is invalid")
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT pair_id,reservation_id,symbol,max_leg_mismatch,spot_filled,"
+                "perpetual_filled,status,created_at_ms,updated_at_ms "
+                "FROM portfolio_arbitrage_pairs WHERE pair_id=?",
+                (pair_id.strip(),),
+            ).fetchone()
+            if row is None:
+                raise ValueError("arbitrage pair does not exist")
+            reservation = db.execute(
+                "SELECT currency,amount,remaining,status FROM portfolio_reservations WHERE reservation_id=?",
+                (row["reservation_id"],),
+            ).fetchone()
+            fills = db.execute(
+                "SELECT fill_id,event_id,created_at_ms FROM portfolio_fills "
+                "WHERE reservation_id=? ORDER BY created_at_ms,fill_id",
+                (row["reservation_id"],),
+            ).fetchall()
+            return {
+                **dict(row),
+                "reservation": dict(reservation) if reservation is not None else None,
+                "fills": [dict(fill) for fill in fills],
+                "paper_only": True,
+            }
+
     def snapshot(self) -> dict:
         with self._connect() as db:
             identity = db.execute(
