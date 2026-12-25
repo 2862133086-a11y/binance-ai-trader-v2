@@ -55,6 +55,8 @@ def test_research_flow_archive_rejects_nonresearch_and_future_records(tmp_path):
         store.append(dict(record, trading_authorized=True))
     with pytest.raises(ValueError, match="future-dated"):
         store.append(dict(record, observed_at_ms=1_800_000_010_000))
+    with pytest.raises(ValueError, match="secret-like"):
+        store.append(dict(record, api_key="do-not-store"))
 
 
 
