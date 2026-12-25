@@ -191,10 +191,16 @@ class UnifiedPortfolioRiskManager:
                     item["liquidity_ok"], item["margin_coverage_ok"],
                 )):
                     breaches.append(f"equity_leverage_gates_incomplete:{label}")
+        unique_breaches = sorted(set(breaches))
+        human_notification_required = any(
+            item.startswith("human_approval_required:") for item in unique_breaches
+        )
         return {
-            "status": "allowed" if not breaches else "blocked",
-            "allowed": not breaches,
-            "breaches": sorted(set(breaches)),
+            "status": "allowed" if not unique_breaches else "blocked",
+            "allowed": not unique_breaches,
+            "breaches": unique_breaches,
+            "human_notification_required": human_notification_required,
+            "human_approval_required": human_notification_required,
             "account_equity": equity,
             "metrics": {
                 "available_buying_power_base": buying_power,
