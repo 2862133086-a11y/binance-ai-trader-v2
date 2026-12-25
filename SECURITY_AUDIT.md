@@ -320,3 +320,5 @@
 - 以上改动已提交，但必须等待最新GitHub Actions中的Python测试、Docker构建、PWA构建和密钥扫描全部完成。
 - systemd模板尚未在真实Linux主机执行 `systemd-analyze verify`，也未验证服务实际补充组、SQLite协调库访问权限和服务重启后的权限保持。
 - 此整改不替代第三方渗透测试、真实主机权限验证或完整安全验收；当前仍严格保持paper-only，拒绝实盘。
+
+- 补充边界：PaperTradingRuntime正常返回的结果对象也可能包含 `background_error` / `runtime_error` 字符串；状态API现在对线程异常和正常返回结果两条路径都执行错误字段剥离，只暴露固定异常代码。对应测试覆盖两条路径。
