@@ -271,6 +271,8 @@ class KlineArchiveScheduler:
 
 
 def main(argv=None):
+    from backend.security.redaction import install_secret_redaction
+    install_secret_redaction()
     del argv
     import signal
 
