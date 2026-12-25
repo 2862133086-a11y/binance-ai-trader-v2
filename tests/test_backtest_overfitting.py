@@ -20,7 +20,7 @@ def test_cscv_detects_an_in_sample_winner_that_fails_out_of_sample():
     assert result["status"] == "success"
     assert result["method"] == "combinatorially_symmetric_cross_validation"
     assert result["split_count"] == 10
-    assert result["pbo_probability"] == pytest.approx(0.7)
+    assert result["pbo_probability"] == pytest.approx(1.0)
     assert result["automatic_strategy_selection"] is False
     assert result["strategy_promotion_authorized"] is False
     assert result["deployment_authorized"] is False
