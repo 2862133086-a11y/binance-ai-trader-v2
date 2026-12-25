@@ -433,7 +433,7 @@ class UnifiedPortfolioPyramidLedger:
                     (intent_id,position_id,base_position_notional,cumulative_notional,
                      cumulative_quantity,status,created_at_ms,updated_at_ms)
                     VALUES(?,?,?,?,?,?,?,?)""",
-                    (intent_id, position_id, intent_base_notional, cumulative_notional + add_notional,
+                    (intent_id, position_id, intent_base_notional, cumulative_notional + add_notional_base,
                      cumulative_quantity + qty, "completed" if intent_complete else "open", now, now))
             else:
                 db.execute("""UPDATE portfolio_trend_pyramid_intents SET
