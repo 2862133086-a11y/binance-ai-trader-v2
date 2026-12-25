@@ -4,30 +4,30 @@
 
 This document defines the required architecture; it is not evidence that the ledger or equity execution engine is already implemented or accepted. The system remains paper-only. Do not connect a broker, submit live orders, or use real funds.
 
-## One account, one portfolio
+## Exactly two Binance asset classes, one account, one portfolio
+
+The only supported top-level trading asset classes are (1) cryptocurrencies traded on Binance and (2) individual-stock perpetual contracts officially listed and currently tradable on Binance. No third asset class or other venue is in scope. bStocks, stock spot, ETFs, indices, commodities, FX, Pre-IPO and unlisted products are excluded.
 
 - There is exactly one paper account identity and one consolidated portfolio NAV.
-- Crypto and currently listed Binance TradFi US-equity perpetuals are asset classes inside that account, not separate accounts.
+- Cryptocurrencies and currently listed Binance TradFi individual-stock perpetuals are the only two asset classes inside that account, not separate accounts.
 - The initial simulated capital remains exactly 200 USDT. Do not create a second USD-funded equity account or fabricate additional starting capital.
-- Positions, orders, fills, fees, corporate actions and execution state must carry an explicit `asset_class` (`crypto` or `us_equity_perp`), symbol/instrument identity, quote currency and market-specific metadata.
+- Positions, orders, fills, fees and execution state must carry an explicit `asset_class` (`crypto` or `us_equity_perp`), Binance symbol, underlying stock ticker where applicable, USDT settlement currency and market-specific metadata.
 - Market-specific execution engines and rule sets remain separate; the account, capital pool, NAV, drawdown and portfolio risk budget remain shared.
 
-## Currency cash sub-ledgers and FX
+## Single USDT-denominated cash ledger
 
-- Maintain currency-denominated cash sub-balances (initially USDT; USD may be created only through an auditable simulated conversion or a separately authorized future capital contribution).
-- USD and USDT are not hardcoded as equal and must never be silently netted or double-counted.
-- A simulated FX conversion is an immutable ledger event containing a unique event ID, source/destination currencies, debited and credited amounts, observed rate, spread/fee, quote/source timestamp, execution timestamp and resulting balances.
-- Conversion must be atomic and idempotent. A repeated event ID cannot create funds twice.
-- Portfolio NAV may be displayed in a reporting currency only using timestamped FX marks with explicit valuation source and staleness checks. Missing/stale FX data makes the relevant valuation unavailable and blocks new risk-increasing allocations.
-- All reservations, releases, settlements and fees must be atomic against the same account version so crypto and equity workers cannot spend the same cash concurrently.
-- Paper fills consume reserved cash through an atomic, idempotent settlement event. Both ledger event IDs and venue/simulator fill IDs are unique; replaying a fill cannot debit the portfolio twice. Partial fills reduce the reservation remainder, and unused cash is released on cancellation/expiry.
+- The initial simulated capital is 200 USDT. Both supported asset classes use the Binance account's USDT-denominated simulated cash ledger.
+- Stock perpetual contracts are USDT-settled; do not create USD cash, an FX conversion workflow, or a separate equity account for them.
+- Any future non-USDT crypto collateral or quote-currency support must be explicitly scoped, priced, fee-bearing, auditable and tested before use; never silently treat different currencies as equal.
+- All reservations, releases, settlements and fees must be atomic against the same account version so crypto and equity-perpetual workers cannot spend the same cash concurrently.
+- Paper fills consume reserved cash through an atomic, idempotent settlement event. Both ledger event IDs and simulator fill IDs are unique; replaying a fill cannot debit the portfolio twice. Partial fills reduce the reservation remainder, and unused cash is released on cancellation/expiry.
 
 ## Shared portfolio controls
 
 - One account-level equity, available buying power, realized/unrealized P&L, drawdown, loss limits and audit trail.
 - One shared portfolio risk budget with asset-class sub-budgets and concentration/correlation controls.
 - Capital allocation between asset classes must go through a guarded reservation/allocation API; strategies may not mutate cash balances directly.
-- Every position and pending order contributes to consolidated exposure and worst-case risk, including FX exposure and correlated cross-market positions.
+- Every position and pending order contributes to consolidated exposure and worst-case risk, including cross-market correlated positions.
 - Account-level kill switch, pause state, bankruptcy state and recovery checks apply across both asset classes.
 
 ## Market-specific separation
@@ -40,10 +40,10 @@ Binance equity-perpetual paper orders remain disabled until the unified ledger, 
 
 1. One account ID and one NAV across both asset classes; no second equity account or duplicate principal.
 2. Initial ledger contains 200 USDT and no fabricated USD balance.
-3. FX conversions are priced, fee-bearing, auditable, atomic and idempotent.
+3. All supported products settle against the single USDT-denominated simulated ledger.
 4. Concurrent crypto/equity reservations cannot overdraw or double-spend shared cash.
 5. Asset-class tagging is mandatory and market-specific execution rules remain isolated.
-6. Consolidated P&L, drawdown, buying power and risk include both markets and FX marks.
+6. Consolidated P&L, drawdown, buying power and risk include both markets and USDT-denominated marks.
 7. Restart, crash, duplicate-event, stale-FX, insufficient-cash and concurrent-allocation tests pass.
 8. All tests use local simulated funds; no broker/trading API or live order path is introduced.
 
