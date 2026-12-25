@@ -109,10 +109,13 @@ def test_snapshot_keeps_all_tradfi_contracts_for_catalog_change_audit():
                     underlyingSubType=["ETF"]),
             _record(symbol="UNKNOWNUSDT", baseAsset="UNKNOWN",
                     underlyingType="UNKNOWN", underlyingSubType=["UNKNOWN"]),
+            _record(symbol="NEWTYPEUSDT", baseAsset="NEWTYPE",
+                    contractType="FUTURE", underlyingType="UNKNOWN",
+                    underlyingSubType=["UNKNOWN"]),
         ]
     }
     snapshot = build_catalog_snapshot(payload, observed_at_ms=1800000000000)
-    assert snapshot["count"] == 3
+    assert snapshot["count"] == 4
     assert snapshot["candidate_count"] == 1
     assert snapshot["symbols"][0]["settlement_asset"] is None
     assert snapshot["symbols"][0]["settlement_asset_verified"] is False
