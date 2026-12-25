@@ -46,7 +46,10 @@ class ResearchWorker:
         config = getattr(provider, "_config", None)
         if config is None:
             raise BudgetError("模型provider缺少可核算配置")
-        name = "deepseek" if config.__class__.__name__ == "DeepSeekConfig" else "openai"
+        config_name = config.__class__.__name__
+        name = {"DeepSeekConfig": "deepseek", "KimiConfig": "kimi", "OpenAIConfig": "openai"}.get(config_name)
+        if name is None:
+            raise BudgetError("模型provider配置类型不受支持")
         return name, config
 
     @staticmethod
