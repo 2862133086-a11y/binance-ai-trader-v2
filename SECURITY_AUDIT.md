@@ -142,3 +142,11 @@
 - 以上任务遇到清理独占锁时会被拒绝，避免历史清理与长批次导入/质量扫描并发。
 - CI run #2253（SHA `a2c83d2e`）成功：2368 passed，82.14%覆盖率；Docker构建和Git历史密钥扫描通过。
 - 仍需继续接入其他未登记Worker/读取入口，并在真实Linux主机完成共享协调目录权限和进程故障演练。
+
+
+### 一次性归档CLI互斥保护
+
+- `funding_arbitrage_history_cli`在写入资金费历史前取得活动租约；遇到清理独占窗口时返回`blocked`，不写入事件。
+- `kline_archive_cli`在归档写入和完整性校验期间取得活动租约；清理期间返回`blocked`。
+- 两个CLI均支持`--activity-lock-database`，默认遵循`ARCHIVE_ACTIVITY_LOCK_DATABASE`环境变量，部署时应与清理服务共用同一路径。
+- CI run #2264（SHA `cb31482c`）成功：2370 passed，82.27%覆盖率；Docker构建、Git历史密钥扫描、依赖漏洞审计和SBOM步骤通过。
