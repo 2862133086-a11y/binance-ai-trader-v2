@@ -120,8 +120,9 @@ class AggTradeArchiveStore:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             previous = db.execute(
-                "SELECT MAX(trade_id) AS latest FROM archived_agg_trades WHERE symbol=?",
-                (symbol,),
+                """SELECT MAX(trade_id) AS latest FROM archived_agg_trades
+                   WHERE symbol=? AND trade_id<?""",
+                (symbol, prepared[0][0]),
             ).fetchone()["latest"]
             for trade_id, timestamp_ms, payload, digest in prepared:
                 existing = db.execute(
@@ -132,6 +133,8 @@ class AggTradeArchiveStore:
                     if existing["payload_sha256"] != digest:
                         raise ValueError(f"历史聚合成交内容冲突：{symbol}/{trade_id}")
                     duplicates += 1
+                    if previous is None or trade_id > previous:
+                        previous = trade_id
                     continue
                 gap_before = int(previous is not None and trade_id > previous + 1)
                 if gap_before:
