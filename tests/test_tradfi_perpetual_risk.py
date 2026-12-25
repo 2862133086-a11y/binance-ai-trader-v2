@@ -267,7 +267,7 @@ def test_public_funding_info_normalizes_per_contract_cap_floor_and_interval():
     [{"symbol": "NVDAUSDT", "adjustedFundingRateCap": "0.03",
       "adjustedFundingRateFloor": "-0.02", "fundingIntervalHours": 8}],
     [{"symbol": "NVDAUSDT", "adjustedFundingRateCap": "0.02",
-      "adjustedFundingRateFloor": "-0.02", "fundingIntervalHours": 4}],
+      "adjustedFundingRateFloor": "-0.02", "fundingIntervalHours": 2}],
 ])
 def test_public_funding_info_invalid_records_fail_closed(payload):
     result = normalize_funding_info(
@@ -325,3 +325,18 @@ def test_market_take_bound_limits_stressed_taker_exit_slippage():
     result = _risk(exit_slippage_fraction=0.31, market_take_bound=0.3)
     assert result["status"] == "rejected"
     assert "marketTakeBound" in result["reason"]
+
+
+def test_public_funding_info_accepts_four_hour_or_eight_hour_contract_interval():
+    payload = [{
+        "symbol": "NVDAUSDT",
+        "adjustedFundingRateCap": "0.005",
+        "adjustedFundingRateFloor": "-0.005",
+        "fundingIntervalHours": 4,
+    }]
+    result = normalize_funding_info(
+        payload, symbol="NVDAUSDT", observed_at_ms=1800000000000,
+    )
+    assert result["status"] == "success"
+    assert result["funding_interval_hours"] == 4
+    assert result["funding_rate_cap"] == 0.005
