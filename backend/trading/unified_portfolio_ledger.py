@@ -555,6 +555,59 @@ class UnifiedPaperPortfolioLedger:
             "leg_mismatch": str(mismatch), "paper_only": True,
         }
 
+    def cancel_arbitrage_pair(self, event_id: str, *, pair_id: str, reason: str) -> dict:
+        """Cancel an incomplete pair and atomically release only unused reserved cash.
+
+        Consumed fills are not refunded; their emergency unwind must be modeled
+        separately and its costs recorded as distinct cash-flow events.
+        """
+        event_id = _event_id(event_id)
+        if not isinstance(pair_id, str) or not pair_id.strip() or len(pair_id) > 128:
+            raise ValueError("pair_id is invalid")
+        if not isinstance(reason, str) or not reason.strip() or len(reason.strip()) > 256:
+            raise ValueError("reason is invalid")
+        pair_id, reason = pair_id.strip(), reason.strip()
+        payload = {"pair_id": pair_id, "reason": reason}
+        with self._transaction() as db:
+            if self._existing_event_matches(db, event_id, payload):
+                return {"status": "duplicate", "pair_id": pair_id, "paper_only": True}
+            pair = db.execute(
+                "SELECT reservation_id,status FROM portfolio_arbitrage_pairs WHERE pair_id=?",
+                (pair_id,),
+            ).fetchone()
+            if pair is None:
+                raise ValueError("arbitrage pair does not exist")
+            if pair["status"] not in {"opening", "imbalanced"}:
+                raise ValueError("only incomplete or imbalanced pairs can be cancelled")
+            reservation = db.execute(
+                "SELECT currency,remaining,status FROM portfolio_reservations WHERE reservation_id=?",
+                (pair["reservation_id"],),
+            ).fetchone()
+            if reservation is None:
+                raise ValueError("arbitrage pair reservation does not exist")
+            if not self._claim_event(db, event_id, "arbitrage_pair_cancelled", payload):
+                return {"status": "duplicate", "pair_id": pair_id, "paper_only": True}
+            remaining = Decimal(reservation["remaining"])
+            if remaining > 0:
+                if reservation["status"] != "open":
+                    raise ValueError("arbitrage pair reservation is not open")
+                balance, reserved = self._cash_row(db, reservation["currency"])
+                if remaining > reserved:
+                    raise ValueError("reserved cash invariant violated")
+                self._write_cash(db, reservation["currency"], balance, reserved - remaining)
+                db.execute(
+                    "UPDATE portfolio_reservations SET remaining='0',status='released' WHERE reservation_id=?",
+                    (pair["reservation_id"],),
+                )
+            db.execute(
+                "UPDATE portfolio_arbitrage_pairs SET status='cancelled',updated_at_ms=? WHERE pair_id=?",
+                (self._now(), pair_id),
+            )
+        return {
+            "status": "cancelled", "pair_id": pair_id,
+            "released_amount": str(remaining), "reason": reason, "paper_only": True,
+        }
+
     def apply_cash_flow(
         self,
         event_id: str,
