@@ -559,23 +559,33 @@ class FundingArbitrageOrderStateMachine:
             current = self.legs[leg]
             if current["status"] != "CANCELLED":
                 return {"status": "rejected", "reason": "迟到成交对账仅适用于已确认撤单的订单腿"}
+            cancel_ack_timestamp = current.get("updated_at_ms")
             if (
-                isinstance(exchange_timestamp_ms, bool)
+                isinstance(cancel_ack_timestamp, bool)
+                or not isinstance(cancel_ack_timestamp, int)
+                or cancel_ack_timestamp < self.created_at_ms
+                or isinstance(exchange_timestamp_ms, bool)
                 or not isinstance(exchange_timestamp_ms, int)
                 or exchange_timestamp_ms < self.created_at_ms
-                or exchange_timestamp_ms > current["updated_at_ms"]
+                or exchange_timestamp_ms > cancel_ack_timestamp
             ):
                 return {"status": "rejected", "reason": "迟到成交的交易所时间必须位于撤单确认之前"}
+            last_received = current.get("last_received_at_ms")
+            if last_received is None:
+                last_received = cancel_ack_timestamp
             if (
                 isinstance(received_at_ms, bool)
                 or not isinstance(received_at_ms, int)
-                or received_at_ms <= current.get(
-                    "last_received_at_ms", current["updated_at_ms"]
-                )
-                or received_at_ms < current["updated_at_ms"]
+                or received_at_ms <= last_received
+                or received_at_ms < cancel_ack_timestamp
                 or received_at_ms <= exchange_timestamp_ms
             ):
                 return {"status": "rejected", "reason": "迟到成交接收时间无效或发生倒退"}
+            if self.execution["status"] == "processing":
+                return {
+                    "status": "deferred",
+                    "reason": "订单结算正在执行；必须在结算结束后重试迟到成交对账",
+                }
             if (
                 not _finite(filled_quantity)
                 or filled_quantity <= current["filled_quantity"]
@@ -589,6 +599,7 @@ class FundingArbitrageOrderStateMachine:
 
             previous_legs = copy.deepcopy(self.legs)
             previous_events = copy.deepcopy(self.events)
+            previous_execution = copy.deepcopy(self.execution)
             next_status = (
                 "FILLED" if filled_quantity == current["quantity"] else "CANCELLED"
             )
@@ -598,6 +609,10 @@ class FundingArbitrageOrderStateMachine:
                 "average_fill_price": float(average_fill_price),
                 "last_received_at_ms": received_at_ms,
             })
+            superseded_execution = None
+            if self.execution["status"] == "completed":
+                superseded_execution = copy.deepcopy(self.execution)
+                self.execution = {"status": "pending", "result": None}
             event = {
                 "event_type": "late_fill_reconciliation",
                 "leg": leg,
@@ -608,6 +623,7 @@ class FundingArbitrageOrderStateMachine:
                 "exchange_timestamp_ms": exchange_timestamp_ms,
                 "timestamp_ms": received_at_ms,
                 "reason": reason.strip(),
+                "superseded_execution": superseded_execution,
                 "aggregate_status": self._aggregate_status(),
             }
             self.events.append(event)
@@ -615,6 +631,7 @@ class FundingArbitrageOrderStateMachine:
                 previous_legs, previous_events
             )
             if persistence_error is not None:
+                self.execution = previous_execution
                 return {
                     "status": "rejected",
                     "reason": f"迟到成交对账持久化失败并已回滚：{persistence_error}",
