@@ -142,7 +142,14 @@ def test_human_approval_claim_and_completion_never_promote_or_deploy(tmp_path):
     claimed = queue.claim_next(worker_id="backtest-worker", now=201)
     assert claimed["job_id"] == job_id
     assert len(claimed["lease_token"]) >= 32
+    assert "lease_token_sha256" not in claimed
     assert claimed["status"] == "running"
+    with pytest.raises(ValueError, match="有效租约"):
+        queue.complete(
+            job_id, worker_id="backtest-worker",
+            lease_token="x" * 64, completed_at=202,
+            result={"invalid": True},
+        )
     assert claimed["attempts"] == 1
 
     result = queue.complete(
@@ -188,12 +195,18 @@ def test_worker_lease_expiry_reclaims_job_and_blocks_stale_worker(tmp_path):
             reason="late worker", failed_at=231,
         )
 
-    reclaimed = queue.claim_next(worker_id="worker-b", now=231, lease_seconds=30)
-    assert reclaimed["worker_id"] == "worker-b"
+    reclaimed = queue.claim_next(worker_id="worker-a", now=231, lease_seconds=30)
+    assert reclaimed["worker_id"] == "worker-a"
+    with pytest.raises(ValueError, match="有效租约"):
+        queue.fail(
+            job_id, worker_id="worker-a",
+            lease_token=first_claim["lease_token"],
+            reason="stale token replay", failed_at=232,
+        )
     assert reclaimed["lease_token"] != first_claim["lease_token"]
     assert reclaimed["attempts"] == 2
     failed = queue.fail(
-        job_id, worker_id="worker-b",
+        job_id, worker_id="worker-a",
         lease_token=reclaimed["lease_token"],
         reason="backtest process failed", failed_at=232,
     )
