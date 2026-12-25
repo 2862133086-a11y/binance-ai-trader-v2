@@ -422,6 +422,79 @@ class UnifiedPortfolioPyramidLedger:
         result["risk_position"] = json.loads(result.pop("risk_payload_json"))
         return result
 
+    def _portfolio_account_values(self, db, *, now, target_position_id,
+                                   target_mark, target_fee_quote, target_rate):
+        """Derive conservative equity and buying power from the unified cash/position books."""
+        cash_rows = db.execute(
+            "SELECT currency,balance,reserved FROM portfolio_cash ORDER BY currency"
+        ).fetchall()
+        positions = db.execute(
+            """SELECT position_id,quantity,average_entry_price,mark_price,mark_time_ms,
+                      risk_payload_json
+               FROM portfolio_risk_positions WHERE status='open' ORDER BY position_id"""
+        ).fetchall()
+        rates = {"USDT": 1.0, "USD": 1.0}
+        for row in positions:
+            risk = json.loads(row["risk_payload_json"])
+            currency = risk["quote_currency"]
+            rate = float(risk["quote_to_base_rate"])
+            if currency != "USDT":
+                fx_time = risk.get("fx_timestamp_ms")
+                if (isinstance(fx_time, bool) or not isinstance(fx_time, int)
+                        or fx_time > now or now - fx_time > 5_000
+                        or not risk.get("fx_rate_fresh")):
+                    raise ValueError("stale_or_missing_portfolio_fx_mark")
+            rates[currency] = min(rates.get(currency, rate), rate)
+        cash_base = 0.0
+        pending_reserved_base = 0.0
+        for row in cash_rows:
+            currency = row["currency"]
+            if currency not in rates:
+                raise ValueError("missing_fx_for_portfolio_cash_currency")
+            rate = rates[currency]
+            balance = float(Decimal(row["balance"]))
+            reserved = float(Decimal(row["reserved"]))
+            mapped = db.execute(
+                """SELECT COALESCE(SUM(r.remaining),0) AS amount
+                   FROM portfolio_risk_position_reservations p
+                   JOIN portfolio_risk_positions x USING(position_id)
+                   JOIN portfolio_reservations r USING(reservation_id)
+                   WHERE x.status='open' AND r.status='open' AND r.currency=?""",
+                (currency,),
+            ).fetchone()["amount"]
+            mapped_reserved = float(Decimal(str(mapped)))
+            if mapped_reserved > reserved + 1e-8:
+                raise ValueError("registered_position_reservations_exceed_cash_reserve")
+            cash_base += balance * rate
+            pending_reserved_base += max(0.0, reserved - mapped_reserved) * rate
+        unrealized_pnl_base = 0.0
+        for row in positions:
+            risk = json.loads(row["risk_payload_json"])
+            rate = float(risk["quote_to_base_rate"])
+            mark = target_mark if row["position_id"] == target_position_id else float(row["mark_price"])
+            if row["position_id"] != target_position_id and (
+                row["mark_time_ms"] <= 0 or row["mark_time_ms"] > now
+                or now - row["mark_time_ms"] > 5_000
+            ):
+                raise ValueError("stale_or_missing_portfolio_position_mark")
+            direction = 1.0 if risk["side"] == "long" else -1.0
+            unrealized_pnl_base += (
+                (mark - float(row["average_entry_price"]))
+                * float(row["quantity"]) * direction * rate
+            )
+        fee_base = target_fee_quote * target_rate
+        equity = cash_base + unrealized_pnl_base
+        buying_power = cash_base - pending_reserved_base - fee_base
+        if not all(math.isfinite(value) for value in (equity, buying_power)):
+            raise ValueError("portfolio_account_value_overflow")
+        return {
+            "equity_base": max(0.0, equity),
+            "buying_power_base": max(0.0, buying_power),
+            "cash_base": cash_base,
+            "unrealized_pnl_base": unrealized_pnl_base,
+            "unmapped_reserved_base": pending_reserved_base,
+        }
+
     def apply_add_fill(self, *, position_id, intent_id, intent_complete,
                        event_id, fill_id, quantity, price,
                        mark_price, mark_time_ms, proposed_stop_price, fee_quote,
