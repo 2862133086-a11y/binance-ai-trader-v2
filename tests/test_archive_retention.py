@@ -134,10 +134,11 @@ def test_retention_systemd_timers_are_daily_and_services_are_network_isolated():
     funding_service = Path("deploy/systemd/binance-funding-history-retention.service").read_text()
     market_timer = Path("deploy/systemd/binance-market-data-retention.timer").read_text()
     funding_timer = Path("deploy/systemd/binance-funding-history-retention.timer").read_text()
+    borrow_timer = Path("deploy/systemd/binance-borrow-history-retention.timer").read_text()
 
-    assert "User=binance-trader" in market_service
-    assert "ReadWritePaths=/var/lib/binance-ai-trader" in market_service
-    assert "--only market" in market_service
+    assert "User=binance-market-archive" in market_service
+    assert "ReadWritePaths=/var/lib/binance-market-archive" in market_service
+    assert "--only public-market" in market_service
     assert "User=binance-funding-archive" in funding_service
     assert "ReadWritePaths=/var/lib/binance-funding-archive" in funding_service
     assert "--only funding" in funding_service
@@ -145,6 +146,41 @@ def test_retention_systemd_timers_are_daily_and_services_are_network_isolated():
         assert "ProtectSystem=strict" in service
         assert "NoNewPrivileges=true" in service
         assert "RestrictAddressFamilies=AF_UNIX" in service
-    for timer in (market_timer, funding_timer):
+    for timer in (market_timer, funding_timer, borrow_timer):
         assert "OnCalendar=*-*-*" in timer
         assert "Persistent=true" in timer
+
+
+def test_public_archive_and_funding_research_services_are_isolated_from_paper_account():
+    from pathlib import Path
+
+    market_units = (
+        "deploy/systemd/binance-kline-archive.service",
+        "deploy/systemd/binance-agg-trade-archive.service",
+        "deploy/systemd/binance-market-data-retention.service",
+    )
+    for filename in market_units:
+        content = Path(filename).read_text(encoding="utf-8")
+        assert "User=binance-market-archive" in content
+        assert "StateDirectory=binance-market-archive" in content
+        assert "ReadWritePaths=/var/lib/binance-market-archive" in content
+        assert "/var/lib/binance-ai-trader" not in content
+        assert "paper-runtime.env" not in content
+
+    research = Path("deploy/systemd/binance-funding-research.service").read_text()
+    api = Path("deploy/systemd/binance-paper-api.service").read_text()
+    assert "User=binance-funding-research" in research
+    assert "EnvironmentFile=/etc/binance-ai-trader/funding-research.env" in research
+    assert "StateDirectoryMode=0770" in research
+    assert "UMask=0007" in research
+    assert "ReadWritePaths=/var/lib/binance-funding-research" in research
+    assert "SupplementaryGroups=binance-funding-research" in api
+    assert "FUNDING_RESEARCH_DB_PATH=/var/lib/binance-funding-research/funding_arbitrage_history.sqlite3" in api
+    assert "ReadWritePaths=/var/lib/binance-ai-trader /var/lib/binance-funding-research" in api
+
+    archive_env = Path("deploy/data-archive.env.example").read_text()
+    research_env = Path("deploy/funding-research.env.example").read_text()
+    for environment in (archive_env, research_env):
+        assert "BINANCE_API_KEY" not in environment
+        assert "BINANCE_API_SECRET" not in environment
+        assert "PAPER_ADMIN_KEYS" not in environment
