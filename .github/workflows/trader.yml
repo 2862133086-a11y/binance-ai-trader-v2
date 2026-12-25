@@ -122,7 +122,7 @@ jobs:
           severity: CRITICAL,HIGH
           vuln-type: os,library
           ignore-unfixed: true
-          exit-code: '0'
+          exit-code: '1'
 
       - name: 上传容器漏洞扫描报告
         if: always() && hashFiles('trivy-results.sarif') != ''
