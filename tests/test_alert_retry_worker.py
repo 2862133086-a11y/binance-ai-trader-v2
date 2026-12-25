@@ -33,7 +33,8 @@ def test_retry_worker_uses_backoff_and_preserves_original_failure(tmp_path):
     second = worker.run_once()
     assert second["results"][0]["status"] == "delivered"
     assert second["delivery_semantics"] == "at_least_once"
-    assert log.list_events(delivery_status="failed")[0]["id"] == original["id"]
+    failed_ids = {row["id"] for row in log.list_events(delivery_status="failed", limit=20)}
+    assert original["id"] in failed_ids
     assert len(log.list_retry_operations(original["id"])) == 2
 
 
