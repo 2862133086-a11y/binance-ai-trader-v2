@@ -293,3 +293,11 @@
 - 两年保留CLI将同一协调数据库路径传给借币历史Store，并在已持有清理独占租约时执行`verify_integrity(activity_guard=False)`，避免预检自我冲突；清理仍由外层retention_guard独占保护。
 - 新增清理窗口内读写拒绝测试；对应CI #2417成功（自动化测试、核心覆盖率、依赖漏洞审计、SBOM、Docker、PWA和密钥扫描全部成功）。
 - 限制：真实systemd账户组/路径权限和主机并发故障演练仍未执行；`prune_before`仍是供保留CLI在独占清理窗口中调用的低层方法，不能由任意业务路径直接调用。
+
+## 2026-12-25 研究队列具名人工审批API与签名密钥隔离
+
+- Paper API新增研究作业列表、批准和拒绝接口；这些路由只接受`PAPER_ADMIN_OPERATOR_KEYS`中的独立具名管理员Bearer凭据，拒绝只读API密钥和共享管理员密钥。审批人ID由服务端凭据映射确定，不采信请求正文中的`approved_by`/`rejected_by`。
+- 审批请求绑定策略版本、数据集哈希、行情市场和审批理由；缺少策略注册表/数据集存储/研究队列时fail-closed。研究队列列表API限制每次最多20条，避免无界返回大体积证据报告。
+- Paper API创建`StrategyRegistry`时显式使用空审批密钥映射；systemd通过`UnsetEnvironment=PAPER_STRATEGY_APPROVER_KEYS`确保晋级/回滚签名密钥不进入API进程。策略研究流水线CLI与注册表CLI的非审批命令也不加载签名密钥，只有显式`sign-approval`/`promote`/`rollback`命令才读取。
+- API服务已注入持久化研究队列、策略注册表和同步数据集存储，并在systemd中配置独立持久化路径。具名审批API测试、密钥隔离测试和部署路径测试已通过对应CI批次。
+- **边界**：这保护HTTP控制面，不构成SQLite文件级RBAC；任何拥有研究队列数据库文件读写权限的本地进程仍可直接调用Python方法/修改数据库。实际AI Worker必须使用独立OS账户和最小文件权限，不能获得`PAPER_ADMIN_OPERATOR_KEYS`或策略审批密钥。尚未完成MFA/外部身份提供方、研究审批前端UI和真实服务器权限验收。
