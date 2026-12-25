@@ -10,7 +10,7 @@ from threading import Barrier
 from dataclasses import asdict
 
 from backend.trading.paper_order_state import PaperOrderStateStore
-from backend.trading.paper_trader import PaperTrader, Position
+from backend.trading.paper_trader import (\n    PaperTrader, Position, _reject_json_constant, _valid_number, _validate_json_values,\n)
 
 
 def test_initial_balance():
@@ -2031,3 +2031,61 @@ def test_pyramid_partial_fill_rejects_invalid_event_time(event_time):
             unified_pyramid_fill={},
             event_time=event_time,
         )
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_account_state_json_validation_rejects_non_finite_nested_values(value):
+    with pytest.raises(ValueError, match="non-finite|非有限"):
+        _validate_json_values({"positions": [{"quantity": value}]})
+
+
+def test_account_state_json_validation_accepts_nested_json_values():
+    _validate_json_values({
+        "enabled": True,
+        "empty": None,
+        "version": 2,
+        "symbol": "BTCUSDT",
+        "nested": [1.25, {"side": "long"}],
+    })
+
+
+def test_account_state_json_validation_rejects_non_string_mapping_keys():
+    with pytest.raises(ValueError, match="字典键必须是字符串"):
+        _validate_json_values({1: "invalid"})
+
+
+def test_account_state_json_validation_rejects_unsupported_objects():
+    with pytest.raises(ValueError, match="不支持的数据类型"):
+        _validate_json_values({"unsupported": object()})
+
+
+def test_account_state_json_parser_rejects_non_standard_constants():
+    with pytest.raises(ValueError, match="非法数值"):
+        _reject_json_constant("NaN")
+
+
+@pytest.mark.parametrize("value", [True, "1", None, float("nan"), float("inf"), 10**10000])
+def test_account_numeric_validator_rejects_invalid_values(value):
+    assert _valid_number(value) is False
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"initial_balance": 0},
+        {"initial_balance": float("nan")},
+        {"fee_rate": -0.1},
+        {"fee_rate": 0.02},
+        {"slippage_rate": -0.1},
+        {"slippage_rate": 0.03},
+        {"allow_short": 1},
+        {"account_lease_owner_id": ""},
+        {"account_lease_owner_id": 123},
+        {"cooldown_seconds": -1},
+        {"cooldown_seconds": 86401},
+        {"cooldown_seconds": float("nan")},
+    ],
+)
+def test_paper_trader_rejects_unsafe_account_configuration(kwargs):
+    with pytest.raises(ValueError):
+        PaperTrader(**kwargs)
