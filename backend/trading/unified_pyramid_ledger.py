@@ -84,10 +84,21 @@ class UnifiedPortfolioPyramidLedger:
                     base_notional REAL NOT NULL CHECK(base_notional > 0),
                     current_notional REAL NOT NULL CHECK(current_notional >= base_notional)
                 );
+                CREATE TABLE IF NOT EXISTS portfolio_trend_pyramid_intents (
+                    intent_id TEXT PRIMARY KEY,
+                    position_id TEXT NOT NULL REFERENCES portfolio_risk_positions(position_id),
+                    base_position_notional REAL NOT NULL CHECK(base_position_notional > 0),
+                    cumulative_notional REAL NOT NULL DEFAULT 0 CHECK(cumulative_notional >= 0),
+                    cumulative_quantity REAL NOT NULL DEFAULT 0 CHECK(cumulative_quantity >= 0),
+                    status TEXT NOT NULL CHECK(status IN ('open','completed')),
+                    created_at_ms INTEGER NOT NULL,
+                    updated_at_ms INTEGER NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS portfolio_trend_pyramid_fills (
                     fill_id TEXT PRIMARY KEY,
                     event_id TEXT NOT NULL UNIQUE,
                     position_id TEXT NOT NULL REFERENCES portfolio_risk_positions(position_id),
+                    intent_id TEXT NOT NULL DEFAULT '',
                     payload_hash TEXT NOT NULL,
                     quantity REAL NOT NULL,
                     price REAL NOT NULL,
@@ -119,6 +130,11 @@ class UnifiedPortfolioPyramidLedger:
                     SELECT RAISE(ABORT, 'pyramid fills are immutable');
                 END;
             """)
+            fill_columns = {row["name"] for row in db.execute(
+                "PRAGMA table_info(portfolio_trend_pyramid_fills)"
+            ).fetchall()}
+            if "intent_id" not in fill_columns:
+                db.execute("ALTER TABLE portfolio_trend_pyramid_fills ADD COLUMN intent_id TEXT NOT NULL DEFAULT ''")
 
     def register_position(self, *, position_id, risk_position, quantity,
                           entry_price, mark_price, stop_price, now_ms=None):
@@ -198,7 +214,8 @@ class UnifiedPortfolioPyramidLedger:
         result["risk_position"] = json.loads(result.pop("risk_payload_json"))
         return result
 
-    def apply_add_fill(self, *, position_id, event_id, fill_id, quantity, price,
+    def apply_add_fill(self, *, position_id, intent_id, intent_complete,
+                       event_id, fill_id, quantity, price,
                        mark_price, proposed_stop_price, fee_quote,
                        accrued_costs_quote, margin_increment_base,
                        account_equity_base, expected_version,
@@ -209,7 +226,7 @@ class UnifiedPortfolioPyramidLedger:
             return {"status": "blocked", "reason": "trend_pyramid_feature_disabled", **blocked}
         if not isinstance(portfolio_snapshot_id, str) or not portfolio_snapshot_id.strip():
             return {"status": "blocked", "reason": "portfolio_snapshot_missing", **blocked}
-        for name, value in (("event_id", event_id), ("fill_id", fill_id)):
+        for name, value in (("intent_id", intent_id), ("event_id", event_id), ("fill_id", fill_id)):
             if not isinstance(value, str) or not value.strip() or len(value) > 128:
                 raise ValueError(f"{name} invalid")
         qty = _number(quantity, "quantity", positive=True)
@@ -221,13 +238,16 @@ class UnifiedPortfolioPyramidLedger:
         accrued = _number(accrued_costs_quote, "accrued_costs_quote", nonnegative=True)
         margin_increment = _number(margin_increment_base, "margin_increment_base", positive=True)
         equity = _number(account_equity_base, "account_equity_base", positive=True)
+        if not isinstance(intent_complete, bool):
+            raise ValueError("intent_complete must be boolean")
         if isinstance(expected_version, bool) or not isinstance(expected_version, int) or expected_version < 0:
             raise ValueError("expected_version invalid")
         now = self.clock_ms() if now_ms is None else now_ms
         if isinstance(now, bool) or not isinstance(now, int) or now <= 0:
             raise ValueError("now_ms invalid")
         payload = {
-            "position_id": position_id, "event_id": event_id, "fill_id": fill_id,
+            "position_id": position_id, "intent_id": intent_id,
+            "intent_complete": intent_complete, "event_id": event_id, "fill_id": fill_id,
             "quantity": qty, "price": fill_price, "mark_price": mark,
             "proposed_stop_price": proposed_stop, "fee_quote": fee,
             "accrued_costs_quote": accrued, "margin_increment_base": margin_increment,
@@ -262,11 +282,25 @@ class UnifiedPortfolioPyramidLedger:
             current_positions = {item["position_id"]: item["version"] for item in current_rows}
             if snapshot_positions != current_positions:
                 return {"status": "blocked", "reason": "portfolio_snapshot_version_mismatch", **blocked}
-            if row["add_count"] >= self.max_add_count:
-                return {"status": "blocked", "reason": "maximum_add_count_reached", **blocked}
+            intent = db.execute(
+                "SELECT * FROM portfolio_trend_pyramid_intents WHERE intent_id=?",
+                (intent_id,),
+            ).fetchone()
+            if intent is None:
+                if row["add_count"] >= self.max_add_count:
+                    return {"status": "blocked", "reason": "maximum_add_count_reached", **blocked}
+                intent_base_notional = row["current_notional"]
+                cumulative_notional = 0.0
+                cumulative_quantity = 0.0
+            else:
+                if intent["position_id"] != position_id or intent["status"] != "open":
+                    raise ValueError("pyramid intent is closed or belongs to another position")
+                intent_base_notional = intent["base_position_notional"]
+                cumulative_notional = intent["cumulative_notional"]
+                cumulative_quantity = intent["cumulative_quantity"]
             risk = json.loads(row["risk_payload_json"])
             add_notional = qty * fill_price
-            if add_notional > row["current_notional"] * self.max_add_fraction + 1e-9:
+            if cumulative_notional + add_notional > intent_base_notional * self.max_add_fraction + 1e-9:
                 return {"status": "blocked", "reason": "add_size_exceeds_small_add_limit", **blocked}
             cash_balance, cash_reserved = self.ledger._cash_row(db, "USDT")
             available = cash_balance - cash_reserved
@@ -276,10 +310,10 @@ class UnifiedPortfolioPyramidLedger:
             if directional_move * row["quantity"] - fee - accrued <= 0:
                 return {"status": "blocked", "reason": "position_must_have_positive_net_unrealized_pnl", **blocked}
             if risk["side"] == "long":
-                if proposed_stop <= row["stop_price"] or proposed_stop >= mark or fill_price <= proposed_stop:
+                if proposed_stop < row["stop_price"] or (intent is None and proposed_stop <= row["stop_price"]) or proposed_stop >= mark or fill_price <= proposed_stop:
                     return {"status": "blocked", "reason": "long_stop_must_tighten_and_remain_protective", **blocked}
             else:
-                if proposed_stop >= row["stop_price"] or proposed_stop <= mark or fill_price >= proposed_stop:
+                if proposed_stop > row["stop_price"] or (intent is None and proposed_stop >= row["stop_price"]) or proposed_stop <= mark or fill_price >= proposed_stop:
                     return {"status": "blocked", "reason": "short_stop_must_tighten_and_remain_protective", **blocked}
             new_qty = row["quantity"] + qty
             new_avg = (row["average_entry_price"] * row["quantity"] + fill_price * qty) / new_qty
@@ -318,19 +352,32 @@ class UnifiedPortfolioPyramidLedger:
                 VALUES(?,?,?,?,?)""",
                 (event_id, position_id, risk_hash,
                  json.dumps(risk_result, sort_keys=True, separators=(",", ":")), now))
+            if intent is None:
+                db.execute("""INSERT INTO portfolio_trend_pyramid_intents
+                    (intent_id,position_id,base_position_notional,cumulative_notional,
+                     cumulative_quantity,status,created_at_ms,updated_at_ms)
+                    VALUES(?,?,?,?,?,?,?,?)""",
+                    (intent_id, position_id, intent_base_notional, cumulative_notional + add_notional,
+                     cumulative_quantity + qty, "completed" if intent_complete else "open", now, now))
+            else:
+                db.execute("""UPDATE portfolio_trend_pyramid_intents SET
+                    cumulative_notional=cumulative_notional+?,
+                    cumulative_quantity=cumulative_quantity+?,
+                    status=?,updated_at_ms=? WHERE intent_id=? AND status='open'""",
+                    (add_notional, qty, "completed" if intent_complete else "open", now, intent_id))
             db.execute("""INSERT INTO portfolio_trend_pyramid_fills
-                (fill_id,event_id,position_id,payload_hash,quantity,price,fee_quote,
-                 resulting_version,created_at_ms) VALUES(?,?,?,?,?,?,?,?,?)""",
-                (fill_id, event_id, position_id, digest, qty, fill_price, fee,
+                (fill_id,event_id,position_id,intent_id,payload_hash,quantity,price,fee_quote,
+                 resulting_version,created_at_ms) VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                (fill_id, event_id, position_id, intent_id, digest, qty, fill_price, fee,
                  expected_version + 1, now))
             db.execute("""UPDATE portfolio_risk_positions SET risk_payload_json=?,
                 quantity=?,average_entry_price=?,mark_price=?,stop_price=?,version=version+1,
                 updated_at_ms=? WHERE position_id=? AND version=?""",
                 (json.dumps(new_risk, sort_keys=True, separators=(",", ":")),
                  new_qty, new_avg, mark, proposed_stop, now, position_id, expected_version))
-            db.execute("""UPDATE portfolio_trend_pyramid_state SET add_count=add_count+1,
-                current_notional=current_notional+? WHERE position_id=?""",
-                (add_notional, position_id))
+            db.execute("""UPDATE portfolio_trend_pyramid_state SET
+                add_count=add_count+?,current_notional=current_notional+? WHERE position_id=?""",
+                (1 if intent is None else 0, add_notional, position_id))
             self.ledger._write_cash(db, "USDT", cash_balance - fee_decimal, cash_reserved)
             success_payload = {"risk_result": risk_result, "risk_snapshot_hash": risk_hash}
         return {"status": "success", "idempotent": False,
