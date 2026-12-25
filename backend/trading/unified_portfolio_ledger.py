@@ -168,6 +168,17 @@ class UnifiedPaperPortfolioLedger:
         encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
         return hashlib.sha256(encoded.encode("utf-8")).hexdigest(), encoded
 
+    def _existing_event_matches(self, db, event_id: str, payload: dict) -> bool:
+        digest, _ = self._payload_hash(payload)
+        existing = db.execute(
+            "SELECT payload_hash FROM portfolio_events WHERE event_id=?", (event_id,)
+        ).fetchone()
+        if existing is None:
+            return False
+        if existing["payload_hash"] != digest:
+            raise ValueError("event_id was already used with a different payload")
+        return True
+
     def _claim_event(
         self, db, event_id: str, event_type: str, payload: dict,
         *, audit_payload: dict | None = None,
@@ -266,25 +277,21 @@ class UnifiedPaperPortfolioLedger:
                 raise ValueError(f"{label} must be a positive integer")
         if isinstance(max_quote_age_ms, bool) or not isinstance(max_quote_age_ms, int) or not 1 <= max_quote_age_ms <= 300_000:
             raise ValueError("max_quote_age_ms must be between 1 and 300000")
-        if quote_timestamp_ms > executed or executed - quote_timestamp_ms > max_quote_age_ms:
-            raise ValueError("FX quote is future-dated or stale")
         credit = debit * fx_rate - fee
         if credit <= 0:
             raise ValueError("FX conversion credit must be positive")
         with self._transaction() as db:
             source_balance, source_reserved = self._cash_row(db, source)
-            available = source_balance - source_reserved
-            if debit > available:
-                raise ValueError("insufficient available cash for FX conversion")
             target_balance, target_reserved = self._cash_row(db, target)
             request_payload = {
                 "from_currency": source, "to_currency": target,
                 "debit_amount": str(debit), "rate": str(fx_rate),
                 "fee_amount": str(fee), "quote_source": quote_source.strip(),
-                "quote_timestamp_ms": quote_timestamp_ms, "executed_at_ms": executed,
+                "quote_timestamp_ms": quote_timestamp_ms,
             }
             payload = {
-                **request_payload, "credit_amount": str(credit),
+                **request_payload, "executed_at_ms": executed,
+                "credit_amount": str(credit),
                 "source_balance_after": str(source_balance - debit),
                 "target_balance_after": str(target_balance + credit),
             }
@@ -293,6 +300,10 @@ class UnifiedPaperPortfolioLedger:
                 audit_payload=payload,
             ):
                 return {"status": "duplicate", "event_id": event_id, "paper_only": True}
+            if quote_timestamp_ms > executed or executed - quote_timestamp_ms > max_quote_age_ms:
+                raise ValueError("FX quote is future-dated or stale")
+            if debit > source_balance - source_reserved:
+                raise ValueError("insufficient available cash for FX conversion")
             self._write_cash(db, source, source_balance - debit, source_reserved)
             self._write_cash(db, target, target_balance + credit, target_reserved)
         return {"status": "applied", "event_id": event_id, **payload, "paper_only": True}
@@ -353,6 +364,12 @@ class UnifiedPaperPortfolioLedger:
             ).fetchone()
             if row is None:
                 raise ValueError("reservation does not exist")
+            request_payload = {
+                "reservation_id": reservation_id,
+                "requested_amount": None if amount is None else str(_decimal(amount, "amount", positive=True)),
+            }
+            if self._existing_event_matches(db, event_id, request_payload):
+                return {"status": "duplicate", "event_id": event_id, "paper_only": True}
             remaining = Decimal(row["remaining"])
             release = remaining if amount is None else _decimal(amount, "amount", positive=True)
             if row["status"] != "open" or release > remaining:
@@ -361,7 +378,9 @@ class UnifiedPaperPortfolioLedger:
                 "reservation_id": reservation_id, "amount": str(release),
                 "currency": row["currency"], "asset_class": row["asset_class"],
             }
-            if not self._claim_event(db, event_id, "cash_release", payload):
+            if not self._claim_event(
+                db, event_id, "cash_release", request_payload, audit_payload=payload,
+            ):
                 return {"status": "duplicate", "event_id": event_id, "paper_only": True}
             balance, reserved = self._cash_row(db, row["currency"])
             if release > reserved:
