@@ -11,6 +11,7 @@ from urllib.parse import quote
 import websocket
 
 from backend.market_data.agg_trade_archive import AggTradeArchiveStore
+from backend.market_data.binance_agg_trade_history import fetch_agg_trade_history
 
 BASE_URL = "wss://fstream.binance.com/stream"
 
@@ -22,6 +23,7 @@ class BinanceAggTradeArchiveStream:
         self, symbols, *, store=None, database_path="data/market_history.sqlite3",
         on_gap=None, on_status=None, max_retry_delay=30,
         websocket_app_factory=None, sleeper=time.sleep,
+        history_fetcher=fetch_agg_trade_history,
     ):
         if not isinstance(symbols, (list, tuple)) or not 1 <= len(symbols) <= 50:
             raise ValueError("symbols必须是1到50个交易对")
@@ -46,8 +48,8 @@ class BinanceAggTradeArchiveStream:
             or not math.isfinite(max_retry_delay) or not 1 <= max_retry_delay <= 120
         ):
             raise ValueError("max_retry_delay必须在1到120秒之间")
-        if not callable(sleeper):
-            raise ValueError("sleeper必须可调用")
+        if not callable(sleeper) or not callable(history_fetcher):
+            raise ValueError("sleeper和history_fetcher必须可调用")
         self.symbols = tuple(normalized)
         self.store = store or AggTradeArchiveStore(database_path)
         self.on_gap = on_gap
@@ -55,6 +57,7 @@ class BinanceAggTradeArchiveStream:
         self.max_retry_delay = float(max_retry_delay)
         self.websocket_app_factory = websocket_app_factory or websocket.WebSocketApp
         self.sleeper = sleeper
+        self.history_fetcher = history_fetcher
         self.stop_event = threading.Event()
         self._lock = threading.RLock()
         self._app = None
@@ -105,6 +108,27 @@ class BinanceAggTradeArchiveStream:
             if not isinstance(symbol, str) or symbol.upper() not in self.symbols:
                 raise ValueError("WebSocket返回未订阅交易对")
             previous_id = self.store.latest_trade_id(symbol.upper())
+            backfill = None
+            if previous_id is not None and event.get("a", -1) > previous_id + 1:
+                try:
+                    backfill = self.history_fetcher(
+                        symbol.upper(), from_id=previous_id + 1,
+                        limit=1000, max_pages=20,
+                    )
+                    history_events = backfill.get("events", []) if isinstance(backfill, dict) else []
+                    if history_events:
+                        raw_history = [{
+                            "s": item["symbol"], "a": item["trade_id"],
+                            "T": item["timestamp_ms"], "p": str(item["price"]),
+                            "q": str(item["quantity"]),
+                            "m": item["buyer_is_maker"],
+                        } for item in history_events]
+                        self.store.append_events(
+                            raw_history, expected_symbol=symbol.upper(),
+                            source="binance_public_aggTrade_rest_backfill",
+                        )
+                except Exception as backfill_error:
+                    backfill = {"status": "error", "reason": str(backfill_error)}
             result = self.store.append_events(
                 [event], expected_symbol=symbol.upper(),
                 source="binance_public_aggTrade_websocket",
@@ -122,6 +146,7 @@ class BinanceAggTradeArchiveStream:
                     "current_trade_id": event.get("a"),
                     "gap_count": result["id_gap_count"],
                     "requires_rest_reconciliation": True,
+                    "rest_backfill_status": backfill.get("status") if isinstance(backfill, dict) else None,
                 }
                 if self.on_gap:
                     self.on_gap(gap)
