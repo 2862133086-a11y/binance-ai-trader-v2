@@ -115,6 +115,8 @@ print(review["by_asset_type"])
 
 ## 资金费率套利双腿模拟执行
 
+**当前生产边界（2026-12-25）：** 下述 FundingArbitragePaperTrader / FundingArbitrageExecutionCoordinator 的独立余额与仓位链仅保留作历史兼容、研究和单元测试，不代表统一账户执行已经完成。生产入口 `python -m backend.strategy.funding_arbitrage_paper_runtime` 已在初始化独立账户存储之前强制返回 blocked；统一账本注入执行器时也会 fail closed。只有统一账户接管双腿成交、持仓、费用、资金费/借币成本、平仓盈亏、紧急退出和组合风险，并通过完整恢复测试后，才可解除该阻断。请勿将独立套利账户配置为可运行的生产模拟账户。
+
 `funding_arbitrage_paper_trader.py` 提供独立的现货/永续双腿模拟账本，按真实方向记入资金费现金流、借币成本、开平仓手续费、滑点和净盈亏。`funding_arbitrage_execution.py` 在其前面增加成交协调层：
 
 - 两腿均衡全额或部分成交时，只按匹配的模拟规模创建套利仓位。
