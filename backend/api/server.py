@@ -151,20 +151,20 @@ def main():
         strategy_registry = StrategyRegistry(
             os.getenv(
                 "PAPER_STRATEGY_REGISTRY_DB_PATH",
-                "/var/lib/binance-ai-trader/strategy_registry.sqlite3",
+                "data/strategy_registry.sqlite3",
             ),
             approver_keys={},
         )
         research_queue = StrategyResearchQueue(
             os.getenv(
                 "PAPER_STRATEGY_RESEARCH_QUEUE_DB_PATH",
-                "/var/lib/binance-ai-trader/strategy_research_queue.sqlite3",
+                "data/strategy_research_queue.sqlite3",
             )
         )
         research_dataset_store = SynchronizedFundingDatasetStore(
             os.getenv(
                 "PAPER_FUNDING_DATASET_DB_PATH",
-                "/var/lib/binance-funding-research/funding_datasets.sqlite3",
+                "data/funding_datasets.sqlite3",
             )
         )
         application = create_app(
