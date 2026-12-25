@@ -35,7 +35,6 @@ def test_invalid_server_config_does_not_start_runtime_and_closes_store(tmp_path,
     monkeypatch.setattr(server, "FundingArbitrageHistoryStore", Store)
     monkeypatch.setattr(server, "create_app", lambda **_kwargs: object())
     monkeypatch.setenv("PAPER_API_KEYS", "r" * 32)
-    monkeypatch.setenv("PAPER_ADMIN_KEYS", "a" * 32)
     monkeypatch.setenv("PAPER_ADMIN_OPERATOR_KEYS", '{"risk-operator":"' + "o" * 32 + '"}')
     monkeypatch.setenv("PAPER_ALERT_OPERATOR_KEYS", "")
     monkeypatch.setenv("API_PORT", "not-a-port")
