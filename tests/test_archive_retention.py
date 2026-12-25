@@ -222,7 +222,7 @@ def test_retention_cli_preflights_all_selected_databases_before_deleting(monkeyp
             events.append(("verify", self.name))
             return {"valid": True, "row_count": 1}
 
-        def prune_before(self, cutoff):
+        def prune_before(self, cutoff, **kwargs):
             events.append(("prune", self.name))
             return {"deleted": 1, "cutoff_time_ms": cutoff}
 
