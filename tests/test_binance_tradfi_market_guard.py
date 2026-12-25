@@ -2,6 +2,8 @@ import pytest
 
 from backend.market_data.binance_tradfi_market_guard import (
     evaluate_tradfi_market_snapshot,
+    normalize_trading_session_ws,
+    select_trading_schedule_session,
 )
 
 
@@ -121,3 +123,51 @@ def test_symbol_or_feed_source_mismatch_is_rejected():
     now, mark, book, session = _inputs()
     session["source"] = "unverified"
     assert _evaluate(now, mark, book, session)["allowed"] is False
+
+
+def test_official_trading_session_websocket_payload_is_normalized():
+    event = {
+        "e": "EquityUpdate", "E": 1800000000000,
+        "t": 1799999940000, "T": 1800000060000, "S": "REGULAR",
+    }
+    normalized = normalize_trading_session_ws(event)
+    assert normalized["source"] == "binance_usdm_trading_session_ws"
+    assert normalized["session"] if "session" in normalized else normalized["S"] == "REGULAR"
+
+
+def test_official_rest_schedule_selects_exact_current_session():
+    now = 1800000000000
+    schedule = {
+        "updateTime": now - 100,
+        "marketSchedules": {
+            "EQUITY": {
+                "sessions": [
+                    {"startTime": now - 1000, "endTime": now + 1000, "type": "REGULAR"},
+                    {"startTime": now + 1000, "endTime": now + 2000, "type": "NO_TRADING"},
+                ]
+            }
+        },
+    }
+    selected = select_trading_schedule_session(schedule, now_ms=now)
+    assert selected["source"] == "binance_usdm_trading_schedule_rest"
+    assert selected["session"] == "REGULAR"
+
+
+def test_rest_schedule_gap_or_overlapping_sessions_fail_closed():
+    now = 1800000000000
+    schedule = {
+        "updateTime": now - 100,
+        "marketSchedules": {
+            "EQUITY": {"sessions": [
+                {"startTime": now - 1000, "endTime": now - 1, "type": "REGULAR"},
+            ]}
+        },
+    }
+    with pytest.raises(ValueError, match="exactly one"):
+        select_trading_schedule_session(schedule, now_ms=now)
+    schedule["marketSchedules"]["EQUITY"]["sessions"] = [
+        {"startTime": now - 1000, "endTime": now + 1000, "type": "REGULAR"},
+        {"startTime": now - 500, "endTime": now + 2000, "type": "NO_TRADING"},
+    ]
+    with pytest.raises(ValueError, match="exactly one"):
+        select_trading_schedule_session(schedule, now_ms=now)
