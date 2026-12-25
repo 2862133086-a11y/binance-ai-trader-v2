@@ -139,7 +139,7 @@ def test_pair_cancel_rejects_balanced_pair_and_preserves_reservation(tmp_path):
     bridge.record_leg_fill(event_id="balanced-perp", pair_id="balanced-pair",
                            leg="perpetual", fill_id="balanced-perp-fill",
                            notional="50", cash_consumption="40")
-    with pytest.raises(ValueError, match="incomplete or imbalanced"):
+    with pytest.raises(ValueError, match="filled legs require an explicit emergency unwind"):
         bridge.cancel_pair(event_id="invalid-balanced-cancel", pair_id="balanced-pair",
                            reason="should_not_cancel_balanced_pair")
     assert bridge.snapshot()["cash"]["USDT"]["reserved"] == "20"
