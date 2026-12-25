@@ -1,0 +1,118 @@
+"""Read-only live Binance USD-M TradFi catalog probe.
+
+The report is a public-data observation, not proof that a candidate's product
+classification has been independently verified. No account endpoints,
+credentials, signatures, or order APIs are used.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import time
+from collections import Counter
+from pathlib import Path
+from urllib.request import urlopen
+
+from backend.market_data.binance_tradfi_catalog_runtime import (
+    BASE_URL,
+    EXCHANGE_INFO_PATH,
+    REQUEST_TIMEOUT_SECONDS,
+    _validate_full_exchange_info,
+)
+from backend.market_data.binance_tradfi_equity_catalog import build_catalog_snapshot
+from backend.market_data.http_client import request_json
+
+
+def build_live_probe_report(payload: dict, *, observed_at_ms: int) -> dict:
+    if isinstance(observed_at_ms, bool) or not isinstance(observed_at_ms, int) or observed_at_ms <= 0:
+        raise ValueError("observed_at_ms must be a positive integer")
+    _validate_full_exchange_info(payload)
+    snapshot = build_catalog_snapshot(payload, observed_at_ms=observed_at_ms)
+    candidates = [
+        {
+            "symbol": item["symbol"],
+            "contract_type": item["contract_type"],
+            "status": item["status"],
+            "tradable": item["tradable"],
+            "base_asset": item["base_asset"],
+            "quote_asset": item["quote_asset"],
+            "margin_asset": item["margin_asset"],
+            "settlement_asset": item["settlement_asset"],
+            "underlying_type": item["underlying_type"],
+            "underlying_subtype": item["underlying_subtype"],
+            "classification_evidence": item["classification_evidence"],
+        }
+        for item in snapshot["symbols"]
+        if item["classification_candidate"]
+    ]
+    canonical = json.dumps(
+        candidates, sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+    )
+    subtype_counts = Counter(
+        subtype
+        for item in candidates
+        for subtype in item["underlying_subtype"]
+    )
+    return {
+        "source": "binance_usdm_exchange_info_live_public",
+        "source_endpoint": EXCHANGE_INFO_PATH,
+        "server_time_ms": payload["serverTime"],
+        "observed_at_ms": observed_at_ms,
+        "full_symbol_count": snapshot["count"],
+        "equity_candidate_count": len(candidates),
+        "underlying_subtype_counts": dict(sorted(subtype_counts.items())),
+        "equity_candidates": candidates,
+        "candidate_report_sha256": hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
+        "classification_values_verified": False,
+        "automatic_trading_allowed": False,
+        "authenticated": False,
+        "paper_only": True,
+    }
+
+
+def capture_live_probe_report(*, opener=urlopen, clock_ms=None) -> dict:
+    observed_at_ms = int(time.time() * 1000) if clock_ms is None else clock_ms()
+    if isinstance(observed_at_ms, bool) or not isinstance(observed_at_ms, int) or observed_at_ms <= 0:
+        raise ValueError("clock_ms must return a positive integer")
+    payload = request_json(
+        BASE_URL + EXCHANGE_INFO_PATH,
+        timeout=REQUEST_TIMEOUT_SECONDS,
+        opener=opener,
+    )
+    return build_live_probe_report(payload, observed_at_ms=observed_at_ms)
+
+
+def main(argv=None) -> int:
+    import argparse
+
+    parser = argparse.ArgumentParser(
+        description="Capture a sanitized read-only Binance USD-M equity-perpetual candidate report",
+    )
+    parser.add_argument("--output", required=True, help="Output JSON report path")
+    args = parser.parse_args(argv)
+    report = capture_live_probe_report()
+    path = Path(args.output)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(
+        json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    temporary.replace(path)
+    print(json.dumps({
+        "status": "captured",
+        "output": str(path),
+        "server_time_ms": report["server_time_ms"],
+        "full_symbol_count": report["full_symbol_count"],
+        "equity_candidate_count": report["equity_candidate_count"],
+        "underlying_subtype_counts": report["underlying_subtype_counts"],
+        "candidate_report_sha256": report["candidate_report_sha256"],
+        "classification_values_verified": False,
+        "automatic_trading_allowed": False,
+        "paper_only": True,
+    }, ensure_ascii=False, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
