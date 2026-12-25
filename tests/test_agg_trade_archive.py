@@ -213,6 +213,6 @@ def test_live_agg_trade_message_holds_activity_lease(tmp_path):
     )
     result = stream.run_forever(max_connections=1)
     assert result["connections"] == 1
-    assert store.latest_trade_id("BTCUSDT") == 1
+    assert original("BTCUSDT") == 1
     assert observed
     assert result["snapshot"]["errors"] == 0
