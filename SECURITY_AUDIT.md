@@ -43,6 +43,9 @@
 - 同一run：容器构建、非root/只读容器检查和CRITICAL/HIGH漏洞阻断扫描工作流通过，SARIF报告已上传。
 - 早期身份修复提交曾因旧测试断言失败；已根据失败日志修正兼容行为，并由上述最新完整run重新通过。不能将早期失败run描述为通过。
 
+- **生产账户租约**：普通模拟运行与API systemd模板现在强制设置 `PAPER_REQUIRE_ACCOUNT_LEASE=true`，并有静态配置测试；这只保护同机共享SQLite文件，不构成跨主机分布式锁。
+- **Git历史密钥扫描**：已在CI加入固定提交SHA的Gitleaks全历史扫描，checkout使用完整历史，PR评论关闭；本次新扫描结果仍待最新Actions run完成。
+
 ### 尚未完成的安全验证
 - 当前CI没有证明Git全部历史中不存在曾提交后删除的密钥；本轮未完成独立Gitleaks/TruffleHog全历史扫描。
 - 未执行第三方渗透测试、模糊测试专项、真实Linux主机故障注入或跨主机租约测试。
