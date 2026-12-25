@@ -399,7 +399,10 @@ def test_atomic_full_close_books_both_legs_cash_flows_and_releases_reserve(tmp_p
     assert Decimal(state["cash"]["USDT"]["balance"]) == Decimal("123.8")
     assert state["cash"]["USDT"]["reserved"] == "0"
     assert state["reservations"][0]["status"] == "released"
-    assert bridge.get_pair_state(pair_id="close-pair")["status"] == "closed"
+    recovered_pair = bridge.get_pair_state(pair_id="close-pair")
+    assert recovered_pair["status"] == "closed"
+    assert recovered_pair["closure"]["event_id"] == "close-pair-event-final"
+    assert len(recovered_pair["closure"]["cash_flows"]) == 4
     assert bridge.ledger.audit_integrity()["status"] == "healthy"
 
     replay = bridge.close_pair(
