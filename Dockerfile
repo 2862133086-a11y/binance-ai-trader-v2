@@ -6,8 +6,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 COPY requirements.txt /app/requirements.txt
-RUN python -m pip install --no-cache-dir --upgrade pip setuptools==84.1.0 \
+RUN python -m pip install --no-cache-dir --upgrade pip \
     && python -m pip install --no-cache-dir -r /app/requirements.txt \
+    && python -m pip uninstall --yes setuptools \
     && mkdir -p /app/data \
     && chown -R 10001:10001 /app
 
