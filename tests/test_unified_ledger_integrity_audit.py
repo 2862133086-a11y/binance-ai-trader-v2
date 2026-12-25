@@ -169,3 +169,45 @@ def test_integrity_audit_detects_multiple_pairs_reusing_one_reservation(tmp_path
         "pair_ids": ["pair-a", "pair-b"],
     } in report["issues"]
     assert report["new_entries_allowed"] is False
+
+
+
+def test_integrity_audit_validates_cash_flow_correlation_payloads(tmp_path):
+    ledger = UnifiedPaperPortfolioLedger(tmp_path / "portfolio.sqlite3")
+    ledger.apply_cash_flow(
+        "cash-flow-audit", asset_class="crypto", currency="USDT",
+        amount="-0.25", flow_type="trading_fee", reference_id="execution-audit",
+        order_id="paper-order-audit", position_id="paper-position-audit",
+    )
+
+    report = ledger.audit_integrity()
+
+    assert report["status"] == "healthy"
+    assert report["issue_count"] == 0
+
+
+def test_integrity_audit_blocks_malformed_cash_flow_references(tmp_path):
+    import json
+
+    ledger = UnifiedPaperPortfolioLedger(tmp_path / "portfolio.sqlite3")
+    payload = {
+        "asset_class": "crypto", "currency": "USDT", "amount": "-0.1",
+        "flow_type": "trading_fee", "reference_id": "fee-ref",
+        "order_id": " ", "position_id": "paper-position",
+    }
+    with ledger._transaction() as db:
+        db.execute(
+            "INSERT INTO portfolio_events(event_id,event_type,payload_hash,payload_json,created_at_ms) "
+            "VALUES(?,?,?,?,?)",
+            ("malformed-cash-flow", "cash_flow", "fixture-hash",
+             json.dumps(payload), 1),
+        )
+
+    report = ledger.audit_integrity()
+
+    assert report["status"] == "reconciliation_required"
+    assert report["new_entries_allowed"] is False
+    assert {
+        "code": "cash_flow_event_payload_invalid",
+        "reference": "malformed-cash-flow",
+    } in report["issues"]
