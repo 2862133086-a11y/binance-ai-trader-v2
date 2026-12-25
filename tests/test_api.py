@@ -597,3 +597,42 @@ def test_api_rate_limit_configuration_rejects_unsafe_values():
         create_app(rate_limit_window_seconds=0)
     with pytest.raises(ValueError, match="客户端缓存上限"):
         create_app(rate_limit_max_clients=0)
+
+
+
+def test_alert_operator_auth_compares_every_configured_key(monkeypatch):
+    import backend.api.app as api_module
+
+    operator_keys = {
+        "risk-a": "a" * 32,
+        "risk-b": "b" * 32,
+        "risk-c": "c" * 32,
+    }
+    client = TestClient(create_app(
+        service=FakeService(),
+        api_key=READ_KEY,
+        admin_key=ADMIN_KEY,
+        operator_keys=operator_keys,
+    ))
+    original_compare = api_module.hmac.compare_digest
+    compared = []
+
+    def counting_compare(left, right):
+        compared.append((left, right))
+        return original_compare(left, right)
+
+    monkeypatch.setattr(api_module.hmac, "compare_digest", counting_compare)
+    response = client.get(
+        "/api/v1/alerts/audit",
+        headers=auth(operator_keys["risk-c"]),
+    )
+    assert response.status_code != 401
+    assert len(compared) == len(operator_keys)
+
+
+def test_alert_operator_key_mapping_has_a_hard_size_limit():
+    with pytest.raises(ValueError, match="1到100个"):
+        create_app(operator_keys={
+            f"operator-{index}": f"{index:032d}"
+            for index in range(101)
+        })
