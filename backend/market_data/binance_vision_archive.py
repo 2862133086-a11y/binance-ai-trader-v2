@@ -10,6 +10,10 @@ import zipfile
 from datetime import datetime, timezone
 from urllib.request import urlopen
 
+from backend.market_data.archive_activity_guard import (
+    DEFAULT_ACTIVITY_LOCK_DATABASE,
+    activity_lease,
+)
 from backend.market_data.kline_archive import KlineArchiveStore
 from backend.market_data.kline_provider import SUPPORTED_INTERVALS
 
@@ -173,7 +177,7 @@ def download_monthly_klines(
     return payload
 
 
-def archive_monthly_klines(
+def _archive_monthly_klines(
     market, symbol, interval, year, month, *,
     store=None, database_path="data/market_history.sqlite3",
     opener=urlopen, now_ms=None,
@@ -201,3 +205,21 @@ def archive_monthly_klines(
         "year": year, "month": month, "archive": archived,
         "sha256": parsed["sha256"], "verification": verification,
     }
+
+
+def archive_monthly_klines(
+    market, symbol, interval, year, month, *,
+    store=None, database_path="data/market_history.sqlite3",
+    opener=urlopen, now_ms=None,
+    activity_lock_database=DEFAULT_ACTIVITY_LOCK_DATABASE,
+):
+    """在Vision月度K线下载、解析、写入和校验期间登记活动租约。"""
+    with activity_lease(
+        activity_lock_database,
+        "binance-vision-kline-month-import",
+    ):
+        return _archive_monthly_klines(
+            market, symbol, interval, year, month,
+            store=store, database_path=database_path,
+            opener=opener, now_ms=now_ms,
+        )
