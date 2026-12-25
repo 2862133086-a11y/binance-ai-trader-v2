@@ -216,7 +216,7 @@ class AggTradeArchiveStore:
         if (
             not isinstance(source_file, str) or not source_file
             or source_file != source_file.strip()
-            or "/" in source_file or "\\\\" in source_file
+            or "/" in source_file or chr(92) in source_file
             or len(source_file) > 255
         ):
             raise ValueError("source_file必须是安全文件名")
