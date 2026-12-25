@@ -28,7 +28,15 @@ for user in "${USERS[@]}"; do
   usermod --append --groups "$GROUP" "$user"
 done
 
+if [[ -L "$DIRECTORY" || -L "$DATABASE" ]]; then
+  echo "拒绝使用符号链接协调目录或数据库" >&2
+  exit 1
+fi
 install -d -o root -g "$GROUP" -m 2770 "$DIRECTORY"
+if [[ -d "$DATABASE" ]]; then
+  echo "协调数据库路径不能是目录" >&2
+  exit 1
+fi
 if [[ ! -e "$DATABASE" ]]; then
   install -o root -g "$GROUP" -m 0660 /dev/null "$DATABASE"
 else
