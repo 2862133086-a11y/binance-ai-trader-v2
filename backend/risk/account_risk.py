@@ -270,7 +270,11 @@ class AccountRiskManager:
             )
             self._rollover(current_time, equity)
             if same_legacy_day:
-                self.day_start_balance = equity - legacy_daily_pnl
+                self.day_start_balance = (
+                    legacy_day_start
+                    if legacy_day_start is not None
+                    else equity - legacy_daily_pnl
+                )
                 self.daily_net_pnl = legacy_daily_pnl
             else:
                 self.day_start_balance = equity
