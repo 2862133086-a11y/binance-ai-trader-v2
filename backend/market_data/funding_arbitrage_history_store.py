@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import stat
 import threading
 
 
@@ -40,13 +41,19 @@ def _symbol(value):
 class FundingArbitrageHistoryStore:
     """本地 SQLite 历史资金费事件和预测快照存储。"""
 
-    def __init__(self, database_path, *, timeout_seconds=5.0):
+    def __init__(
+        self, database_path, *, timeout_seconds=5.0,
+        shared_group_access=False,
+    ):
         if isinstance(database_path, Path):
             database_path = str(database_path)
         if not isinstance(database_path, str) or not database_path.strip():
             raise ValueError("数据库路径必须是非空字符串")
         if not _finite(timeout_seconds) or timeout_seconds <= 0 or timeout_seconds > 60:
             raise ValueError("数据库超时必须在0到60秒之间")
+        if not isinstance(shared_group_access, bool):
+            raise ValueError("shared_group_access必须是布尔值")
+        self.shared_group_access = shared_group_access
         self.database_path = (
             ":memory:" if database_path == ":memory:"
             else os.path.abspath(database_path)
@@ -116,6 +123,27 @@ class FundingArbitrageHistoryStore:
                 "CREATE INDEX IF NOT EXISTS idx_funding_opportunities_time "
                 "ON funding_opportunity_snapshots(symbol, evaluated_at_ms)"
             )
+            if self.shared_group_access:
+                self._ensure_shared_group_permissions()
+
+    def _ensure_shared_group_permissions(self):
+        """共享研究数据库时，确保SQLite主库/WAL/SHM对目录组可读写。"""
+        if self.database_path == ":memory:":
+            return
+        for suffix in ("", "-wal", "-shm"):
+            path = self.database_path + suffix
+            if not os.path.exists(path):
+                continue
+            current_mode = stat.S_IMODE(os.stat(path).st_mode)
+            if current_mode & 0o060 == 0o060:
+                continue
+            try:
+                os.chmod(path, current_mode | 0o060)
+            except PermissionError:
+                raise RuntimeError(
+                    "共享资金费研究数据库文件缺少组读写权限；"
+                    "请停止服务并将数据库/WAL/SHM文件组设为binance-funding-research"
+                ) from None
 
     def __enter__(self):
         with self._lock:
