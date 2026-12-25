@@ -27,6 +27,75 @@ function formatNumber(value, digits = 2) {
   });
 }
 
+function PerformanceCurve({ evidence }) {
+  const points = useMemo(() => {
+    if (!Array.isArray(evidence)) return [];
+    return evidence
+      .map((item, index) => ({
+        index: Number.isInteger(item?.source_index) && item.source_index >= 0
+          ? item.source_index
+          : index,
+        pnl: item?.net_pnl,
+        ref: typeof item?.trade_ref === "string" ? item.trade_ref : `trade:${index + 1}`,
+      }))
+      .filter((item) => typeof item.pnl === "number" && Number.isFinite(item.pnl))
+      .sort((left, right) => left.index - right.index)
+      .reduce((result, item) => {
+        const previous = result.length ? result[result.length - 1].value : 0;
+        result.push({ ...item, value: previous + item.pnl });
+        return result;
+      }, []);
+  }, [evidence]);
+
+  if (!points.length) {
+    return <p className="empty">暂无有效的已平仓交易净盈亏证据，暂不绘制曲线。</p>;
+  }
+
+  const width = 720;
+  const height = 190;
+  const padding = { top: 14, right: 16, bottom: 28, left: 16 };
+  const values = [0, ...points.map((point) => point.value)];
+  const minimum = Math.min(...values);
+  const maximum = Math.max(...values);
+  const range = maximum - minimum || 1;
+  const x = (index) => padding.left + (points.length === 1
+    ? (width - padding.left - padding.right) / 2
+    : index * (width - padding.left - padding.right) / (points.length - 1));
+  const y = (value) => padding.top
+    + (maximum - value) * (height - padding.top - padding.bottom) / range;
+  const path = points.map((point, index) => `${index ? "L" : "M"} ${x(index)} ${y(point.value)}`).join(" ");
+  const zeroY = y(0);
+  const last = points[points.length - 1];
+
+  return (
+    <div className="performance-chart">
+      <div className="chart-caption">
+        <span>累计净盈亏（USDT）</span>
+        <strong className={last.value >= 0 ? "pnl-positive" : "pnl-negative"}>
+          {formatNumber(last.value)} USDT
+        </strong>
+      </div>
+      <svg viewBox={`0 0 ${width} ${height}`} role="img"
+        aria-label={`按已平仓交易顺序累计净盈亏曲线，共${points.length}笔，最终累计净盈亏${formatNumber(last.value)} USDT`}
+        preserveAspectRatio="none">
+        <line x1={padding.left} x2={width - padding.right} y1={zeroY} y2={zeroY}
+          className="chart-zero" />
+        <path d={path} className="chart-line" />
+        {points.map((point, index) => (
+          <circle key={point.ref + ":" + point.index} cx={x(index)} cy={y(point.value)} r="3.5"
+            className={point.value >= 0 ? "chart-point-positive" : "chart-point-negative"}>
+            <title>{point.ref}: 累计净盈亏 {formatNumber(point.value)} USDT</title>
+          </circle>
+        ))}
+      </svg>
+      <div className="chart-footnote">
+        <span>第1笔</span>
+        <span>{points.length}笔已平仓交易 · 基于复盘证据</span>
+      </div>
+    </div>
+  );
+}
+
 function StatusPill({ value }) {
   const normalized = String(value || "unknown").toLowerCase();
   const kind = ["healthy", "running", "success", "active"].includes(normalized)
@@ -332,6 +401,7 @@ export default function App() {
               <div><span>平均R倍数</span><strong>{formatNumber(review?.summary?.average_r_multiple, 3)}</strong></div>
               <div><span>累计手续费</span><strong>{formatNumber(review?.summary?.fees)} USDT</strong></div>
             </div>
+            <PerformanceCurve evidence={review?.evidence} />
             {reviewError ? (
               <p className="empty">复盘暂不可用：{reviewError}。账户和行情监控仍可独立使用。</p>
             ) : (review?.findings || []).length ? (
