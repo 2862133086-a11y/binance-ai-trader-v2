@@ -119,16 +119,21 @@ class UnifiedPortfolioRiskManager:
             "margin_coverage_ok": margin_coverage_ok,
         }
 
-    def evaluate(self, positions, account_equity):
+    def evaluate(self, positions, account_equity, *, available_buying_power_base):
         if not isinstance(positions, list):
             raise ValueError("positions must be a list")
         equity = _number(account_equity, "account_equity", positive=True)
+        buying_power = _number(
+            available_buying_power_base, "available_buying_power_base",
+            nonnegative=True,
+        )
         normalized = [self._position(item, index) for index, item in enumerate(positions)]
         limits = self.limits
         breaches = []
         if len(normalized) > limits.max_positions:
             breaches.append("position_count_limit")
         total_gross = math.fsum(item["notional_base"] for item in normalized)
+        total_margin = math.fsum(item["margin_required_base"] for item in normalized)
         total_risk = math.fsum(item["total_stressed_stop_risk_base"] for item in normalized)
         crypto_gross = math.fsum(item["notional_base"] for item in normalized if item["asset_class"] == "crypto")
         equity_gross = math.fsum(item["notional_base"] for item in normalized if item["asset_class"] == "us_equity")
@@ -136,8 +141,10 @@ class UnifiedPortfolioRiskManager:
         equity_risk = math.fsum(item["total_stressed_stop_risk_base"] for item in normalized if item["asset_class"] == "us_equity")
         altcoin_gross = math.fsum(item["notional_base"] for item in normalized if item["asset_class"] == "crypto" and item["is_altcoin"])
         altcoin_risk = math.fsum(item["total_stressed_stop_risk_base"] for item in normalized if item["asset_class"] == "crypto" and item["is_altcoin"])
-        if not all(math.isfinite(value) for value in (total_gross, total_risk, crypto_gross, equity_gross, crypto_risk, equity_risk, altcoin_gross, altcoin_risk)):
+        if not all(math.isfinite(value) for value in (total_gross, total_margin, total_risk, crypto_gross, equity_gross, crypto_risk, equity_risk, altcoin_gross, altcoin_risk)):
             raise ValueError("portfolio risk aggregation overflowed")
+        if total_margin > buying_power:
+            breaches.append("insufficient_buying_power")
         if total_gross / equity > limits.max_total_gross_exposure_fraction:
             breaches.append("total_gross_exposure_limit")
         if crypto_gross / equity > limits.max_crypto_gross_exposure_fraction:
@@ -174,6 +181,8 @@ class UnifiedPortfolioRiskManager:
             "breaches": sorted(set(breaches)),
             "account_equity": equity,
             "metrics": {
+                "available_buying_power_base": buying_power,
+                "required_margin_base": total_margin,
                 "total_gross_exposure_base": total_gross,
                 "total_gross_exposure_fraction": total_gross / equity,
                 "crypto_gross_exposure_base": crypto_gross,
