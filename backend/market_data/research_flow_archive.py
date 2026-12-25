@@ -118,12 +118,14 @@ class ResearchFlowArchiveStore:
             if value is not None:
                 clauses.append(f"{field}=?")
                 params.append(value)
-        for field, value in (("event_time_ms", start_time_ms), ("event_time_ms", end_time_ms)):
+        for value, operator in ((start_time_ms, ">="), (end_time_ms, "<=")):
             if value is not None:
                 if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-                    raise ValueError(f"{field} range invalid")
-                clauses.append(f"{field}{'>=' if field == 'event_time_ms' and value == start_time_ms else '<='} ?")
+                    raise ValueError("event_time_ms range invalid")
+                clauses.append(f"event_time_ms {operator} ?")
                 params.append(value)
+        if start_time_ms is not None and end_time_ms is not None and start_time_ms > end_time_ms:
+            raise ValueError("start_time_ms cannot be after end_time_ms")
         where = " WHERE " + " AND ".join(clauses) if clauses else ""
         with self._connect() as db:
             rows = db.execute(
