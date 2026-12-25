@@ -87,7 +87,10 @@ def authorize_contract_margin(
     available = available_margin_by_currency(balances, reserved)
     required = _amount(required_margin, "required_margin")
     currency_available = Decimal(available.get(margin_ccy, "0"))
-    settlement_balance_present = settle_ccy in available
+    settlement_balance_present = (
+        settle_ccy in balances
+        and _amount(balances[settle_ccy], f"{settle_ccy} settlement balance") > 0
+    )
     allowed = (
         required > 0 and currency_available >= required
         and settlement_balance_present
