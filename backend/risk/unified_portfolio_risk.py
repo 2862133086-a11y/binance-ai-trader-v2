@@ -52,11 +52,13 @@ class UnifiedPortfolioRiskLimits:
             "max_equity_stop_risk_fraction",
             "max_altcoin_exposure_fraction",
             "max_altcoin_stop_risk_fraction",
-            "max_equity_leverage",
         ):
             value = _number(getattr(self, field), field, positive=True)
             if value > 1:
                 raise ValueError(f"{field} cannot exceed 100%")
+        leverage_cap = _number(self.max_equity_leverage, "max_equity_leverage", positive=True)
+        if leverage_cap < 1 or leverage_cap > 5:
+            raise ValueError("max_equity_leverage must be between 1x and 5x")
 
 
 class UnifiedPortfolioRiskManager:
