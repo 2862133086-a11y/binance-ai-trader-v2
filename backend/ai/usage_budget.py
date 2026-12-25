@@ -10,6 +10,9 @@ import sqlite3
 import time
 
 
+MAX_MONTHLY_BUDGET_USD = Decimal("16.00")
+
+
 class BudgetError(RuntimeError):
     pass
 
@@ -127,7 +130,10 @@ class AIUsageBudget:
                 raise ValueError(f"{name}无效")
         input_rate = _decimal(input_rate_per_million_usd, "input_rate_per_million_usd")
         output_rate = _decimal(output_rate_per_million_usd, "output_rate_per_million_usd")
-        limit = _micros(_decimal(monthly_budget_usd, "monthly_budget_usd"))
+        monthly_budget = _decimal(monthly_budget_usd, "monthly_budget_usd")
+        if monthly_budget > MAX_MONTHLY_BUDGET_USD:
+            raise BudgetError("月度AI预算超过代码级硬上限16.00 USD，拒绝模型调用")
+        limit = _micros(monthly_budget)
         if limit <= 0:
             raise BudgetError("月度AI预算必须大于0")
         estimated = self._cost_micros(input_tokens, output_tokens, input_rate, output_rate)
