@@ -67,8 +67,8 @@ def normalize_funding_info(payload, *, symbol: str, observed_at_ms: int) -> dict
 
 
 def build_conservative_tiers_from_contract_info(
-    payload: dict, *, symbol: str, notional: float, now_ms: int,
-    max_age_ms: int,
+    payload: dict, *, symbol: str, underlying_type: str,
+    notional: float, now_ms: int, max_age_ms: int,
 ) -> dict:
     """Build a conservative single-tier estimate from public !contractInfo bks.
 
@@ -83,8 +83,12 @@ def build_conservative_tiers_from_contract_info(
             raise ValueError("contractInfo payload must be an object")
         if payload.get("e") != "contractInfo":
             raise ValueError("payload is not a Binance contractInfo event")
-        if payload.get("s") != symbol or payload.get("ct") != "TRADIFI_PERPETUAL":
-            raise ValueError("contractInfo symbol or verified TradFi contract type mismatch")
+        if (
+            payload.get("s") != symbol
+            or payload.get("ct") not in {"TRADIFI_PERPETUAL", "PERPETUAL"}
+            or underlying_type not in {"EQUITY", "STOCK"}
+        ):
+            raise ValueError("contractInfo symbol or non-COIN equity candidate metadata mismatch")
         if payload.get("st") != 1:
             raise ValueError("contractInfo is not explicitly marked as USD-M symbol type")
         if payload.get("cs") != "TRADING":
