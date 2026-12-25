@@ -177,7 +177,10 @@ def test_cross_day_open_position_uses_last_pre_midnight_equity_as_baseline():
     after_midnight = datetime(2026, 12, 25, 0, 2, tzinfo=timezone.utc)
 
     manager.can_open(200, now=before_midnight - timedelta(minutes=1))
-    manager.record_equity(200, now=before_midnight, has_open_position=True)
+    manager.record_equity(
+        200, now=before_midnight, has_open_position=True,
+        position_opened_now=True,
+    )
     state = manager.record_equity(
         195, now=after_midnight, has_open_position=True,
     )
@@ -193,7 +196,10 @@ def test_cross_day_mark_gap_over_five_minutes_fails_closed_until_next_day():
     after_midnight = datetime(2026, 12, 25, 0, 1, tzinfo=timezone.utc)
 
     manager.can_open(200, now=before_midnight - timedelta(minutes=1))
-    manager.record_equity(200, now=before_midnight, has_open_position=True)
+    manager.record_equity(
+        200, now=before_midnight, has_open_position=True,
+        position_opened_now=True,
+    )
     state = manager.record_equity(
         198, now=after_midnight, has_open_position=True,
     )
