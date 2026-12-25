@@ -145,6 +145,22 @@ class UnifiedPaperPortfolioLedger:
                     created_at_ms INTEGER NOT NULL,
                     updated_at_ms INTEGER NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS portfolio_arbitrage_pair_metadata (
+                    pair_id TEXT PRIMARY KEY,
+                    event_id TEXT NOT NULL UNIQUE,
+                    strategy_direction TEXT NOT NULL CHECK(strategy_direction IN ('spot_long_perpetual_short','spot_short_perpetual_long')),
+                    spot_side TEXT NOT NULL CHECK(spot_side IN ('BUY','SELL')),
+                    perpetual_side TEXT NOT NULL CHECK(perpetual_side IN ('BUY','SELL')),
+                    created_at_ms INTEGER NOT NULL
+                );
+                CREATE TRIGGER IF NOT EXISTS portfolio_arbitrage_pair_metadata_no_update
+                BEFORE UPDATE ON portfolio_arbitrage_pair_metadata BEGIN
+                    SELECT RAISE(ABORT, 'arbitrage pair metadata is immutable');
+                END;
+                CREATE TRIGGER IF NOT EXISTS portfolio_arbitrage_pair_metadata_no_delete
+                BEFORE DELETE ON portfolio_arbitrage_pair_metadata BEGIN
+                    SELECT RAISE(ABORT, 'arbitrage pair metadata is immutable');
+                END;
                 CREATE TABLE IF NOT EXISTS portfolio_events (
                     event_id TEXT PRIMARY KEY,
                     event_type TEXT NOT NULL,
@@ -313,6 +329,11 @@ class UnifiedPaperPortfolioLedger:
                 "SELECT currency,amount,remaining,status FROM portfolio_reservations WHERE reservation_id=?",
                 (row["reservation_id"],),
             ).fetchone()
+            pair_metadata = db.execute(
+                "SELECT event_id,strategy_direction,spot_side,perpetual_side,created_at_ms "
+                "FROM portfolio_arbitrage_pair_metadata WHERE pair_id=?",
+                (pair_id.strip(),),
+            ).fetchone()
             fills = db.execute(
                 "SELECT fill_id,event_id,created_at_ms FROM portfolio_fills "
                 "WHERE reservation_id=? ORDER BY created_at_ms,fill_id",
@@ -338,6 +359,7 @@ class UnifiedPaperPortfolioLedger:
             return {
                 **dict(row),
                 "reservation": dict(reservation) if reservation is not None else None,
+                "pair_metadata": dict(pair_metadata) if pair_metadata is not None else None,
                 "fills": [dict(fill) for fill in fills],
                 "fill_details": [dict(fill) for fill in fill_details],
                 "closure": closure_data,
@@ -801,6 +823,61 @@ class UnifiedPaperPortfolioLedger:
                 (pair_id, reservation_id, symbol, str(mismatch), "opening", now, now),
             )
         return {"status": "opening", "pair_id": pair_id, "paper_only": True}
+
+    def set_arbitrage_pair_metadata(
+        self, event_id: str, *, pair_id: str, strategy_direction: str,
+    ) -> dict:
+        """Persist immutable leg sides/direction before any simulated fill."""
+        event_id = _event_id(event_id)
+        if not isinstance(pair_id, str) or not pair_id.strip() or len(pair_id.strip()) > 128:
+            raise ValueError("pair_id is invalid")
+        pair_id = pair_id.strip()
+        sides = {
+            "spot_long_perpetual_short": ("BUY", "SELL"),
+            "spot_short_perpetual_long": ("SELL", "BUY"),
+        }
+        if strategy_direction not in sides:
+            raise ValueError("strategy_direction is invalid")
+        spot_side, perpetual_side = sides[strategy_direction]
+        payload = {
+            "pair_id": pair_id,
+            "strategy_direction": strategy_direction,
+            "spot_side": spot_side,
+            "perpetual_side": perpetual_side,
+        }
+        with self._transaction() as db:
+            replay = self._existing_event_matches(db, event_id, payload)
+            existing = db.execute(
+                "SELECT event_id,strategy_direction,spot_side,perpetual_side "
+                "FROM portfolio_arbitrage_pair_metadata WHERE pair_id=?",
+                (pair_id,),
+            ).fetchone()
+            if replay:
+                if existing is not None and existing["event_id"] == event_id:
+                    return {"status": "duplicate", **dict(existing), "pair_id": pair_id, "paper_only": True}
+                raise ValueError("pair metadata replay requires reconciliation")
+            if existing is not None:
+                raise ValueError("arbitrage pair metadata is immutable once recorded")
+            pair = db.execute(
+                "SELECT status FROM portfolio_arbitrage_pairs WHERE pair_id=?",
+                (pair_id,),
+            ).fetchone()
+            if pair is None or pair["status"] != "opening":
+                raise ValueError("pair metadata requires an existing opening pair")
+            if db.execute(
+                "SELECT 1 FROM portfolio_fills WHERE reservation_id=("
+                "SELECT reservation_id FROM portfolio_arbitrage_pairs WHERE pair_id=?) LIMIT 1",
+                (pair_id,),
+            ).fetchone():
+                raise ValueError("pair metadata must be recorded before the first fill")
+            self._claim_event(db, event_id, "arbitrage_pair_metadata", payload)
+            db.execute(
+                "INSERT INTO portfolio_arbitrage_pair_metadata("
+                "pair_id,event_id,strategy_direction,spot_side,perpetual_side,created_at_ms"
+                ") VALUES(?,?,?,?,?,?)",
+                (pair_id, event_id, strategy_direction, spot_side, perpetual_side, self._now()),
+            )
+        return {"status": "recorded", **payload, "event_id": event_id, "paper_only": True}
 
     def record_arbitrage_leg_fill(
         self,
