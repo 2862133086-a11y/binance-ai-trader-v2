@@ -98,3 +98,19 @@ def test_usdm_margin_asset_is_settlement_evidence_only_with_explicit_provenance(
     assert result["margin_currency"] == "USDC"
     assert result["settlement_currency"] == "USDC"
     assert result["fx_conversion_performed"] is False
+
+
+def test_margin_balance_does_not_substitute_for_different_settlement_currency():
+    result = authorize_contract_margin(
+        {
+            "symbol": "ABCUSDT",
+            "margin_asset": "USDT",
+            "settlement_asset": "USDC",
+        },
+        balances={"USDT": "200"},
+        reserved={"USDT": "0"},
+        required_margin="20",
+    )
+    assert result["allowed"] is False
+    assert result["breach"] == "missing_settlement_currency_balance"
+    assert result["fx_conversion_performed"] is False
