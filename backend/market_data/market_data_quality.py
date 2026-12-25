@@ -49,6 +49,8 @@ def build_market_data_quality_report(
     _positive_int(end_time_ms, "end_time_ms")
     if start_time_ms > end_time_ms:
         raise ValueError("start_time_ms不能晚于end_time_ms")
+    if kline_store is None or funding_store is None:
+        raise ValueError("必须提供K线归档和资金费历史存储")
     if now_ms is None:
         now_ms = int(time.time() * 1000)
     _positive_int(now_ms, "now_ms")
@@ -149,7 +151,14 @@ def build_market_data_quality_report(
         if rows
     ]
     latest_common_close = min(last_close_times) if len(last_close_times) == 2 else None
-    if latest_common_close is not None and now_ms - latest_common_close > max_kline_age_ms:
+    if latest_common_close is not None and latest_common_close > now_ms:
+        alerts.append({
+            "severity": "error",
+            "code": "KLINE_TIMESTAMP_IN_FUTURE",
+            "close_time_ms": latest_common_close,
+            "now_ms": now_ms,
+        })
+    if latest_common_close is not None and 0 <= now_ms - latest_common_close > max_kline_age_ms:
         alerts.append({
             "severity": "warning",
             "code": "KLINE_DATA_STALE",
@@ -169,7 +178,14 @@ def build_market_data_quality_report(
             "message": "查询区间没有历史资金费结算事件",
         })
     latest_funding = funding_events[-1] if funding_events else None
-    if latest_funding and now_ms - latest_funding["timestamp_ms"] > max_funding_event_age_ms:
+    if latest_funding and latest_funding["timestamp_ms"] > now_ms:
+        alerts.append({
+            "severity": "error",
+            "code": "FUNDING_EVENT_IN_FUTURE",
+            "timestamp_ms": latest_funding["timestamp_ms"],
+            "now_ms": now_ms,
+        })
+    if latest_funding and 0 <= now_ms - latest_funding["timestamp_ms"] > max_funding_event_age_ms:
         alerts.append({
             "severity": "warning",
             "code": "FUNDING_HISTORY_STALE",
@@ -186,6 +202,13 @@ def build_market_data_quality_report(
         )
         if borrow_store else None
     )
+    if borrow_coverage and borrow_coverage[0]["last_timestamp_ms"] > now_ms:
+        alerts.append({
+            "severity": "error",
+            "code": "BORROW_RATE_SNAPSHOT_IN_FUTURE",
+            "timestamp_ms": borrow_coverage[0]["last_timestamp_ms"],
+            "now_ms": now_ms,
+        })
     if not borrow_coverage:
         alerts.append({
             "severity": "warning",
@@ -216,6 +239,13 @@ def build_market_data_quality_report(
             latest_dataset = dataset_store.load(versions[0]["dataset_sha256"])
             if latest_dataset is None:
                 raise ValueError("最新数据集版本不存在")
+            if latest_dataset["metadata"]["end_time_ms"] > now_ms:
+                alerts.append({
+                    "severity": "error",
+                    "code": "DATASET_END_TIME_IN_FUTURE",
+                    "end_time_ms": latest_dataset["metadata"]["end_time_ms"],
+                    "now_ms": now_ms,
+                })
         except (ValueError, sqlite3.Error) as error:
             alerts.append({
                 "severity": "error",
@@ -244,9 +274,19 @@ def build_market_data_quality_report(
             "perpetual_gap_count": len(market_gaps["futures"]),
             "funding_event_count": len(funding_events),
             "borrow_rate_snapshot_count": (
-                borrow_coverage[0]["snapshots"] if borrow_coverage else 0
+                len(borrow_store.load_snapshots(
+                    symbol,
+                    start_time_ms=start_time_ms,
+                    end_time_ms=end_time_ms,
+                )) if borrow_store else 0
             ),
-            "latest_borrow_rate_available": latest_borrow is not None,
+            "latest_borrow_rate_snapshot_fresh": latest_borrow is not None,
+            "latest_borrow_available": (
+                latest_borrow["available"] if latest_borrow else None
+            ),
+            "latest_borrow_available_notional_usdt": (
+                latest_borrow["available_notional_usdt"] if latest_borrow else None
+            ),
             "dataset_version_count": len(versions),
             "latest_dataset_sha256": (
                 versions[0]["dataset_sha256"] if versions else None
@@ -276,11 +316,15 @@ def main(argv=None):
 
     funding_store = None
     try:
+        kline_store = KlineArchiveStore(args.kline_db)
+        funding_store = FundingArbitrageHistoryStore(args.funding_db)
+        borrow_store = BorrowRateHistoryStore(args.borrow_db)
+        dataset_store = SynchronizedFundingDatasetStore(args.dataset_db)
         report = build_market_data_quality_report(
-            KlineArchiveStore(args.kline_db),
-            FundingArbitrageHistoryStore(args.funding_db),
-            BorrowRateHistoryStore(args.borrow_db),
-            SynchronizedFundingDatasetStore(args.dataset_db),
+            kline_store,
+            funding_store,
+            borrow_store,
+            dataset_store,
             symbol=args.symbol.strip().upper(),
             interval=args.interval,
             start_time_ms=args.start_time_ms,
