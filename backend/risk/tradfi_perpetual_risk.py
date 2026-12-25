@@ -179,7 +179,7 @@ def evaluate_tradfi_position_risk(
     fee_source: str, fee_as_of_ms: int, funding_source: str,
     inputs_as_of_ms: int,
 ) -> dict:
-    """Estimate fee/funding/margin/liquidation and adverse gap loss for paper review."""
+    """Estimate fee/funding/margin/liquidation and adverse gap loss for paper review.\n\n    ``project_max_leverage`` defaults to 3x. A value above 3x represents an\n    explicit operator-configured paper policy override; it never overrides\n    the exchange bracket, margin sufficiency, liquidation buffer or portfolio\n    risk gates, and this research calculator never grants entry permission.\n    """
     try:
         if not isinstance(symbol, str) or not symbol or symbol != symbol.strip().upper():
             raise ValueError("symbol is invalid")
