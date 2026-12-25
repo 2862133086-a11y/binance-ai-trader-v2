@@ -7,8 +7,12 @@ authorization. The caller must still run the independent market/risk gates.
 from __future__ import annotations
 
 from decimal import Decimal, InvalidOperation
+import json
 import threading
+import time
 from typing import Any
+
+import websocket
 
 from backend.market_data.binance_tradfi_market_guard import (
     normalize_trading_session_ws,
@@ -214,3 +218,152 @@ class TradFiMarketDataState:
                 "automatic_trading_allowed": False,
                 "paper_only": True,
             }
+
+
+class TradFiWebSocketRuntime:
+    """Two-channel public WebSocket runtime for U.S. equity perpetual market data.
+
+    The market and public streams use separate official routed endpoints. A
+    disconnect clears that channel's snapshots, so reconnecting cannot make
+    old data appear ready. This runtime is market-data-only and paper-only.
+    """
+
+    def __init__(
+        self, symbols: list[str], *, on_update=None,
+        websocket_app_factory=None, max_retry_delay: int = 30,
+    ):
+        self.plan = build_tradfi_stream_plan(symbols)
+        self.state = TradFiMarketDataState(self.plan["symbols"])
+        if on_update is not None and not callable(on_update):
+            raise ValueError("on_update must be callable")
+        if (
+            isinstance(max_retry_delay, bool)
+            or not isinstance(max_retry_delay, int)
+            or max_retry_delay < 1
+        ):
+            raise ValueError("max_retry_delay must be a positive integer")
+        self.on_update = on_update
+        self._factory = websocket_app_factory or websocket.WebSocketApp
+        self.max_retry_delay = max_retry_delay
+        self._stop_event = threading.Event()
+        self._lock = threading.RLock()
+        self._apps = {}
+        self._threads = {}
+        self._started = False
+
+    def _url(self, channel: str) -> str:
+        if channel not in self.plan:
+            raise ValueError("unknown WebSocket channel")
+        item = self.plan[channel]
+        return item["url"] + "?streams=" + "/".join(item["streams"])
+
+    def _dispatch_message(self, channel: str, message: str) -> bool:
+        if channel not in {"market", "public"}:
+            raise ValueError("unknown WebSocket channel")
+        try:
+            payload = json.loads(message)
+        except (TypeError, ValueError):
+            return False
+        if not isinstance(payload, dict):
+            return False
+        data = payload.get("data", payload)
+        if not isinstance(data, dict):
+            return False
+
+        event_type = data.get("e")
+        try:
+            if channel == "market" and event_type == "markPriceUpdate":
+                accepted = self.state.ingest_mark_price(data)
+                symbols = [data.get("s")]
+            elif channel == "market" and event_type == "EquityUpdate":
+                accepted = self.state.ingest_trading_session(data)
+                symbols = list(self.state.symbols)
+            elif channel == "public" and event_type == "bookTicker":
+                accepted = self.state.ingest_book_ticker(data)
+                symbols = [data.get("s")]
+            else:
+                return False
+        except (TypeError, ValueError):
+            return False
+
+        if not accepted:
+            return False
+        if self.on_update is not None:
+            for symbol in symbols:
+                if symbol in self.state.symbols:
+                    try:
+                        self.on_update(self.state.snapshot(symbol))
+                    except Exception:
+                        # User callbacks must not terminate the feed worker.
+                        continue
+        return True
+
+    def _run_channel(self, channel: str) -> None:
+        delay = 1
+        url = self._url(channel)
+        while not self._stop_event.is_set():
+            app = None
+            try:
+                app = self._factory(
+                    url,
+                    on_open=lambda _ws, ch=channel: self.state.set_connected(ch, True),
+                    on_message=lambda _ws, msg, ch=channel: self._dispatch_message(ch, msg),
+                    on_error=lambda _ws, _error, ch=channel: self.state.set_connected(ch, False),
+                    on_close=lambda _ws, _code, _message, ch=channel: self.state.set_connected(ch, False),
+                )
+                with self._lock:
+                    self._apps[channel] = app
+                app.run_forever(ping_interval=20, ping_timeout=10)
+            except Exception:
+                self.state.set_connected(channel, False)
+            finally:
+                self.state.set_connected(channel, False)
+                with self._lock:
+                    if self._apps.get(channel) is app:
+                        self._apps.pop(channel, None)
+            if self._stop_event.wait(delay):
+                break
+            delay = min(delay * 2, self.max_retry_delay)
+
+    def start(self) -> None:
+        with self._lock:
+            if self._started:
+                return
+            self._started = True
+            self._stop_event.clear()
+            for channel in ("market", "public"):
+                thread = threading.Thread(
+                    target=self._run_channel,
+                    args=(channel,),
+                    name=f"tradfi-ws-{channel}",
+                    daemon=True,
+                )
+                self._threads[channel] = thread
+                thread.start()
+
+    def stop(self, *, join_timeout: float = 2.0) -> None:
+        if (
+            isinstance(join_timeout, bool)
+            or not isinstance(join_timeout, (int, float))
+            or join_timeout < 0
+        ):
+            raise ValueError("join_timeout must be nonnegative")
+        self._stop_event.set()
+        with self._lock:
+            apps = list(self._apps.values())
+            threads = list(self._threads.values())
+        for app in apps:
+            try:
+                app.close()
+            except Exception:
+                continue
+        for thread in threads:
+            if thread is not threading.current_thread():
+                thread.join(timeout=join_timeout)
+        with self._lock:
+            self._apps.clear()
+            self._threads.clear()
+            self._started = False
+        for channel in ("market", "public"):
+            self.state.set_connected(channel, False)
+
