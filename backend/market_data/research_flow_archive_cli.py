@@ -27,21 +27,22 @@ def main(argv=None):
         args.database, activity_lock_database=args.activity_lock_database,
     )
     inserted = duplicates = rejected = 0
-    for line_number, line in enumerate(path.open("r", encoding="utf-8"), start=1):
-        if not line.strip():
-            continue
-        if len(line) > 1_000_000:
-            rejected += 1
-            continue
-        try:
-            record = json.loads(line)
-            result = store.append(record)
-            if result["status"] == "inserted":
-                inserted += 1
-            else:
-                duplicates += 1
-        except (ValueError, TypeError, KeyError):
-            rejected += 1
+    with path.open("r", encoding="utf-8") as source_file:
+        for line in source_file:
+            if not line.strip():
+                continue
+            if len(line) > 1_000_000:
+                rejected += 1
+                continue
+            try:
+                record = json.loads(line)
+                result = store.append(record)
+                if result["status"] == "inserted":
+                    inserted += 1
+                else:
+                    duplicates += 1
+            except (ValueError, TypeError, KeyError):
+                rejected += 1
     integrity = store.verify_integrity()
     report = {
         "status": "success" if rejected == 0 and integrity["valid"] else "partial",
