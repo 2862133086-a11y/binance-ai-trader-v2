@@ -322,3 +322,9 @@
 - 此整改不替代第三方渗透测试、真实主机权限验证或完整安全验收；当前仍严格保持paper-only，拒绝实盘。
 
 - 补充边界：PaperTradingRuntime正常返回的结果对象也可能包含 `background_error` / `runtime_error` 字符串；状态API现在对线程异常和正常返回结果两条路径都执行错误字段剥离，只暴露固定异常代码。对应测试覆盖两条路径。
+
+### 生产管理员身份强制策略（2026-12-26）
+
+- 为兼容本地测试和旧版开发环境，API代码仍支持显式选择的共享管理员密钥兼容模式；但生产 `binance-paper-api.service` 现强制 `PAPER_REQUIRE_INDIVIDUAL_ADMIN_KEYS=true`，必须配置 `PAPER_ADMIN_OPERATOR_KEYS` 独立身份映射，并拒绝同时配置共享 `PAPER_ADMIN_KEYS/PAPER_ADMIN_KEY`。
+- 策略开关只接受明确的 `true/false`，缺省为开发兼容模式；生产systemd模板显式开启。新增配置解析与systemd模板回归测试。
+- 部署前必须为每位管理员配置至少24字符、彼此不同且不与只读/告警密钥复用的Bearer密钥。模板改动尚未在真实服务器生效，不能声称现网已经强制执行。
