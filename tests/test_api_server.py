@@ -7,7 +7,10 @@ from backend.api import server
 
 
 def test_invalid_server_config_does_not_start_runtime_and_closes_store(tmp_path, monkeypatch):
-    state = {"runtime_started": False, "runtime_closed": False, "store_closed": False}
+    state = {
+        "runtime_started": False, "runtime_closed": False,
+        "store_closed": False, "research_dependencies": {},
+    }
 
     class Runtime:
         def __init__(self, _config):
@@ -36,13 +39,35 @@ def test_invalid_server_config_does_not_start_runtime_and_closes_store(tmp_path,
     monkeypatch.setattr(server, "install_secret_redaction", lambda: None)
     monkeypatch.setattr(server.PaperRuntimeConfig, "from_env", staticmethod(lambda: object()))
     monkeypatch.setattr(server, "PaperTradingRuntime", Runtime)
+    class Registry:
+        def __init__(self, path, *, approver_keys):
+            state["research_dependencies"]["registry"] = (path, approver_keys)
+
+    class Queue:
+        def __init__(self, path):
+            state["research_dependencies"]["queue"] = path
+
+    class DatasetStore:
+        def __init__(self, path):
+            state["research_dependencies"]["dataset"] = path
+
     monkeypatch.setattr(server, "FundingArbitrageHistoryStore", Store)
-    monkeypatch.setattr(server, "create_app", lambda **_kwargs: object())
+    monkeypatch.setattr(server, "StrategyRegistry", Registry)
+    monkeypatch.setattr(server, "StrategyResearchQueue", Queue)
+    monkeypatch.setattr(server, "SynchronizedFundingDatasetStore", DatasetStore)
+    monkeypatch.setattr(
+        server, "create_app",
+        lambda **kwargs: state.update({"app_kwargs": kwargs}) or object(),
+    )
     monkeypatch.setenv("PAPER_API_KEYS", "r" * 32)
     monkeypatch.setenv("PAPER_ADMIN_OPERATOR_KEYS", '{"risk-operator":"' + "o" * 32 + '"}')
     monkeypatch.setenv("PAPER_ALERT_OPERATOR_KEYS", "")
     monkeypatch.setenv("API_PORT", "not-a-port")
     monkeypatch.setenv("FUNDING_RESEARCH_DB_PATH", str(tmp_path / "funding.sqlite3"))
+    monkeypatch.setenv("PAPER_STRATEGY_APPROVER_KEYS", '{"operator":"' + "s" * 40 + '"}')
+    monkeypatch.setenv("PAPER_STRATEGY_REGISTRY_DB_PATH", str(tmp_path / "registry.sqlite3"))
+    monkeypatch.setenv("PAPER_STRATEGY_RESEARCH_QUEUE_DB_PATH", str(tmp_path / "queue.sqlite3"))
+    monkeypatch.setenv("PAPER_FUNDING_DATASET_DB_PATH", str(tmp_path / "datasets.sqlite3"))
 
     with pytest.raises(ValueError):
         server.main()
@@ -50,3 +75,11 @@ def test_invalid_server_config_does_not_start_runtime_and_closes_store(tmp_path,
     assert state["runtime_started"] is False
     assert state["runtime_closed"] is True
     assert state["store_closed"] is True
+    assert state["research_dependencies"]["registry"] == (
+        str(tmp_path / "registry.sqlite3"), {},
+    )
+    assert state["research_dependencies"]["queue"] == str(tmp_path / "queue.sqlite3")
+    assert state["research_dependencies"]["dataset"] == str(tmp_path / "datasets.sqlite3")
+    assert state["app_kwargs"]["research_queue"] is not None
+    assert state["app_kwargs"]["strategy_registry"] is not None
+    assert state["app_kwargs"]["research_dataset_store"] is not None
