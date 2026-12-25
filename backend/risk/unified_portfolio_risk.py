@@ -183,6 +183,8 @@ class UnifiedPortfolioRiskManager:
                 breaches.append(f"stale_or_missing_fx:{label}")
             if item["side"] == "short" and not item["short_approved"]:
                 breaches.append(f"short_not_approved:{label}")
+            if item["asset_class"] == "crypto" and item["side"] == "short":
+                breaches.append(f"crypto_directional_short_disabled:{label}")
             if item["leverage"] > 1:
                 if item["asset_class"] == "crypto" and item["is_altcoin"]:
                     breaches.append(f"altcoin_leverage_disabled:{label}")
