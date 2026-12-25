@@ -50,6 +50,9 @@ def test_get_futures_price_success():
     assert result["symbol"] == "BTCUSDT"
     assert result["price"] == 95000.50
     assert result["timestamp"] > 0
+    assert result["source"] == "binance_usdm_rest"
+    assert result["timestamp_kind"] == "local_received"
+    assert result["received_at_ms"] > 0
 
 
 def test_symbol_normalization():
@@ -757,3 +760,22 @@ def test_get_futures_contract_metadata_rejects_unknown_symbol_and_bad_payload():
         return_value=FakeResponse(payload),
     ):
         assert get_futures_contract_metadata()["status"] == "error"
+
+
+
+def test_get_futures_price_preserves_exchange_timestamp_when_valid():
+    exchange_time = int(time.time() * 1000) - 500
+    response_data = {
+        "symbol": "BTCUSDT",
+        "price": "95000.50",
+        "time": exchange_time,
+    }
+    with patch(
+        "backend.market_data.binance_futures.urlopen",
+        return_value=FakeResponse(response_data),
+    ):
+        result = get_futures_price("BTCUSDT")
+    assert result["status"] == "success"
+    assert result["timestamp"] == exchange_time
+    assert result["timestamp_kind"] == "exchange"
+    assert result["received_at_ms"] >= exchange_time
