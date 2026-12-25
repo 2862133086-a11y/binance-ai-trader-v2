@@ -139,12 +139,18 @@ def test_runtime_status_snapshot_exposes_latest_scan_without_mutating_internal_r
     results = runtime._scan_once()
     snapshot = runtime.status_snapshot()
     snapshot["results"][0]["decision"] = "MUTATED"
+    snapshot["results"][0]["nested"] = {"reasons": ["changed"]}
+    with runtime._status_lock:
+        runtime._last_scan_results[0]["nested"] = {"reasons": ["original"]}
+    nested_snapshot = runtime.status_snapshot()
+    nested_snapshot["results"][0]["nested"]["reasons"].append("mutated")
 
     assert len(results) == 2
     assert snapshot["status"] == "starting"
     assert snapshot["scanned_symbol_count"] == 0
     assert snapshot["last_scan_at_ms"] is not None
     assert runtime.status_snapshot()["results"][0]["decision"] == "HOLD"
+    assert runtime.status_snapshot()["results"][0]["nested"]["reasons"] == ["original"]
 
 
 def test_runtime_runs_one_paper_only_cycle_and_shuts_down_all_workers():
