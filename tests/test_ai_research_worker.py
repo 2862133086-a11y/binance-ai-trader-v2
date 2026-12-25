@@ -61,7 +61,7 @@ def setup(tmp_path, provider, price_table=None):
         provider=provider,
         worker_id="test-worker",
         monthly_budget_usd="1.00",
-        price_table=price_table or {
+        price_table=price_table if price_table is not None else {
             "openai": {"openai-test": {
                 "input_per_million_usd": "1",
                 "output_per_million_usd": "2",
