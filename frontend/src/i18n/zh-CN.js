@@ -11,6 +11,9 @@ export const STATUS_LABELS = {
   new: "新建", open: "未完成", closed: "已关闭", canceled: "已撤销",
   cancelled: "已撤销", rejected: "已拒绝", expired: "已过期",
   success_with_warnings: "成功（有警告）",
+  ok: "正常", insufficient_data: "样本不足", zero_variance: "收益无波动",
+  positive_correlation: "正相关", negative_correlation: "负相关",
+  low_correlation: "相关性较低",
 };
 
 export function translateStatus(value) {
