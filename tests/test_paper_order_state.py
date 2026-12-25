@@ -7,6 +7,9 @@ import pytest
 
 from backend.trading.paper_order_state import PaperOrderStateStore
 from backend.trading.paper_trader import PaperTrader
+from backend.risk.unified_portfolio_risk import UnifiedPortfolioRiskManager
+from backend.trading.unified_portfolio_ledger import UnifiedPaperPortfolioLedger
+from backend.trading.unified_pyramid_ledger import UnifiedPortfolioPyramidLedger
 
 
 
@@ -22,6 +25,86 @@ def _multiprocess_acquire_lease(database_path, owner_id, barrier, result_queue):
         result_queue.put((owner_id, f"ERROR:{type(error).__name__}:{error}"))
 
 
+
+def setup_integrated_pyramid_order(tmp_path):
+    database_path = tmp_path / "shared-paper-portfolio.sqlite3"
+    now_ms = int((time.time() + 5) * 1000)
+    event_time = now_ms / 1000
+    store = PaperOrderStateStore(database_path)
+    ledger = UnifiedPaperPortfolioLedger(database_path, clock_ms=lambda: now_ms)
+    pyramid = UnifiedPortfolioPyramidLedger(
+        ledger, feature_enabled=True,
+        risk_manager=UnifiedPortfolioRiskManager(), clock_ms=lambda: now_ms,
+    )
+    ledger.reserve_cash(
+        "base-margin-reserve-event", reservation_id="base-margin-reservation",
+        asset_class="crypto", currency="USDT", amount="100",
+    )
+    pyramid.register_position(
+        position_id="base-btc-position", reservation_id="base-margin-reservation",
+        risk_position={
+            "asset_class": "crypto", "symbol": "BTCUSDT", "side": "long",
+            "quote_currency": "USDT", "quote_to_base_rate": 1.0,
+            "notional_base": 100.0, "margin_required_base": 100.0,
+            "stop_risk_base": 0.5, "gap_stress_loss_base": 0.0,
+            "is_altcoin": False, "short_approved": False,
+            "fx_rate_fresh": True, "margin_model_ready": True,
+            "gap_stress_tested": True, "liquidity_ok": True,
+            "margin_coverage_ok": True,
+        },
+        quantity=1, entry_price=100, mark_price=100, stop_price=99.5,
+    )
+    pyramid.attest_portfolio_snapshot(
+        snapshot_id="integrated-pyramid-snapshot-1",
+        expected_position_versions={"base-btc-position": 0},
+        now_ms=now_ms - 500,
+    )
+    store.save_account_snapshot(
+        "integrated-pyramid-account", {"balance": 200, "position_qty": 1},
+        expected_version=0,
+    )
+    store.register_order_with_intent(
+        "integrated-pyramid-order", "BTCUSDT", "BUY", 0.1,
+        account_key="integrated-pyramid-account",
+        intent={
+            "intent_type": "OPEN", "symbol": "BTCUSDT", "side": "long",
+            "quantity": 0.1, "stop_loss": 100.1, "take_profit": None,
+            "is_altcoin": False, "short_approved": False,
+            "pyramid_add": True, "position_identity": "base-btc-position",
+            "pyramid_intent_id": "integrated-pyramid-intent",
+        },
+        created_at=event_time - 4,
+    )
+    store.apply_event(
+        "integrated-pyramid-order", event_id="integrated-pyramid-submit",
+        status="SUBMITTED", event_time=event_time - 2,
+    )
+    fill = {
+        "position_id": "base-btc-position",
+        "intent_id": "integrated-pyramid-intent",
+        "intent_complete": False,
+        "event_id": "integrated-pyramid-fill-1",
+        "fill_id": "integrated-pyramid-fill-1",
+        "quantity": 0.05, "price": 110, "mark_price": 110,
+        "mark_time_ms": now_ms - 100, "proposed_stop_price": 100.1,
+        "fee_quote": 0.01, "accrued_costs_quote": 0.1,
+        "margin_increment_base": 5.5, "account_equity_base": 200,
+        "expected_version": 0,
+        "portfolio_snapshot_id": "integrated-pyramid-snapshot-1",
+    }
+    kwargs = {
+        "account_key": "integrated-pyramid-account",
+        "account_state": {"balance": 199.99, "position_qty": 1.05},
+        "expected_account_version": 1,
+        "order_id": "integrated-pyramid-order",
+        "expected_order_version": 1,
+        "fill_quantity": 0.05, "fill_price": 110,
+        "event_id": "integrated-pyramid-fill-1",
+        "event_time": event_time,
+        "unified_pyramid_ledger": pyramid,
+        "unified_pyramid_fill": fill,
+    }
+    return store, ledger, pyramid, kwargs
 def make_store(tmp_path):
     return PaperOrderStateStore(tmp_path / "paper-orders.sqlite3")
 
@@ -1437,3 +1520,49 @@ def test_backup_accepts_consistent_partially_filled_open_position(tmp_path):
     assert verified["valid"] is True
     assert verified["account_count"] == 1
     assert verified["order_count"] == 1
+
+def test_paper_partial_fill_and_unified_pyramid_state_commit_atomically_and_replay(tmp_path):
+    store, ledger, pyramid, kwargs = setup_integrated_pyramid_order(tmp_path)
+    result = store.commit_account_partial_fill(**kwargs)
+    assert result["idempotent_replay"] is False
+    assert result["unified_pyramid"]["status"] == "success"
+    assert result["order"].status == "PARTIALLY_FILLED"
+    assert pyramid.get_position("base-btc-position")["quantity"] == pytest.approx(1.05)
+    assert pyramid.get_position("base-btc-position")["version"] == 1
+    assert ledger.snapshot()["cash"]["USDT"]["balance"] == "199.99"
+    assert float(ledger.snapshot()["cash"]["USDT"]["reserved"]) == pytest.approx(105.5)
+    replay = store.commit_account_partial_fill(**kwargs)
+    assert replay["idempotent_replay"] is True
+    assert pyramid.get_position("base-btc-position")["version"] == 1
+    assert ledger.snapshot()["cash"]["USDT"]["balance"] == "199.99"
+    with ledger._connect() as db:
+        assert db.execute("SELECT COUNT(*) FROM portfolio_trend_pyramid_fills").fetchone()[0] == 1
+        assert db.execute("SELECT COUNT(*) FROM portfolio_events WHERE event_id=?",
+                          (kwargs["event_id"],)).fetchone()[0] == 1
+
+
+def test_paper_order_failure_rolls_back_unified_pyramid_cash_fill_and_audit(tmp_path):
+    store, ledger, pyramid, kwargs = setup_integrated_pyramid_order(tmp_path)
+    kwargs = {**kwargs, "event_id": "injected-pyramid-failure"}
+    kwargs["unified_pyramid_fill"] = {
+        **kwargs["unified_pyramid_fill"],
+        "event_id": "injected-pyramid-failure",
+        "fill_id": "injected-pyramid-failure",
+    }
+    with store._connect() as db:
+        db.execute("""CREATE TRIGGER fail_paper_pyramid_event
+            BEFORE INSERT ON paper_order_events
+            WHEN NEW.event_id='injected-pyramid-failure'
+            BEGIN SELECT RAISE(ABORT, 'injected paper event failure'); END;""")
+    with pytest.raises(sqlite3.IntegrityError, match="injected paper event failure"):
+        store.commit_account_partial_fill(**kwargs)
+    assert pyramid.get_position("base-btc-position")["version"] == 0
+    assert pyramid.get_position("base-btc-position")["quantity"] == pytest.approx(1)
+    assert ledger.snapshot()["cash"]["USDT"]["balance"] == "200"
+    assert float(ledger.snapshot()["cash"]["USDT"]["reserved"]) == pytest.approx(100)
+    assert store.load_account_snapshot("integrated-pyramid-account")["version"] == 1
+    assert store.get_order("integrated-pyramid-order").status == "SUBMITTED"
+    with ledger._connect() as db:
+        assert db.execute("SELECT COUNT(*) FROM portfolio_trend_pyramid_fills").fetchone()[0] == 0
+        assert db.execute("SELECT COUNT(*) FROM portfolio_pyramid_risk_audits").fetchone()[0] == 0
+        assert db.execute("SELECT COUNT(*) FROM portfolio_events WHERE event_id='injected-pyramid-failure'").fetchone()[0] == 0
