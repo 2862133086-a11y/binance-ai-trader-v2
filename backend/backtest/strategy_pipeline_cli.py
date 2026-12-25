@@ -167,7 +167,9 @@ def main(argv=None):
         if not isinstance(short_readiness_config, dict):
             raise ValueError("short_readiness_config必须是对象")
 
-        registry = StrategyRegistry(args.registry)
+        # Research workers only need candidate reads and experiment writes.
+        # Never load human promotion-signing secrets in this process.
+        registry = StrategyRegistry(args.registry, approver_keys={})
         result = run_registered_strategy_experiments(
             registry=registry,
             strategy_id=args.strategy_id,
