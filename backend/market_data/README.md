@@ -330,3 +330,10 @@ Binance公开历史数据文件可能存在未发布月份或已知缺失/ID跳�
 资金费率研究扫描器使用独立的binance-funding-research账户和数据目录；Paper API仅通过专用SupplementaryGroups访问该研究数据库，不与研究服务共享模拟账户目录。
 
 安装后分别启用对应timer。清理服务只访问本服务账户拥有的数据目录，不联网；aggTrade来源文件SHA-256清单保留为不可变来源证据。模拟账户/订单账本、风险与告警审计、策略审批和实验注册表不会被清理。执行清理前，运维方仍需确保没有正在使用超过两年数据的回测/研究任务；若任务需要旧数据，应先完成任务或使用独立的受控数据副本。清理代码提交不代表已在用户服务器启用定时器。
+
+
+## 告警失败通知的持久化自动重试
+
+`SQLiteAlertAuditLog.schedule_retry` 可将已记录为failed的通知加入SQLite持久化重试队列。调用方使用 `AlertRetryWorker.run_once(limit=...)` 定期调度，不会启动无限循环或自行休眠。队列采用SQLite事务领取任务、processing租约和过期租约回收，多个worker共享同一数据库时同一时刻只有一个worker可领取未过期任务。
+
+失败后使用有界指数退避，达到最大次数后标记exhausted；成功后标记delivered。每次重试保留原始失败事件，并创建新的投递审计记录。当前投递语义是至少一次：外部通知已成功但worker在确认SQLite状态前崩溃时，租约过期后可能再次投递。通知提供方应使用稳定fingerprint实现幂等。该worker只处理通知，不触发交易、平仓或账户操作；目前仍需由部署方配置notifier并将run_once接入可信调度器。
