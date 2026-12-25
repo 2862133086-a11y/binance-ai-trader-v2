@@ -714,6 +714,13 @@ class PaperTradingService:
     ):
         """获取已收盘K线并分析；可选传入更高周期确认K线。"""
 
+        if not isinstance(execute, bool):
+            return {
+                "status": "rejected",
+                "reason": "execute 必须是布尔值",
+            }
+
+        execution_blocked = None
         if execute:
             readiness = self.get_execution_readiness()
             if readiness.get("status") != "ready":
@@ -727,20 +734,16 @@ class PaperTradingService:
 
         symbol = symbol.strip().upper()
 
-        if not isinstance(execute, bool):
-            return {
-                "status": "rejected",
-                "reason": "execute 必须是布尔值",
-            }
-
         if execute:
             account_control = self.order_state_store.get_account_control(self.account_key)
             if account_control["paused"]:
-                return {
-                    "status": "rejected",
-                    "reason": account_control["reason"] or "模拟账户已暂停新开仓",
+                execution_blocked = {
                     "stage": "account_pause",
+                    "reason": account_control["reason"] or "模拟账户已暂停新开仓",
                 }
+                # 暂停只阻止新开仓，不停止市场观察和策略分析。
+                # 后续执行分支由execute=False绕过；订单登记层仍保留原子暂停校验。
+                execute = False
 
         if not isinstance(is_altcoin, bool):
             return {
@@ -848,9 +851,23 @@ class PaperTradingService:
             }
 
         if analysis.get("status") != "success":
+            if execution_blocked is not None:
+                return {
+                    **analysis,
+                    "execution_blocked": True,
+                    "execution_block_reason": execution_blocked["reason"],
+                    "execution_block_stage": execution_blocked["stage"],
+                }
             return analysis
 
         if not execute:
+            if execution_blocked is not None:
+                return {
+                    **analysis,
+                    "execution_blocked": True,
+                    "execution_block_reason": execution_blocked["reason"],
+                    "execution_block_stage": execution_blocked["stage"],
+                }
             return analysis
 
         active_orders = self.order_state_store.list_orders(
