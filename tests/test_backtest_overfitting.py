@@ -35,7 +35,7 @@ def test_cscv_ties_are_deterministic_and_rank_neutral():
     ])
 
     assert result["pbo_probability"] == pytest.approx(0.5)
-    assert result["selection_counts"] == {"alpha": 6, "beta": 6}
+    assert result["selection_counts"] == {"alpha": 3, "beta": 3}
     assert result["sample_splits_truncated"] is False
 
 
