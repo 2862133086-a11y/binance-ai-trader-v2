@@ -12,6 +12,7 @@ import time
 from collections import Counter
 from pathlib import Path
 from urllib.request import urlopen
+from urllib.error import HTTPError
 
 from backend.market_data.binance_tradfi_catalog_runtime import (
     BASE_URL,
@@ -61,6 +62,7 @@ def build_live_probe_report(payload: dict, *, observed_at_ms: int) -> dict:
         for subtype in item["underlying_subtype"]
     )
     return {
+        "status": "captured",
         "source": "binance_usdm_exchange_info_live_public",
         "source_endpoint": EXCHANGE_INFO_PATH,
         "server_time_ms": payload["serverTime"],
@@ -82,11 +84,39 @@ def capture_live_probe_report(*, opener=urlopen, clock_ms=None) -> dict:
     observed_at_ms = int(time.time() * 1000) if clock_ms is None else clock_ms()
     if isinstance(observed_at_ms, bool) or not isinstance(observed_at_ms, int) or observed_at_ms <= 0:
         raise ValueError("clock_ms must return a positive integer")
-    payload = request_json(
-        BASE_URL + EXCHANGE_INFO_PATH,
-        timeout=REQUEST_TIMEOUT_SECONDS,
-        opener=opener,
-    )
+    try:
+        payload = request_json(
+            BASE_URL + EXCHANGE_INFO_PATH,
+            timeout=REQUEST_TIMEOUT_SECONDS,
+            opener=opener,
+        )
+    except HTTPError as error:
+        if error.code != 451:
+            raise
+        empty_candidates = json.dumps([], separators=(",", ":"))
+        return {
+            "status": "blocked_by_source_region_policy",
+            "source": "binance_usdm_exchange_info_live_public",
+            "source_endpoint": EXCHANGE_INFO_PATH,
+            "http_status": 451,
+            "observed_at_ms": observed_at_ms,
+            "exchange_info_symbol_count": 0,
+            "non_coin_symbol_count": 0,
+            "equity_candidate_count": 0,
+            "underlying_subtype_counts": {},
+            "equity_candidates": [],
+            "candidate_report_sha256": hashlib.sha256(
+                empty_candidates.encode("utf-8")
+            ).hexdigest(),
+            "reason": (
+                "The official public endpoint returned HTTP 451 from this runner. "
+                "No alternate endpoint, proxy, or source-region workaround was attempted."
+            ),
+            "classification_values_verified": False,
+            "automatic_trading_allowed": False,
+            "authenticated": False,
+            "paper_only": True,
+        }
     return build_live_probe_report(payload, observed_at_ms=observed_at_ms)
 
 
@@ -108,12 +138,14 @@ def main(argv=None) -> int:
     )
     temporary.replace(path)
     print(json.dumps({
-        "status": "captured",
+        "status": report["status"],
         "output": str(path),
-        "server_time_ms": report["server_time_ms"],
+        "http_status": report.get("http_status"),
+        "server_time_ms": report.get("server_time_ms"),
         "exchange_info_symbol_count": report["exchange_info_symbol_count"],
         "non_coin_symbol_count": report["non_coin_symbol_count"],
         "equity_candidate_count": report["equity_candidate_count"],
+        "reason": report.get("reason"),
         "underlying_subtype_counts": report["underlying_subtype_counts"],
         "candidate_report_sha256": report["candidate_report_sha256"],
         "classification_values_verified": False,
