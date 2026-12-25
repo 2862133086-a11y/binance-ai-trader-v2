@@ -360,6 +360,10 @@ def create_app(
             "paper_references": reference_report,
             "issue_count": len(issues),
             "new_entries_allowed": healthy,
+            "atomic_strategy_position_integration": reference_report.get(
+                "atomic_strategy_position_integration", False,
+            ),
+            "cross_database_atomicity": reference_report.get("cross_database_atomicity", False),
             "read_only": True,
             "paper_only": True,
         }
