@@ -21,6 +21,8 @@ def _next_month(year, month):
 
 
 def main(argv=None, *, archive_func=archive_monthly_klines):
+    from backend.security.redaction import install_secret_redaction
+    install_secret_redaction()
     parser = argparse.ArgumentParser(description="从Binance Vision归档月度历史K线")
     parser.add_argument("--market", choices=("spot", "futures"), required=True)
     parser.add_argument("--symbol", required=True)
