@@ -293,3 +293,66 @@ def test_cash_flow_rejects_unknown_types_currencies_and_zero(tmp_path):
             "bad-class", **{**base, "asset_class":"other"},
             amount="1", flow_type="funding_income",
         )
+
+def test_arbitrage_pair_intent_and_leg_fills_are_atomic_and_fail_closed(tmp_path):
+    account = ledger(tmp_path)
+    account.reserve_cash(
+        "pair-reserve", reservation_id="pair-reservation", asset_class="crypto",
+        currency="USDT", amount="100",
+    )
+    assert account.create_arbitrage_pair(
+        "pair-create", pair_id="arb-1", reservation_id="pair-reservation",
+        symbol="BTCUSDT", max_leg_mismatch="0.01",
+    )["status"] == "opening"
+    first = account.record_arbitrage_leg_fill(
+        "spot-fill-event", pair_id="arb-1", leg="spot",
+        fill_id="spot-fill", notional="50", cash_consumption="50",
+    )
+    assert first["status"] == "opening"
+    assert account.record_arbitrage_leg_fill(
+        "spot-fill-event", pair_id="arb-1", leg="spot",
+        fill_id="spot-fill", notional="50", cash_consumption="50",
+    )["status"] == "duplicate"
+    balanced = account.record_arbitrage_leg_fill(
+        "perp-fill-event", pair_id="arb-1", leg="perpetual",
+        fill_id="perp-fill", notional="50.2", cash_consumption="20",
+    )
+    assert balanced["status"] == "balanced"
+    state = account.snapshot()
+    assert state["cash"]["USDT"]["balance"] == "130"
+    assert state["cash"]["USDT"]["reserved"] == "30"
+
+
+def test_arbitrage_pair_flags_leg_mismatch_and_rejects_further_fills(tmp_path):
+    account = ledger(tmp_path)
+    account.reserve_cash(
+        "pair-reserve", reservation_id="pair-reservation", asset_class="crypto",
+        currency="USDT", amount="100",
+    )
+    account.create_arbitrage_pair(
+        "pair-create", pair_id="arb-2", reservation_id="pair-reservation",
+        symbol="ETHUSDT", max_leg_mismatch="0.01",
+    )
+    account.record_arbitrage_leg_fill(
+        "spot-fill-event", pair_id="arb-2", leg="spot",
+        fill_id="spot-fill", notional="50", cash_consumption="30",
+    )
+    result = account.record_arbitrage_leg_fill(
+        "perp-fill-event", pair_id="arb-2", leg="perpetual",
+        fill_id="perp-fill", notional="40", cash_consumption="20",
+    )
+    assert result["status"] == "imbalanced"
+    with pytest.raises(ValueError, match="not accepting fills"):
+        account.record_arbitrage_leg_fill(
+            "late-fill-event", pair_id="arb-2", leg="spot",
+            fill_id="late-fill", notional="1", cash_consumption="1",
+        )
+
+
+def test_arbitrage_pair_requires_open_reservation_and_stable_unique_ids(tmp_path):
+    account = ledger(tmp_path)
+    with pytest.raises(ValueError, match="open unified reservation"):
+        account.create_arbitrage_pair(
+            "pair-create", pair_id="arb-3", reservation_id="missing",
+            symbol="BTCUSDT",
+        )
