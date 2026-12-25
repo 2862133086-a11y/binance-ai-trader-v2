@@ -47,6 +47,9 @@ def make_report():
 
 def make_approval_stores(tmp_path):
     registry = StrategyRegistry(str(tmp_path / "registry.sqlite3"))
+    baseline = registry.register_candidate(
+        "trend", {"ema_period": 10}, created_by="research-reviewer",
+    )
     version = registry.register_candidate(
         "trend", {"ema_period": 20}, created_by="research-reviewer",
     )
@@ -72,7 +75,7 @@ def make_approval_stores(tmp_path):
         "dataset_sha256": digest,
         **core,
     }, created_at=100)
-    return registry, dataset_store, version, digest
+    return registry, dataset_store, baseline, version, digest
 
 
 def enqueue(queue):
@@ -82,11 +85,12 @@ def enqueue(queue):
 
 
 def approve(queue, job_id, stores, digest, *, approved_at=200):
-    registry, dataset_store, version = stores
+    registry, dataset_store, baseline, version = stores
     return queue.approve_for_backtest(
         job_id,
         approved_by="human-reviewer",
         strategy_id="trend",
+        baseline_version=baseline["version"],
         candidate_version=version["version"],
         dataset_sha256=digest,
         price_market="spot",
@@ -132,9 +136,9 @@ def test_rejects_review_report_with_unbound_evidence_or_auto_apply(tmp_path):
 def test_human_approval_claim_and_completion_never_promote_or_deploy(tmp_path):
     queue = StrategyResearchQueue(str(tmp_path / "queue.sqlite3"))
     job_id = enqueue(queue)
-    registry, dataset_store, version, digest = make_approval_stores(tmp_path)
+    registry, dataset_store, baseline, version, digest = make_approval_stores(tmp_path)
     approved = approve(
-        queue, job_id, (registry, dataset_store, version), digest,
+        queue, job_id, (registry, dataset_store, baseline, version), digest,
     )
 
     assert approved["status"] == "approved"
@@ -150,6 +154,8 @@ def test_human_approval_claim_and_completion_never_promote_or_deploy(tmp_path):
         completed_at=202,
         result={
             "strategy_id": "trend",
+            "baseline_version": baseline["version"],
+            "baseline_strategy_config_sha256": baseline["config_sha256"],
             "strategy_version": version["version"],
             "strategy_config_sha256": version["config_sha256"],
             "dataset_sha256": digest,
@@ -174,7 +180,7 @@ def test_worker_lease_expiry_reclaims_job_and_blocks_stale_worker(tmp_path):
     queue = StrategyResearchQueue(str(tmp_path / "queue.sqlite3"))
     job_id = enqueue(queue)
     registry, dataset_store, version, digest = make_approval_stores(tmp_path)
-    approve(queue, job_id, (registry, dataset_store, version), digest)
+    approve(queue, job_id, (registry, dataset_store, baseline, version), digest)
     queue.claim_next(worker_id="worker-a", now=201, lease_seconds=30)
 
     with pytest.raises(ValueError, match="有效租约"):
@@ -208,6 +214,7 @@ def test_approval_requires_existing_strategy_version_and_dataset(tmp_path):
             job_id,
             approved_by="reviewer",
             strategy_id="trend",
+            baseline_version=baseline["version"],
             candidate_version=99,
             dataset_sha256=digest,
             price_market="spot",
@@ -220,6 +227,7 @@ def test_approval_requires_existing_strategy_version_and_dataset(tmp_path):
             job_id,
             approved_by="reviewer",
             strategy_id="trend",
+            baseline_version=baseline["version"],
             candidate_version=version["version"],
             dataset_sha256="0" * 64,
             price_market="spot",
@@ -234,7 +242,7 @@ def test_rejects_completed_result_for_different_dataset_or_auto_promotion(tmp_pa
     queue = StrategyResearchQueue(str(tmp_path / "queue.sqlite3"))
     job_id = enqueue(queue)
     registry, dataset_store, version, digest = make_approval_stores(tmp_path)
-    approve(queue, job_id, (registry, dataset_store, version), digest)
+    approve(queue, job_id, (registry, dataset_store, baseline, version), digest)
     queue.claim_next(worker_id="worker", now=201)
 
     with pytest.raises(ValueError, match="数据集哈希"):
@@ -244,6 +252,8 @@ def test_rejects_completed_result_for_different_dataset_or_auto_promotion(tmp_pa
             completed_at=202,
             result={
                 "strategy_id": "trend",
+                "baseline_version": baseline["version"],
+                "baseline_strategy_config_sha256": baseline["config_sha256"],
                 "strategy_version": version["version"],
                 "strategy_config_sha256": version["config_sha256"],
                 "dataset_sha256": "f" * 64,
