@@ -269,3 +269,33 @@ def test_open_partial_intent_is_recovered_read_only_after_restart(tmp_path):
     assert pending[0]["recovery_required"] is True
     assert pending[0]["automatic_order_resubmission"] is False
     assert pending[0]["trading_authorized"] is False
+
+
+
+def test_snapshot_rejects_stale_marks_and_refresh_is_idempotent(tmp_path):
+    clock = 1_800_000_000_000
+    ledger, pyramid = _setup(tmp_path, enabled=True, clock=clock)
+    later = clock + 6_000
+    with pytest.raises(ValueError, match="stale or missing position marks"):
+        pyramid.attest_portfolio_snapshot(
+            snapshot_id="stale-mark-snapshot",
+            expected_position_versions={"btc-position": 0},
+            now_ms=later,
+        )
+    refreshed = pyramid.refresh_position_mark(
+        position_id="btc-position", event_id="mark-refresh-1",
+        mark_price=101, mark_time_ms=later, expected_version=0, now_ms=later,
+    )
+    assert refreshed["status"] == "success"
+    assert refreshed["position"]["version"] == 1
+    duplicate = pyramid.refresh_position_mark(
+        position_id="btc-position", event_id="mark-refresh-1",
+        mark_price=101, mark_time_ms=later, expected_version=0, now_ms=later,
+    )
+    assert duplicate["status"] == "duplicate"
+    snapshot = pyramid.attest_portfolio_snapshot(
+        snapshot_id="fresh-mark-snapshot",
+        expected_position_versions={"btc-position": 1},
+        now_ms=later,
+    )
+    assert snapshot["position_count"] == 1
