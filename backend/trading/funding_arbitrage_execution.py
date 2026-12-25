@@ -500,12 +500,12 @@ class FundingArbitrageExecutionCoordinator:
         )
         fill["levels_used"] = fill.get("levels_used", 0) + repair_fill.get("levels_used", 0)
         fill["repair_attempts"] = list(attempts)
-        fill["impact_bps"] = (
+        fill["market_impact_bps"] = (
             (average_price / fill["mid_price"] - 1) * 10_000
             if fill["side"] == "BUY"
             else (1 - average_price / fill["mid_price"]) * 10_000
         )
-        return _finite_number(fill["impact_bps"])
+        return _finite_number(fill["market_impact_bps"])
 
     def execute_from_order_books(
         self,
