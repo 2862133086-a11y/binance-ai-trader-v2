@@ -290,3 +290,18 @@ def test_funding_integrity_preflight_rejects_invalid_opportunity_json(tmp_path):
         assert any(item.startswith("invalid_opportunity:") for item in result["errors"])
     finally:
         store.close()
+
+
+def test_funding_only_retention_cli_runs_integrity_preflight(tmp_path, capsys):
+    from backend.market_data.archive_retention_cli import main
+
+    database = tmp_path / "funding.sqlite3"
+    assert main([
+        "--only", "funding",
+        "--funding-database", str(database),
+        "--now-ms", "1700000000000",
+    ]) == 0
+    output = capsys.readouterr().out
+    assert '"funding_history"' in output
+    assert '"integrity_preflight"' in output
+    assert '"status": "success"' in output
