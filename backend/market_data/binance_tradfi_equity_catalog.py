@@ -16,7 +16,7 @@ class EquityPerpetual:
     base_asset: str
     quote_asset: str
     margin_asset: str
-    settlement_asset: str
+    settlement_asset: str | None
     status: str
     contract_type: str
     underlying_type: str
@@ -100,7 +100,7 @@ def discover_listed_equity_perpetuals(payload: dict[str, Any]) -> tuple[EquityPe
             base_asset=base_asset,
             quote_asset=quote_asset,
             margin_asset=margin_asset,
-            settlement_asset=margin_asset,
+            settlement_asset=_text(item.get("settleAsset") or item.get("settlementAsset")) or None,
             status=status,
             contract_type=contract_type,
             underlying_type=_text(item.get("underlyingType")),
@@ -130,6 +130,7 @@ def build_catalog_snapshot(payload: dict[str, Any], *, observed_at_ms: int) -> d
                 "quote_asset": c.quote_asset,
                 "margin_asset": c.margin_asset,
                 "settlement_asset": c.settlement_asset,
+                "settlement_asset_verified": c.settlement_asset is not None,
                 "status": c.status,
                 "tradable": c.tradable,
                 "classification_evidence": c.classification_evidence,
