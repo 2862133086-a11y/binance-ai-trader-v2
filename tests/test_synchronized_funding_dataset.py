@@ -201,3 +201,31 @@ def test_unknown_borrow_availability_is_not_assumed_available(tmp_path):
     assert dataset["candles"][0]["borrow_rate_per_hour"] == 0.0001
     assert dataset["candles"][0]["borrow_available"] is None
     assert dataset["candles"][0]["borrow_available_notional_usdt"] is None
+
+
+
+def test_dataset_builder_holds_activity_lease_during_archive_reads(tmp_path):
+    klines, history, event_time = make_stores(tmp_path)
+    coordination_db = str(tmp_path / "archive-activity.sqlite3")
+    original_query = klines.query_klines
+    checked = []
+
+    def guarded_query(*args, **kwargs):
+        with pytest.raises(RuntimeError, match="活动回测/研究任务"):
+            with __import__(
+                "backend.market_data.archive_activity_guard",
+                fromlist=["retention_guard"],
+            ).retention_guard(coordination_db):
+                pass
+        checked.append(True)
+        return original_query(*args, **kwargs)
+
+    klines.query_klines = guarded_query
+    dataset = build(
+        klines,
+        history,
+        event_time,
+        activity_lock_database=coordination_db,
+    )
+    assert dataset["status"] == "success"
+    assert len(checked) == 2
