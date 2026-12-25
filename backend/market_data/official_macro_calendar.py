@@ -59,8 +59,7 @@ def _parse_ics_datetime(value, params):
 def parse_ics_events(text, *, source_id, fetched_at_ms):
     if source_id not in {"bls", "bea"} or not isinstance(text, str):
         raise ValueError("unsupported ICS source")
-    unfolded = re.sub(r"\r?
-[ \t]", "", text)
+    unfolded = re.sub(r"\r?\n[ \t]", "", text)
     blocks = re.findall(r"BEGIN:VEVENT\s*(.*?)\s*END:VEVENT", unfolded, re.S)
     events = []
     for block in blocks:
