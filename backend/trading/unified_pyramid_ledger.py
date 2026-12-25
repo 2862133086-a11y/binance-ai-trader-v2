@@ -293,6 +293,11 @@ class UnifiedPortfolioPyramidLedger:
                     or now - snapshot["created_at_ms"] > 5_000):
                 return {"status": "blocked", "reason": "portfolio_snapshot_stale_or_missing", **blocked}
             snapshot_positions = json.loads(snapshot["positions_json"])
+            computed_snapshot_hash = hashlib.sha256(json.dumps(
+                snapshot_positions, sort_keys=True, separators=(",", ":")
+            ).encode()).hexdigest()
+            if computed_snapshot_hash != snapshot["positions_hash"]:
+                return {"status": "blocked", "reason": "portfolio_snapshot_integrity_failure", **blocked}
             current_rows = db.execute("""SELECT position_id,version FROM portfolio_risk_positions
                 WHERE status='open' ORDER BY position_id""").fetchall()
             current_positions = {item["position_id"]: item["version"] for item in current_rows}
@@ -354,7 +359,7 @@ class UnifiedPortfolioPyramidLedger:
             if margin_increment + 1e-9 < minimum_margin_increment:
                 return {"status": "blocked", "reason": "incremental_margin_below_leverage_cap", **blocked}
             risk_rows = db.execute("""SELECT position_id,risk_payload_json FROM portfolio_risk_positions
-                WHERE status='open' AND position_id<>?""", (position_id,)).fetchall()
+                WHERE status='open' AND position_id<>? ORDER BY position_id""", (position_id,)).fetchall()
             all_positions = [json.loads(item["risk_payload_json"]) for item in risk_rows] + [new_risk]
             risk_result = self.risk_manager.evaluate(
                 all_positions, equity,
