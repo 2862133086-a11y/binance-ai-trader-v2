@@ -547,7 +547,7 @@ class FundingArbitrageOrderStateMachine:
         average_fill_price,
         exchange_timestamp_ms,
         received_at_ms,
-        reason="late_fill_reconciled_after_cancel_ack",
+        reason="late_fill_reconciled_after_cancel_event",
     ):
         """接纳发生于撤单请求/确认之前、但本地乱序收到的累计成交回报。
 
