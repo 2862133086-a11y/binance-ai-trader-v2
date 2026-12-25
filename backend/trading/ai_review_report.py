@@ -122,12 +122,19 @@ def generate_ai_review_report(
                 "causal_conclusion": None,
             })
             experiments.append({
+                "finding_id": finding_id,
                 "hypothesis": "比较该分组当前参数与更严格入场过滤参数",
                 "scope": {
                     "side": side,
                     "is_altcoin": is_altcoin,
                     "exit_reason": exit_reason,
                 },
+                "baseline": {
+                    "sample_size": len(items),
+                    "average_r_multiple": round(avg_r, 6),
+                    "net_pnl": round(group_net, 8),
+                },
+                "evidence_refs": list(summary["evidence_refs"]),
                 "required_validation": [
                     "相同样本外时间窗口",
                     "计入手续费、滑点和跳空",
