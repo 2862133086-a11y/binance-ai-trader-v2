@@ -39,4 +39,5 @@ def test_risk_reduction_action_cannot_increase_exposure():
 def test_invalid_numeric_evidence_fails_closed(kwargs):
     args=dict(action="add_position",current_notional=10,proposed_notional=11,current_stop_risk=1,proposed_stop_risk=1,current_unrealized_net_pnl=1)
     args.update(kwargs)
-    with pytest.raises(ValueError): evaluate_risk_increase(**args)
+    with pytest.raises(ValueError):
+        evaluate_risk_increase(**args)
