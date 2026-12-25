@@ -196,10 +196,21 @@ def evaluate_tradfi_position_risk(
         if contract_rules_source != "binance_usdm_exchange_info":
             raise ValueError("liquidation fee and market take bound must come from official exchangeInfo")
         if fee_source not in {
-            "binance_published_tradfi_fee_schedule",
+            "binance_published_tradfi_fee_schedule_usdt",
+            "binance_published_tradfi_fee_schedule_usdc",
             "explicit_conservative_paper_assumption",
         }:
-            raise ValueError("fee source must be a published Binance schedule or explicit conservative paper assumption")
+            raise ValueError("fee source must match the settlement-currency fee schedule or an explicit conservative paper assumption")
+        if (
+            fee_source == "binance_published_tradfi_fee_schedule_usdt"
+            and settlement_currency != "USDT"
+        ):
+            raise ValueError("USDT fee schedule cannot be applied to a non-USDT settlement currency")
+        if (
+            fee_source == "binance_published_tradfi_fee_schedule_usdc"
+            and settlement_currency not in {"USDC", "USD1"}
+        ):
+            raise ValueError("USDC fee schedule is only valid for non-USDT stablecoin settlement")
         if funding_source != "binance_public_funding_rate_history":
             raise ValueError("funding source must be Binance public funding rate history")
         if isinstance(inputs_as_of_ms, bool) or not isinstance(inputs_as_of_ms, int) or inputs_as_of_ms <= 0:
