@@ -681,3 +681,10 @@
 - TradFi 专用风险模型现在同时要求 margin_currency 与 settlement_currency；两者不一致时拒绝合并保证金、费用、资金费和清算损益，除非未来实现并验证独立 FX 来源/时点/币种方向。当前不支持跨币种保证金折算。
 - 新提交：caa551b（风险模型币种隔离）、817423c（跨币种拒绝测试）。
 - CI run 51792640535（提交 de9d464）全部 success；run 51792810203（含 fixture sanitizer）自动化测试仍在运行。跨币种风险模型新增提交待 CI 验收。
+
+
+### 2026-12-25 — 合约清算费用与市场单保护参数
+- 目录快照和候选实体新增逐合约 liquidationFee、marketTakeBound；风险模型必须从官方 exchangeInfo 来源和时间戳读取，缺失/过期则拒绝评估。
+- 模拟 taker 平仓滑点不得超过合约 marketTakeBound；强平费用使用该合约 liquidationFee，不再采用全市场统一常量。
+- 新提交：b8dd1ee（目录字段）、b63acb8（风险模型）、1c4f1a0（风险测试）、af0a270（目录测试）。
+- CI run 51793007106（提交 a9951c4）测试、Docker、PWA、Git 历史密钥扫描全部 success；本轮清算费用/市场单保护参数变更待新 CI。
