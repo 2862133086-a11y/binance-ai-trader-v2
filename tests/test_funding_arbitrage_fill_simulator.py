@@ -191,3 +191,65 @@ def test_extremely_large_integer_slippage_cap_is_rejected_without_raising():
     )
     assert result["status"] == "rejected"
     assert "最大允许滑点" in result["reason"]
+
+
+
+def test_arrival_latency_adds_adverse_price_impact_and_reports_assumptions():
+    result = simulate_market_order(
+        book(),
+        side="BUY",
+        notional_usdt=50,
+        now_ms=10_100,
+        arrival_latency_ms=200,
+        latency_slippage_bps_per_100ms=2.0,
+    )
+    assert result["status"] == "filled"
+    assert result["effective_book_age_ms"] == 300
+    assert result["latency_adverse_move_bps"] == pytest.approx(4.0)
+    assert result["average_fill_price"] > 100.1
+    assert "不是实测队列" in result["warning"]
+
+
+def test_arrival_latency_can_make_snapshot_stale_and_fail_closed():
+    result = simulate_market_order(
+        book(timestamp=10_000),
+        side="BUY",
+        notional_usdt=50,
+        now_ms=10_000,
+        max_age_ms=100,
+        arrival_latency_ms=101,
+    )
+    assert result["status"] == "rejected"
+    assert "计入订单到达延迟" in result["reason"]
+
+
+def test_pre_arrival_depth_consumption_reduces_fillable_quantity():
+    result = simulate_market_order(
+        book(),
+        side="BUY",
+        notional_usdt=150,
+        now_ms=10_100,
+        max_slippage_bps=30,
+        pre_arrival_depth_consumption_fraction=0.5,
+    )
+    assert result["status"] == "partial"
+    assert result["filled_quantity"] == pytest.approx(1.5)
+    assert result["pre_arrival_depth_consumption_fraction"] == 0.5
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"arrival_latency_ms": True},
+        {"arrival_latency_ms": 30_001},
+        {"latency_slippage_bps_per_100ms": float("inf")},
+        {"latency_slippage_bps_per_100ms": -1},
+        {"pre_arrival_depth_consumption_fraction": 1.0},
+        {"pre_arrival_depth_consumption_fraction": float("nan")},
+    ],
+)
+def test_invalid_latency_and_depth_assumptions_are_rejected(kwargs):
+    result = simulate_market_order(
+        book(), side="BUY", notional_usdt=50, now_ms=10_001, **kwargs
+    )
+    assert result["status"] == "rejected"
