@@ -15,6 +15,7 @@ from backend.backtest.pattern_oos_validation import (
     evaluate_pattern_walk_forward,
 )
 from backend.market_data.kline_archive import KlineArchiveStore
+from backend.market_data.kline_integrity_checker import KlineIntegrityChecker
 from backend.strategy.box_pattern import analyze_box_breakout
 from backend.strategy.double_top_bottom_pattern import analyze_double_top_bottom
 from backend.strategy.flag_pattern import analyze_flag_breakout
@@ -103,8 +104,12 @@ def run(args):
     if not coverage_rows:
         raise ValueError("本地归档没有该市场/交易对/周期的数据")
     coverage = coverage_rows[0]
-    cursor = coverage["first_open_time"]
     final_close_time = coverage["last_close_time"]
+    available_coverage_ms = final_close_time - coverage["first_open_time"]
+    if available_coverage_ms < TWO_YEARS_MS:
+        raise ValueError("本地K线归档不足最近两年，拒绝生成正式验证报告")
+    window_start_ms = final_close_time - TWO_YEARS_MS
+    cursor = max(coverage["first_open_time"], window_start_ms)
     klines = []
     while cursor <= final_close_time:
         page = store.query_klines(
@@ -126,9 +131,17 @@ def run(args):
     if len(klines) < args.min_train + args.lookahead_bars + 50:
         raise ValueError("本地归档样本不足，无法进行可靠的时间顺序样本外验证")
     coverage_ms = klines[-1]["close_time"] - klines[0]["open_time"]
-    if coverage_ms < TWO_YEARS_MS:
-        raise ValueError("本地K线归档不足最近两年，拒绝生成正式验证报告")
-    gaps = store.find_gaps(args.market, symbol, args.interval, max_gaps=100_000)
+    interval_slack_ms = (
+        31 * 24 * 60 * 60 * 1000 if args.interval == "1M"
+        else KlineIntegrityChecker(args.interval).interval_ms
+    )
+    if coverage_ms < TWO_YEARS_MS - interval_slack_ms:
+        raise ValueError("最近两年K线窗口的有效覆盖不足，拒绝生成正式验证报告")
+    gaps = store.find_gaps(
+        args.market, symbol, args.interval,
+        start_time_ms=window_start_ms, end_time_ms=final_close_time,
+        max_gaps=100_000,
+    )
     if gaps:
         raise ValueError(
             f"最近两年历史K线存在{len(gaps)}个或更多周期缺口，拒绝生成无缺口正式验证报告"
@@ -159,6 +172,8 @@ def run(args):
             "first_open_time_ms": klines[0]["open_time"],
             "last_close_time_ms": klines[-1]["close_time"],
             "coverage_days": round(coverage_ms / 86_400_000, 2),
+            "window_start_ms": window_start_ms,
+            "window_end_ms": final_close_time,
             "pagination_complete": True,
             "continuous_interval_gaps": 0,
         }
