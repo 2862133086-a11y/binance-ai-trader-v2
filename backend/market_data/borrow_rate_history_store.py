@@ -283,6 +283,21 @@ class BorrowRateHistoryStore:
                 ).fetchall()
         return [dict(row) for row in rows]
 
+
+    def prune_before(self, cutoff_time_ms):
+        """删除过期借币历史快照，保留两年窗口内的数据。"""
+        if not _timestamp(cutoff_time_ms):
+            raise ValueError("cutoff_time_ms必须是正的毫秒时间戳")
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            cursor = db.execute(
+                "DELETE FROM borrow_rate_snapshots WHERE timestamp_ms < ?",
+                (cutoff_time_ms,),
+            )
+            deleted = cursor.rowcount
+            db.commit()
+        return {"deleted": deleted, "cutoff_time_ms": cutoff_time_ms}
+
     def verify_integrity(self):
         errors = []
         with self._connect() as db:
