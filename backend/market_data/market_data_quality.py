@@ -335,6 +335,61 @@ def build_market_data_quality_report(
     }
 
 
+
+def dispatch_market_data_quality_alerts(report, dispatcher):
+    """将只读质量报告中的异常转换为统一告警；不修复数据、不触发交易。"""
+    if not isinstance(report, dict):
+        raise ValueError("report必须是对象")
+    alerts = report.get("alerts")
+    if not isinstance(alerts, list):
+        raise ValueError("report.alerts必须是列表")
+    dispatch = getattr(dispatcher, "dispatch", None)
+    if not callable(dispatch):
+        raise ValueError("dispatcher必须提供dispatch方法")
+
+    results = []
+    symbol = report.get("symbol")
+    if symbol is not None and (
+        not isinstance(symbol, str)
+        or symbol != symbol.strip().upper()
+        or not symbol.isalnum()
+        or len(symbol) > 30
+    ):
+        raise ValueError("report.symbol无效")
+
+    for alert in alerts:
+        if not isinstance(alert, dict):
+            raise ValueError("质量告警条目必须是对象")
+        severity = alert.get("severity", "warning")
+        if severity == "error":
+            normalized_severity = "critical"
+        elif severity == "warning":
+            normalized_severity = "warning"
+        elif severity == "info":
+            normalized_severity = "info"
+        else:
+            raise ValueError("质量告警severity无效")
+        code = alert.get("code", alert.get("type"))
+        if not isinstance(code, str) or not code.strip():
+            raise ValueError("质量告警缺少code/type")
+        message = alert.get("message") or code
+        if not isinstance(message, str) or not message.strip():
+            raise ValueError("质量告警message无效")
+        details = {
+            key: value
+            for key, value in alert.items()
+            if key not in {"severity", "code", "type", "message", "symbol"}
+        }
+        results.append(dispatch({
+            "category": code[:64],
+            "severity": normalized_severity,
+            "symbol": alert.get("symbol", symbol),
+            "message": message[:512],
+            "details": details,
+        }))
+    return results
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="历史市场数据质量检查")
     parser.add_argument("--symbol", required=True)
