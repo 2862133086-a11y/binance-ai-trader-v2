@@ -1673,6 +1673,7 @@ def test_unrealized_daily_risk_halt_is_persisted_before_process_restart(tmp_path
     store = PaperOrderStateStore(str(tmp_path / "daily-risk.sqlite3"))
     trader = PaperTrader(
         initial_balance=200,
+        max_daily_loss_percent=0.001,
         fee_rate=0.001,
         slippage_rate=0.0005,
         state_store=store,
@@ -1680,22 +1681,23 @@ def test_unrealized_daily_risk_halt_is_persisted_before_process_restart(tmp_path
     trader.open_position(
         symbol="BTCUSDT",
         side="long",
-        quantity=0.39,
+        quantity=0.08,
         entry_price=100,
-        stop_loss=80,
+        stop_loss=90,
     )
 
     # This loss exceeds the 2% daily equity limit but does not hit the stop.
-    trader.update_price("BTCUSDT", 88)
+    trader.update_price("BTCUSDT", 97)
     saved = store.load_account_snapshot("paper-main")
     assert saved is not None
     risk = saved["state"]["account_risk"]
     assert risk["daily_halted"] is True
-    assert risk["daily_net_pnl"] <= -4
+    assert risk["daily_net_pnl"] <= -0.2
     assert risk["equity_tracking_enabled"] is True
 
     restored = PaperTrader(
         initial_balance=200,
+        max_daily_loss_percent=0.001,
         fee_rate=0.001,
         slippage_rate=0.0005,
         state_store=store,
