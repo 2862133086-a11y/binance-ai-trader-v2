@@ -52,3 +52,46 @@ def test_invalid_payload_and_query_are_rejected(tmp_path):
     with pytest.raises(AlertAuditError,match="fingerprint"): log(bad)
     with pytest.raises(AlertAuditError,match="limit"): log.list_events(limit=0)
     with pytest.raises(AlertAuditError,match="delivery_status"): log.list_events(delivery_status=[])
+
+
+
+def test_explicit_retry_creates_new_attempt_and_preserves_original_failure(tmp_path):
+    calls = []
+    def notifier(payload):
+        calls.append(payload)
+        if len(calls) == 1:
+            raise RuntimeError("temporary outage")
+
+    log = SQLiteAlertAuditLog(
+        tmp_path / "alerts.sqlite3",
+        notifier=notifier,
+        clock=lambda: 100.0,
+    )
+    with pytest.raises(RuntimeError, match="temporary outage"):
+        log(event())
+    original = log.list_events(delivery_status="failed")[0]
+
+    retried = log.retry_failed(original["id"])
+
+    assert retried["status"] == "retried"
+    assert retried["original_event_id"] == original["id"]
+    assert retried["retry_event_id"] != original["id"]
+    rows = log.list_events()
+    assert len(rows) == 2
+    assert {row["delivery_status"] for row in rows} == {"failed", "delivered"}
+
+
+def test_explicit_retry_rejects_unknown_nonfailed_and_missing_notifier(tmp_path):
+    no_notifier = SQLiteAlertAuditLog(tmp_path / "no-notifier.sqlite3")
+    recorded = no_notifier(event())
+    with pytest.raises(AlertAuditError, match="未配置notifier"):
+        no_notifier.retry_failed(recorded["event_id"])
+    sent = SQLiteAlertAuditLog(
+        tmp_path / "sent.sqlite3",
+        notifier=lambda payload: None,
+    )
+    delivered = sent(event())
+    with pytest.raises(AlertAuditError, match="仅允许重试failed"):
+        sent.retry_failed(delivered["event_id"])
+    with pytest.raises(AlertAuditError, match="不存在"):
+        sent.retry_failed(999999)
