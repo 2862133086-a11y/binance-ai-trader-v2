@@ -14,7 +14,7 @@ def _risk(**overrides):
         "quantity": 1,
         "entry_price": 100,
         "mark_price": 100,
-        "isolated_margin": 40,
+        "isolated_margin": 50,
         "leverage": 2,
         "project_max_leverage": 3,
         "margin_tiers": [{
@@ -80,7 +80,7 @@ def test_negative_funding_reverses_cash_flow_direction():
 
 def test_fee_and_funding_reserves_can_exhaust_margin_and_block():
     result = _risk(
-        isolated_margin=0.1,
+        isolated_margin=50,
         taker_fee_rate=0.01,
         funding_rate=0.02,
         funding_periods=100,
@@ -300,3 +300,9 @@ def test_requested_leverage_above_project_or_exchange_tier_is_rejected():
         "maintenance_amount": 0,
     }]
     assert _risk(leverage=3, margin_tiers=tighter_tier)["status"] == "rejected"
+
+
+def test_margin_must_cover_the_declared_leverage_not_just_exchange_minimum():
+    result = _risk(isolated_margin=20, leverage=2)
+    assert result["status"] == "rejected"
+    assert "below the amount required" in result["reason"]
