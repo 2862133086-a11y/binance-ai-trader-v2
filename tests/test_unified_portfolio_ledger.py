@@ -356,3 +356,51 @@ def test_arbitrage_pair_requires_open_reservation_and_stable_unique_ids(tmp_path
             "pair-create", pair_id="arb-3", reservation_id="missing",
             symbol="BTCUSDT",
         )
+
+
+
+def test_cash_flow_can_be_traced_to_order_and_position(tmp_path):
+    account = ledger(tmp_path)
+    result = account.apply_cash_flow(
+        "close-fee-1", asset_class="crypto", currency="USDT",
+        amount="-0.25", flow_type="trading_fee",
+        reference_id="BTCUSDT:close:fee",
+        order_id="paper-order-42", position_id="paper-position-7",
+    )
+    assert result["status"] == "applied"
+    event = account.get_event("close-fee-1")
+    assert event["event_type"] == "cash_flow"
+    assert event["payload"]["reference_id"] == "BTCUSDT:close:fee"
+    assert event["payload"]["order_id"] == "paper-order-42"
+    assert event["payload"]["position_id"] == "paper-position-7"
+    assert event["paper_only"] is True
+
+
+def test_cash_flow_optional_correlation_preserves_legacy_payload_shape(tmp_path):
+    account = ledger(tmp_path)
+    kwargs = dict(
+        asset_class="crypto", currency="USDT", amount="-0.1",
+        flow_type="trading_fee", reference_id="legacy-fee-ref",
+    )
+    assert account.apply_cash_flow("legacy-fee", **kwargs)["status"] == "applied"
+    assert account.apply_cash_flow("legacy-fee", **kwargs)["status"] == "duplicate"
+    payload = account.get_event("legacy-fee")["payload"]
+    assert "order_id" not in payload
+    assert "position_id" not in payload
+
+
+@pytest.mark.parametrize("field,value", [
+    ("order_id", ""),
+    ("order_id", " " * 2),
+    ("position_id", "x" * 129),
+])
+def test_cash_flow_rejects_invalid_correlation_ids(tmp_path, field, value):
+    account = ledger(tmp_path)
+    kwargs = dict(
+        asset_class="crypto", currency="USDT", amount="-0.1",
+        flow_type="trading_fee", reference_id="fee-ref", order_id=None,
+        position_id=None,
+    )
+    kwargs[field] = value
+    with pytest.raises(ValueError, match=field):
+        account.apply_cash_flow("invalid-correlation", **kwargs)
