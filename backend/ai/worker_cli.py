@@ -80,6 +80,7 @@ def main() -> int:
                 monthly_budget_usd=monthly_budget,
                 price_table=price_table,
                 every_n_tasks=every_n,
+                latency_metrics=latency_metrics,
             )
         worker = ResearchWorker(
             queue=queue,
