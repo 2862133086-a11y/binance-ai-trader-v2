@@ -175,3 +175,43 @@ def test_pair_state_can_be_recovered_after_reopening_unified_ledger(tmp_path):
     assert state["reservation"]["remaining"] == "60"
     assert state["reservation"]["status"] == "open"
     assert [fill["fill_id"] for fill in state["fills"]] == ["restore-spot-fill"]
+
+
+
+def test_arbitrage_cash_flows_keep_order_and_position_traceability(tmp_path):
+    bridge = make_bridge(tmp_path)
+    bridge.record_fee(
+        event_id="trace-fee", execution_id="spot-close-fee", amount="0.2",
+        order_id="paper-order-close-9", position_id="paper-position-arb-3",
+    )
+    bridge.record_funding(
+        event_id="trace-funding", funding_event_id="BTCUSDT:funding:trace",
+        amount="0.75", position_id="paper-position-arb-3",
+    )
+    bridge.record_borrow_cost(
+        event_id="trace-borrow", borrow_interval_id="borrow:BTC:trace",
+        amount="0.05", position_id="paper-position-arb-3",
+    )
+    bridge.record_realized_pnl(
+        event_id="trace-pnl", close_id="arb-close-trace", amount="1.1",
+        order_id="paper-order-close-9", position_id="paper-position-arb-3",
+    )
+
+    fee = bridge.ledger.get_event("trace-fee")
+    funding = bridge.ledger.get_event("trace-funding")
+    borrow = bridge.ledger.get_event("trace-borrow")
+    pnl = bridge.ledger.get_event("trace-pnl")
+    assert fee["payload"]["order_id"] == "paper-order-close-9"
+    assert fee["payload"]["position_id"] == "paper-position-arb-3"
+    assert funding["payload"]["position_id"] == "paper-position-arb-3"
+    assert borrow["payload"]["position_id"] == "paper-position-arb-3"
+    assert pnl["payload"]["order_id"] == "paper-order-close-9"
+    assert pnl["payload"]["position_id"] == "paper-position-arb-3"
+
+
+def test_arbitrage_cash_flow_traceability_is_optional_for_legacy_callers(tmp_path):
+    bridge = make_bridge(tmp_path)
+    bridge.record_fee(event_id="legacy-trace-fee", execution_id="legacy-exec", amount="0.1")
+    payload = bridge.ledger.get_event("legacy-trace-fee")["payload"]
+    assert "order_id" not in payload
+    assert "position_id" not in payload
