@@ -124,3 +124,7 @@ footer { margin-top: 26px; text-align: center; color: #61758e; font-size: 10px; 
   .performance-chart svg { height: 155px; }
   .chart-caption, .chart-footnote { font-size: 9px; }
 }
+
+
+.symbol-meta { display: grid; gap: 3px; min-width: 0; }
+.symbol-meta small { color: #70849d; font-size: 9px; overflow-wrap: anywhere; }
