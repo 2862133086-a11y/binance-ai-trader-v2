@@ -6,6 +6,25 @@
 - 每个评估序列必须覆盖最近730天，K线按时间连续、无重复、无缺口；CLI会分页读取最近两年并拒绝不足覆盖或有缺口的数据。
 - 目前仓库不包含任何市场SQLite/Parquet/CSV历史数据文件，因此CI只验证评估程序，不代表已经有真实两年样本外结果。
 
+## 先补齐最近两年历史归档
+
+仓库已有公开K线归档运行器。对5分钟周期、两个主流币，示例环境变量如下（起点为启动时往前730天；按需扩大交易对和周期）：
+
+```bash
+export KLINE_ARCHIVE_ENABLED=true
+export KLINE_ARCHIVE_SYMBOLS=BTCUSDT,ETHUSDT
+export KLINE_ARCHIVE_MARKETS=futures
+export KLINE_ARCHIVE_INTERVALS=5m
+export KLINE_ARCHIVE_START_TIME_MS=$(python -c "import time; print(int(time.time()*1000)-730*24*60*60*1000)")
+export KLINE_ARCHIVE_PAGE_LIMIT=1000
+export KLINE_ARCHIVE_MAX_PAGES=100
+export KLINE_ARCHIVE_POLL_SECONDS=300
+export KLINE_ARCHIVE_DB_PATH=data/market_history.sqlite3
+python -m backend.market_data.kline_archive_runtime
+```
+
+运行器会按交易对/周期增量回补，直到追上最新已收盘K线；首次回补期间应检查每轮 `reports`、`integrity` 和缺口，不要把“进程启动”当成“回补完成”。K线归档只访问公开行情，不使用交易账户或下单权限。
+
 ## 单交易对运行示例
 
 ```bash
