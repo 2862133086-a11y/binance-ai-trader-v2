@@ -44,7 +44,9 @@ def build_conservative_tiers_from_contract_info(
         if payload.get("e") != "contractInfo":
             raise ValueError("payload is not a Binance contractInfo event")
         if payload.get("s") != symbol or payload.get("ct") != "TRADIFI_PERPETUAL":
-            raise ValueError("contractInfo symbol or contract type mismatch")
+            raise ValueError("contractInfo symbol or verified TradFi contract type mismatch")
+        if payload.get("st") != 1:
+            raise ValueError("contractInfo is not explicitly marked as USD-M symbol type")
         if payload.get("cs") != "TRADING":
             raise ValueError("contract is not in TRADING status")
         event_time = payload.get("E")
