@@ -63,6 +63,9 @@ def _metrics(rows, positive_r_threshold):
     tp = fp = fn = tn = false_breakouts = 0
     returns = []
     by_regime = defaultdict(list)
+    directional_tp = directional_fp = directional_fn = 0
+    directional_candidates = directional_outcomes = 0
+    directional_correct = 0
     for row in rows:
         candidate = row["candidate"]
         positive = row["actual_positive"]
@@ -74,6 +77,19 @@ def _metrics(rows, positive_r_threshold):
             fn += 1
         else:
             tn += 1
+        future_direction = row.get("future_direction", "neutral")
+        predicted_direction = row.get("predicted_direction")
+        if future_direction in {"up", "down"}:
+            directional_outcomes += 1
+            if predicted_direction == future_direction:
+                directional_tp += 1
+                directional_correct += 1
+            elif predicted_direction in {"up", "down"}:
+                directional_fp += 1
+            else:
+                directional_fn += 1
+        if candidate and future_direction in {"up", "down"}:
+            directional_candidates += 1
         if candidate:
             if row["false_breakout"]:
                 false_breakouts += 1
@@ -87,6 +103,17 @@ def _metrics(rows, positive_r_threshold):
         "recall": _rate(tp, tp + fn),
         "false_breakout_rate": _rate(false_breakouts, tp + fp),
         "confusion": {"tp": tp, "fp": fp, "fn": fn, "tn": tn},
+        "event_detection_definition": "candidate versus future >= 1 ATR excursion in either direction; not directional accuracy",
+        "directional_metrics": {
+            "definition": "future horizon close displacement >= 1 ATR up/down; neutral outcomes excluded",
+            "directional_precision": _rate(directional_tp, directional_candidates),
+            "directional_recall": _rate(directional_tp, directional_outcomes),
+            "directional_accuracy_on_labeled_candidates": _rate(directional_correct, directional_candidates),
+            "labeled_future_direction_count": directional_outcomes,
+            "candidate_with_labeled_future_direction_count": directional_candidates,
+            "confusion": {"tp": directional_tp, "fp": directional_fp, "fn": directional_fn},
+        },
+        "candidate_positive_net_r_rate": _rate(sum(value > 0 for value in returns), len(returns)),
         "pnl_r_distribution": _distribution(returns),
         "market_regimes": {
             regime: _distribution(values)
@@ -320,6 +347,15 @@ def build_pattern_evaluation_rows(
             future_high - close >= atr * large_move_atr
             or close - future_low >= atr * large_move_atr
         )
+        future_close = float(future[-1]["close"])
+        displacement = future_close - close
+        if displacement >= atr * large_move_atr:
+            future_direction = "up"
+        elif displacement <= -atr * large_move_atr:
+            future_direction = "down"
+        else:
+            future_direction = "neutral"
+        predicted_direction = None
         realized_r = None
         false_breakout = False
         if candidate:
@@ -330,6 +366,7 @@ def build_pattern_evaluation_rows(
                 sign = -1.0
             else:
                 raise ValueError("confirmed candidate lacks a recognized direction")
+            predicted_direction = "up" if sign > 0 else "down"
             entry = float(future[0]["open"])
             raw_stop = result.get("invalidation_level", result.get("invalidation_reference"))
             try:
@@ -360,6 +397,8 @@ def build_pattern_evaluation_rows(
             "candidate": candidate,
             "actual_positive": bool(actual_positive),
             "false_breakout": false_breakout,
+            "predicted_direction": predicted_direction,
+            "future_direction": future_direction,
             "realized_r": realized_r,
             "regime": _market_regime(history, atr_period=atr_period),
         })
