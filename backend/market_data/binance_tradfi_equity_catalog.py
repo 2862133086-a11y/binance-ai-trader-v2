@@ -53,7 +53,7 @@ def _is_individual_equity(record: dict[str, Any]) -> bool:
     subtypes = set(_subtypes(record.get("underlyingSubType")))
     # Binance documents the field names but does not enumerate stock values.
     # STOCK remains a candidate classifier, not verified production evidence.
-    if underlying_type != "STOCK":
+    if underlying_type != "STOCK" or not subtypes:
         return False
     excluded = {"ETF", "ETN", "INDEX", "COMMODITY", "FOREX", "FX", "FUND"}
     return not bool(subtypes & excluded)
