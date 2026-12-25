@@ -76,15 +76,19 @@ def _collect_global_fold_trades(walk_forward_result):
         if not isinstance(fold, dict):
             raise ValueError(f"第{fold_number}折格式无效")
         warmup_start = fold.get("warmup_start")
+        test_start = fold.get("test_start")
         test_end = fold.get("test_end")
         fold_result = fold.get("result")
         if (
             isinstance(warmup_start, bool)
             or not isinstance(warmup_start, int)
             or warmup_start < 0
+            or isinstance(test_start, bool)
+            or not isinstance(test_start, int)
+            or test_start < warmup_start
             or isinstance(test_end, bool)
             or not isinstance(test_end, int)
-            or test_end <= warmup_start
+            or test_end <= test_start
             or not isinstance(fold_result, dict)
             or not isinstance(fold_result.get("trades"), list)
         ):
@@ -102,8 +106,13 @@ def _collect_global_fold_trades(walk_forward_result):
                 raise ValueError(
                     f"第{fold_number}折第{trade_number}笔交易entry_index无效"
                 )
+            global_entry_index = warmup_start + local_entry_index
+            if not test_start <= global_entry_index < test_end:
+                raise ValueError(
+                    f"第{fold_number}折第{trade_number}笔交易不在样本外测试区间"
+                )
             normalized = dict(trade)
-            normalized["entry_index"] = warmup_start + local_entry_index
+            normalized["entry_index"] = global_entry_index
             normalized["walk_forward_fold"] = fold.get("fold", fold_number)
             collected.append(normalized)
     return collected
