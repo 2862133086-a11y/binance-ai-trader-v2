@@ -1,0 +1,43 @@
+name: Binance TradFi live catalog probe
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - backend/market_data/binance_tradfi_live_probe.py
+      - backend/market_data/binance_tradfi_catalog_runtime.py
+      - backend/market_data/binance_tradfi_equity_catalog.py
+      - .github/workflows/binance-tradfi-live-catalog.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: binance-tradfi-live-catalog
+  cancel-in-progress: false
+
+jobs:
+  public-catalog-probe:
+    name: Read-only Binance public catalog capture
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Capture sanitized live exchangeInfo candidates
+        run: |
+          python -m backend.market_data.binance_tradfi_live_probe \
+            --output "$RUNNER_TEMP/binance-tradfi-live-candidates.json"
+      - name: Upload sanitized public catalog report
+        uses: actions/upload-artifact@v6
+        with:
+          name: binance-tradfi-live-candidates
+          path: ${{ runner.temp }}/binance-tradfi-live-candidates.json
+          if-no-files-found: error
+          retention-days: 7
