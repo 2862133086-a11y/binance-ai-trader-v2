@@ -2,6 +2,7 @@ from backend.ai.kimi_provider import KimiConfig
 from backend.ai.shadow_cross_review import ShadowCrossReviewer
 from backend.ai.task_queue import ResearchTaskQueue
 from backend.ai.usage_budget import AIUsageBudget
+from backend.market_data.latency_metrics import LatencyMetrics
 
 
 class FakeShadowProvider:
@@ -41,6 +42,7 @@ def test_shadow_review_is_low_frequency_and_budgeted(tmp_path):
         "research_only": True,
         "trading_authorized": False,
     })
+    metrics = LatencyMetrics()
     reviewer = ShadowCrossReviewer(
         provider=provider,
         budget=budget,
@@ -50,6 +52,7 @@ def test_shadow_review_is_low_frequency_and_budgeted(tmp_path):
             "output_per_million_usd": "10",
         }}},
         every_n_tasks=2,
+        latency_metrics=metrics,
     )
     task_id = next(f"selected-{i}" for i in range(100) if reviewer._selected(f"selected-{i}"))
     outcome = reviewer.review(task_id=task_id, prompt=safe_prompt(tmp_path))
@@ -58,6 +61,7 @@ def test_shadow_review_is_low_frequency_and_budgeted(tmp_path):
     assert outcome["decision_authorized"] is False
     assert provider.calls == 1
     assert budget.monthly_usage()["reserved_micros"] == 0
+    assert metrics.snapshot()["ai_request_latency"]["kimi:kimi-test"]["statuses"] == {"success": 1}
 
 
 def test_shadow_review_skips_unsampled_tasks_without_spending(tmp_path):
