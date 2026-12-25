@@ -46,6 +46,7 @@ class FundingResearchConfig:
     funding_haircut: float = 0.5
     min_samples: int = 5
     max_samples: int = 50
+    shared_group_access: bool = False
 
     def __post_init__(self):
         if (
@@ -93,6 +94,8 @@ class FundingResearchConfig:
             raise ValueError("basis_risk_buffer_rate超出范围")
         if not 0 <= self.funding_haircut <= 1:
             raise ValueError("funding_haircut必须在0到1之间")
+        if not isinstance(self.shared_group_access, bool):
+            raise ValueError("shared_group_access必须是布尔值")
         if (
             isinstance(self.min_samples, bool)
             or not isinstance(self.min_samples, int)
@@ -132,6 +135,9 @@ class FundingResearchConfig:
             funding_haircut=float(values.get("FUNDING_RESEARCH_HAIRCUT", "0.5")),
             min_samples=int(values.get("FUNDING_RESEARCH_MIN_SAMPLES", "5")),
             max_samples=int(values.get("FUNDING_RESEARCH_MAX_SAMPLES", "50")),
+            shared_group_access=values.get(
+                "FUNDING_RESEARCH_SHARED_GROUP_ACCESS", ""
+            ).strip().lower() in {"1", "true", "yes", "on"},
         )
 
 
@@ -152,6 +158,7 @@ class FundingResearchRuntime:
         self.config = config
         self.history_store = history_store or FundingArbitrageHistoryStore(
             config.database_path,
+            shared_group_access=config.shared_group_access,
         )
         self.snapshot_fetcher = snapshot_fetcher or get_funding_arbitrage_market_snapshot
         self.evaluator = evaluator or evaluate_funding_arbitrage_symbol
@@ -336,7 +343,10 @@ def main(argv=None):
 
     try:
         config = FundingResearchConfig.from_env()
-        with FundingArbitrageHistoryStore(config.database_path) as store:
+        with FundingArbitrageHistoryStore(
+            config.database_path,
+            shared_group_access=config.shared_group_access,
+        ) as store:
             runtime = FundingResearchRuntime(config, history_store=store)
             previous_handlers = {}
             def request_stop(signum, frame):
