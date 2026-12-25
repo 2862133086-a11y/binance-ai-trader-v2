@@ -313,6 +313,12 @@ def evaluate_tradfi_position_risk(
         exchange_max_leverage = 1.0 / exchange_initial_margin_rate
         if used_leverage > min(project_leverage_cap, exchange_max_leverage):
             raise ValueError("requested leverage exceeds project or exchange contract limit")
+        minimum_margin_for_requested_leverage = notional_entry / used_leverage
+        if margin < minimum_margin_for_requested_leverage:
+            raise ValueError("isolated margin is below the amount required for the declared leverage")
+        effective_leverage_from_margin = notional_entry / margin
+        if effective_leverage_from_margin > min(project_leverage_cap, exchange_max_leverage):
+            raise ValueError("actual leverage implied by isolated margin exceeds project or exchange limit")
         maintenance_margin = (
             current_notional * float(maintenance_tier["maintenance_margin_rate"])
             - float(maintenance_tier.get("maintenance_amount", 0.0))
@@ -352,6 +358,8 @@ def evaluate_tradfi_position_risk(
             "notional_entry": notional_entry,
             "current_notional": current_notional,
             "leverage": used_leverage,
+            "effective_leverage_from_margin": effective_leverage_from_margin,
+            "minimum_margin_for_requested_leverage": minimum_margin_for_requested_leverage,
             "project_max_leverage": project_leverage_cap,
             "exchange_max_leverage": exchange_max_leverage,
             "entry_taker_fee_reserve": entry_fee,
