@@ -362,7 +362,8 @@ def test_archive_activity_coordination_systemd_templates_share_database_and_grou
     for name in services:
         content = Path("deploy/systemd", name).read_text(encoding="utf-8")
         assert expected in content
-        assert "SupplementaryGroups=binance-archive-coordination" in content
+        group_lines = [line for line in content.splitlines() if line.startswith("SupplementaryGroups=")]
+        assert any("binance-archive-coordination" in line.split("=", 1)[1].split() for line in group_lines)
         assert "/var/lib/binance-archive-coordination" in next(
             line for line in content.splitlines() if line.startswith("ReadWritePaths=")
         )
