@@ -39,13 +39,13 @@
 3. **两年历史清理权限隔离**：行情/借币数据与资金费历史分别由各自服务用户清理；清理服务不联网、只允许访问各自数据目录；模拟账户、订单、风险/告警审计和策略审批记录保留。
 
 ### 自动化检查证据
-- GitHub Actions run #51731068186（SHA `0ccf493b`）：2333项测试通过，1条既有警告；Ruff基础静态检查与核心风控/执行模块覆盖率门槛通过。
+- GitHub Actions run #51731129595（SHA `f37072de`）：2333项测试通过，1条既有警告；Ruff基础静态检查与核心风控/执行模块覆盖率门槛通过。
 - 同一run：pip-audit输出“No known vulnerabilities found”；CycloneDX SBOM生成并上传成功。
 - 同一run：容器构建、非root/只读容器检查和CRITICAL/HIGH漏洞阻断扫描工作流通过，SARIF报告已上传。
 - 早期身份修复提交曾因旧测试断言失败；已根据失败日志修正兼容行为，并由上述最新完整run重新通过。不能将早期失败run描述为通过。
 
 - **生产账户租约**：普通模拟运行与API systemd模板现在强制设置 `PAPER_REQUIRE_ACCOUNT_LEASE=true`，并有静态配置测试；这只保护同机共享SQLite文件，不构成跨主机分布式锁。
-- **Git历史密钥扫描**：已在CI加入固定提交SHA的Gitleaks动作，并执行无提交范围限制的全历史扫描。首次全历史扫描使用Gitleaks 8.24.3，发现一个测试文件中的订单ID字符串误报（非凭证）；已将当前测试值改为非密钥样式，并仅对该历史提交/文件/规则/行添加精确fingerprint忽略项。修正后CI run #51730675709（SHA `2584bab5`）扫描2496个提交，结果 `no leaks found`。升级后的Node 24 Gitleaks Action v3 + CLI 8.30.1在run #51731129595中扫描2509个提交，Gitleaks job通过且输出 `no leaks found`；该run的其他CI job仍在完成中。
+- **Git历史密钥扫描**：已在CI加入固定提交SHA的Gitleaks动作，并执行无提交范围限制的全历史扫描。首次全历史扫描使用Gitleaks 8.24.3，发现一个测试文件中的订单ID字符串误报（非凭证）；已将当前测试值改为非密钥样式，并仅对该历史提交/文件/规则/行添加精确fingerprint忽略项。修正后CI run #51730675709（SHA `2584bab5`）扫描2496个提交，结果 `no leaks found`。升级后的Node 24 Gitleaks Action v3 + CLI 8.30.1在同一run扫描2509个提交，Gitleaks job通过且输出 `no leaks found`；该run的test与docker-build job也全部成功。
 
 ### 尚未完成的安全验证
 - Gitleaks全历史扫描已覆盖当前Git可访问历史的2509个提交并未发现匹配规则的泄露；这不能证明所有类型的秘密都能被规则识别，仍需持续扫描并在发现真实凭证时立即撤销轮换。
