@@ -10,6 +10,10 @@ from urllib.parse import quote
 
 import websocket
 
+from backend.market_data.archive_activity_guard import (
+    DEFAULT_ACTIVITY_LOCK_DATABASE,
+    activity_lease,
+)
 from backend.market_data.agg_trade_archive import AggTradeArchiveStore
 from backend.market_data.binance_agg_trade_history import fetch_agg_trade_history
 
@@ -24,6 +28,7 @@ class BinanceAggTradeArchiveStream:
         on_gap=None, on_status=None, max_retry_delay=30,
         websocket_app_factory=None, sleeper=time.sleep,
         history_fetcher=fetch_agg_trade_history,
+        activity_lock_database=DEFAULT_ACTIVITY_LOCK_DATABASE,
     ):
         if not isinstance(symbols, (list, tuple)) or not 1 <= len(symbols) <= 50:
             raise ValueError("symbols必须是1到50个交易对")
@@ -58,6 +63,7 @@ class BinanceAggTradeArchiveStream:
         self.websocket_app_factory = websocket_app_factory or websocket.WebSocketApp
         self.sleeper = sleeper
         self.history_fetcher = history_fetcher
+        self.activity_lock_database = activity_lock_database
         self.stop_event = threading.Event()
         self._lock = threading.RLock()
         self._app = None
@@ -103,7 +109,7 @@ class BinanceAggTradeArchiveStream:
         self._connected_at = time.monotonic()
         self._status(connected=True, last_error=None)
 
-    def _on_message(self, ws, message):
+    def _process_message(self, ws, message):
         try:
             payload = json.loads(message)
             if not isinstance(payload, dict):
@@ -178,6 +184,23 @@ class BinanceAggTradeArchiveStream:
             # 不把无法校验或无法落盘的事件当成已采集成功。
             if ws is not None:
                 ws.close()
+
+    def _on_message(self, ws, message):
+        try:
+            with activity_lease(
+                self.activity_lock_database,
+                "agg-trade-websocket-event",
+            ):
+                self._process_message(ws, message)
+        except Exception as error:
+            with self._lock:
+                self._stats["errors"] += 1
+            self._status(last_error=f"归档活动租约或消息处理失败：{error}")
+            if ws is not None:
+                try:
+                    ws.close()
+                except Exception:
+                    pass
 
     def _on_error(self, ws, error):
         self._status(connected=False, last_error=str(error))
