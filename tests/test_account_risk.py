@@ -151,7 +151,10 @@ def test_mark_to_market_unrealized_loss_counts_toward_daily_limit():
 
     manager.can_open(200, now=before_midnight - timedelta(minutes=1))
     manager.can_open(200, now=before_midnight)
-    manager.record_equity(200, now=before_midnight, has_open_position=True)
+    manager.record_equity(
+        200, now=before_midnight, has_open_position=True,
+        position_opened_now=True,
+    )
     manager.record_equity(
         195,
         now=before_midnight + timedelta(minutes=3),
