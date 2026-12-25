@@ -1,6 +1,9 @@
 import pytest
 
-from backend.risk.tradfi_perpetual_risk import evaluate_tradfi_position_risk
+from backend.risk.tradfi_perpetual_risk import (
+    build_conservative_tiers_from_contract_info,
+    evaluate_tradfi_position_risk,
+)
 
 
 def _risk(**overrides):
@@ -133,3 +136,71 @@ def test_official_funding_events_reject_wrong_symbol_order_and_unknown_rate_type
         "rateType": "Unexpected",
     }]
     assert _risk(funding_events=unknown_type)["status"] == "rejected"
+
+
+def _contract_info(**overrides):
+    payload = {
+        "e": "contractInfo",
+        "E": 1800000000000,
+        "s": "NVDAUSDT",
+        "ct": "TRADIFI_PERPETUAL",
+        "cs": "TRADING",
+        "bks": [
+            {"bs": 1, "bnf": "0", "bnc": "5000", "mmr": "0.01", "mi": "1", "ma": "50", "cf": "ignored"},
+            {"bs": 2, "bnf": "5000", "bnc": "10000", "mmr": "0.015", "mi": "1", "ma": "25", "cf": "ignored"},
+        ],
+    }
+    payload.update(overrides)
+    return payload
+
+
+def test_public_contract_info_builds_conservative_margin_tiers_without_private_api():
+    payload = _contract_info()
+    result = build_conservative_tiers_from_contract_info(
+        payload, symbol="NVDAUSDT", notional=1000,
+        now_ms=1800000000100, max_age_ms=5000,
+    )
+    assert result["status"] == "success"
+    assert result["tiers"] == [{
+        "max_notional": None,
+        "initial_margin_rate": 0.02,
+        "maintenance_margin_rate": 0.015,
+        "maintenance_amount": 0.0,
+    }]
+    assert result["auxiliary_cf_used"] is False
+    assert result["automatic_trading_allowed"] is False
+
+
+def test_public_contract_info_uses_next_bracket_at_exact_boundary():
+    result = build_conservative_tiers_from_contract_info(
+        _contract_info(), symbol="NVDAUSDT", notional=5000,
+        now_ms=1800000000100, max_age_ms=5000,
+    )
+    assert result["status"] == "success"
+    assert result["current_bracket_max_leverage"] == 25
+
+
+@pytest.mark.parametrize("changes,notional,now,age", [
+    ({"ct": "PERPETUAL"}, 1000, 1800000000100, 5000),
+    ({"cs": "PAUSED"}, 1000, 1800000000100, 5000),
+    ({"bks": []}, 1000, 1800000000100, 5000),
+    ({}, 1000, 1800000010000, 5000),
+    ({}, 20000, 1800000000100, 5000),
+])
+def test_public_contract_info_missing_or_stale_brackets_fail_closed(changes, notional, now, age):
+    result = build_conservative_tiers_from_contract_info(
+        _contract_info(**changes), symbol="NVDAUSDT",
+        notional=notional, now_ms=now, max_age_ms=age,
+    )
+    assert result["status"] == "rejected"
+    assert result["allowed"] is False
+
+
+def test_public_contract_info_rejects_overlapping_brackets():
+    payload = _contract_info()
+    payload["bks"][1]["bnf"] = "4000"
+    result = build_conservative_tiers_from_contract_info(
+        payload, symbol="NVDAUSDT", notional=1000,
+        now_ms=1800000000100, max_age_ms=5000,
+    )
+    assert result["status"] == "rejected"
