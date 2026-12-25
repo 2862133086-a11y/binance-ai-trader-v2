@@ -341,3 +341,20 @@ def test_adapter_atomic_pair_entry_fails_closed_on_unhealthy_ledger(tmp_path, mo
             amount="75",
         )
     assert bridge.snapshot() == before
+
+
+def test_adapter_can_settle_fill_fee_from_shared_reservation(tmp_path):
+    bridge = make_bridge(tmp_path)
+    bridge.reserve_entry(
+        event_id="fee-buffer-reserve", reservation_id="fee-buffer-order", amount="50",
+    )
+    result = bridge.record_reserved_fee(
+        event_id="fee-buffer-debit", reservation_id="fee-buffer-order",
+        execution_id="spot-open-fee", amount="1.25",
+        order_id="paper-order-spot", position_id="paper-position-arb",
+    )
+    assert result["status"] == "applied"
+    cash = bridge.snapshot()["cash"]["USDT"]
+    assert cash["balance"] == "198.75"
+    assert cash["reserved"] == "48.75"
+    assert bridge.get_execution_readiness()["new_entries_allowed"] is True
