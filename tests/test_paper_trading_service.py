@@ -4459,3 +4459,61 @@ def test_service_blocks_new_paper_entry_during_extreme_market_stress(monkeypatch
     assert "extreme_candle_range" in result["market_stress"]["breaches"]
     assert calls == []
     assert trader.position is None
+
+
+
+def test_execution_readiness_blocks_when_unified_cash_flow_order_reference_is_missing(
+    monkeypatch, tmp_path,
+):
+    from backend.trading.unified_portfolio_ledger import UnifiedPaperPortfolioLedger
+
+    store = PaperOrderStateStore(tmp_path / "paper-orders.sqlite3")
+    trader = PaperTrader(
+        initial_balance=200, fee_rate=0, slippage_rate=0,
+        state_store=store, account_key="paper-main",
+    )
+    engine = TradingEngine(
+        paper_trader=trader,
+        min_risk_reward_ratio=0.1,
+        min_altcoin_risk_reward_ratio=0.1,
+    )
+    ledger = UnifiedPaperPortfolioLedger(tmp_path / "portfolio.sqlite3")
+    ledger.apply_cash_flow(
+        "orphan-paper-fee", asset_class="crypto", currency="USDT",
+        amount="-0.1", flow_type="trading_fee", reference_id="orphan-execution",
+        order_id="missing-paper-order",
+    )
+    service = PaperTradingService(
+        trading_engine=engine,
+        order_state_store=store,
+        account_key="paper-main",
+        unified_portfolio_ledger=ledger,
+    )
+
+    readiness = service.get_execution_readiness()
+
+    assert readiness["status"] == "reconciliation_required"
+    assert "禁止新开仓" in readiness["reason"]
+    assert readiness["paper_reference_audit"]["new_entries_allowed"] is False
+
+
+def test_execution_readiness_rejects_unified_ledger_without_persistent_shared_store(
+    monkeypatch, tmp_path,
+):
+    from backend.trading.unified_portfolio_ledger import UnifiedPaperPortfolioLedger
+
+    trader = PaperTrader(initial_balance=200, fee_rate=0, slippage_rate=0)
+    engine = TradingEngine(
+        paper_trader=trader,
+        min_risk_reward_ratio=0.1,
+        min_altcoin_risk_reward_ratio=0.1,
+    )
+    ledger = UnifiedPaperPortfolioLedger(tmp_path / "portfolio.sqlite3")
+    service = PaperTradingService(
+        trading_engine=engine,
+        unified_portfolio_ledger=ledger,
+    )
+
+    readiness = service.get_execution_readiness()
+
+    assert readiness["status"] == "reconciliation_required"
