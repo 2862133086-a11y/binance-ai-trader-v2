@@ -10,7 +10,7 @@ from backend.trading.unified_pyramid_ledger import UnifiedPortfolioPyramidLedger
 def _risk_position():
     return {
         "asset_class": "crypto", "symbol": "BTCUSDT", "side": "long",
-        "quote_currency": "USDT", "notional_base": 100.0,
+        "quote_currency": "USDT", "quote_to_base_rate": 1.0, "notional_base": 100.0,
         "margin_required_base": 100.0, "stop_risk_base": 0.5,
         "gap_stress_loss_base": 0.0, "is_altcoin": False,
         "short_approved": False, "fx_rate_fresh": True,
