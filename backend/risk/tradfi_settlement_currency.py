@@ -43,6 +43,10 @@ def settlement_currency(contract: dict) -> str:
     if not isinstance(contract, dict):
         raise ValueError("contract must be an object")
     value = contract.get("settlement_asset") or contract.get("settlementAsset") or contract.get("settleAsset")
+    if value is None and contract.get("settlement_asset_source") == "binance_usdm_marginAsset_semantics":
+        value = margin_currency(contract)
+    if value is None:
+        raise ValueError("settlement_asset is missing and no USD-M marginAsset settlement evidence is present")
     return _currency(value, "settlement_asset")
 
 
@@ -83,7 +87,11 @@ def authorize_contract_margin(
     available = available_margin_by_currency(balances, reserved)
     required = _amount(required_margin, "required_margin")
     currency_available = Decimal(available.get(margin_ccy, "0"))
-    allowed = required > 0 and currency_available >= required
+    settlement_balance_present = settle_ccy in available
+    allowed = (
+        required > 0 and currency_available >= required
+        and settlement_balance_present
+    )
     return {
         "status": "success" if allowed else "rejected",
         "allowed": allowed,
@@ -92,7 +100,11 @@ def authorize_contract_margin(
         "settlement_currency_verified": True,
         "required_margin": str(required),
         "available_margin": str(currency_available),
-        "breach": None if allowed else f"insufficient_{margin_ccy}_margin",
+        "breach": (
+            None if allowed else
+            "missing_settlement_currency_balance" if not settlement_balance_present else
+            f"insufficient_{margin_ccy}_margin"
+        ),
         "fx_conversion_performed": False,
         "cross_currency_aggregation_performed": False,
         "automatic_trading_allowed": False,
