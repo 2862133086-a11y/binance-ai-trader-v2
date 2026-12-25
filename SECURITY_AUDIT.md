@@ -286,3 +286,10 @@
 - 完成/失败操作同时校验Worker标识、租约期限和令牌摘要；重新领取会轮换令牌，旧Worker即使复用相同worker_id也不能使用旧令牌提交结果。完成、失败后清除令牌摘要。
 - 增加旧数据库列迁移逻辑及伪造/重放令牌测试。最新代码提交的自动化测试、核心覆盖率、Docker、PWA和密钥扫描检查通过；全流程依赖审计/SBOM以最新Actions结果为准。
 - **边界**：该令牌证明当前任务租约持有权，不等于Worker身份认证；任何能直接访问队列SQLite文件并调用claim接口的进程仍可能领取任务。SQLite文件权限、独立Worker凭据、真实人工审批身份/MFA、AI Worker与人工审批密钥隔离仍需部署实现和验收。
+
+## 2026-12-25 借币历史数据读写清理竞态补齐
+
+- `BorrowRateHistoryStore`的批量写入、区间读取、as-of读取、覆盖率查询和默认完整性检查现在共享`ARCHIVE_ACTIVITY_LOCK_DATABASE`活动租约；清理独占窗口期间这些操作fail-closed。
+- 两年保留CLI将同一协调数据库路径传给借币历史Store，并在已持有清理独占租约时执行`verify_integrity(activity_guard=False)`，避免预检自我冲突；清理仍由外层retention_guard独占保护。
+- 新增清理窗口内读写拒绝测试；对应CI #2417成功（自动化测试、核心覆盖率、依赖漏洞审计、SBOM、Docker、PWA和密钥扫描全部成功）。
+- 限制：真实systemd账户组/路径权限和主机并发故障演练仍未执行；`prune_before`仍是供保留CLI在独占清理窗口中调用的低层方法，不能由任意业务路径直接调用。
