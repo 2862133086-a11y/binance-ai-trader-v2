@@ -124,7 +124,7 @@ def build_agg_trade_execution_research_report(
             "full_fill_count": sum(item["status"] == "filled" for item in scenarios),
             "partial_fill_count": sum(item["status"] == "partial" for item in scenarios),
             "no_fill_count": sum(item["status"] == "no_fill" for item in scenarios),
-            "samples_with_id_gaps": sum(item["id_gap_count"] > 0 for item in scenarios),
+            "scenarios_with_id_gaps": sum(item["id_gap_count"] > 0 for item in scenarios),
         })
 
     return {
