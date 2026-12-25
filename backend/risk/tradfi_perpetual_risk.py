@@ -26,9 +26,11 @@ def _finite(value, field, *, positive=False, nonnegative=False):
     return result
 
 
-def normalize_funding_info(payload, *, symbol: str) -> dict:
+def normalize_funding_info(payload, *, symbol: str, observed_at_ms: int) -> dict:
     """Validate the public /fapi/v1/fundingInfo record for one exact contract."""
     try:
+        if isinstance(observed_at_ms, bool) or not isinstance(observed_at_ms, int) or observed_at_ms <= 0:
+            raise ValueError("observed_at_ms is invalid")
         records = payload if isinstance(payload, list) else [payload]
         matches = [
             item for item in records
@@ -53,6 +55,7 @@ def normalize_funding_info(payload, *, symbol: str) -> dict:
             "funding_rate_floor": floor,
             "funding_interval_hours": interval,
             "source": "binance_public_funding_info",
+            "observed_at_ms": observed_at_ms,
             "automatic_trading_allowed": False,
             "paper_only": True,
         }
@@ -195,8 +198,20 @@ def evaluate_tradfi_position_risk(
         funding = _finite(funding_rate, "funding_rate")
         if abs(funding) > 1:
             raise ValueError("funding_rate magnitude cannot exceed 100% per interval")
-        if not isinstance(funding_info, dict) or funding_info.get("status") != "success" or funding_info.get("symbol") != symbol:
-            raise ValueError("verified per-contract fundingInfo is required")
+        if (
+            not isinstance(funding_info, dict)
+            or funding_info.get("status") != "success"
+            or funding_info.get("symbol") != symbol
+            or funding_info.get("source") != "binance_public_funding_info"
+        ):
+            raise ValueError("verified per-contract public fundingInfo is required")
+        funding_info_time = funding_info.get("observed_at_ms")
+        if (
+            isinstance(funding_info_time, bool) or not isinstance(funding_info_time, int)
+            or funding_info_time <= 0 or funding_info_time > inputs_as_of_ms
+            or inputs_as_of_ms - funding_info_time > 86_400_000
+        ):
+            raise ValueError("per-contract fundingInfo is stale or from the future")
         funding_cap = _finite(funding_info.get("funding_rate_cap"), "funding_rate_cap", positive=True)
         funding_floor = _finite(funding_info.get("funding_rate_floor"), "funding_rate_floor")
         funding_interval_hours = funding_info.get("funding_interval_hours")
