@@ -143,4 +143,4 @@ def test_large_erc20_base_units_keep_full_decimal_precision():
         source_url="https://api.etherscan.io/v2/api",
         observed_at_ms=1_800_000_000_100,
     )
-    assert record["amount"] == "123456789012345678901234567890123456789012.345678901234567890"
+    assert record["amount"] == "123456789012345678901234567890123456789012.34567890123456789"
