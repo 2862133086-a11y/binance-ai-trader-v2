@@ -21,6 +21,8 @@ def _next_month(year, month):
 
 
 def main(argv=None, *, archive_func=archive_monthly_agg_trades):
+    from backend.security.redaction import install_secret_redaction
+    install_secret_redaction()
     parser = argparse.ArgumentParser(description="归档Binance Vision USD-M历史聚合成交")
     parser.add_argument("--symbol", required=True)
     parser.add_argument("--start-month", type=_parse_month, required=True)
