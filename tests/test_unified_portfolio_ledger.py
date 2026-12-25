@@ -507,3 +507,47 @@ def test_reserve_arbitrage_pair_failure_leaves_no_orphan_reservation(tmp_path):
     assert snapshot["cash"]["USDT"]["reserved"] == "0"
     assert snapshot["reservations"] == []
     assert account.list_open_arbitrage_pairs() == []
+
+
+def test_reserved_cash_flow_debits_fee_buffer_atomically(tmp_path):
+    account = ledger(tmp_path)
+    account.reserve_cash(
+        "fee-reserve-event", reservation_id="fee-reservation",
+        asset_class="crypto", currency="USDT", amount="50",
+    )
+    result = account.apply_reserved_cash_flow(
+        "fee-debit-event", reservation_id="fee-reservation",
+        amount="-2.5", flow_type="trading_fee", reference_id="fee-execution",
+    )
+    assert result["status"] == "applied"
+    state = account.snapshot()["cash"]["USDT"]
+    assert state["balance"] == "197.5"
+    assert state["reserved"] == "47.5"
+    assert account.snapshot()["reservations"][0]["remaining"] == "47.5"
+    assert account.audit_integrity()["status"] == "healthy"
+    replay = account.apply_reserved_cash_flow(
+        "fee-debit-event", reservation_id="fee-reservation",
+        amount="-2.5", flow_type="trading_fee", reference_id="fee-execution",
+    )
+    assert replay["status"] == "duplicate"
+    assert account.snapshot()["cash"]["USDT"]["balance"] == "197.5"
+
+
+def test_reserved_cash_flow_cannot_exceed_reservation_or_use_positive_amount(tmp_path):
+    account = ledger(tmp_path)
+    account.reserve_cash(
+        "fee-bound-reserve", reservation_id="fee-bound",
+        asset_class="crypto", currency="USDT", amount="5",
+    )
+    before = account.snapshot()
+    with pytest.raises(ValueError, match="exceeds reservation"):
+        account.apply_reserved_cash_flow(
+            "fee-too-large", reservation_id="fee-bound",
+            amount="-6", flow_type="trading_fee", reference_id="too-large",
+        )
+    with pytest.raises(ValueError, match="negative debit"):
+        account.apply_reserved_cash_flow(
+            "fee-positive", reservation_id="fee-bound",
+            amount="1", flow_type="trading_fee", reference_id="positive",
+        )
+    assert account.snapshot() == before
