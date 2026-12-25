@@ -846,10 +846,19 @@ class UnifiedPaperPortfolioLedger:
                         "reference": currency,
                     })
 
-            pair_by_reservation = {
-                item["reservation_id"]: item
-                for item in (dict(row) for row in pair_rows)
-            }
+            pairs_by_reservation = defaultdict(list)
+            for pair_row in pair_rows:
+                pairs_by_reservation[pair_row["reservation_id"]].append(dict(pair_row))
+            pair_by_reservation = {}
+            for reservation_id, pairs in pairs_by_reservation.items():
+                if len(pairs) > 1:
+                    issues.append({
+                        "code": "arbitrage_reservation_reused",
+                        "reference": reservation_id,
+                        "pair_ids": sorted(item["pair_id"] for item in pairs),
+                    })
+                else:
+                    pair_by_reservation[reservation_id] = pairs[0]
             observed_fills = defaultdict(lambda: {"spot": Decimal("0"), "perpetual": Decimal("0")})
             for row in fill_rows:
                 fill = dict(row)
@@ -877,6 +886,8 @@ class UnifiedPaperPortfolioLedger:
                     payload = json.loads(fill["payload_json"])
                     if payload.get("fill_id") != fill["fill_id"]:
                         raise ValueError("fill id mismatch")
+                    if payload.get("pair_id") != pair["pair_id"]:
+                        raise ValueError("fill pair id mismatch")
                     leg = payload.get("leg")
                     if leg not in {"spot", "perpetual"}:
                         raise ValueError("invalid fill leg")
