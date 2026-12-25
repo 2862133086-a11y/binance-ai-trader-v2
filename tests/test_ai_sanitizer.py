@@ -57,7 +57,7 @@ def test_rejects_non_object_and_bounds_payload_size():
         sanitize_market_evidence(["not", "object"])
     with pytest.raises(ValueError, match="大小限制"):
         sanitize_market_evidence({
-            "sentiment_summary": "x" * 70000,
+            "candles": [{"close": "x" * 2000} for _ in range(100)],
         })
 
 
