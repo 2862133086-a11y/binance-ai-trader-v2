@@ -135,11 +135,13 @@ class FundingArbitrageHistoryStore:
             if not os.path.exists(path):
                 continue
             current_mode = stat.S_IMODE(os.stat(path).st_mode)
-            if current_mode & 0o060 == 0o060:
+            if current_mode == 0o660:
                 continue
             try:
-                os.chmod(path, current_mode | 0o060)
+                os.chmod(path, 0o660)
             except PermissionError:
+                if current_mode & 0o060 == 0o060 and current_mode & 0o007 == 0:
+                    continue
                 raise RuntimeError(
                     "共享资金费研究数据库文件缺少组读写权限；"
                     "请停止服务并将数据库/WAL/SHM文件组设为binance-funding-research"
