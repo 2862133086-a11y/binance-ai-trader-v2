@@ -246,21 +246,32 @@ class TradFiMarketDataState:
             mark = self._mark.get(normalized)
             book = self._book.get(normalized)
             session = self._session
+            depth = self._depth[normalized].snapshot(limit=20)
+            depth_coherent = bool(
+                book
+                and depth["ready"]
+                and depth["bids"]
+                and depth["asks"]
+                and Decimal(depth["bids"][0][0]) == Decimal(book["bidPrice"])
+                and Decimal(depth["asks"][0][0]) == Decimal(book["askPrice"])
+            )
             ready = (
                 self._connected["market"]
                 and self._connected["public"]
                 and mark is not None
                 and book is not None
                 and session is not None
-                and self._depth[normalized].synchronized
+                and depth["ready"]
+                and depth_coherent
             )
             return {
                 "symbol": normalized,
                 "ready": ready,
+                "depth_coherent": depth_coherent,
                 "connected": dict(self._connected),
                 "mark": dict(mark) if mark else None,
                 "book": dict(book) if book else None,
-                "depth": self._depth[normalized].snapshot(limit=20),
+                "depth": depth,
                 "session": dict(session) if session else None,
                 "automatic_trading_allowed": False,
                 "paper_only": True,
