@@ -1,7 +1,7 @@
 import pytest
 
 from backend.backtest.pattern_oos_validation import evaluate_pattern_walk_forward
-from backend.market_data.research_event_sources import normalize_official_event
+from backend.market_data.research_event_sources import (\n    normalize_official_event, to_market_event_filter_payload,\n)
 from backend.backtest.independent_flow_research import evaluate_feature_forward_returns
 
 
@@ -41,7 +41,7 @@ def test_official_event_source_checks_domain_and_calibrates_window():
     assert event["source_trust"] == 1.0
     assert event["impact_start_ms"] == 6_400_000
     assert event["impact_end_ms"] == 17_200_000
-    assert event["requires_human_review"] is True
+    assert event["requires_human_review"] is True\n    risk_event = to_market_event_filter_payload(event)\n    assert risk_event["severity"] == "medium"\n    assert risk_event["event_type"] == "macro"
 
 
 def test_official_event_rejects_domain_spoofing():
