@@ -123,9 +123,9 @@ def build_synchronized_funding_dataset(
     if (
         isinstance(max_spot_price_age_ms, bool)
         or not isinstance(max_spot_price_age_ms, int)
-        or not 0 <= max_spot_price_age_ms <= 60_000
+        or not 1 <= max_spot_price_age_ms <= 60_000
     ):
-        raise ValueError("max_spot_price_age_ms必须在0到60000之间")
+        raise ValueError("max_spot_price_age_ms必须在1到60000之间")
     if (
         isinstance(max_borrow_rate_age_ms, bool)
         or not isinstance(max_borrow_rate_age_ms, int)
