@@ -117,7 +117,7 @@ def analyze_triangle_breakout(
     lower_norm = lower_slope / atr
     if (
         contraction < min_contraction
-        or upper_slope <= lower_slope
+        or upper_slope >= lower_slope
         or abs(upper_norm) > max_boundary_slope_atr
         or abs(lower_norm) > max_boundary_slope_atr
     ):
