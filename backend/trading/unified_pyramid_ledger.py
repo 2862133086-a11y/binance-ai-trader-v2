@@ -454,15 +454,17 @@ class UnifiedPortfolioPyramidLedger:
             rate = rates[currency]
             balance = float(Decimal(row["balance"]))
             reserved = float(Decimal(row["reserved"]))
-            mapped = db.execute(
-                """SELECT COALESCE(SUM(r.remaining),0) AS amount
+            mapped_rows = db.execute(
+                """SELECT r.remaining
                    FROM portfolio_risk_position_reservations p
                    JOIN portfolio_risk_positions x USING(position_id)
                    JOIN portfolio_reservations r USING(reservation_id)
                    WHERE x.status='open' AND r.status='open' AND r.currency=?""",
                 (currency,),
-            ).fetchone()["amount"]
-            mapped_reserved = float(Decimal(str(mapped)))
+            ).fetchall()
+            mapped_reserved = float(sum(
+                (Decimal(row["remaining"]) for row in mapped_rows), Decimal("0")
+            ))
             if mapped_reserved > reserved + 1e-8:
                 raise ValueError("registered_position_reservations_exceed_cash_reserve")
             cash_base += balance * rate
