@@ -1,3 +1,4 @@
+import sqlite3
 from decimal import Decimal
 
 import pytest
@@ -404,6 +405,15 @@ def test_atomic_full_close_books_both_legs_cash_flows_and_releases_reserve(tmp_p
     assert recovered_pair["closure"]["event_id"] == "close-pair-event-final"
     assert len(recovered_pair["closure"]["cash_flows"]) == 4
     assert bridge.ledger.audit_integrity()["status"] == "healthy"
+    with sqlite3.connect(tmp_path / "unified.sqlite3") as db:
+        with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+            db.execute(
+                "UPDATE portfolio_arbitrage_closures SET spot_closed_notional='1' WHERE pair_id='close-pair'"
+            )
+        with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+            db.execute(
+                "DELETE FROM portfolio_arbitrage_closures WHERE pair_id='close-pair'"
+            )
 
     replay = bridge.close_pair(
         event_id="close-pair-event-final",
