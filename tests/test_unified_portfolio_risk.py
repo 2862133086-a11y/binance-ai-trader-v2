@@ -105,7 +105,7 @@ def test_altcoin_gets_stricter_exposure_and_stop_risk_limits():
     result = manager.evaluate(
         [position(
             "crypto", "DOGEUSDT", is_altcoin=True,
-            notional_base=10, stop_risk_base=0.6,
+            notional_base=70, stop_risk_base=0.6,
         )],
         account_equity=100, available_buying_power_base=100,
     )
