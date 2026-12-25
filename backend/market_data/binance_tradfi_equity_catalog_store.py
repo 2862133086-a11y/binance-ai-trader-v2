@@ -121,7 +121,14 @@ class TradFiCatalogStore:
                 for symbol in sorted(set(prior) | set(symbols)):
                     old, new = prior.get(symbol), symbols.get(symbol)
                     if old is None:
-                        kind = "ADDED"
+                        last_audit = db.execute(
+                            "SELECT change_type FROM tradfi_catalog_audit "
+                            "WHERE symbol=? ORDER BY version DESC,audit_id DESC LIMIT 1",
+                            (symbol,),
+                        ).fetchone()
+                        kind = "RESTORED" if (
+                            last_audit is not None and last_audit["change_type"] == "MISSING"
+                        ) else "ADDED"
                     elif new is None:
                         kind = "MISSING"
                     elif old == new:
@@ -130,8 +137,6 @@ class TradFiCatalogStore:
                         kind = "PAUSED_OR_NONTRADING"
                     elif old.get("status") != "TRADING" and new.get("status") == "TRADING":
                         kind = "RESUMED"
-                    elif old.get("status") == "MISSING" and new.get("status") == "TRADING":
-                        kind = "RESTORED"
                     else:
                         kind = "UPDATED"
                     changes.append((symbol, kind, old, new))
