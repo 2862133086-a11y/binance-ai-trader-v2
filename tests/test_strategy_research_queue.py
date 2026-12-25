@@ -141,12 +141,14 @@ def test_human_approval_claim_and_completion_never_promote_or_deploy(tmp_path):
     assert approved["approved_by"] == "human-reviewer"
     claimed = queue.claim_next(worker_id="backtest-worker", now=201)
     assert claimed["job_id"] == job_id
+    assert len(claimed["lease_token"]) >= 32
     assert claimed["status"] == "running"
     assert claimed["attempts"] == 1
 
     result = queue.complete(
         job_id,
         worker_id="backtest-worker",
+        lease_token=claimed["lease_token"],
         completed_at=202,
         result={
             "strategy_id": "trend",
@@ -175,20 +177,25 @@ def test_worker_lease_expiry_reclaims_job_and_blocks_stale_worker(tmp_path):
     job_id = enqueue(queue)
     registry, dataset_store, version, digest = make_approval_stores(tmp_path)
     approve(queue, job_id, (registry, dataset_store, version), digest)
-    queue.claim_next(worker_id="worker-a", now=201, lease_seconds=30)
+    first_claim = queue.claim_next(
+        worker_id="worker-a", now=201, lease_seconds=30,
+    )
 
     with pytest.raises(ValueError, match="有效租约"):
         queue.fail(
-            job_id, worker_id="worker-a", reason="late worker",
-            failed_at=231,
+            job_id, worker_id="worker-a",
+            lease_token=first_claim["lease_token"],
+            reason="late worker", failed_at=231,
         )
 
     reclaimed = queue.claim_next(worker_id="worker-b", now=231, lease_seconds=30)
     assert reclaimed["worker_id"] == "worker-b"
+    assert reclaimed["lease_token"] != first_claim["lease_token"]
     assert reclaimed["attempts"] == 2
     failed = queue.fail(
-        job_id, worker_id="worker-b", reason="backtest process failed",
-        failed_at=232,
+        job_id, worker_id="worker-b",
+        lease_token=reclaimed["lease_token"],
+        reason="backtest process failed", failed_at=232,
     )
     assert failed["status"] == "failed"
     retried = queue.retry_failed(
@@ -235,12 +242,13 @@ def test_rejects_completed_result_for_different_dataset_or_auto_promotion(tmp_pa
     job_id = enqueue(queue)
     registry, dataset_store, version, digest = make_approval_stores(tmp_path)
     approve(queue, job_id, (registry, dataset_store, version), digest)
-    queue.claim_next(worker_id="worker", now=201)
+    claimed = queue.claim_next(worker_id="worker", now=201)
 
     with pytest.raises(ValueError, match="数据集哈希"):
         queue.complete(
             job_id,
             worker_id="worker",
+            lease_token=claimed["lease_token"],
             completed_at=202,
             result={
                 "strategy_id": "trend",
@@ -258,6 +266,7 @@ def test_rejects_completed_result_for_different_dataset_or_auto_promotion(tmp_pa
         queue.complete(
             job_id,
             worker_id="worker",
+            lease_token=claimed["lease_token"],
             completed_at=202,
             result={
                 "strategy_id": "trend",
