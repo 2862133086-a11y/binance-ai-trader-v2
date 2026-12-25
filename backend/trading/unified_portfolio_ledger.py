@@ -1162,6 +1162,7 @@ class UnifiedPaperPortfolioLedger:
         reference_id: str,
         order_id: str | None = None,
         position_id: str | None = None,
+        pair_id: str | None = None,
     ) -> dict:
         """Apply an audited funding, fee, or realized-PnL cash flow exactly once.
 
@@ -1182,6 +1183,7 @@ class UnifiedPaperPortfolioLedger:
         reference_id = reference_id.strip()
         order_id = _optional_reference(order_id, "order_id")
         position_id = _optional_reference(position_id, "position_id")
+        pair_id = _optional_reference(pair_id, "pair_id")
         request_payload = {
             "asset_class": asset_class,
             "currency": currency,
@@ -1195,7 +1197,13 @@ class UnifiedPaperPortfolioLedger:
             request_payload["order_id"] = order_id
         if position_id is not None:
             request_payload["position_id"] = position_id
+        if pair_id is not None:
+            request_payload["pair_id"] = pair_id
         with self._transaction() as db:
+            if pair_id is not None and db.execute(
+                "SELECT 1 FROM portfolio_arbitrage_pairs WHERE pair_id=?", (pair_id,)
+            ).fetchone() is None:
+                raise ValueError("cash flow references an unknown arbitrage pair")
             if self._existing_event_matches(db, event_id, request_payload):
                 return {"status": "duplicate", "event_id": event_id, "paper_only": True}
             balance, reserved = self._cash_row(db, currency)
@@ -1407,7 +1415,7 @@ class UnifiedPaperPortfolioLedger:
                     reference_id = payload.get("reference_id")
                     if not isinstance(reference_id, str) or not reference_id.strip() or len(reference_id) > 128:
                         raise ValueError("invalid reference")
-                    for field_name in ("order_id", "position_id", "reservation_id"):
+                    for field_name in ("order_id", "position_id", "reservation_id", "pair_id"):
                         if field_name in payload:
                             reference = payload[field_name]
                             if not isinstance(reference, str) or not reference.strip() or len(reference) > 128:
