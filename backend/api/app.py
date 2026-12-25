@@ -146,9 +146,9 @@ def create_app(
             if operator_secret in seen_operator_secrets:
                 raise ValueError("不同操作员必须使用不同密钥")
             if any(hmac.compare_digest(operator_secret, key) for key in expected_api_keys):
-                raise ValueError("操作员密钥不能与PAPER_API_KEYS相同")
+                raise ValueError("操作员密钥不能与PAPER_API_KEY相同（包括PAPER_API_KEYS密钥环）")
             if any(hmac.compare_digest(operator_secret, key) for key in expected_admin_keys):
-                raise ValueError("操作员密钥不能与PAPER_ADMIN_KEYS相同")
+                raise ValueError("操作员密钥不能与PAPER_ADMIN_KEY相同（包括PAPER_ADMIN_KEYS密钥环）")
             seen_operator_secrets.add(operator_secret)
         # Snapshot credentials at app construction; caller mutation must not
         # silently add, remove, or reassign audited operator identities.
