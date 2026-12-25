@@ -36,3 +36,34 @@ def test_directional_metrics_are_separate_from_large_move_event_metrics():
     assert directional["labeled_future_direction_count"] == 3
     assert directional["confusion"] == {"tp": 1, "fp": 1, "fn": 2}
     assert result["candidate_positive_net_r_rate"] == round(1 / 3, 8)
+
+
+def test_walk_forward_keeps_direction_labels_for_oos_metrics():
+    from backend.backtest.pattern_oos_validation import evaluate_pattern_walk_forward
+
+    rows = []
+    for index in range(28):
+        candidate = index in {21, 22, 23}
+        predicted = {21: "up", 22: "down", 23: "up"}.get(index)
+        future = {21: "up", 22: "up", 23: "neutral", 24: "down", 27: "up"}.get(
+            index, "neutral"
+        )
+        rows.append({
+            "timestamp_ms": index * 60_000,
+            "candidate": candidate,
+            "actual_positive": index in {21, 22, 24, 27},
+            "false_breakout": index == 22,
+            "realized_r": 1.0 if index == 21 else -1.0 if index == 22 else 0.2,
+            "regime": "trend_up_low_vol",
+            "predicted_direction": predicted,
+            "future_direction": future,
+        })
+
+    result = evaluate_pattern_walk_forward(
+        rows, pattern="bull_flag", min_train=20, test_size=5, embargo_bars=1
+    )
+    directional = result["metrics"]["directional_metrics"]
+    assert result["fold_count"] == 2
+    assert directional["directional_precision"] == 0.5
+    assert directional["directional_recall"] == 0.25
+    assert directional["confusion"] == {"tp": 1, "fp": 1, "fn": 3}
