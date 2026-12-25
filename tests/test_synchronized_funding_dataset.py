@@ -4,6 +4,8 @@ import sqlite3
 
 import pytest
 
+from backend.market_data.archive_activity_guard import retention_guard
+
 from backend.market_data.funding_arbitrage_history_store import (
     FundingArbitrageHistoryStore,
 )
@@ -212,10 +214,7 @@ def test_dataset_builder_holds_activity_lease_during_archive_reads(tmp_path):
 
     def guarded_query(*args, **kwargs):
         with pytest.raises(RuntimeError, match="活动回测/研究任务"):
-            with __import__(
-                "backend.market_data.archive_activity_guard",
-                fromlist=["retention_guard"],
-            ).retention_guard(coordination_db):
+            with retention_guard(coordination_db):
                 pass
         checked.append(True)
         return original_query(*args, **kwargs)
