@@ -60,6 +60,9 @@ def fetch_agg_trade_history(
             "status": "empty", "symbol": symbol, "events": [],
             "pages": pages, "next_from_id": cursor,
             "source": "binance_public_aggTrade",
+            "id_gap_count": 0,
+            "id_sequence_contiguous": True,
+            "history_lookback_limit_hours": 48,
         }
     # 跨页再次统一校验，确保没有因分页边界漏检。
     validated = validate_agg_trade_batch(
@@ -93,4 +96,5 @@ def fetch_agg_trade_history(
             right["trade_id"] == left["trade_id"] + 1
             for left, right in zip(validated, validated[1:])
         ),
+        "history_lookback_limit_hours": 48,
     }
