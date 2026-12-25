@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import re
 from datetime import datetime, timezone
-from email.utils import parsedate_to_datetime
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
-from backend.market_data.research_event_sources import (\n    normalize_official_event,\n    to_market_event_filter_payload,\n)
+from backend.market_data.research_event_sources import (
+    normalize_official_event,
+    to_market_event_filter_payload,
+)
 
 FED_URL = "https://www.federalreserve.gov/json/calendar.json"
 BLS_URL = "https://www.bls.gov/schedule/news_release/bls.ics"
@@ -32,7 +34,8 @@ _HIGH_IMPACT = re.compile(
 
 
 def _unescape_ics(value):
-    return (value.replace("\\n", " ").replace("\\N", " ")
+    return (value.replace("\
+", " ").replace("\\N", " ")
             .replace("\\,", ",").replace("\\;", ";").replace("\\\\", "\\"))
 
 
@@ -55,7 +58,8 @@ def _parse_ics_datetime(value, params):
 def parse_ics_events(text, *, source_id, fetched_at_ms):
     if source_id not in {"bls", "bea"} or not isinstance(text, str):
         raise ValueError("unsupported ICS source")
-    unfolded = re.sub(r"\r?\n[ \t]", "", text)
+    unfolded = re.sub(r"\r?
+[ \t]", "", text)
     blocks = re.findall(r"BEGIN:VEVENT\s*(.*?)\s*END:VEVENT", unfolded, re.S)
     events = []
     for block in blocks:
