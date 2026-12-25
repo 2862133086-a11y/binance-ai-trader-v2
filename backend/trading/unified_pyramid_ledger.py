@@ -80,7 +80,7 @@ class UnifiedPortfolioPyramidLedger:
                 END;
                 CREATE TABLE IF NOT EXISTS portfolio_risk_position_reservations (
                     position_id TEXT PRIMARY KEY REFERENCES portfolio_risk_positions(position_id),
-                    reservation_id TEXT NOT NULL UNIQUE
+                    reservation_id TEXT NOT NULL UNIQUE REFERENCES portfolio_reservations(reservation_id)
                 );
                 CREATE TABLE IF NOT EXISTS portfolio_trend_pyramid_state (
                     position_id TEXT PRIMARY KEY REFERENCES portfolio_risk_positions(position_id),
