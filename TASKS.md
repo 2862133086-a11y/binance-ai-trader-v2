@@ -605,3 +605,13 @@
 - 主要提交：f8b86d3、bd8f998、6e718f8、370149f、044805a、7d1733c、94e3dc1、e50699c、9baa412、56df4c1、851ba75、59f27d4、a590ade、00e28d8、4498544、3cd57d7、54aa67b、7ed4ca1、8a691f6、5920ef7、aaff2f4、b0e2b07、79ba427、0b4eaba、89d67c9、e6d9b2a、5ebcd8c、05de13b、1bf99a9、9728e5a、9c5ffd1、1f89630。
 - 本批代码和 systemd 配置仍待 GitHub Actions 最终结果；未部署、未运行真实 API 采集、未核验地区资格，股票永续模拟开仓继续禁止。
 - 官方文档入口：USD-M REST Market Data https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/market-data；USD-M WebSocket Market Streams https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/ws-streams/market。
+
+
+### 2026-12-25 — TradFi 数据链补充
+- 目录快照现在保存完整 TRADIFI_PERPETUAL universe，包括非个股/未分类产品，以免底层分类值变化时被误判为下架；仅 STOCK 且具备非空 subtype 的记录进入候选集，仍标记为未经实时响应验证。
+- 市场时段守卫新增官方 WS EquityUpdate 和 REST tradingSchedule 的独立规范化函数；缺失/重叠 session 区间拒绝估值与开仓。
+- 资金费风险模型支持官方 fundingRate 历史响应的 Regular 与 Special 事件，按每笔 markPrice 和 fundingRate 计算方向现金流；特殊资金费不再与常规费率混为一项。
+- 统一组合风险管理器兼容旧 us_equity 记录并接受规范资产类别 us_equity_perp。
+- 补充测试覆盖完整目录快照、未知分类保留、显式结算币种缺失阻断、官方时段 REST/WS payload、Regular/Special 资金费事件、股票永续风险资产类别。
+- 新提交：fb19a75、aaff2f4、5ebcd8c、05de13b、1bf99a9、9728e5a、9c5ffd1、1f89630、840cf64、a979797、a71806d、d172e7b。
+- 最新测试 CI run 51790138745 已触发，当前 queued；不得提前报告通过。目录定时器未部署，真实个股分类值和账户资格仍待外部证据。
