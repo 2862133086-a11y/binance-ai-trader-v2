@@ -17,6 +17,10 @@ import websocket
 from backend.market_data.binance_tradfi_market_guard import (
     normalize_trading_session_ws,
 )
+from backend.market_data.binance_local_order_book import (
+    LocalUsdMOrderBook,
+    fetch_usdm_depth_snapshot,
+)
 
 
 BASE_WS_URL = "wss://fstream.binance.com"
@@ -74,6 +78,7 @@ def build_tradfi_stream_plan(symbols: list[str]) -> dict:
         lower = symbol.lower()
         market_streams.append(f"{lower}@markPrice@1s")
         public_streams.append(f"{lower}@bookTicker")
+        public_streams.append(f"{lower}@depth@100ms")
     return {
         "market": {
             "url": BASE_WS_URL + MARKET_WS_PATH,
@@ -153,6 +158,9 @@ class TradFiMarketDataState:
         self._connected = {"market": False, "public": False}
         self._mark: dict[str, dict] = {}
         self._book: dict[str, dict] = {}
+        self._depth = {
+            symbol: LocalUsdMOrderBook(symbol) for symbol in self.symbols
+        }
         self._session: dict | None = None
 
     def set_connected(self, channel: str, connected: bool) -> None:
@@ -166,6 +174,9 @@ class TradFiMarketDataState:
                     self._session = None
                 else:
                     self._book.clear()
+                    self._depth = {
+                        symbol: LocalUsdMOrderBook(symbol) for symbol in self.symbols
+                    }
 
     def ingest_mark_price(self, payload: dict) -> bool:
         item = normalize_mark_price_event(payload, allowed_symbols=set(self.symbols))
@@ -184,6 +195,22 @@ class TradFiMarketDataState:
                 return False
             self._book[item["symbol"]] = item
             return True
+
+    def ingest_depth_event(self, payload: dict) -> bool:
+        if not isinstance(payload, dict):
+            raise ValueError("depth payload must be an object")
+        symbol = payload.get("s")
+        if symbol not in self.symbols:
+            raise ValueError("depth symbol is not in the verified subscription allowlist")
+        with self._lock:
+            return self._depth[symbol].buffer_event(payload)
+
+    def apply_depth_snapshot(self, symbol: str, snapshot: dict) -> bool:
+        normalized = _symbol(symbol)
+        if normalized not in self.symbols:
+            raise ValueError("depth symbol is not in the verified subscription allowlist")
+        with self._lock:
+            return self._depth[normalized].apply_snapshot(snapshot)
 
     def ingest_trading_session(self, payload: dict) -> bool:
         item = normalize_trading_session_ws(payload)
@@ -207,6 +234,7 @@ class TradFiMarketDataState:
                 and mark is not None
                 and book is not None
                 and session is not None
+                and self._depth[normalized].synchronized
             )
             return {
                 "symbol": normalized,
@@ -214,6 +242,7 @@ class TradFiMarketDataState:
                 "connected": dict(self._connected),
                 "mark": dict(mark) if mark else None,
                 "book": dict(book) if book else None,
+                "depth": self._depth[normalized].snapshot(limit=20),
                 "session": dict(session) if session else None,
                 "automatic_trading_allowed": False,
                 "paper_only": True,
@@ -230,7 +259,8 @@ class TradFiWebSocketRuntime:
 
     def __init__(
         self, symbols: list[str], *, on_update=None,
-        websocket_app_factory=None, max_retry_delay: int = 30,
+        websocket_app_factory=None, depth_snapshot_fetcher=None,
+        max_retry_delay: int = 30,
     ):
         self.plan = build_tradfi_stream_plan(symbols)
         self.state = TradFiMarketDataState(self.plan["symbols"])
@@ -242,13 +272,18 @@ class TradFiWebSocketRuntime:
             or max_retry_delay < 1
         ):
             raise ValueError("max_retry_delay must be a positive integer")
+        if depth_snapshot_fetcher is not None and not callable(depth_snapshot_fetcher):
+            raise ValueError("depth_snapshot_fetcher must be callable")
         self.on_update = on_update
         self._factory = websocket_app_factory or websocket.WebSocketApp
+        self._depth_snapshot_fetcher = depth_snapshot_fetcher or fetch_usdm_depth_snapshot
         self.max_retry_delay = max_retry_delay
         self._stop_event = threading.Event()
         self._lock = threading.RLock()
         self._apps = {}
         self._threads = {}
+        self._depth_syncing = set()
+        self._depth_threads = set()
         self._started = False
 
     def _url(self, channel: str) -> str:
@@ -281,6 +316,11 @@ class TradFiWebSocketRuntime:
             elif channel == "public" and event_type == "bookTicker":
                 accepted = self.state.ingest_book_ticker(data)
                 symbols = [data.get("s")]
+            elif channel == "public" and event_type == "depthUpdate":
+                accepted = self.state.ingest_depth_event(data)
+                symbols = [data.get("s")]
+                if not self.state.snapshot(data.get("s"))["depth"]["ready"]:
+                    self._schedule_depth_sync(data.get("s"))
             else:
                 return False
         except (TypeError, ValueError):
@@ -297,6 +337,47 @@ class TradFiWebSocketRuntime:
                         # User callbacks must not terminate the feed worker.
                         continue
         return True
+
+    def _schedule_depth_sync(self, symbol: str) -> None:
+        if symbol not in self.state.symbols or self._stop_event.is_set():
+            return
+        with self._lock:
+            if symbol in self._depth_syncing:
+                return
+            self._depth_syncing.add(symbol)
+
+        def worker():
+            try:
+                for attempt in range(3):
+                    if self._stop_event.is_set():
+                        break
+                    try:
+                        snapshot = self._depth_snapshot_fetcher(symbol)
+                        if self.state.apply_depth_snapshot(symbol, snapshot):
+                            if self.on_update is not None:
+                                try:
+                                    self.on_update(self.state.snapshot(symbol))
+                                except Exception:
+                                    pass
+                            break
+                    except Exception:
+                        # A failed public snapshot leaves depth unavailable.
+                        pass
+                    if self._stop_event.wait(0.25 * (attempt + 1)):
+                        break
+            finally:
+                with self._lock:
+                    self._depth_syncing.discard(symbol)
+                    self._depth_threads.discard(threading.current_thread())
+
+        thread = threading.Thread(
+            target=worker,
+            name=f"tradfi-depth-sync-{symbol.lower()}",
+            daemon=True,
+        )
+        with self._lock:
+            self._depth_threads.add(thread)
+        thread.start()
 
     def _run_channel(self, channel: str) -> None:
         delay = 1
@@ -360,6 +441,7 @@ class TradFiWebSocketRuntime:
         with self._lock:
             apps = list(self._apps.values())
             threads = list(self._threads.values())
+            depth_threads = list(self._depth_threads)
         for app in apps:
             try:
                 app.close()
@@ -368,9 +450,14 @@ class TradFiWebSocketRuntime:
         for thread in threads:
             if thread is not threading.current_thread():
                 thread.join(timeout=join_timeout)
+        for thread in depth_threads:
+            if thread is not threading.current_thread():
+                thread.join(timeout=join_timeout)
         with self._lock:
             self._apps.clear()
             self._threads.clear()
+            self._depth_threads.clear()
+            self._depth_syncing.clear()
             self._started = False
         for channel in ("market", "public"):
             self.state.set_connected(channel, False)
