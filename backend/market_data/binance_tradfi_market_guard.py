@@ -39,12 +39,16 @@ def normalize_trading_session_ws(payload: dict) -> dict:
     session_type = payload.get("S")
     if session_type not in US_EQUITY_SESSIONS:
         raise ValueError("unknown U.S. equity session")
+    session_start = _timestamp(payload.get("t"), "t")
+    session_end = _timestamp(payload.get("T"), "T")
+    if session_end <= session_start:
+        raise ValueError("trading session end must be after its start")
     return {
         "source": "binance_usdm_trading_session_ws",
         "e": "EquityUpdate",
         "E": event_time,
-        "t": _timestamp(payload.get("t"), "t"),
-        "T": _timestamp(payload.get("T"), "T"),
+        "t": session_start,
+        "T": session_end,
         "S": session_type,
     }
 
