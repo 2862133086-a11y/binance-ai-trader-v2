@@ -43,6 +43,7 @@ def analyze_aggressive_order_flow(events, *, symbol=None, price_change_pct=None,
         return {"status": "error", "reason": "price_change_pct无效"}
     normalized_symbol = symbol.strip().upper() if symbol is not None else None
     previous_id = previous_timestamp = None
+    observed_symbol = None
     buy_notional = Decimal("0")
     sell_notional = Decimal("0")
     try:
@@ -61,6 +62,11 @@ def analyze_aggressive_order_flow(events, *, symbol=None, price_change_pct=None,
                         or isinstance(timestamp, bool) or not isinstance(timestamp, int) or timestamp <= 0
                         or not isinstance(buyer_is_maker, bool)):
                     raise ValueError(f"第{index + 1}条成交记录字段无效或交易对不一致")
+                current_symbol = event_symbol.strip().upper()
+                if observed_symbol is None:
+                    observed_symbol = current_symbol
+                elif current_symbol != observed_symbol:
+                    raise ValueError("订单流分析不能混合多个交易对")
                 if previous_id is not None and trade_id <= previous_id:
                     raise ValueError("成交ID必须严格递增且不能重复")
                 if previous_timestamp is not None and timestamp < previous_timestamp:
@@ -103,7 +109,7 @@ def analyze_aggressive_order_flow(events, *, symbol=None, price_change_pct=None,
     elif price_change_pct is not None and pressure == "aggressive_sell_pressure" and price_change_pct >= 0:
         absorption = "sell_pressure_absorbed_or_bid_support"
     return {
-        "status": "success", "symbol": normalized_symbol or events[0]["symbol"].strip().upper(),
+        "status": "success", "symbol": normalized_symbol or observed_symbol,
         "trade_event_count": len(events), "buy_aggressor_notional": buy_value,
         "sell_aggressor_notional": sell_value, "total_notional": total_value,
         "buy_aggressor_share": buy_share_value, "sell_aggressor_share": sell_share_value,
