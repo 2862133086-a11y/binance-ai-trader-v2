@@ -190,7 +190,7 @@ def test_public_contract_info_uses_next_bracket_at_exact_boundary():
 
 
 @pytest.mark.parametrize("changes,notional,now,age", [
-    ({"ct": "PERPETUAL"}, 1000, 1800000000100, 5000),
+    ({"ct": "CURRENT_QUARTER"}, 1000, 1800000000100, 5000),
     ({"cs": "PAUSED"}, 1000, 1800000000100, 5000),
     ({"bks": []}, 1000, 1800000000100, 5000),
     ({}, 1000, 1800000010000, 5000),
