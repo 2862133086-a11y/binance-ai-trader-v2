@@ -377,7 +377,7 @@ class UnifiedPortfolioPyramidLedger:
             all_positions.sort(key=lambda item: (item["asset_class"], item["symbol"], item["side"]))
             risk_result = self.risk_manager.evaluate(
                 all_positions, equity,
-                available_buying_power_base=float((available - fee_decimal) * float(risk["quote_to_base_rate"])),
+                available_buying_power_base=float((available - fee_decimal) * Decimal(str(risk["quote_to_base_rate"]))),
             )
             if not risk_result["allowed"]:
                 return {"status": "blocked", "reason": "unified_portfolio_risk_blocked",
