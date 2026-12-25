@@ -936,11 +936,33 @@ class PaperTradingService:
                 }
 
             received_at_ms = int(time.time() * 1000)
-            spot_timestamp_ms = spot_quote.get(
+
+            def normalize_source_timestamp_ms(value):
+                # The cross-source guard requires exchange/source event time.
+                # Never substitute local receipt time for a missing source timestamp.
+                if (
+                    isinstance(value, bool)
+                    or not isinstance(value, (int, float))
+                ):
+                    return None
+                try:
+                    numeric = float(value)
+                except (TypeError, ValueError, OverflowError):
+                    return None
+                if not math.isfinite(numeric) or numeric <= 0:
+                    return None
+                # Match MarketDataMonitor's documented epoch seconds/ms boundary.
+                if numeric <= 100_000_000_000:
+                    numeric *= 1000
+                if not math.isfinite(numeric):
+                    return None
+                return int(round(numeric))
+
+            spot_timestamp_raw = spot_quote.get(
                 "timestamp_ms",
-                spot_quote.get("timestamp", received_at_ms),
+                spot_quote.get("timestamp"),
             )
-            perpetual_timestamp_ms = quote.get(
+            perpetual_timestamp_raw = quote.get(
                 "timestamp_ms",
                 quote.get("timestamp"),
             )
@@ -948,12 +970,16 @@ class PaperTradingService:
                 {
                     "symbol": symbol,
                     "price": spot_quote.get("price"),
-                    "timestamp_ms": spot_timestamp_ms,
+                    "timestamp_ms": normalize_source_timestamp_ms(
+                        spot_timestamp_raw
+                    ),
                 },
                 {
                     "symbol": symbol,
                     "price": quote.get("price"),
-                    "timestamp_ms": perpetual_timestamp_ms,
+                    "timestamp_ms": normalize_source_timestamp_ms(
+                        perpetual_timestamp_raw
+                    ),
                 },
                 now_ms=received_at_ms,
             )
