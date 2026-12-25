@@ -8,6 +8,7 @@ from backend.ai.router import ResearchProviderChain
 from backend.ai.research_worker import ResearchWorker
 from backend.ai.task_queue import ResearchTaskQueue
 from backend.ai.usage_budget import AIUsageBudget
+from backend.market_data.latency_metrics import LatencyMetrics
 
 
 @dataclass
@@ -58,7 +59,7 @@ def result(provider="openai"):
     }
 
 
-def setup(tmp_path, provider, price_table=None):
+def setup(tmp_path, provider, price_table=None, latency_metrics=None):
     queue = ResearchTaskQueue(str(tmp_path / "queue.sqlite3"))
     budget = AIUsageBudget(str(tmp_path / "budget.sqlite3"))
     worker = ResearchWorker(
@@ -67,6 +68,7 @@ def setup(tmp_path, provider, price_table=None):
         provider=provider,
         worker_id="test-worker",
         monthly_budget_usd="1.00",
+        latency_metrics=latency_metrics,
         price_table=price_table if price_table is not None else {
             "openai": {"openai-test": {
                 "input_per_million_usd": "1",
@@ -199,3 +201,37 @@ def test_worker_reserves_and_settles_kimi_cost(tmp_path):
     usage = budget.monthly_usage()
     assert usage["actual_micros"] > 0
     assert usage["reserved_micros"] == 0
+
+
+
+def test_worker_records_end_to_end_ai_latency_by_actual_provider(tmp_path):
+    metrics = LatencyMetrics()
+    provider = FakeProvider("openai", OpenAIConfig(), result=result())
+    queue, budget, worker = setup(tmp_path, provider, latency_metrics=metrics)
+    enqueue(queue, task_id="latency-task")
+    outcome = worker.run_once(now=101)
+    assert outcome["status"] == "completed"
+    snapshot = metrics.snapshot()
+    record = snapshot["ai_request_latency"]["openai:openai-test"]
+    assert record["count"] == 1
+    assert record["statuses"] == {"success": 1}
+    assert record["p50_ms"] >= 0
+    assert snapshot["trading_authorized"] is False
+
+
+def test_worker_records_failover_latency_under_backup_provider(tmp_path):
+    metrics = LatencyMetrics()
+    primary = FakeProvider(
+        "openai", OpenAIConfig(),
+        error=AIProviderError("temporary", retryable=True),
+    )
+    backup = FakeProvider("deepseek", DeepSeekConfig(), result=result("deepseek"))
+    queue, budget, worker = setup(
+        tmp_path, ResearchProviderChain(primary, backup), latency_metrics=metrics
+    )
+    enqueue(queue, task_id="fallback-latency-task")
+    outcome = worker.run_once(now=101)
+    assert outcome["status"] == "completed"
+    record = metrics.snapshot()["ai_request_latency"]["deepseek:deepseek-test"]
+    assert record["count"] == 1
+    assert record["statuses"] == {"fallback": 1}
