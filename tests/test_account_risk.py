@@ -249,3 +249,16 @@ def test_equity_tracking_state_round_trips_and_legacy_state_is_supported():
         "halt_reason": None,
     })
     assert legacy.equity_tracking_enabled is False
+
+
+def test_legacy_open_position_without_equity_baseline_blocks_new_entries():
+    manager = AccountRiskManager()
+    now = datetime(2026, 12, 24, 10, tzinfo=timezone.utc)
+    manager.can_open(200, now=now)
+
+    state = manager.record_equity(
+        190, now=now + timedelta(minutes=1), has_open_position=True,
+    )
+    assert state["daily_attribution_complete"] is False
+    assert state["halted"] is True
+    assert "首次启用权益盯市" in state["reason"]
