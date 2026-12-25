@@ -605,6 +605,17 @@ def test_paper_order_account_and_pyramid_fill_share_one_sqlite_transaction(tmp_p
     assert store.load_account_snapshot("paper-main")["version"] == 2
     assert pyramid.get_position("btc-position")["version"] == 1
     assert ledger.snapshot()["cash"]["USDT"]["balance"] == "199.99"
+    conflicting_fill = dict(unified_fill, accrued_costs_quote=0.02)
+    with pytest.raises(ValueError, match="不同账户增量成交内容"):
+        store.commit_account_partial_fill(
+            "paper-main",
+            {"balance": 199.99, "position": {"position_id": "btc-position",
+             "entry_order_id": "pyramid-order", "quantity": 1.1}, "history": []},
+            expected_account_version=1, order_id="pyramid-order",
+            expected_order_version=1, fill_quantity=0.1, fill_price=110,
+            event_id="paper-pyramid-fill", event_time=3,
+            unified_pyramid_ledger=pyramid, unified_pyramid_fill=conflicting_fill,
+        )
 
 
 def test_failed_pyramid_risk_check_rolls_back_paper_order_and_account_fill(tmp_path):
