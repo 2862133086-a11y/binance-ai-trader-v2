@@ -148,3 +148,26 @@ def test_shared_buying_power_blocks_overcommitted_margin():
         [leveraged], account_equity=100, available_buying_power_base=20,
     )
     assert "insufficient_buying_power" in result["breaches"]
+
+def test_equity_leverage_above_conservative_cap_is_blocked():
+    manager = UnifiedPortfolioRiskManager(
+        UnifiedPortfolioRiskLimits(
+            max_total_gross_exposure_fraction=1.0,
+            max_equity_gross_exposure_fraction=1.0,
+            max_total_stop_risk_fraction=0.02,
+            max_equity_stop_risk_fraction=0.02,
+            max_equity_leverage=2.0,
+        )
+    )
+    leveraged = position(
+        "us_equity", "SPY", notional_base=60, margin_required_base=20,
+        stop_risk_base=1, gap_stress_loss_base=0.5,
+        margin_model_ready=True, gap_stress_tested=True,
+        liquidity_ok=True, margin_coverage_ok=True,
+    )
+    result = manager.evaluate(
+        [leveraged], account_equity=100, available_buying_power_base=100
+    )
+    assert "equity_leverage_limit:us_equity:SPY" in result["breaches"]
+    assert result["allowed"] is False
+
