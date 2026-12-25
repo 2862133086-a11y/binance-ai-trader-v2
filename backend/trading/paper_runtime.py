@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Mapping, Sequence
 
 from backend.market_data.binance_depth_websocket import BinanceFuturesDepthWebSocket
+from backend.market_data.latency_metrics import LatencyMetrics
 from backend.security.redaction import install_secret_redaction
 from backend.security.runtime_mode import enforce_paper_only_mode
 from backend.trading.paper_order_state import PaperOrderStateStore
@@ -219,6 +220,7 @@ class PaperTradingRuntime:
         service=None,
         depth_websocket=None,
         ticker_websocket=None,
+        latency_metrics: LatencyMetrics | None = None,
         stop_event: threading.Event | None = None,
         logger: logging.Logger | None = None,
     ):
@@ -227,10 +229,15 @@ class PaperTradingRuntime:
         self.config = config
         self.stop_event = stop_event or threading.Event()
         self.logger = logger or LOGGER
+        if latency_metrics is not None and not isinstance(latency_metrics, LatencyMetrics):
+            raise ValueError("latency_metrics必须是LatencyMetrics实例")
+        self.latency_metrics = latency_metrics or LatencyMetrics()
 
         self.depth_websocket = depth_websocket or BinanceFuturesDepthWebSocket(
             list(config.symbols)
         )
+        # One runtime-owned collector receives both ticker and synchronized depth events.
+        self.depth_websocket.latency_metrics = self.latency_metrics
         if service is None:
             store = PaperOrderStateStore(config.database_path)
             service = PaperTradingService(
@@ -266,6 +273,7 @@ class PaperTradingRuntime:
             self.ticker_websocket = ticker_websocket or self.service.create_websocket(
                 list(config.symbols)
             )
+            self.ticker_websocket.latency_metrics = self.latency_metrics
 
         except Exception:
             try:
@@ -302,6 +310,7 @@ class PaperTradingRuntime:
                 "scanned_symbol_count": self._scanned_symbol_count,
                 "last_scan_at_ms": self._last_scan_at_ms,
                 "results": copy.deepcopy(self._last_scan_results),
+                "latency": self.latency_metrics.snapshot(),
             }
 
     def _run_background(self, name: str, target) -> None:
@@ -476,6 +485,7 @@ class PaperTradingRuntime:
             "cycles": cycles,
             "results": last_cycle_results,
             "market_data_health": market_data_health,
+            "latency": self.latency_metrics.snapshot(),
             "scanned_symbol_count": scanned_symbol_count,
             "execute_enabled": self.config.execute,
             "mode": "paper_only",
