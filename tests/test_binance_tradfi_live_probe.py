@@ -51,3 +51,23 @@ def test_live_probe_report_only_reports_public_equity_candidates_without_authori
     assert report["classification_values_verified"] is False
     assert report["automatic_trading_allowed"] is False
     assert report["paper_only"] is True
+
+
+def test_live_probe_records_http_451_as_blocked_without_fallback():
+    from urllib.error import HTTPError
+
+    from backend.market_data.binance_tradfi_live_probe import capture_live_probe_report
+
+    def blocked_opener(url, timeout):
+        raise HTTPError(url, 451, "Unavailable For Legal Reasons", {}, None)
+
+    report = capture_live_probe_report(
+        opener=blocked_opener,
+        clock_ms=lambda: 1800000000100,
+    )
+    assert report["status"] == "blocked_by_source_region_policy"
+    assert report["http_status"] == 451
+    assert report["equity_candidates"] == []
+    assert report["classification_values_verified"] is False
+    assert report["automatic_trading_allowed"] is False
+    assert "No alternate endpoint" in report["reason"]
