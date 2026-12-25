@@ -137,7 +137,7 @@ class UnifiedPortfolioPyramidLedger:
                 db.execute("ALTER TABLE portfolio_trend_pyramid_fills ADD COLUMN intent_id TEXT NOT NULL DEFAULT ''")
 
     def register_position(self, *, position_id, risk_position, quantity,
-                          entry_price, mark_price, stop_price, now_ms=None):
+                          entry_price, mark_price, stop_price, mark_time_ms=None, now_ms=None):
         if not isinstance(position_id, str) or not position_id.strip() or len(position_id) > 128:
             raise ValueError("position_id invalid")
         if not isinstance(risk_position, dict):
@@ -162,6 +162,12 @@ class UnifiedPortfolioPyramidLedger:
         now = self.clock_ms() if now_ms is None else now_ms
         if isinstance(now, bool) or not isinstance(now, int) or now <= 0:
             raise ValueError("now_ms invalid")
+        mark_time = now if mark_time_ms is None else mark_time_ms
+        if (isinstance(mark_time, bool) or not isinstance(mark_time, int)
+                or mark_time > now or now - mark_time > 5_000):
+            raise ValueError("initial mark price must have a fresh timestamp")
+        if (side == "long" and mark <= stop) or (side == "short" and mark >= stop):
+            raise ValueError("current mark has already crossed the protective stop")
         if risk["quote_currency"] == "USDT":
             if not math.isclose(quote_rate, 1.0, rel_tol=0, abs_tol=1e-9):
                 raise ValueError("USDT quote_to_base_rate must equal 1")
@@ -232,7 +238,7 @@ class UnifiedPortfolioPyramidLedger:
 
     def apply_add_fill(self, *, position_id, intent_id, intent_complete,
                        event_id, fill_id, quantity, price,
-                       mark_price, proposed_stop_price, fee_quote,
+                       mark_price, mark_time_ms, proposed_stop_price, fee_quote,
                        accrued_costs_quote, margin_increment_base,
                        account_equity_base, expected_version,
                        portfolio_snapshot_id, now_ms=None):
@@ -261,11 +267,14 @@ class UnifiedPortfolioPyramidLedger:
         now = self.clock_ms() if now_ms is None else now_ms
         if isinstance(now, bool) or not isinstance(now, int) or now <= 0:
             raise ValueError("now_ms invalid")
+        if (isinstance(mark_time_ms, bool) or not isinstance(mark_time_ms, int)
+                or mark_time_ms <= 0 or mark_time_ms > now or now - mark_time_ms > 5_000):
+            return {"status": "blocked", "reason": "stale_or_missing_mark_price", **blocked}
         payload = {
             "position_id": position_id, "intent_id": intent_id,
             "intent_complete": intent_complete, "event_id": event_id, "fill_id": fill_id,
             "quantity": qty, "price": fill_price, "mark_price": mark,
-            "proposed_stop_price": proposed_stop, "fee_quote": fee,
+            "mark_time_ms": mark_time_ms, "proposed_stop_price": proposed_stop, "fee_quote": fee,
             "accrued_costs_quote": accrued, "margin_increment_base": margin_increment,
             "account_equity_base": equity, "expected_version": expected_version,
             "portfolio_snapshot_id": portfolio_snapshot_id,
@@ -361,6 +370,7 @@ class UnifiedPortfolioPyramidLedger:
             risk_rows = db.execute("""SELECT position_id,risk_payload_json FROM portfolio_risk_positions
                 WHERE status='open' AND position_id<>? ORDER BY position_id""", (position_id,)).fetchall()
             all_positions = [json.loads(item["risk_payload_json"]) for item in risk_rows] + [new_risk]
+            all_positions.sort(key=lambda item: (item["asset_class"], item["symbol"], item["side"]))
             risk_result = self.risk_manager.evaluate(
                 all_positions, equity,
                 available_buying_power_base=float((available - fee_decimal) * float(risk["quote_to_base_rate"])),
