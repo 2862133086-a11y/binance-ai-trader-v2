@@ -337,3 +337,10 @@ Binance公开历史数据文件可能存在未发布月份或已知缺失/ID跳�
 `SQLiteAlertAuditLog.schedule_retry` 可将已记录为failed的通知加入SQLite持久化重试队列。调用方使用 `AlertRetryWorker.run_once(limit=...)` 定期调度，不会启动无限循环或自行休眠。队列采用SQLite事务领取任务、processing租约和过期租约回收，多个worker共享同一数据库时同一时刻只有一个worker可领取未过期任务。
 
 失败后使用有界指数退避，达到最大次数后标记exhausted；成功后标记delivered。每次重试保留原始失败事件，并创建新的投递审计记录。当前投递语义是至少一次：外部通知已成功但worker在确认SQLite状态前崩溃时，租约过期后可能再次投递。通知提供方应使用稳定fingerprint实现幂等。该worker只处理通知，不触发交易、平仓或账户操作；目前仍需由部署方配置notifier并将run_once接入可信调度器。
+
+
+## USDT永续合约公开元数据
+
+`get_futures_contract_metadata(symbol=None)` 读取公开 `/fapi/v1/exchangeInfo`，输出合约状态、合约类型、报价资产、上线/交割时间、上市天数及原始交易过滤器。可传入单个交易对筛选；无匹配交易对、无效serverTime、重复symbol或畸形过滤器会返回错误，不把未知状态当作可交易。
+
+`tradable` 仅表示公开元数据中合约处于TRADING、属于USDT报价永续且未到交割时间；它不证明账户可交易，不包含私有杠杆档位、维持保证金、借币额度或强平规则，也不能识别市场操纵。当前尚未自动接入山寨币扫描器。
