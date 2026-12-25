@@ -117,8 +117,8 @@ class AggTradeArchiveStore:
                 hashlib.sha256(payload.encode("utf-8")).hexdigest(),
             ))
 
-        inserted = duplicates = gaps = gaps_resolved = 0
-        gap_ranges = []
+        inserted = duplicates = gaps_resolved = 0
+        unresolved_gap_predecessors = {}
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             previous = db.execute(
@@ -140,9 +140,7 @@ class AggTradeArchiveStore:
                     continue
                 gap_before = int(previous is not None and trade_id > previous + 1)
                 if gap_before:
-                    gaps += 1
-                    if len(gap_ranges) < 100:
-                        gap_ranges.append([previous, trade_id])
+                    unresolved_gap_predecessors[trade_id] = previous
                 db.execute(
                     """INSERT INTO archived_agg_trades
                        (symbol, trade_id, timestamp_ms, payload_json,
@@ -152,20 +150,31 @@ class AggTradeArchiveStore:
                 )
                 inserted += 1
                 following = db.execute(
-                    """SELECT trade_id FROM archived_agg_trades
+                    """SELECT trade_id, gap_before FROM archived_agg_trades
                        WHERE symbol=? AND trade_id>? ORDER BY trade_id LIMIT 1""",
                     (symbol, trade_id),
                 ).fetchone()
-                if following is not None and following["trade_id"] == trade_id + 1:
-                    resolved = db.execute(
-                        """UPDATE archived_agg_trades SET gap_before=0
-                           WHERE symbol=? AND trade_id=? AND gap_before=1""",
-                        (symbol, following["trade_id"]),
-                    )
-                    gaps_resolved += resolved.rowcount
+                if following is not None:
+                    should_mark_gap = int(following["trade_id"] > trade_id + 1)
+                    if following["gap_before"] != should_mark_gap:
+                        db.execute(
+                            """UPDATE archived_agg_trades SET gap_before=?
+                               WHERE symbol=? AND trade_id=?""",
+                            (should_mark_gap, symbol, following["trade_id"]),
+                        )
+                        if should_mark_gap:
+                            unresolved_gap_predecessors[following["trade_id"]] = trade_id
+                        else:
+                            unresolved_gap_predecessors.pop(following["trade_id"], None)
+                            gaps_resolved += 1
                 if previous is None or trade_id > previous:
                     previous = trade_id
             db.commit()
+        gap_ranges = [
+            [predecessor, gap_id]
+            for gap_id, predecessor in sorted(unresolved_gap_predecessors.items())[:100]
+        ]
+        gaps = len(unresolved_gap_predecessors)
         return {
             "status": "success", "symbol": symbol, "inserted": inserted,
             "duplicates": duplicates, "id_gap_count": gaps,
