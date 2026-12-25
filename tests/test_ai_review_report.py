@@ -40,7 +40,11 @@ def test_report_references_raw_trades_and_generates_nonbinding_hypotheses():
     assert report["findings"][0]["evidence_refs"] == [
         "trade-0", "trade-1", "trade-2",
     ]
-    assert report["candidate_experiments"][0]["auto_apply"] is False
+    candidate = report["candidate_experiments"][0]
+    assert candidate["auto_apply"] is False
+    assert candidate["finding_id"] == report["findings"][0]["finding_id"]
+    assert candidate["evidence_refs"] == ["trade-0", "trade-1", "trade-2"]
+    assert candidate["baseline"]["sample_size"] == 3
     assert report["automatic_strategy_update"] is False
     assert report["causal_conclusions"] == []
 
