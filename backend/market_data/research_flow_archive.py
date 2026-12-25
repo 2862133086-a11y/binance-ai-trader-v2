@@ -35,6 +35,8 @@ class ResearchFlowArchiveStore:
         if not isinstance(database_path, (str, Path)) or not str(database_path).strip():
             raise ValueError("database_path invalid")
         self.path = str(database_path)
+        if self.path == ":memory:":
+            raise ValueError("research-flow archive requires a persistent database path")
         self.activity_lock_database = str(activity_lock_database)
         if not self.activity_lock_database.strip():
             raise ValueError("activity_lock_database invalid")
@@ -191,8 +193,29 @@ class ResearchFlowArchiveStore:
             except (TypeError, ValueError):
                 errors.append(f"json:{row['record_id']}")
                 continue
+            record_type = payload.get("record_type")
+            source_id = payload.get("source_id")
+            policy = source_catalog().get(source_id)
+            source_url = payload.get("source_url")
+            parts = urlsplit(source_url) if isinstance(source_url, str) else None
+            provenance_valid = (
+                record_type in _RECORD_TYPES
+                and source_id in _ALLOWED_RECORD_SOURCES.get(record_type, set())
+                and policy is not None
+                and payload.get("source_domain") == policy["domain"]
+                and parts is not None and parts.scheme == "https"
+                and parts.hostname is not None and not parts.query and not parts.fragment
+                and parts.username is None and parts.password is None
+                and (parts.hostname.lower() == policy["domain"]
+                     or parts.hostname.lower().endswith("." + policy["domain"]))
+            )
             if (payload.get("research_only") is not True
                     or payload.get("trading_authorized") is not False
-                    or payload.get("record_id") != row["record_id"]):
+                    or payload.get("record_id") != row["record_id"]
+                    or payload.get("record_type") != row["record_type"]
+                    or payload.get("source_id") != row["source_id"]
+                    or self._event_time(payload) != row["event_time_ms"]
+                    or payload.get("observed_at_ms") != row["observed_at_ms"]
+                    or not provenance_valid):
                 errors.append(f"policy:{row['record_id']}")
         return {"valid": not errors, "records": len(rows), "errors": errors}
