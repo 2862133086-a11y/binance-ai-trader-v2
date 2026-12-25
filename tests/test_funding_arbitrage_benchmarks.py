@@ -42,14 +42,14 @@ def signal(**overrides):
 
 
 def run(signals, **overrides):
-    return compare_funding_arbitrage_to_benchmarks(
-        signals,
-        initial_balance=200.0,
-        fee_rate=0.00002,
-        slippage_rate=0.00001,
-        max_notional_percent=0.5,
-        **overrides,
-    )
+    config = {
+        "initial_balance": 200.0,
+        "fee_rate": 0.00002,
+        "slippage_rate": 0.00001,
+        "max_notional_percent": 0.5,
+    }
+    config.update(overrides)
+    return compare_funding_arbitrage_to_benchmarks(signals, **config)
 
 
 def test_benchmark_comparison_includes_cash_spot_and_price_only_controls():
