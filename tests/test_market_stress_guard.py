@@ -60,12 +60,18 @@ def test_market_stress_guard_rejects_invalid_configuration(kwargs):
 
 
 def test_market_stress_guard_rejects_accumulation_overflow():
-    rows = _klines(8)
-    for index in range(1, len(rows)):
-        rows[index]["open"] = 1.0
-        rows[index]["close"] = 1.0
-        rows[index]["low"] = 0.5
-        rows[index]["high"] = 4e307
+    closes = [1.0, 1e308, 1.0, 1e308, 1.0, 1e308]
+    rows = []
+    for index, close in enumerate(closes):
+        rows.append({
+            "open_time": index * 300_000,
+            "close_time": (index + 1) * 300_000 - 1,
+            "open": close,
+            "high": close if close > 1e100 else close * 1.01,
+            "low": close * 0.9,
+            "close": close,
+            "volume": 1000,
+        })
     result = MarketStressGuard().evaluate(rows)
     assert result["status"] == "error"
     assert result["allowed"] is False
