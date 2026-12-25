@@ -253,3 +253,121 @@ def test_invalid_latency_and_depth_assumptions_are_rejected(kwargs):
         book(), side="BUY", notional_usdt=50, now_ms=10_001, **kwargs
     )
     assert result["status"] == "rejected"
+
+
+
+def test_limit_order_cancel_race_can_fill_order_after_cancel_request():
+    from backend.trading.funding_arbitrage_fill_simulator import (
+        simulate_limit_order_queue,
+    )
+
+    result = simulate_limit_order_queue(
+        book(),
+        side="BUY",
+        limit_price=99.9,
+        order_quantity=0.5,
+        queue_ahead_quantity=1.0,
+        aggressive_trade_quantity_before_cancel=1.2,
+        cancel_latency_ms=100,
+        aggressive_trade_quantity_during_cancel=0.4,
+        now_ms=10_100,
+    )
+    assert result["status"] == "filled"
+    assert result["filled_before_cancel"] == pytest.approx(0.2)
+    assert result["cancel_race_fill_quantity"] == pytest.approx(0.3)
+    assert result["remaining_quantity"] == 0
+
+
+def test_limit_order_queue_can_cancel_without_fill_when_queue_not_consumed():
+    from backend.trading.funding_arbitrage_fill_simulator import (
+        simulate_limit_order_queue,
+    )
+
+    result = simulate_limit_order_queue(
+        book(),
+        side="SELL",
+        limit_price=100.1,
+        order_quantity=0.5,
+        queue_ahead_quantity=1.0,
+        aggressive_trade_quantity_before_cancel=0.4,
+        cancel_latency_ms=100,
+        aggressive_trade_quantity_during_cancel=0.3,
+        now_ms=10_100,
+    )
+    assert result["status"] == "cancelled"
+    assert result["filled_quantity"] == 0
+    assert result["queue_remaining_at_cancel"] == pytest.approx(0.6)
+
+
+def test_limit_order_queue_rejects_invalid_price_and_zero_latency_race():
+    from backend.trading.funding_arbitrage_fill_simulator import (
+        simulate_limit_order_queue,
+    )
+
+    wrong_level = simulate_limit_order_queue(
+        book(),
+        side="BUY",
+        limit_price=100.1,
+        order_quantity=0.5,
+        queue_ahead_quantity=0,
+        aggressive_trade_quantity_before_cancel=1,
+        cancel_latency_ms=10,
+        now_ms=10_100,
+    )
+    impossible_race = simulate_limit_order_queue(
+        book(),
+        side="BUY",
+        limit_price=99.9,
+        order_quantity=0.5,
+        queue_ahead_quantity=0,
+        aggressive_trade_quantity_before_cancel=0,
+        cancel_latency_ms=0,
+        aggressive_trade_quantity_during_cancel=0.1,
+        now_ms=10_100,
+    )
+    assert wrong_level["status"] == "rejected"
+    assert impossible_race["status"] == "rejected"
+
+
+
+def test_cancel_acknowledgement_latency_counts_against_book_freshness():
+    from backend.trading.funding_arbitrage_fill_simulator import (
+        simulate_limit_order_queue,
+    )
+
+    result = simulate_limit_order_queue(
+        book(timestamp=10_000),
+        side="BUY",
+        limit_price=99.9,
+        order_quantity=0.5,
+        queue_ahead_quantity=0,
+        aggressive_trade_quantity_before_cancel=0,
+        cancel_latency_ms=100,
+        now_ms=10_000,
+        max_age_ms=99,
+    )
+    assert result["status"] == "rejected"
+    assert "撤单确认延迟" in result["reason"]
+
+
+
+def test_limit_order_cancel_race_can_leave_a_partial_cancelled_fill():
+    from backend.trading.funding_arbitrage_fill_simulator import (
+        simulate_limit_order_queue,
+    )
+
+    result = simulate_limit_order_queue(
+        book(),
+        side="BUY",
+        limit_price=99.9,
+        order_quantity=0.5,
+        queue_ahead_quantity=1.0,
+        aggressive_trade_quantity_before_cancel=1.2,
+        cancel_latency_ms=100,
+        aggressive_trade_quantity_during_cancel=0.1,
+        now_ms=10_100,
+    )
+    assert result["status"] == "partial_cancelled"
+    assert result["filled_before_cancel"] == pytest.approx(0.2)
+    assert result["cancel_race_fill_quantity"] == pytest.approx(0.1)
+    assert result["remaining_quantity"] == pytest.approx(0.2)

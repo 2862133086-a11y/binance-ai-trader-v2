@@ -236,3 +236,134 @@ def simulate_market_order(
         "max_slippage_bps": float(max_slippage_bps),
         "warning": "静态快照压力模拟；延迟冲击与到达前深度消耗是显式假设，不是实测队列/价格路径；不模拟撤单竞态或真实撮合回报。",
     }
+
+
+
+def simulate_limit_order_queue(
+    order_book,
+    *,
+    side,
+    limit_price,
+    order_quantity,
+    queue_ahead_quantity,
+    aggressive_trade_quantity_before_cancel,
+    aggressive_trade_quantity_during_cancel=0.0,
+    now_ms,
+    cancel_latency_ms,
+    arrival_latency_ms=0,
+    max_age_ms=1500,
+):
+    """按显式队列与主动成交量假设模拟限价单撤单回报竞态。
+
+    主动成交量必须来自调用方提供的逐价成交数据/压力场景；本函数不推断真实队列。
+    """
+    if side not in {"BUY", "SELL"}:
+        return {"status": "rejected", "reason": "订单方向必须为BUY或SELL"}
+    if not _finite_positive(limit_price) or not _finite_positive(order_quantity):
+        return {"status": "rejected", "reason": "限价和委托数量必须为有限正数"}
+    quantities = (
+        queue_ahead_quantity,
+        aggressive_trade_quantity_before_cancel,
+        aggressive_trade_quantity_during_cancel,
+    )
+    for value in quantities:
+        if isinstance(value, bool):
+            return {"status": "rejected", "reason": "队列与主动成交数量必须为有限非负数"}
+        try:
+            numeric = float(value)
+        except (TypeError, ValueError, OverflowError):
+            return {"status": "rejected", "reason": "队列与主动成交数量必须为有限非负数"}
+        if not math.isfinite(numeric) or numeric < 0:
+            return {"status": "rejected", "reason": "队列与主动成交数量必须为有限非负数"}
+    queue_ahead = float(queue_ahead_quantity)
+    before_cancel = float(aggressive_trade_quantity_before_cancel)
+    during_cancel = float(aggressive_trade_quantity_during_cancel)
+    if (
+        isinstance(now_ms, bool)
+        or not isinstance(now_ms, int)
+        or now_ms <= 0
+        or isinstance(cancel_latency_ms, bool)
+        or not isinstance(cancel_latency_ms, int)
+        or not 0 <= cancel_latency_ms <= 30_000
+        or isinstance(arrival_latency_ms, bool)
+        or not isinstance(arrival_latency_ms, int)
+        or not 0 <= arrival_latency_ms <= 30_000
+        or isinstance(max_age_ms, bool)
+        or not isinstance(max_age_ms, int)
+        or max_age_ms < 0
+    ):
+        return {"status": "rejected", "reason": "订单时间或延迟参数无效"}
+    if cancel_latency_ms == 0 and during_cancel > 0:
+        return {"status": "rejected", "reason": "撤单延迟为零时不能存在撤单竞态成交量"}
+    if not isinstance(order_book, dict):
+        return {"status": "rejected", "reason": "订单簿快照格式无效"}
+    timestamp = order_book.get("timestamp_ms")
+    if isinstance(timestamp, bool) or not isinstance(timestamp, int) or timestamp <= 0:
+        return {"status": "rejected", "reason": "订单簿时间戳无效"}
+    age = now_ms - timestamp
+    if age < 0:
+        return {"status": "rejected", "reason": "订单簿时间戳位于未来"}
+    effective_age = age + arrival_latency_ms + cancel_latency_ms
+    if effective_age > max_age_ms:
+        return {"status": "rejected", "reason": "计入订单到达和撤单确认延迟后订单簿数据已过期"}
+    try:
+        bids = _validate_levels(order_book.get("bids"), side="bid", max_levels=100)
+        asks = _validate_levels(order_book.get("asks"), side="ask", max_levels=100)
+    except ValueError as exc:
+        return {"status": "rejected", "reason": str(exc)}
+    if bids[0][0] >= asks[0][0]:
+        return {"status": "rejected", "reason": "订单簿交叉或锁定，无法安全模拟"}
+    price = float(limit_price)
+    passive_levels = bids if side == "BUY" else asks
+    level_quantity = next(
+        (quantity for level_price, quantity in passive_levels if level_price == price),
+        None,
+    )
+    if level_quantity is None:
+        return {"status": "rejected", "reason": "限价必须对应订单簿中的同侧挂单价位"}
+    order_quantity = float(order_quantity)
+    if not math.isfinite(order_quantity) or order_quantity <= 0:
+        return {"status": "rejected", "reason": "委托数量超出可计算范围"}
+
+    # 先消耗撤单请求前的队列，再处理撤单请求到确认期间的竞态成交。
+    queue_remaining = max(0.0, queue_ahead - before_cancel)
+    filled_before_cancel = min(
+        order_quantity, max(0.0, before_cancel - queue_ahead)
+    )
+    remaining_order = max(0.0, order_quantity - filled_before_cancel)
+    filled_during_cancel = min(
+        remaining_order, max(0.0, during_cancel - queue_remaining)
+    )
+    filled_quantity = filled_before_cancel + filled_during_cancel
+    remaining_quantity = max(0.0, order_quantity - filled_quantity)
+    if not all(math.isfinite(value) for value in (
+        queue_remaining, filled_before_cancel, filled_during_cancel,
+        filled_quantity, remaining_quantity,
+    )):
+        return {"status": "rejected", "reason": "队列撮合结果超出可计算范围"}
+    status = (
+        "filled"
+        if remaining_quantity == 0
+        else "partial_cancelled"
+        if filled_quantity > 0
+        else "cancelled"
+    )
+    return {
+        "status": status,
+        "mode": "limit_order_queue_paper_simulation",
+        "side": side,
+        "limit_price": price,
+        "order_quantity": order_quantity,
+        "queue_ahead_quantity": queue_ahead,
+        "queue_remaining_at_cancel": queue_remaining,
+        "aggressive_trade_quantity_before_cancel": before_cancel,
+        "filled_before_cancel": filled_before_cancel,
+        "cancel_latency_ms": cancel_latency_ms,
+        "aggressive_trade_quantity_during_cancel": during_cancel,
+        "cancel_race_fill_quantity": filled_during_cancel,
+        "filled_quantity": filled_quantity,
+        "remaining_quantity": remaining_quantity,
+        "arrival_latency_ms": arrival_latency_ms,
+        "effective_book_age_ms": effective_age,
+        "warning": "队列位置与主动成交量为调用方显式输入的模拟假设；非交易所实测队列或真实撤单回报。",
+    }
