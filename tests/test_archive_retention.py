@@ -124,6 +124,7 @@ def test_funding_history_pruning_covers_settlements_forecasts_and_opportunities(
     assert connection.execute("SELECT COUNT(*) FROM funding_settlements").fetchone()[0] == 1
     assert connection.execute("SELECT COUNT(*) FROM funding_forecasts").fetchone()[0] == 1
     assert connection.execute("SELECT COUNT(*) FROM funding_opportunity_snapshots").fetchone()[0] == 1
+    assert store.verify_integrity()["valid"] is True
     store.close()
 
 
@@ -274,3 +275,18 @@ def test_retention_cli_blocks_every_delete_if_any_database_integrity_fails(monke
     output = capsys.readouterr().out
     assert '"status": "blocked"' in output
     assert "已阻止全部清理" in output
+
+
+def test_funding_integrity_preflight_rejects_invalid_opportunity_json(tmp_path):
+    store = FundingArbitrageHistoryStore(str(tmp_path / "funding-corrupt.sqlite3"))
+    try:
+        store._connection.execute(
+            "INSERT INTO funding_opportunity_snapshots VALUES (?, ?, ?, ?)",
+            ("BTCUSDT", 100, 200, "{invalid-json"),
+        )
+        result = store.verify_integrity()
+        assert result["valid"] is False
+        assert result["checked"]["opportunities"] == 1
+        assert any(item.startswith("invalid_opportunity:") for item in result["errors"])
+    finally:
+        store.close()
