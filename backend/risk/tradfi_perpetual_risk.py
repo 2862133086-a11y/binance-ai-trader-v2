@@ -172,7 +172,9 @@ def evaluate_tradfi_position_risk(
     adverse_gap_fraction: float, exit_slippage_fraction: float,
     funding_events: list | None = None,
     funding_info: dict | None = None,
-    liquidation_fee_rate: float, margin_currency: str, settlement_currency: str,
+    liquidation_fee_rate: float, market_take_bound: float,
+    contract_rules_source: str, contract_rules_as_of_ms: int,
+    margin_currency: str, settlement_currency: str,
     margin_tier_source: str, margin_tier_as_of_ms: int,
     fee_source: str, fee_as_of_ms: int, funding_source: str,
     inputs_as_of_ms: int,
@@ -191,6 +193,8 @@ def evaluate_tradfi_position_risk(
             raise ValueError("cross-currency margin and settlement are not supported without verified FX evidence")
         if margin_tier_source != "binance_public_contract_info_ws_conservative":
             raise ValueError("margin tiers must come from the public conservative contractInfo normalizer")
+        if contract_rules_source != "binance_usdm_exchange_info":
+            raise ValueError("liquidation fee and market take bound must come from official exchangeInfo")
         if fee_source not in {
             "binance_published_tradfi_fee_schedule",
             "explicit_conservative_paper_assumption",
@@ -203,6 +207,7 @@ def evaluate_tradfi_position_risk(
         for field, timestamp, max_age in (
             ("margin_tier_as_of_ms", margin_tier_as_of_ms, 30 * 86_400_000),
             ("fee_as_of_ms", fee_as_of_ms, 30 * 86_400_000),
+            ("contract_rules_as_of_ms", contract_rules_as_of_ms, 30 * 86_400_000),
         ):
             if (
                 isinstance(timestamp, bool) or not isinstance(timestamp, int)
@@ -251,6 +256,9 @@ def evaluate_tradfi_position_risk(
         gap = _finite(adverse_gap_fraction, "adverse_gap_fraction", nonnegative=True)
         slip = _finite(exit_slippage_fraction, "exit_slippage_fraction", nonnegative=True)
         liq_fee = _finite(liquidation_fee_rate, "liquidation_fee_rate", nonnegative=True)
+        take_bound = _finite(market_take_bound, "market_take_bound", positive=True)
+        if take_bound > 1 or slip > take_bound:
+            raise ValueError("exit slippage exceeds the official marketTakeBound")
         if fee_rate >= 0.1 or gap > 0.9 or slip > 0.2 or liq_fee >= 0.1:
             raise ValueError("fee, gap, slippage or liquidation fee assumption is outside conservative bounds")
         notional_entry = qty * entry
@@ -370,6 +378,10 @@ def evaluate_tradfi_position_risk(
             "entry_taker_fee_reserve": entry_fee,
             "exit_taker_fee_reserve": exit_fee_reserve,
             "exit_slippage_reserve": slippage_reserve,
+            "liquidation_fee_rate": liq_fee,
+            "market_take_bound": take_bound,
+            "contract_rules_source": contract_rules_source,
+            "contract_rules_as_of_ms": contract_rules_as_of_ms,
             "funding_cash_flow_estimate": funding_cash_flow,
             "funding_debit_reserve": funding_debit_reserve,
             "funding_method": funding_method,
