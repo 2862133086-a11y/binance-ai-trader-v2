@@ -3,10 +3,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import sqlite3
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
+from backend.market_data.research_flow_sources import source_catalog
 from backend.market_data.archive_activity_guard import (
     DEFAULT_ACTIVITY_LOCK_DATABASE, activity_lease,
 )
@@ -15,6 +18,12 @@ RETENTION_MS = 2 * 365 * 24 * 60 * 60 * 1000
 _RECORD_TYPES = {
     "onchain_transfer", "onchain_metric", "wallet_attribution",
     "liquidation_snapshot",
+}
+_ALLOWED_RECORD_SOURCES = {
+    "onchain_transfer": {"etherscan_v2", "tronscan", "mempool_space", "whale_alert"},
+    "onchain_metric": {"glassnode"},
+    "wallet_attribution": {"whale_alert"},
+    "liquidation_snapshot": {"binance_futures_force_order"},
 }
 
 
@@ -82,10 +91,22 @@ class ResearchFlowArchiveStore:
         source_id = record.get("source_id")
         event_time = self._event_time(record)
         observed = record.get("observed_at_ms")
-        if not isinstance(record_id, str) or not record_id.strip() or len(record_id) > 128:
+        if not isinstance(record_id, str) or not re.fullmatch(r"[a-f0-9]{64}", record_id):
             raise ValueError("record_id invalid")
-        if not isinstance(source_id, str) or not source_id.strip() or len(source_id) > 64:
-            raise ValueError("source_id invalid")
+        if (not isinstance(source_id, str) or source_id not in
+                _ALLOWED_RECORD_SOURCES[record["record_type"]]):
+            raise ValueError("source is not allowlisted for this record type")
+        policy = source_catalog()[source_id]
+        if record.get("source_domain") != policy["domain"]:
+            raise ValueError("source domain does not match allowlist")
+        source_url = record.get("source_url")
+        parts = urlsplit(source_url) if isinstance(source_url, str) else None
+        if (parts is None or parts.scheme != "https" or not parts.hostname
+                or parts.username is not None or parts.password is not None
+                or parts.query or parts.fragment or parts.port not in {None, 443}
+                or (parts.hostname.lower() != policy["domain"]
+                    and not parts.hostname.lower().endswith("." + policy["domain"]))):
+            raise ValueError("source URL is not sanitized or allowlisted")
         for value, name in ((event_time, "event_time_ms"), (observed, "observed_at_ms")):
             if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
                 raise ValueError(f"{name} invalid")
