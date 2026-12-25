@@ -155,3 +155,23 @@ def test_pair_with_executed_single_leg_cannot_be_cancelled_without_unwind(tmp_pa
         bridge.cancel_pair(event_id="unsafe-cancel", pair_id="risk-pair", reason="perpetual_leg_rejected")
     assert bridge.snapshot() == before
     assert bridge.snapshot()["cash"]["USDT"]["reserved"] == "60"
+
+
+def test_pair_state_can_be_recovered_after_reopening_unified_ledger(tmp_path):
+    bridge = make_bridge(tmp_path)
+    bridge.reserve_entry(event_id="restore-reserve", reservation_id="restore-order", amount="100")
+    bridge.create_pair(event_id="restore-create", pair_id="restore-pair",
+                       reservation_id="restore-order", symbol="BTCUSDT")
+    bridge.record_leg_fill(event_id="restore-spot", pair_id="restore-pair",
+                           leg="spot", fill_id="restore-spot-fill",
+                           notional="50", cash_consumption="40")
+
+    restarted_ledger = UnifiedPaperPortfolioLedger(tmp_path / "unified.sqlite3")
+    restarted = FundingArbitrageUnifiedLedger(restarted_ledger)
+    state = restarted.get_pair_state(pair_id="restore-pair")
+    assert state["status"] == "opening"
+    assert state["spot_filled"] == "50"
+    assert state["perpetual_filled"] == "0"
+    assert state["reservation"]["remaining"] == "60"
+    assert state["reservation"]["status"] == "open"
+    assert [fill["fill_id"] for fill in state["fills"]] == ["restore-spot-fill"]
