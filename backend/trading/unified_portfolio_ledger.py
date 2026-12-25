@@ -609,6 +609,84 @@ class UnifiedPaperPortfolioLedger:
             )
         return {"status": "consumed", "event_id": event_id, **payload, "paper_only": True}
 
+
+    def reserve_arbitrage_pair(
+        self,
+        reservation_event_id: str,
+        pair_event_id: str,
+        *,
+        reservation_id: str,
+        pair_id: str,
+        symbol: str,
+        amount: str | int | Decimal,
+        currency: str = "USDT",
+        max_leg_mismatch: str | int | Decimal = "0.01",
+    ) -> dict:
+        """Atomically reserve shared cash and persist its paired-leg intent."""
+        reservation_event_id = _event_id(reservation_event_id)
+        pair_event_id = _event_id(pair_event_id)
+        for field, value in (("reservation_id", reservation_id), ("pair_id", pair_id), ("symbol", symbol)):
+            if not isinstance(value, str) or not value.strip() or len(value.strip()) > 128:
+                raise ValueError(f"{field} is invalid")
+        reservation_id = reservation_id.strip()
+        pair_id = pair_id.strip()
+        symbol = symbol.strip().upper()
+        currency = _currency(currency, "currency")
+        value = _decimal(amount, "amount", positive=True)
+        mismatch = _decimal(max_leg_mismatch, "max_leg_mismatch", nonnegative=True)
+        if mismatch > Decimal("0.05"):
+            raise ValueError("max_leg_mismatch cannot exceed 5%")
+        reservation_payload = {
+            "reservation_id": reservation_id, "asset_class": "crypto",
+            "currency": currency, "amount": str(value),
+        }
+        pair_payload = {
+            "pair_id": pair_id, "reservation_id": reservation_id,
+            "symbol": symbol, "max_leg_mismatch": str(mismatch),
+        }
+        with self._transaction() as db:
+            reservation_replay = self._existing_event_matches(
+                db, reservation_event_id, reservation_payload,
+            )
+            pair_replay = self._existing_event_matches(db, pair_event_id, pair_payload)
+            if reservation_replay or pair_replay:
+                if reservation_replay and pair_replay:
+                    pair = db.execute(
+                        "SELECT reservation_id FROM portfolio_arbitrage_pairs WHERE pair_id=?",
+                        (pair_id,),
+                    ).fetchone()
+                    if pair is not None and pair["reservation_id"] == reservation_id:
+                        return {"status": "duplicate", "pair_id": pair_id, "paper_only": True}
+                raise ValueError("partial arbitrage reservation replay requires reconciliation")
+            if db.execute(
+                "SELECT 1 FROM portfolio_reservations WHERE reservation_id=?", (reservation_id,)
+            ).fetchone():
+                raise ValueError("reservation_id already exists")
+            if db.execute(
+                "SELECT 1 FROM portfolio_arbitrage_pairs WHERE pair_id=?", (pair_id,)
+            ).fetchone():
+                raise ValueError("pair_id already exists")
+            balance, reserved = self._cash_row(db, currency)
+            if value > balance - reserved:
+                raise ValueError("insufficient available cash")
+            self._claim_event(db, reservation_event_id, "cash_reservation", reservation_payload)
+            self._claim_event(db, pair_event_id, "arbitrage_pair_created", pair_payload)
+            self._write_cash(db, currency, balance, reserved + value)
+            now = self._now()
+            db.execute(
+                "INSERT INTO portfolio_reservations VALUES(?,?,?,?,?,?,?)",
+                (reservation_id, "crypto", currency, str(value), str(value), "open", now),
+            )
+            db.execute(
+                "INSERT INTO portfolio_arbitrage_pairs(pair_id,reservation_id,symbol,max_leg_mismatch,status,created_at_ms,updated_at_ms) VALUES(?,?,?,?,?,?,?)",
+                (pair_id, reservation_id, symbol, str(mismatch), "opening", now, now),
+            )
+        return {
+            "status": "opening", "pair_id": pair_id,
+            "reservation_id": reservation_id, "reserved_amount": str(value),
+            "currency": currency, "paper_only": True,
+        }
+
     def create_arbitrage_pair(
         self,
         event_id: str,
