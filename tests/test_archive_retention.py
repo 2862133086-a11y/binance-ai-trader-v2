@@ -340,6 +340,7 @@ def test_archive_activity_coordination_systemd_templates_share_database_and_grou
         "binance-paper-runtime.service",
         "binance-funding-history-archive.service",
         "binance-kline-archive.service",
+        "binance-agg-trade-archive.service",
     ]
     expected = "Environment=ARCHIVE_ACTIVITY_LOCK_DATABASE=/var/lib/binance-archive-coordination/archive_activity.sqlite3"
     for name in services:
