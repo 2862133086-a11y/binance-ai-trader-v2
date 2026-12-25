@@ -34,5 +34,5 @@ def test_directional_metrics_are_separate_from_large_move_event_metrics():
     assert directional["directional_recall"] == round(1 / 3, 8)
     assert directional["candidate_with_labeled_future_direction_count"] == 2
     assert directional["labeled_future_direction_count"] == 3
-    assert directional["confusion"] == {"tp": 1, "fp": 1, "fn": 1}
+    assert directional["confusion"] == {"tp": 1, "fp": 1, "fn": 2}
     assert result["candidate_positive_net_r_rate"] == round(1 / 3, 8)
