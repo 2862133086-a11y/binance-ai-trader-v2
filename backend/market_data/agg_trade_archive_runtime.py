@@ -6,6 +6,7 @@ import json
 import os
 import signal
 import sys
+import threading
 
 from backend.market_data.binance_agg_trade_websocket import BinanceAggTradeArchiveStream
 
@@ -49,12 +50,26 @@ def main(environ=None):
     previous_handlers = {}
     for signum in (signal.SIGINT, signal.SIGTERM):
         previous_handlers[signum] = signal.signal(signum, stop)
+    monitor_stop = threading.Event()
+
+    def emit_health():
+        while not monitor_stop.wait(60):
+            print(json.dumps({
+                "type": "stream_health", **stream.snapshot(),
+            }, ensure_ascii=False, default=str), file=sys.stderr, flush=True)
+
+    monitor = threading.Thread(
+        target=emit_health, name="agg-trade-health-monitor", daemon=True,
+    )
+    monitor.start()
     try:
         result = stream.run_forever()
         print(json.dumps(result, ensure_ascii=False, default=str))
         return 0
     finally:
         stream.stop()
+        monitor_stop.set()
+        monitor.join(timeout=2)
         for signum, handler in previous_handlers.items():
             signal.signal(signum, handler)
 
