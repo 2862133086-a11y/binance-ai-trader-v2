@@ -375,3 +375,15 @@ finally:
 ```
 
 注意：Binance forceOrder 是 Binance USD-M 自身公开、采样/合并的强平订单事件，不是全市场完整强平清算带。连接断开/静默期间必须记录覆盖缺口，不得将缺失事件补成零。按需调用 `ForceOrderResearchStore.prune_before(now_ms - 2 * 365 * 24 * 60 * 60 * 1000)` 执行两年研究数据保留清理。研究统计只能与相同时间窗的行情、主动成交和波动状态对齐后使用。
+
+
+强平研究运行器默认关闭，显式启用后可独立运行：
+
+```bash
+export FORCE_ORDER_RESEARCH_ENABLED=true
+export FORCE_ORDER_RESEARCH_SYMBOLS=BTCUSDT,ETHUSDT
+export FORCE_ORDER_RESEARCH_DB_PATH=data/force_order_research.sqlite3
+python -m backend.market_data.binance_force_order_runtime
+```
+
+运行器每次启动时清理超过两年的强平研究数据，并每分钟输出连接健康状态；停止进程使用 SIGINT/SIGTERM。它不接入交易引擎，不能将强平流作为单独开仓信号。
