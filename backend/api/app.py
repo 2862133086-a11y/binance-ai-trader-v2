@@ -351,7 +351,9 @@ def create_app(
         issues = list(ledger_report.get("issues", [])) + list(reference_report.get("issues", []))
         healthy = (
             ledger_report.get("status") == "healthy"
+            and ledger_report.get("new_entries_allowed") is True
             and reference_report.get("status") == "healthy"
+            and reference_report.get("new_entries_allowed") is True
         )
         return {
             "status": "healthy" if healthy else "reconciliation_required",
