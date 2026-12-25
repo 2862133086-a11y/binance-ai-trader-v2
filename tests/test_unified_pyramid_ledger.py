@@ -573,6 +573,8 @@ def _prepare_paper_order_on_shared_ledger(database_path):
             "intent_type": "OPEN", "symbol": "BTCUSDT", "side": "long",
             "quantity": 0.1, "stop_loss": 100.5, "take_profit": None,
             "is_altcoin": False, "short_approved": False,
+            "pyramid_add": True, "position_identity": "btc-position",
+            "pyramid_intent_id": "intent-1",
         },
         created_at=1,
     )
