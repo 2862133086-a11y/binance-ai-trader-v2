@@ -174,3 +174,45 @@ def test_stream_marks_unreconciled_gap_when_rest_history_unavailable(tmp_path):
     assert gaps[0]["previous_trade_id"] == 10
     assert gaps[0]["current_trade_id"] == 13
     assert store.query_events("BTCUSDT")[-1]["gap_before"] is True
+
+
+
+def test_live_agg_trade_message_holds_activity_lease(tmp_path):
+    from backend.market_data.archive_activity_guard import retention_guard
+
+    store = AggTradeArchiveStore(tmp_path / "trades.sqlite3")
+    coordination_db = str(tmp_path / "archive-activity.sqlite3")
+    original = store.latest_trade_id
+    observed = []
+
+    def guarded(symbol):
+        with pytest.raises(RuntimeError, match="活动回测/研究任务"):
+            with retention_guard(coordination_db):
+                pass
+        observed.append(True)
+        return original(symbol)
+
+    store.latest_trade_id = guarded
+
+    class FakeApp:
+        def __init__(self, url, **callbacks):
+            self.callbacks = callbacks
+
+        def run_forever(self, **kwargs):
+            self.callbacks["on_message"](self, json.dumps({"data": _event(1)}))
+
+        def close(self):
+            pass
+
+    stream = BinanceAggTradeArchiveStream(
+        ["BTCUSDT"],
+        store=store,
+        websocket_app_factory=FakeApp,
+        history_fetcher=lambda *_args, **_kwargs: {"status": "empty", "events": []},
+        activity_lock_database=coordination_db,
+    )
+    result = stream.run_forever(max_connections=1)
+    assert result["connections"] == 1
+    assert store.latest_trade_id("BTCUSDT") == 1
+    assert observed
+    assert result["snapshot"]["errors"] == 0
