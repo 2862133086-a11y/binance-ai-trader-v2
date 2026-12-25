@@ -24,7 +24,8 @@ import uuid
  
 from backend.security.runtime_mode import enforce_paper_only_mode
 from functools import wraps
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict
+from backend.risk.position_change_guard import evaluate_risk_increase, dataclass, field
 from pathlib import Path
 
 from backend.risk.position_sizer import (
@@ -1694,8 +1695,20 @@ class PaperTrader:
         )
         if not all(_valid_number(v) for v in (old_stop_risk, new_stop_risk)):
             raise ValueError("加仓前后止损风险计算异常")
-        if new_stop_risk > old_stop_risk + 1e-9:
-            raise ValueError("加仓会扩大原持仓止损风险预算，拒绝执行")
+        guard = evaluate_risk_increase(
+            action="add_position",
+            current_notional=p.quantity * market_price,
+            proposed_notional=new_quantity * execution_price,
+            current_stop_risk=old_stop_risk,
+            proposed_stop_risk=new_stop_risk,
+            current_unrealized_net_pnl=(
+                unrealized - estimated_exit_fee - p.entry_fee
+            ),
+        )
+        if not guard["allowed"]:
+            raise ValueError(
+                "统一仓位变更风控拒绝加仓：" + ",".join(guard["breaches"])
+            )
 
         if new_entry_fee >= self.balance:
             raise ValueError("账户余额不足以支付加仓手续费")
