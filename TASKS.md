@@ -327,7 +327,7 @@
 ### P1 — 策略与执行研究
 - [~] 图表形态、通道和流动性扫荡的样本外验证与误报分析：已将通道突破/流动性扫荡接入逐K线OOS回放，新增 precision/recall、假突破率、方向指标、净R和市场状态分层的Wilson 95%置信区间；CLI现按分页读取完整归档、仅取最近730天，拒绝归档末端过旧、窗口起点缺K线及窗口内缺口。仍需在实际填充的两年归档上逐标的运行，加入点时真实费用/滑点/资金费、基线、多重检验及人工审阅；当前未生成实测结果。
 - [~] aggTrade/订单簿路径联合回放、成交偏差校准和单腿风险演练：新增 `backend/backtest/joint_agg_trade_orderbook_replay.py` 联合回放；新增 `backend/backtest/fill_slippage_calibration.py`，仅使用到达中间价与模拟成交回报配对样本，按时间前70%训练、后30%验证；新增 `backend/backtest/single_leg_failure_drill.py`，对两种套利方向、任一腿失败、残留敞口、逆向冲击、费用/滑点缓冲、损失缓冲和行情陈旧进行静态压力演练，明确不自动补腿或下单。均为研究/演练工具，不授权交易。仍未完成真实 paper-fill 样本积累、跨状态/跨年份校准、故障注入到统一账本的端到端恢复演练及跨数据库原子性验证。
-- [~] 市场事件可信来源、链上/大额成交/强平数据（仅研究用途）：在既有 `research_observation_normalizer.py` 之外，新增 `backend/market_data/research_flow_sources.py`，涵盖 Binance USD-M forceOrder 快照、Etherscan V2、TronScan、mempool.space、Whale Alert、Glassnode 的来源域名/数据种类目录；校验链上交易哈希、区块时间/高度/哈希/transfer index、固定不可调低的12次确认门槛、base-unit与token decimals、地址标签提供方/置信度/新鲜度、聚合指标周期/修订号及强平快照延迟。新增 `docs/RESEARCH_FLOW_DATA_SOURCES.md` 说明官方文档、API Key要求和数据覆盖边界。全部输出research_only、trading_authorized=false。仍需接入受控采集、历史回补、重组/修订检测、供应商费用评估及跨源地址标签核验；当前是来源目录和规范化层，不是生产采集或可靠交易信号。
+- [~] 市场事件可信来源、链上/大额成交/强平数据（仅研究用途）：在既有 `research_observation_normalizer.py` 之外，新增 `backend/market_data/research_flow_sources.py`，涵盖 Binance USD-M forceOrder 快照、Etherscan V2、TronScan、mempool.space、Whale Alert、Glassnode 的来源域名/数据种类目录；校验链上交易哈希、区块时间/高度/哈希/transfer index、固定不可调低的12次确认门槛、base-unit与token decimals、地址标签提供方/置信度/新鲜度、聚合指标周期/修订号及强平快照延迟。新增 `docs/RESEARCH_FLOW_DATA_SOURCES.md` 说明官方文档、API Key要求和数据覆盖边界。全部输出research_only、trading_authorized=false。仍需接入受控采集、历史回补、重组/修订检测、供应商费用评估及跨源地址标签核验；新增 `ResearchFlowArchiveStore` 追加式SQLite归档与JSONL导入CLI，供应商修订按版本保存，读写与清理共用活动租约锁；已纳入 `archive_retention_cli --only public-market` 两年保留策略。当前仍需真实供应商API采集器、分页回补/断线重试、数据源配额和端到端完整性测试，不是生产采集或可靠交易信号。
 - [~] 资金费预测多模型比较、漂移告警和多年份分层验证：现有 `funding_forecast_drift.py` 提供按唯一结算事件的时间顺序漂移筛查；新增 `backend/backtest/funding_forecast_model_comparison.py`，对 last-observation、rolling mean、rolling median、EWMA 四种基线做 expanding walk-forward 比较，并按UTC年份及输入市场状态分层。新增专项测试。仍需真实多年份结算数据、跨币种/市场状态样本量审计、统计置信区间与基准稳健性验证；模型排名不自动选模、不触发交易。
 - [~] 趋势顺势加仓的持久化状态机、原子成交和组合风险审计：新增 `backend/trading/unified_pyramid_ledger.py`，将持仓风险注册表、快照版本证明、模拟成交、不可变风险审计、手续费现金扣减和金字塔状态写入统一组合账本同一SQLite事务；支持幂等事件/成交ID、版本CAS、跨进程串行化、重启后恢复、部分成交按intent聚合（累计名义≤初始仓位25%）、最多两个加仓intent、净浮盈/加权均价/止损风险推导、止损收紧且风险不得增加、每次重新计算全注册组合风险。默认feature_enabled=false，不接入策略下单管线。仍需让所有现有策略仓位接入统一风险注册表、完成快照完整性编排、断线/乱序/部分成交故障注入、全组合多资产风险复算与最终安全验收；当前不能启用。
 
@@ -857,3 +857,10 @@
 - `normalize_wallet_attribution` 新增稳定记录ID、record_type、source_id与来源域名，钱包标签仍明确是供应商归因而非链上事实，必须交叉验证。
 - 新增存储测试：幂等重放、冲突重放、不可变性、research-only强制门槛及钱包标签持久化。
 - 当前只实现规范化数据的持久化层；供应商采集、API密钥注入、历史回补、重组回滚标记和源端覆盖率监控仍需部署侧接入。所有记录均不生成交易信号。
+
+
+### 2026-12-25 — 链上/钱包/强平研究归档落地
+- 新增 `backend/market_data/research_flow_archive.py`：只接受来源/记录类型匹配、URL不含query/fragment/API Key、明确research_only且trading_authorized=false的规范化记录；追加式保存，同一record_id的供应商修订作为独立payload版本保存。
+- 新增 `research_flow_archive_cli.py`：从JSONL导入已规范化记录，不联网、不执行交易；写入/读取通过共享活动租约锁与两年保留清理协调。
+- 将 `ResearchFlowArchiveStore` 纳入 `archive_retention_cli --only public-market` 的全库完整性预检与两年清理；交易账本和风险审计不纳入删除。
+- 当前完成来源规范化、持久化、幂等/修订处理和保留期接入；实际Etherscan/TronScan/Whale Alert/Glassnode网络采集器及API Key部署仍待单独接入。
