@@ -131,8 +131,6 @@ class AIUsageBudget:
         input_rate = _decimal(input_rate_per_million_usd, "input_rate_per_million_usd")
         output_rate = _decimal(output_rate_per_million_usd, "output_rate_per_million_usd")
         monthly_budget = _decimal(monthly_budget_usd, "monthly_budget_usd")
-        if monthly_budget > MAX_MONTHLY_BUDGET_USD:
-            raise BudgetError("月度AI预算超过代码级硬上限16.00 USD，拒绝模型调用")
         limit = _micros(monthly_budget)
         if limit <= 0:
             raise BudgetError("月度AI预算必须大于0")
@@ -160,6 +158,8 @@ class AIUsageBudget:
             ).fetchone()["budget_micros"]
             if configured_limit != limit:
                 raise BudgetError("本月预算上限已锁定，不能通过单次请求修改")
+            if monthly_budget > MAX_MONTHLY_BUDGET_USD:
+                raise BudgetError("月度AI预算超过代码级硬上限16.00 USD，拒绝模型调用")
             existing = conn.execute(
                 "SELECT * FROM ai_usage_budget WHERE request_id = ?", (request_id,)
             ).fetchone()
