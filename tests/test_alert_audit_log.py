@@ -154,3 +154,26 @@ def test_alert_review_persists_across_reopen_and_is_removed_with_retention(tmp_p
     second = reopened(event("second"))["event_id"]
     assert reopened.review_status(second) == "unreviewed"
     assert reopened.list_reviews(first) == []
+
+
+def test_notifier_exception_is_redacted_and_retry_event_is_linked(tmp_path):
+    def notifier(payload):
+        raise RuntimeError("provider error api_secret=very-secret-token")
+    log = SQLiteAlertAuditLog(tmp_path / "alerts.sqlite3", notifier=notifier)
+    with pytest.raises(RuntimeError, match="provider error"):
+        log(event())
+    original = log.list_events(delivery_status="failed")[0]
+    assert "very-secret-token" not in original["delivery_error"]
+    scheduled = log.schedule_retry(original["id"], initial_delay_seconds=1)
+    assert scheduled["status"] == "pending"
+    claimed = log.claim_due_retries()
+    with pytest.raises(RuntimeError):
+        log.retry_failed(original["id"], actor="alert-worker")
+    operations = log.list_retry_operations(original["id"])
+    assert operations[0]["status"] == "failed"
+    assert operations[0]["retry_event_id"] is not None
+    retry = next(
+        row for row in log.list_events(limit=20)
+        if row["id"] == operations[0]["retry_event_id"]
+    )
+    assert "very-secret-token" not in retry["delivery_error"]
