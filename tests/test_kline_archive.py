@@ -152,3 +152,26 @@ def test_kline_archive_cli_refuses_to_write_during_retention(tmp_path, monkeypat
             "spot", "BTCUSDT", "5m",
             start_time_ms=0, end_time_ms=299_999,
         ) == []
+
+
+
+def test_find_gaps_can_be_scoped_to_recent_validation_window(tmp_path):
+    store = KlineArchiveStore(tmp_path / "market.sqlite3")
+    rows = candles()
+    later = [dict(rows[1]), dict(rows[1])]
+    later[0]["open_time"] = 900_000
+    later[0]["close_time"] = 1_199_999
+    later[1]["open_time"] = 1_200_000
+    later[1]["close_time"] = 1_499_999
+    store.append_klines(
+        "spot", "BTCUSDT", "5m", [rows[0], rows[1], *later],
+        archived_at=1_000_000,
+    )
+    assert store.find_gaps(
+        "spot", "BTCUSDT", "5m",
+        start_time_ms=900_000, end_time_ms=1_499_999,
+    ) == []
+    assert store.find_gaps(
+        "spot", "BTCUSDT", "5m",
+        start_time_ms=300_000, end_time_ms=900_000,
+    ) == [600_000]
