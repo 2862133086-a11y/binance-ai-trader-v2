@@ -812,6 +812,35 @@ def test_stock_perpetual_open_intent_requires_verified_binance_contract_and_risk
                       "paper_only": True, "automatic_trading_allowed": False}}, "market_gate"),
     ({"risk_snapshot_sha256": "invalid"}, "risk_snapshot_sha256"),
 ])
+def test_stock_perpetual_above_three_x_requires_named_admin_approval(tmp_path):
+    store = make_store(tmp_path)
+    intent = _tradfi_open_intent(
+        leverage=4, project_max_leverage=5, exchange_max_leverage=10,
+        operator_leverage_approval={
+            "source": "named_admin_operator",
+            "operator_id": "risk-admin-01",
+            "approval_id": "approval-2026-001",
+            "approved_at_ms": 1800000000000,
+            "approved_max_leverage": 5,
+        },
+    )
+    order = store.register_order_with_intent(
+        "stock-perp-manual-leverage", "NVDAUSDT", "BUY", 1,
+        account_key="paper-main", intent=intent,
+    )
+    assert store.get_order_intent("paper-main", order.order_id)["payload"] == intent
+
+
+def test_stock_perpetual_above_three_x_rejects_missing_admin_approval(tmp_path):
+    store = make_store(tmp_path)
+    intent = _tradfi_open_intent(leverage=4, project_max_leverage=5)
+    with pytest.raises(ValueError, match="具名管理员审批"):
+        store.register_order_with_intent(
+            "stock-perp-no-admin-approval", "NVDAUSDT", "BUY", 1,
+            account_key="paper-main", intent=intent,
+        )
+
+
 def test_stock_perpetual_open_intent_fails_closed_on_unverified_or_unsafe_inputs(
     tmp_path, overrides, match
 ):
