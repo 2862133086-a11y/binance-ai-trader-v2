@@ -1,5 +1,9 @@
 """资金费率套利研究运行器测试。"""
 
+import pytest
+
+from backend.market_data.archive_activity_guard import retention_guard
+
 from backend.market_data.funding_arbitrage_history_store import (
     FundingArbitrageHistoryStore,
 )
@@ -150,3 +154,53 @@ def test_funding_research_runtime_rejects_stale_or_wrong_symbol_snapshot(tmp_pat
     assert store.load_all_opportunity_snapshots(
         start_time_ms=now_ms - 1000, end_time_ms=now_ms,
     ) == []
+
+
+
+def test_funding_research_runtime_holds_activity_lease_during_history_reads(tmp_path, monkeypatch):
+    import backend.strategy.funding_research_runtime as runtime_module
+
+    now_ms = 1_800_000_000_000
+    coordination_db = str(tmp_path / "archive-activity.sqlite3")
+    monkeypatch.setattr(
+        runtime_module,
+        "DEFAULT_ACTIVITY_LOCK_DATABASE",
+        coordination_db,
+    )
+    config = FundingResearchConfig(
+        symbols=("BTCUSDT",),
+        database_path=str(tmp_path / "funding.sqlite3"),
+    )
+    store = FundingArbitrageHistoryStore(config.database_path)
+    store.record_settlement_events("BTCUSDT", make_history(now_ms))
+    original = store.load_settlement_events
+    blocked = []
+
+    def guarded(*args, **kwargs):
+        with pytest.raises(RuntimeError, match="活动回测/研究任务"):
+            with retention_guard(coordination_db):
+                pass
+        blocked.append(True)
+        return original(*args, **kwargs)
+
+    store.load_settlement_events = guarded
+    runtime = FundingResearchRuntime(
+        config,
+        history_store=store,
+        snapshot_fetcher=lambda symbol: {
+            "status": "success",
+            "symbol": symbol,
+            "timestamp_ms": now_ms,
+            "next_funding_time_ms": now_ms + 8 * 3_600_000,
+            "funding_interval_hours": 8,
+        },
+        evaluator=lambda *args, **kwargs: {
+            "status": "hold",
+            "decision": "HOLD",
+            "reason": "test",
+        },
+        clock=lambda: now_ms,
+    )
+    result = runtime.run_once()
+    assert result["status"] == "success"
+    assert blocked == [True]
