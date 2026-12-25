@@ -188,7 +188,7 @@ def test_sensitivity_binds_signals_to_frozen_candidate_universe():
     assert result["candidate_universe"]["status"] == "validated"
     assert result["candidate_universe"]["validation"]["survivorship_bias_corrected"] is False
     assert result["candidate_universe"]["signal_symbols"] == ["BTCUSDT"]
-    assert result["candidate_universe"]["snapshot"]["candidate_ids"] == candidate_ids
+    assert result["candidate_universe"]["snapshot"]["candidate_ids"] == sorted(candidate_ids)
 
 
 def test_sensitivity_fails_closed_for_required_or_mismatched_candidate_universe():
