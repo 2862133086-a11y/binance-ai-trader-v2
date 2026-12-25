@@ -174,3 +174,71 @@ def collect_many_symbol_snapshots(symbols, *, opener=urlopen, clock_ms=None) -> 
         "paper_only": True,
         "automatic_trading_allowed": False,
     }
+
+
+def collect_all_listed_usdt_equity_perpetual_snapshots(
+    *, exchange_info_opener=urlopen, market_opener=urlopen, clock_ms=None,
+) -> dict:
+    """Discover the current full eligible candidate set, then snapshot every symbol.
+
+    The symbol set is derived from Binance exchangeInfo on each call, never from
+    a hardcoded ticker list. Classification remains candidate-only until live
+    exchange taxonomy has been independently verified.
+    """
+    from backend.market_data.binance_tradfi_equity_catalog import (
+        discover_usdt_individual_stock_perpetuals,
+    )
+    from backend.market_data.binance_tradfi_catalog_runtime import (
+        EXCHANGE_INFO_PATH, _validate_full_exchange_info,
+    )
+
+    now = int(time.time() * 1000) if clock_ms is None else clock_ms()
+    if isinstance(now, bool) or not isinstance(now, int) or now <= 0:
+        raise ValueError("clock_ms must return a positive integer")
+    payload = _get(EXCHANGE_INFO_PATH, {}, opener=exchange_info_opener)
+    _validate_full_exchange_info(payload)
+    contracts = discover_usdt_individual_stock_perpetuals(payload)
+    symbols = [item.symbol for item in contracts]
+    if not symbols:
+        return {
+            "source": "binance_public_usdm_rest",
+            "captured_at_ms": now,
+            "discovery_source": "exchangeInfo",
+            "candidate_count": 0,
+            "requested_symbols": [],
+            "success_count": 0,
+            "error_count": 0,
+            "snapshots": [],
+            "errors": [],
+            "classification_evidence": "candidate_only_live_value_unverified",
+            "automatic_trading_allowed": False,
+            "paper_only": True,
+        }
+    result = collect_many_symbol_snapshots(
+        symbols, opener=market_opener, clock_ms=lambda: now,
+    )
+    return {
+        **result,
+        "captured_at_ms": now,
+        "discovery_source": "exchangeInfo",
+        "candidate_count": len(contracts),
+        "classification_evidence": "candidate_only_live_value_unverified",
+        "contract_metadata": [
+            {
+                "symbol": item.symbol,
+                "underlying_asset": item.base_asset,
+                "status": item.status,
+                "tradable": item.tradable,
+                "contract_type": item.contract_type,
+                "underlying_type": item.underlying_type,
+                "underlying_subtype": list(item.underlying_subtype),
+                "quote_asset": item.quote_asset,
+                "margin_asset": item.margin_asset,
+                "settlement_asset": item.settlement_asset,
+                "settlement_asset_source": item.settlement_asset_source,
+                "onboard_date_ms": item.onboard_date_ms,
+                "filters": list(item.raw_filters),
+            }
+            for item in contracts
+        ],
+    }
