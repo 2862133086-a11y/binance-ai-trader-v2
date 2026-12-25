@@ -57,7 +57,7 @@ def test_stream_plan_uses_separate_routed_market_and_public_endpoints():
     assert plan["market"]["url"] == "wss://fstream.binance.com/market/stream"
     assert plan["public"]["url"] == "wss://fstream.binance.com/public/stream"
     assert plan["market"]["streams"] == [
-        "tradingsession", "mstrusdt@markPrice@1s", "nvdausdt@markPrice@1s",
+        "tradingSession", "mstrusdt@markPrice@1s", "nvdausdt@markPrice@1s",
     ]
     assert plan["public"]["streams"] == [
         "mstrusdt@bookTicker", "nvdausdt@bookTicker",
