@@ -267,31 +267,25 @@ class UnifiedPaperPortfolioLedger:
         credit = debit * fx_rate - fee
         if credit <= 0:
             raise ValueError("FX conversion credit must be positive")
-        payload = {
-            "from_currency": source, "to_currency": target,
-            "debit_amount": str(debit), "rate": str(fx_rate),
-            "fee_amount": str(fee), "credit_amount": str(credit),
-            "quote_source": quote_source.strip(),
-            "quote_timestamp_ms": quote_timestamp_ms, "executed_at_ms": executed,
-        }
         with self._transaction() as db:
-            if not self._claim_event(db, event_id, "fx_conversion", payload):
-                return {"status": "duplicate", "event_id": event_id, "paper_only": True}
             source_balance, source_reserved = self._cash_row(db, source)
             available = source_balance - source_reserved
             if debit > available:
                 raise ValueError("insufficient available cash for FX conversion")
             target_balance, target_reserved = self._cash_row(db, target)
+            payload = {
+                "from_currency": source, "to_currency": target,
+                "debit_amount": str(debit), "rate": str(fx_rate),
+                "fee_amount": str(fee), "credit_amount": str(credit),
+                "quote_source": quote_source.strip(),
+                "quote_timestamp_ms": quote_timestamp_ms, "executed_at_ms": executed,
+                "source_balance_after": str(source_balance - debit),
+                "target_balance_after": str(target_balance + credit),
+            }
+            if not self._claim_event(db, event_id, "fx_conversion", payload):
+                return {"status": "duplicate", "event_id": event_id, "paper_only": True}
             self._write_cash(db, source, source_balance - debit, source_reserved)
             self._write_cash(db, target, target_balance + credit, target_reserved)
-            payload["source_balance_after"] = str(source_balance - debit)
-            payload["target_balance_after"] = str(target_balance + credit)
-            # Replace the initially claimed payload with the complete audit record.
-            digest, encoded = self._payload_hash(payload)
-            db.execute(
-                "UPDATE portfolio_events SET payload_hash=?,payload_json=? WHERE event_id=?",
-                (digest, encoded, event_id),
-            )
         return {"status": "applied", "event_id": event_id, **payload, "paper_only": True}
 
     def reserve_cash(
