@@ -24,9 +24,9 @@ def _triangle(direction=None, volume=240):
     lower = 90.0 + 19 * 0.25
     close = (upper + lower) / 2
     if direction == "bullish":
-        close = upper + 1.0
+        close = upper + 3.0
     elif direction == "bearish":
-        close = lower - 1.0
+        close = lower - 3.0
     candles.append({
         "open": (upper + lower) / 2,
         "high": max((upper + lower) / 2, close) + 0.1,
