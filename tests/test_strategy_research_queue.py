@@ -241,7 +241,7 @@ def test_approval_requires_existing_strategy_version_and_dataset(tmp_path):
 def test_rejects_completed_result_for_different_dataset_or_auto_promotion(tmp_path):
     queue = StrategyResearchQueue(str(tmp_path / "queue.sqlite3"))
     job_id = enqueue(queue)
-    registry, dataset_store, version, digest = make_approval_stores(tmp_path)
+    registry, dataset_store, baseline, version, digest = make_approval_stores(tmp_path)
     approve(queue, job_id, (registry, dataset_store, baseline, version), digest)
     queue.claim_next(worker_id="worker", now=201)
 
