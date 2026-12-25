@@ -85,8 +85,9 @@ def test_conflicting_replay_stale_version_and_bad_stop_fail_closed(tmp_path):
     pyramid.apply_add_fill(**_fill())
     with pytest.raises(ValueError, match="conflicting duplicate"):
         pyramid.apply_add_fill(**_fill(quantity=0.2))
-    with pytest.raises(ValueError, match="stale unified position version"):
-        pyramid.apply_add_fill(**_fill(event_id="event-2", fill_id="fill-2"))
+    stale = pyramid.apply_add_fill(**_fill(event_id="event-2", fill_id="fill-2"))
+    assert stale["status"] == "blocked"
+    assert stale["reason"] == "stale_unified_position_version"
     pyramid.attest_portfolio_snapshot(snapshot_id="snap-2",
         expected_position_versions={"btc-position": 1}, now_ms=1_800_000_000_000)
     second = pyramid.apply_add_fill(**_fill(intent_id="intent-2", event_id="event-2", fill_id="fill-2",
