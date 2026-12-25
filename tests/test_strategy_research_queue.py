@@ -179,7 +179,7 @@ def test_human_approval_claim_and_completion_never_promote_or_deploy(tmp_path):
 def test_worker_lease_expiry_reclaims_job_and_blocks_stale_worker(tmp_path):
     queue = StrategyResearchQueue(str(tmp_path / "queue.sqlite3"))
     job_id = enqueue(queue)
-    registry, dataset_store, version, digest = make_approval_stores(tmp_path)
+    registry, dataset_store, baseline, version, digest = make_approval_stores(tmp_path)
     approve(queue, job_id, (registry, dataset_store, baseline, version), digest)
     queue.claim_next(worker_id="worker-a", now=201, lease_seconds=30)
 
@@ -207,7 +207,7 @@ def test_worker_lease_expiry_reclaims_job_and_blocks_stale_worker(tmp_path):
 def test_approval_requires_existing_strategy_version_and_dataset(tmp_path):
     queue = StrategyResearchQueue(str(tmp_path / "queue.sqlite3"))
     job_id = enqueue(queue)
-    registry, dataset_store, version, digest = make_approval_stores(tmp_path)
+    registry, dataset_store, baseline, version, digest = make_approval_stores(tmp_path)
 
     with pytest.raises(ValueError, match="策略版本不存在"):
         queue.approve_for_backtest(
@@ -261,7 +261,7 @@ def test_rejects_completed_result_for_different_dataset_or_auto_promotion(tmp_pa
                 "experiment_ids": ["exp"],
                 "automatic_strategy_update": False,
                 "deployment_authorized": False,
-            "strategy_promotion_authorized": False,
+                "strategy_promotion_authorized": False,
             },
         )
     with pytest.raises(ValueError, match="自动策略更新"):
@@ -271,6 +271,8 @@ def test_rejects_completed_result_for_different_dataset_or_auto_promotion(tmp_pa
             completed_at=202,
             result={
                 "strategy_id": "trend",
+                "baseline_version": baseline["version"],
+                "baseline_strategy_config_sha256": baseline["config_sha256"],
                 "strategy_version": version["version"],
                 "strategy_config_sha256": version["config_sha256"],
                 "dataset_sha256": digest,
@@ -278,7 +280,7 @@ def test_rejects_completed_result_for_different_dataset_or_auto_promotion(tmp_pa
                 "experiment_ids": ["exp"],
                 "automatic_strategy_update": True,
                 "deployment_authorized": False,
-            "strategy_promotion_authorized": False,
+                "strategy_promotion_authorized": False,
             },
         )
 
