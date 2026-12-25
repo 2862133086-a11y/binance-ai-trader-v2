@@ -266,3 +266,23 @@ def test_rejects_completed_result_for_different_dataset_or_auto_promotion(tmp_pa
                 "deployment_authorized": False,
             },
         )
+
+
+def test_queue_integrity_detects_tampered_candidate_and_audit_payload(tmp_path):
+    import sqlite3
+
+    queue = StrategyResearchQueue(str(tmp_path / "queue.sqlite3"))
+    job_id = enqueue(queue)
+    assert queue.verify_integrity()["valid"] is True
+
+    with sqlite3.connect(queue.database_path) as db:
+        db.execute(
+            "UPDATE strategy_research_jobs SET candidate_json=? WHERE job_id=?",
+            ('{"auto_apply":true}', job_id),
+        )
+    result = queue.verify_integrity()
+    assert result["valid"] is False
+    assert any(
+        item.startswith("job_identity:")
+        for item in result["errors"]
+    )
