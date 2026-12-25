@@ -139,7 +139,7 @@ def summarize_directional_performance(trades, initial_balance=200.0):
             raise ValueError(f"第{index}笔交易记录格式无效")
         side = trade.get("side")
         is_altcoin = trade.get("is_altcoin")
-        if side not in {"long", "short"} or not isinstance(is_altcoin, bool):
+        if not isinstance(side, str) or side not in {"long", "short"} or not isinstance(is_altcoin, bool):
             raise ValueError(f"第{index}笔交易方向或山寨币标记无效")
         groups[side].append(trade)
         if side == "short" and is_altcoin:
@@ -210,18 +210,16 @@ def evaluate_short_side_readiness(performance, config=None):
             "worst_fold_drawdown_pct": metrics.get("worst_fold_drawdown_pct"),
             "bankrupt_trade_count": metrics.get("bankrupt_trade_count"),
         }
+        for key in ("total_trades", "active_fold_count", "bankrupt_trade_count"):
+            value = values[key]
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"{name}.{key}无效")
         if values["total_trades"] <= 0 or values["active_fold_count"] <= 0:
             raise ValueError(f"{name}可用样本必须包含交易和有效折")
         for key, value in values.items():
+            if key in {"total_trades", "active_fold_count", "bankrupt_trade_count"}:
+                continue
             if key == "profit_factor" and value == "infinity":
-                continue
-            if key == "bankrupt_trade_count":
-                if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-                    raise ValueError(f"{name}.{key}无效")
-                continue
-            if key in {"total_trades", "active_fold_count"}:
-                if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-                    raise ValueError(f"{name}.{key}无效")
                 continue
             _finite(value, f"{name}.{key}")
 
