@@ -22,10 +22,10 @@ _NETWORK_FILESYSTEMS = {
 
 def _unescape_mount_field(value: str) -> str:
     return (
-        value.replace(r"\\040", " ")
-        .replace(r"\\011", "\t")
-        .replace(r"\\012", "\n")
-        .replace(r"\\134", "\\")
+        value.replace(r"\040", " ")
+        .replace(r"\011", "\t")
+        .replace(r"\012", "\n")
+        .replace(r"\134", "\\")
     )
 
 
