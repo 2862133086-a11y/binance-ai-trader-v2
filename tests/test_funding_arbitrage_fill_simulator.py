@@ -327,3 +327,24 @@ def test_limit_order_queue_rejects_invalid_price_and_zero_latency_race():
     )
     assert wrong_level["status"] == "rejected"
     assert impossible_race["status"] == "rejected"
+
+
+
+def test_cancel_acknowledgement_latency_counts_against_book_freshness():
+    from backend.trading.funding_arbitrage_fill_simulator import (
+        simulate_limit_order_queue,
+    )
+
+    result = simulate_limit_order_queue(
+        book(timestamp=10_000),
+        side="BUY",
+        limit_price=99.9,
+        order_quantity=0.5,
+        queue_ahead_quantity=0,
+        aggressive_trade_quantity_before_cancel=0,
+        cancel_latency_ms=100,
+        now_ms=10_000,
+        max_age_ms=99,
+    )
+    assert result["status"] == "rejected"
+    assert "撤单确认延迟" in result["reason"]
