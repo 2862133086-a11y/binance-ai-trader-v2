@@ -32,7 +32,7 @@ def test_discovers_currently_trading_individual_stock_perpetual():
     assert len(found) == 1
     assert found[0].symbol == "NVDAUSDT"
     assert found[0].margin_asset == "USDT"
-    assert found[0].settlement_asset == "USDT"
+    assert found[0].settlement_asset is None
     assert found[0].tradable is True
     assert found[0].classification_evidence == "candidate_only_live_value_unverified"
 
