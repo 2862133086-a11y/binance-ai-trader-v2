@@ -116,8 +116,11 @@ class FundingArbitrageUnifiedLedger:
             max_leg_mismatch=max_leg_mismatch,
         )
 
-    def record_leg_fill(self, *, event_id: str, pair_id: str, leg: str, fill_id: str, notional, cash_consumption):
-        """Atomically account a simulated leg fill and update pair imbalance state."""
+    def record_leg_fill(
+        self, *, event_id: str, pair_id: str, leg: str, fill_id: str,
+        notional, cash_consumption, quantity=None, average_price=None,
+    ):
+        """Persist a simulated fill; quantity and average price are required for safe close."""
         return self.ledger.record_arbitrage_leg_fill(
             self._identifier(event_id, "event_id"),
             pair_id=self._identifier(pair_id, "pair_id"),
@@ -125,6 +128,8 @@ class FundingArbitrageUnifiedLedger:
             fill_id=self._identifier(fill_id, "fill_id"),
             notional=notional,
             cash_consumption=cash_consumption,
+            quantity=quantity,
+            average_price=average_price,
         )
 
     def list_open_pairs(self, *, limit: int = 100):
@@ -139,15 +144,15 @@ class FundingArbitrageUnifiedLedger:
 
     def close_pair(
         self, *, event_id: str, pair_id: str,
-        spot_closed_notional, perpetual_closed_notional,
+        spot_closed_quantity, perpetual_closed_quantity,
         cash_flows: list[dict],
     ):
-        """Atomically close both recorded legs and settle all signed cash flows."""
+        """Atomically close both recorded legs by verified base quantity."""
         return self.ledger.close_arbitrage_pair(
             self._identifier(event_id, "event_id"),
             pair_id=self._identifier(pair_id, "pair_id"),
-            spot_closed_notional=spot_closed_notional,
-            perpetual_closed_notional=perpetual_closed_notional,
+            spot_closed_quantity=spot_closed_quantity,
+            perpetual_closed_quantity=perpetual_closed_quantity,
             cash_flows=cash_flows,
         )
 
