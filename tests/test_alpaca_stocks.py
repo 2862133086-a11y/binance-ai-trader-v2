@@ -86,6 +86,19 @@ def test_get_bars_rejects_out_of_order_data():
         )
 
 
+def test_batch_latest_quotes_returns_explicit_missing_symbols():
+    payload = {"quotes": {
+        "SPY": {"bp": 600.0, "ap": 600.2, "bs": 10, "as": 12,
+                "t": "2026-12-25T15:30:00Z"}
+    }}
+    result = provider(lambda *args, **kwargs: FakeResponse(payload)).get_latest_quotes(
+        ["SPY", "QQQ"]
+    )
+    assert result["asset_class"] == "us_equity"
+    assert result["quotes"][0]["status"] == "success"
+    assert result["quotes"][1]["status"] == "missing"
+
+
 def test_websocket_event_normalization():
     event = AlpacaStockWebSocket._parse_event({
         "T": "t", "S": "AAPL", "p": 225.5, "s": 3,
