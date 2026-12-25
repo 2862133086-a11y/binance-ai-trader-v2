@@ -1315,6 +1315,22 @@ class PaperTrader:
             self.account_risk_manager.record_trade(
                 total_net, has_open_position=True,
             )
+            if position_complete:
+                closed_quantity = p.quantity + p.realized_quantity
+                closed_entry_fee = p.entry_fee + p.realized_entry_fee
+                stop_execution_price = p.stop_loss * (
+                    1 - self.slippage_rate if p.side == "long"
+                    else 1 + self.slippage_rate
+                )
+                closed_trade_risk = (
+                    abs(p.entry_price - stop_execution_price) * closed_quantity
+                    + closed_entry_fee
+                    + stop_execution_price * closed_quantity * self.fee_rate
+                )
+                if not _valid_number(closed_trade_risk) or closed_trade_risk <= 0:
+                    self.account_risk_manager.restore(previous_risk_state)
+                    raise ValueError("已平仓交易的原始止损风险无效")
+                self.account_risk_manager.last_approved_trade_risk = closed_trade_risk
             if reason.strip() == "stop_loss":
                 self.last_stop_loss_timestamp = time.time()
 
