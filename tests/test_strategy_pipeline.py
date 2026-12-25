@@ -75,6 +75,20 @@ def test_registered_strategy_pipeline_uses_same_data_and_records_hashes(tmp_path
     assert result["dataset_sha256"]
     assert result["selected_strategy"] is None
     assert result["deployment_authorized"] is False
+    assert set(result["deflated_sharpe_ratio"]) == {"version_1", "version_2"}
+    assert set(result["holm_multiple_testing"]) == {"version_1", "version_2"}
+    assert all(
+        item["deployment_authorized"] is False
+        and item["strategy_promotion_authorized"] is False
+        for item in result["deflated_sharpe_ratio"].values()
+    )
+    assert all(
+        item["family_wise_error_control"] is True
+        for item in result["holm_multiple_testing"].values()
+    )
+    assert result["pbo_diagnostic"] is None or (
+        result["pbo_diagnostic"]["deployment_authorized"] is False
+    )
     assert result["market_regime_summary"]["lookahead_safe"] is True
     assert result["market_regime_summary"]["classified_candles"] > 0
     assert set(result["market_regime_attribution"]) == {"version_1", "version_2"}
