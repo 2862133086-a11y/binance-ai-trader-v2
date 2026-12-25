@@ -104,7 +104,7 @@ def normalize_chain_transfer(source_id, payload, *, source_url, observed_at_ms,
         raise ValueError("from address invalid")
     if not isinstance(recipient, str) or not _ADDRESS_RE.fullmatch(recipient):
         raise ValueError("to address invalid")
-    amount = _decimal(payload.get("amount"), "amount", positive=True)
+    raw_amount = _decimal(payload.get("amount"), "amount", positive=True)
     block_time = _timestamp(payload.get("block_time_ms"), "block_time_ms")
     observed = _timestamp(observed_at_ms, "observed_at_ms")
     block_height = payload.get("block_height")
@@ -117,6 +117,10 @@ def normalize_chain_transfer(source_id, payload, *, source_url, observed_at_ms,
     decimals = payload.get("token_decimals", 0)
     if isinstance(decimals, bool) or not isinstance(decimals, int) or not 0 <= decimals <= 36:
         raise ValueError("token_decimals invalid")
+    amount_is_base_units = payload.get("amount_is_base_units", False)
+    if not isinstance(amount_is_base_units, bool):
+        raise ValueError("amount_is_base_units must be boolean")
+    amount = raw_amount / (Decimal(10) ** decimals) if amount_is_base_units else raw_amount
     direction = payload.get("direction", "transfer")
     if direction not in {"inbound", "outbound", "transfer", "unknown"}:
         raise ValueError("direction invalid")
@@ -132,9 +136,50 @@ def normalize_chain_transfer(source_id, payload, *, source_url, observed_at_ms,
         "finality_status": "finalized" if confirmations >= minimum_confirmations else "provisional",
         "from_address": sender, "to_address": recipient,
         "asset_symbol": asset.strip().upper(), "amount": str(amount),
+        "raw_amount": str(raw_amount), "amount_is_base_units": amount_is_base_units,
         "token_decimals": decimals, "direction": direction,
         "address_intent_inferred": False, "research_only": True,
         "trading_authorized": False,
+    }
+
+
+def normalize_onchain_metric(*, source_id, metric, asset, value, unit,
+                             period_start_ms, period_end_ms, observed_at_ms,
+                             source_url, revision=0):
+    """Normalize provider-defined aggregate flows/holder metrics with revision timestamps."""
+    policy = _source(source_id, source_url, "onchain_metric")
+    if source_id != "glassnode":
+        raise ValueError("aggregate on-chain metrics require an approved metric provider")
+    allowed_metrics = {
+        "exchange_netflow", "exchange_inflow", "exchange_outflow",
+        "stablecoin_supply", "stablecoin_netflow", "large_holder_netflow",
+        "active_addresses", "exchange_reserve",
+    }
+    if metric not in allowed_metrics:
+        raise ValueError("on-chain metric is not allowlisted")
+    if not isinstance(asset, str) or not asset.strip() or len(asset) > 24:
+        raise ValueError("asset invalid")
+    if not isinstance(unit, str) or not unit.strip() or len(unit) > 24:
+        raise ValueError("unit invalid")
+    start = _timestamp(period_start_ms, "period_start_ms")
+    end = _timestamp(period_end_ms, "period_end_ms")
+    observed = _timestamp(observed_at_ms, "observed_at_ms")
+    if end < start or end > observed:
+        raise ValueError("metric period is invalid or future-dated")
+    if isinstance(revision, bool) or not isinstance(revision, int) or revision < 0:
+        raise ValueError("revision must be a nonnegative integer")
+    metric_value = _decimal(value, "value")
+    identity = f"{source_id}|{metric}|{asset.upper()}|{unit}|{start}|{end}|{revision}"
+    return {
+        "record_id": hashlib.sha256(identity.encode()).hexdigest(),
+        "record_type": "onchain_metric", "source_id": source_id,
+        "source_domain": policy["domain"], "source_trust": policy["trust"],
+        "source_url": source_url, "metric": metric,
+        "asset": asset.strip().upper(), "value": str(metric_value), "unit": unit,
+        "period_start_ms": start, "period_end_ms": end,
+        "observed_at_ms": observed, "revision": revision,
+        "provider_defined_metric": True, "may_be_revised": True,
+        "research_only": True, "trading_authorized": False,
     }
 
 
