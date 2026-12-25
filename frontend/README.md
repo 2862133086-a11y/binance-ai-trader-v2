@@ -30,3 +30,12 @@ npm run build
 凭证只保存在React组件内存中，不写入localStorage、sessionStorage、Cookie或URL。浏览器仍可能受本机恶意扩展、XSS或终端恶意软件影响；生产部署必须使用TLS、严格CSP和可信来源。
 
 资金费率研究面板会读取最近30天机会快照；需单独启动`binance-funding-research.service`并积累足够历史结算数据。面板只展示研究候选，不提供资金费套利下单操作。
+
+
+## iPhone / iPad安装（PWA）
+
+生产环境需通过HTTPS域名托管前端，并将 `/api`、`/healthz`安全反向代理到FastAPI。构建后会提供Web App Manifest和仅缓存静态应用外壳的Service Worker；API、健康检查、带Authorization请求和任何非GET请求均不进入缓存。离线时只显示应用外壳，不会伪造行情、账户或订单数据。
+
+在iPhone/iPad上使用Safari打开HTTPS控制台地址，点分享按钮，选择“添加到主屏幕”，然后从主屏幕启动。首次连接时仍需手动输入只读API密钥；凭证仅留在页面内存中，断开或刷新后清除。管理员密钥仅在执行管理员操作时输入。不要在公共设备上保存凭证。
+
+这是可安装的网页应用（PWA），不是App Store原生应用，也不包含后台自动交易或真实下单功能。iOS安装/图标展示仍需在真实iPhone/iPad和正式HTTPS域名上人工验收。
