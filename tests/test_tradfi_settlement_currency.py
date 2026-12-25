@@ -33,7 +33,7 @@ def test_usdt_balance_cannot_fund_usdc_settled_contract_without_usdc():
         required_margin="20",
     )
     assert result["allowed"] is False
-    assert result["currency"] == "USDC"
+    assert result["margin_currency"] == "USDC"
     assert result["available_margin"] == "0"
     assert result["fx_conversion_performed"] is False
     assert result["cross_currency_aggregation_performed"] is False
@@ -68,3 +68,14 @@ def test_invalid_or_unknown_currency_fails_closed():
         margin_currency({"symbol": "BTCUSDT"})
     with pytest.raises(ValueError, match="currency"):
         available_margin_by_currency({"USDT": "20", "usd": "30"}, {})
+
+
+def test_missing_explicit_settlement_asset_blocks_margin_authorization():
+    result = authorize_contract_margin(
+        {"symbol": "XYZUSDT", "margin_asset": "USDT"},
+        balances={"USDT": "200"}, reserved={"USDT": "0"},
+        required_margin="20",
+    )
+    assert result["allowed"] is False
+    assert result["settlement_currency_verified"] is False
+    assert result["automatic_trading_allowed"] is False
