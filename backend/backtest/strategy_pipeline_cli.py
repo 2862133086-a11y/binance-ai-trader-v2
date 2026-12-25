@@ -2,6 +2,8 @@
 
 import argparse
 import json
+import os
+import tempfile
 from pathlib import Path
 
 from backend.backtest.strategy_pipeline import run_registered_strategy_experiments
@@ -30,6 +32,75 @@ def _load_json(path, label):
         raise ValueError(f"{label}文件读取失败：{error}") from None
 
 
+
+def _build_report(result):
+    """构建可复核的样本外实验报告，不选择或激活策略。"""
+    if not isinstance(result, dict) or result.get("status") != "success":
+        raise ValueError("实验结果无效，无法生成报告")
+    return {
+        "report_version": 1,
+        "status": "success",
+        "experiment_run_id": result["experiment_run_id"],
+        "strategy_id": result["strategy_id"],
+        "dataset_sha256": result["dataset_sha256"],
+        "dataset_metadata": result["dataset_metadata"],
+        "versions": result["versions"],
+        "comparison": result["comparison"],
+        "market_regime_summary": result["market_regime_summary"],
+        "market_regime_attribution": result["market_regime_attribution"],
+        "promotion_readiness": result["promotion_readiness"],
+        "registry_records": result["registry_records"],
+        "selected_strategy": None,
+        "deployment_authorized": False,
+        "automatic_strategy_update": False,
+    }
+
+
+def _write_report_atomic(path, report):
+    """在目标目录内原子替换报告，避免中断留下半份JSON。"""
+    destination = Path(path).expanduser()
+    parent = destination.parent
+    if not parent.is_dir():
+        raise ValueError("报告输出目录不存在")
+    temporary_path = None
+    try:
+        payload = json.dumps(
+            report, ensure_ascii=False, indent=2, allow_nan=False,
+        ) + "\n"
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            newline="\n",
+            dir=parent,
+            prefix=f".{destination.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as stream:
+            temporary_path = Path(stream.name)
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary_path, destination)
+        temporary_path = None
+        try:
+            directory_fd = os.open(parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+            try:
+                os.fsync(directory_fd)
+            finally:
+                os.close(directory_fd)
+        except OSError:
+            # 文件替换已完成；目录fsync在部分平台不支持。
+            pass
+    except (OSError, TypeError, ValueError) as error:
+        raise ValueError(f"实验报告写入失败：{error}") from None
+    finally:
+        if temporary_path is not None:
+            try:
+                temporary_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="策略注册版本Walk-forward样本外实验")
     parser.add_argument("--registry", default="data/strategy_registry.sqlite3")
@@ -51,6 +122,7 @@ def main(argv=None):
         "--readiness-config-json",
         help="可选人工复核门槛JSON",
     )
+    parser.add_argument("--output-json", help="可选：将完整实验报告原子写入JSON文件")
     args = parser.parse_args(argv)
 
     try:
@@ -99,19 +171,15 @@ def main(argv=None):
         print(json.dumps({"status": "error", "reason": str(error)}, ensure_ascii=False))
         return 1
 
-    print(json.dumps({
-        "status": result["status"],
-        "experiment_run_id": result["experiment_run_id"],
-        "dataset_sha256": result["dataset_sha256"],
-        "versions": result["versions"],
-        "comparison": result["comparison"],
-        "market_regime_summary": result["market_regime_summary"],
-        "market_regime_attribution": result["market_regime_attribution"],
-        "promotion_readiness": result["promotion_readiness"],
-        "registry_records": result["registry_records"],
-        "selected_strategy": None,
-        "deployment_authorized": False,
-    }, ensure_ascii=False, indent=2))
+    try:
+        report = _build_report(result)
+        if args.output_json:
+            _write_report_atomic(args.output_json, report)
+    except ValueError as error:
+        print(json.dumps({"status": "error", "reason": str(error)}, ensure_ascii=False))
+        return 1
+
+    print(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False))
     return 0
 
 
