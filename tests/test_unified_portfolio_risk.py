@@ -55,7 +55,7 @@ def test_equity_leverage_requires_all_margin_gap_and_liquidity_gates():
         margin_model_ready=True, gap_stress_tested=True,
         liquidity_ok=True, margin_coverage_ok=False,
     )
-    result = manager.evaluate([leveraged], account_equity=100)
+    result = manager.evaluate([leveraged], account_equity=100, available_buying_power_base=100)
     assert "equity_leverage_gates_incomplete:us_equity:SPY" in result["breaches"]
 
 
@@ -73,7 +73,7 @@ def test_equity_leverage_is_permitted_only_after_all_gates_and_within_risk_budge
         margin_model_ready=True, gap_stress_tested=True,
         liquidity_ok=True, margin_coverage_ok=True,
     )
-    result = manager.evaluate([leveraged], account_equity=100)
+    result = manager.evaluate([leveraged], account_equity=100, available_buying_power_base=100)
     assert result["allowed"] is True
     assert result["positions"][0]["leverage"] == 2
     assert result["metrics"]["total_stressed_stop_risk_fraction"] == 0.015
@@ -86,7 +86,7 @@ def test_crypto_leverage_remains_disabled_even_if_equity_gates_are_true():
         margin_model_ready=True, gap_stress_tested=True,
         liquidity_ok=True, margin_coverage_ok=True,
     )
-    result = manager.evaluate([leveraged], account_equity=100)
+    result = manager.evaluate([leveraged], account_equity=100, available_buying_power_base=100)
     assert "crypto_leverage_disabled:crypto:BTCUSDT" in result["breaches"]
 
 
@@ -116,7 +116,7 @@ def test_altcoin_gets_stricter_exposure_and_stop_risk_limits():
 def test_position_count_and_invalid_asset_class_are_rejected():
     manager = UnifiedPortfolioRiskManager()
     with pytest.raises(ValueError, match="asset_class"):
-        manager.evaluate([position("stock", "SPY")], account_equity=100)
+        manager.evaluate([position("stock", "SPY")], account_equity=100, available_buying_power_base=100)
     result = manager.evaluate(
         [position("crypto", "BTCUSDT"), position("us_equity", "SPY")],
         account_equity=100, available_buying_power_base=100,
@@ -129,10 +129,10 @@ def test_missing_required_boolean_is_rejected():
     item = position("crypto", "BTCUSDT")
     item["fx_rate_fresh"] = "yes"
     with pytest.raises(ValueError, match="fx_rate_fresh"):
-        manager.evaluate([item], account_equity=100)
+        manager.evaluate([item], account_equity=100, available_buying_power_base=100)
 
 
-def test_shared_buying_power_blocks_overcommitted_margin(tmp_path=None):
+def test_shared_buying_power_blocks_overcommitted_margin():
     manager = UnifiedPortfolioRiskManager(
         UnifiedPortfolioRiskLimits(
             max_total_gross_exposure_fraction=0.6,
