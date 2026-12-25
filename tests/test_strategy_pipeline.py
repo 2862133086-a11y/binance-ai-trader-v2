@@ -35,7 +35,9 @@ def one_long_strategy(_config):
 
 
 def test_registered_strategy_pipeline_uses_same_data_and_records_hashes(tmp_path):
-    registry = StrategyRegistry(str(tmp_path / "strategy.sqlite3"))
+    registry = StrategyRegistry(
+        str(tmp_path / "strategy.sqlite3"), require_approval_auth=False,
+    )
     first = registry.register_candidate(
         "trend", {"trend_short_period": 5}, created_by="researcher",
     )
