@@ -11,6 +11,7 @@ import hashlib
 import json
 import math
 import sqlite3
+from contextlib import nullcontext
 from decimal import Decimal
 
 from backend.risk.unified_portfolio_risk import UnifiedPortfolioRiskManager
