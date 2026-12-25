@@ -18,6 +18,21 @@ EXCHANGE_INFO_PATH = "/fapi/v1/exchangeInfo"
 REQUEST_TIMEOUT_SECONDS = 10
 
 
+def _validate_full_exchange_info(payload: dict) -> None:
+    if not isinstance(payload, dict):
+        raise ValueError("Binance exchangeInfo payload must be an object")
+    if not isinstance(payload.get("symbols"), list):
+        raise ValueError("Binance exchangeInfo response is missing the full symbols array")
+    server_time = payload.get("serverTime")
+    if isinstance(server_time, bool) or not isinstance(server_time, int) or server_time <= 0:
+        raise ValueError("Binance exchangeInfo response is missing serverTime")
+    if not isinstance(payload.get("timezone"), str) or not payload["timezone"]:
+        raise ValueError("Binance exchangeInfo response is missing timezone")
+    for field in ("rateLimits", "exchangeFilters", "assets"):
+        if not isinstance(payload.get(field), list):
+            raise ValueError(f"Binance exchangeInfo response is missing {field}")
+
+
 def build_sanitized_live_fixture(
     payload: dict, *, symbols: list[str], captured_at_ms: int,
 ) -> dict:
@@ -25,8 +40,7 @@ def build_sanitized_live_fixture(
     import hashlib
     import json
 
-    if not isinstance(payload, dict) or not isinstance(payload.get("symbols"), list):
-        raise ValueError("captured exchangeInfo payload is invalid")
+    _validate_full_exchange_info(payload)
     if (
         not isinstance(symbols, list) or not symbols
         or any(not isinstance(item, str) or not item or item != item.strip().upper() for item in symbols)
@@ -116,8 +130,7 @@ def refresh_tradfi_catalog(
     payload = request_json(
         url, timeout=REQUEST_TIMEOUT_SECONDS, opener=opener, budget=None,
     )
-    if not isinstance(payload, dict) or not isinstance(payload.get("symbols"), list):
-        raise ValueError("Binance exchangeInfo returned an incomplete or invalid payload")
+    _validate_full_exchange_info(payload)
     snapshot = build_catalog_snapshot(payload, observed_at_ms=now)
     result = store.append_snapshot(snapshot, observed_at_ms=now, complete=True)
     return {
