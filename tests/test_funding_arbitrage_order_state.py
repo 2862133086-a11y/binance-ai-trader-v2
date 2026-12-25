@@ -162,14 +162,14 @@ def test_order_cannot_be_marked_expired_before_timeout():
 def test_order_state_machine_restores_partial_fills_and_event_history():
     store = FundingArbitrageAccountStore(":memory:")
     try:
-        machine = make_machine(state_store=store, order_key="BTCUSDT-order-1")
+        machine = make_machine(state_store=store, order_key="paper-order-1")
         update(machine, "spot", "SUBMITTED", 0, None, 1_001)
         update(machine, "perpetual", "SUBMITTED", 0, None, 1_002)
         partial = update(machine, "spot", "PARTIALLY_FILLED", 0.0004, 100_000, 1_003)
         assert partial["status"] == "accepted"
 
         recovered = FundingArbitrageOrderStateMachine.restore_from_store(
-            store, "BTCUSDT-order-1"
+            store, "paper-order-1"
         )
         state = recovered.get_state()
         assert state["aggregate_status"] == "PARTIALLY_FILLED"
