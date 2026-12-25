@@ -1878,3 +1878,4 @@ def test_closed_trade_history_preserves_position_and_order_references():
     trade = trader.history[-1]
     assert trade["position_id"] == position_id
     assert trade["entry_order_id"] == entry_order_id
+    assert trade["close_order_id"] is None
