@@ -19,6 +19,7 @@ class ResearchTask:
     attempts: int
     lease_token: str | None = None
     lease_until: float | None = None
+    worker_id: str | None = None
     result: dict[str, Any] | None = None
     error: str | None = None
 
@@ -88,10 +89,18 @@ class ResearchTaskQueue:
                     updated_at REAL NOT NULL,
                     lease_token TEXT,
                     lease_until REAL,
+                    worker_id TEXT,
                     result_json TEXT,
                     error TEXT
                 )
             """)
+            columns = {
+                row["name"] for row in connection.execute(
+                    "PRAGMA table_info(ai_research_tasks)"
+                ).fetchall()
+            }
+            if "worker_id" not in columns:
+                connection.execute("ALTER TABLE ai_research_tasks ADD COLUMN worker_id TEXT")
             connection.execute("""
                 CREATE INDEX IF NOT EXISTS idx_ai_research_tasks_claim
                 ON ai_research_tasks(status, created_at)
@@ -112,6 +121,7 @@ class ResearchTaskQueue:
             attempts=row["attempts"],
             lease_token=row["lease_token"],
             lease_until=row["lease_until"],
+            worker_id=row["worker_id"],
             result=result,
             error=row["error"],
         )
@@ -173,7 +183,7 @@ class ResearchTaskQueue:
                 UPDATE ai_research_tasks
                 SET status = CASE WHEN attempts >= max_attempts THEN 'failed'
                                   ELSE 'pending' END,
-                    lease_token = NULL, lease_until = NULL,
+                    lease_token = NULL, lease_until = NULL, worker_id = NULL,
                     updated_at = ?
                 WHERE status = 'running' AND lease_until <= ?
                 """,
@@ -192,10 +202,10 @@ class ResearchTaskQueue:
                 """
                 UPDATE ai_research_tasks
                 SET status = 'running', attempts = attempts + 1,
-                    lease_token = ?, lease_until = ?, updated_at = ?
+                    lease_token = ?, lease_until = ?, worker_id = ?, updated_at = ?
                 WHERE task_id = ? AND status = 'pending'
                 """,
-                (token, timestamp + lease_seconds, timestamp, row["task_id"]),
+                (token, timestamp + lease_seconds, worker_id, timestamp, row["task_id"]),
             )
             if updated.rowcount != 1:
                 return None
@@ -229,7 +239,7 @@ class ResearchTaskQueue:
                 """
                 UPDATE ai_research_tasks
                 SET status = 'succeeded', result_json = ?, error = NULL,
-                    lease_token = NULL, lease_until = NULL, updated_at = ?
+                    lease_token = NULL, lease_until = NULL, worker_id = NULL, updated_at = ?
                 WHERE task_id = ? AND status = 'running'
                   AND lease_token = ? AND lease_until > ?
                 """,
@@ -266,7 +276,7 @@ class ResearchTaskQueue:
                 """
                 UPDATE ai_research_tasks
                 SET status = ?, error = ?, lease_token = NULL,
-                    lease_until = NULL, updated_at = ?
+                    lease_until = NULL, worker_id = NULL, updated_at = ?
                 WHERE task_id = ?
                 """,
                 (status, error[:500], timestamp, task_id),
