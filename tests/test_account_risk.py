@@ -149,6 +149,7 @@ def test_mark_to_market_unrealized_loss_counts_toward_daily_limit():
     manager = AccountRiskManager(max_daily_loss_percent=0.02)
     before_midnight = datetime(2026, 12, 24, 23, 55, tzinfo=timezone.utc)
 
+    manager.can_open(200, now=before_midnight - timedelta(minutes=1))
     manager.can_open(200, now=before_midnight)
     manager.record_equity(200, now=before_midnight, has_open_position=True)
     manager.record_equity(
@@ -172,6 +173,7 @@ def test_cross_day_open_position_uses_last_pre_midnight_equity_as_baseline():
     before_midnight = datetime(2026, 12, 24, 23, 59, tzinfo=timezone.utc)
     after_midnight = datetime(2026, 12, 25, 0, 2, tzinfo=timezone.utc)
 
+    manager.can_open(200, now=before_midnight - timedelta(minutes=1))
     manager.record_equity(200, now=before_midnight, has_open_position=True)
     state = manager.record_equity(
         195, now=after_midnight, has_open_position=True,
@@ -187,6 +189,7 @@ def test_cross_day_mark_gap_over_five_minutes_fails_closed_until_next_day():
     before_midnight = datetime(2026, 12, 24, 23, 50, tzinfo=timezone.utc)
     after_midnight = datetime(2026, 12, 25, 0, 1, tzinfo=timezone.utc)
 
+    manager.can_open(200, now=before_midnight - timedelta(minutes=1))
     manager.record_equity(200, now=before_midnight, has_open_position=True)
     state = manager.record_equity(
         198, now=after_midnight, has_open_position=True,
