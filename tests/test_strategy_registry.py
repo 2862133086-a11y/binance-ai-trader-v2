@@ -204,7 +204,7 @@ def test_registry_rejects_duplicate_or_reused_approver_secrets(tmp_path):
             tmp_path / "duplicate.sqlite3",
             approver_keys='{"operator":"' + secret + '","operator":"' + secret + '"}',
         )
-    with pytest.raises(ValueError, match="不能复用"):
+    with pytest.raises(ValueError, match="必须使用不同密钥"):
         StrategyRegistry(
             tmp_path / "reused.sqlite3",
             approver_keys={"operator-a": secret, "operator-b": secret},
