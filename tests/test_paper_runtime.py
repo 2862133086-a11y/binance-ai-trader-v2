@@ -3,6 +3,7 @@ import time
 
 import pytest
 
+from backend.trading import paper_runtime as runtime_module
 from backend.trading.paper_runtime import (
     PaperRuntimeConfig,
     PaperTradingRuntime,
@@ -387,3 +388,33 @@ def test_runtime_can_release_account_resources_before_run_thread_starts():
     assert runtime.status_snapshot()["status"] == "stopped"
     with pytest.raises(RuntimeError, match="只能启动或关闭一次"):
         runtime.run(max_cycles=1)
+
+
+def test_runtime_constructor_failure_closes_service_and_depth_socket(monkeypatch):
+    class Registry:
+        def __init__(self, _path):
+            pass
+
+        def get_active(self, _strategy_id):
+            return None
+
+    monkeypatch.setattr(runtime_module, "StrategyRegistry", Registry)
+    config = PaperRuntimeConfig(
+        symbols=("BTCUSDT",),
+        strategy_id="trend",
+        strategy_registry_path="unused.sqlite3",
+    )
+    depth = FakeWebSocket()
+    ticker = FakeWebSocket()
+    service = FakeService(depth)
+
+    with pytest.raises(RuntimeError, match="没有已人工激活的版本"):
+        PaperTradingRuntime(
+            config,
+            service=service,
+            depth_websocket=depth,
+            ticker_websocket=ticker,
+        )
+
+    assert service.closed is True
+    assert depth.stopped.is_set()
