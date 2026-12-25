@@ -11,6 +11,8 @@ import sqlite3
 import stat
 import threading
 
+from backend.security.sqlite_filesystem import assert_local_sqlite_filesystem
+
 
 def _finite(value):
     if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -61,6 +63,7 @@ class FundingArbitrageHistoryStore:
         if self.database_path != ":memory:":
             parent = os.path.dirname(self.database_path)
             os.makedirs(parent, exist_ok=True)
+            assert_local_sqlite_filesystem(self.database_path)
         self._lock = threading.RLock()
         self._connection = sqlite3.connect(
             self.database_path,
