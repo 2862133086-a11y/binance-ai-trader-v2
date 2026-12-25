@@ -99,6 +99,17 @@ class ForceOrderResearchStore:
                  event["side"],event["order_type"],event["quantity"],
                  event["average_price"],event["notional"],event["received_at_ms"],payload))
             return cursor.rowcount == 1
+    def prune_before(self, cutoff_ms):
+        """Delete research ticks older than the caller's retention cutoff."""
+        if isinstance(cutoff_ms, bool) or not isinstance(cutoff_ms, int) or cutoff_ms < 0:
+            raise ValueError("cutoff_ms must be a non-negative integer")
+        with self._lock, self._connect() as db:
+            cursor = db.execute(
+                "DELETE FROM force_orders WHERE event_time_ms < ?",
+                (cutoff_ms,),
+            )
+            return cursor.rowcount
+
     def aggregate(self, symbol, *, start_ms, end_ms, bucket_ms=60_000):
         if (not isinstance(symbol,str) or not symbol.strip().isalnum()
             or isinstance(start_ms,bool) or not isinstance(start_ms,int)
