@@ -113,16 +113,26 @@ def evaluate_strategy_readiness(walk_forward_result, config=None):
         )
         gross_loss = _number(metrics.get("total_loss"), f"第{index}折total_loss")
         drawdown = _number(metrics.get("max_drawdown"), f"第{index}折max_drawdown")
-        if gross_profit < 0 or gross_loss < 0 or drawdown < 0 or drawdown > 100:
+        result = fold.get("result")
+        if not isinstance(result, dict) or not isinstance(result.get("bankrupt"), bool):
+            raise ValueError(f"第{index}折缺少有效破产状态")
+        if (
+            not isinstance(metrics.get("bankrupt"), bool)
+            or metrics["bankrupt"] != result["bankrupt"]
+        ):
+            raise ValueError(f"第{index}折破产状态在结果与指标间不一致")
+        if (
+            gross_profit < 0
+            or gross_loss < 0
+            or drawdown < 0
+            or (drawdown > 100 and not result["bankrupt"])
+        ):
             raise ValueError(f"第{index}折风险/盈亏数据范围无效")
         if not math.isclose(
             net_profit, gross_profit - gross_loss,
             rel_tol=1e-8, abs_tol=1e-6,
         ):
             raise ValueError(f"第{index}折净盈亏与毛盈亏不一致")
-        result = fold.get("result")
-        if not isinstance(result, dict) or not isinstance(result.get("bankrupt"), bool):
-            raise ValueError(f"第{index}折缺少有效破产状态")
         if result["bankrupt"]:
             bankrupt_folds.append(index)
         total_trades += count
