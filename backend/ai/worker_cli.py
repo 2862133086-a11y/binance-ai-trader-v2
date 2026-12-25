@@ -25,7 +25,7 @@ def _price_table(env, primary, fallback):
         model = model_names.get(name, "")
         if not model:
             continue
-        prefix = name.upper()
+        prefix = "MOONSHOT" if name == "kimi" else name.upper()
         input_rate = str(env.get(f"{prefix}_INPUT_PRICE_PER_MILLION_USD", "")).strip()
         output_rate = str(env.get(f"{prefix}_OUTPUT_PRICE_PER_MILLION_USD", "")).strip()
         if input_rate and output_rate:
