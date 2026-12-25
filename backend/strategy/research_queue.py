@@ -314,7 +314,7 @@ class StrategyResearchQueue:
             raise ValueError("candidate_version必须是正整数")
         if not isinstance(dataset_sha256, str) or not _SHA256.fullmatch(dataset_sha256):
             raise ValueError("dataset_sha256无效")
-        if price_market not in {"spot", "perpetual"}:
+        if not isinstance(price_market, str) or price_market not in {"spot", "perpetual"}:
             raise ValueError("price_market必须是spot或perpetual")
         if not isinstance(approval_note, str) or len(approval_note) > 1000:
             raise ValueError("approval_note必须是不超过1000字符的字符串")
@@ -489,6 +489,8 @@ class StrategyResearchQueue:
                 db, job_id, "completed", worker, "running", "completed",
                 {
                     "dataset_sha256": approval["dataset_sha256"],
+                    "experiment_ids": experiment_ids,
+                    "result_sha256": _digest(result_json),
                     "automatic_strategy_update": False,
                     "deployment_authorized": False,
                 },
