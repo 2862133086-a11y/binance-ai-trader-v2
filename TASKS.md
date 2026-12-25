@@ -598,7 +598,7 @@
 - 新增 binance_tradfi_equity_catalog_store.py：SQLite 不可变版本快照、SHA-256 内容哈希、逐 symbol 变更审计、暂停/非交易、目录缺失隔离、恢复事件；只有完整目录快照可用于缺失判定。
 - 新增 binance_tradfi_catalog_runtime.py：只读调用公开 /fapi/v1/exchangeInfo，无 API Key、无签名、无私有接口；新增 systemd oneshot/timer 模板，每 15 分钟刷新，尚未部署运行。
 - 新增 tradfi_settlement_currency.py：marginAsset 与显式 settlement asset 分离，逐币种余额/预留核算；结算币种未知、余额不足或保留额超限均阻止授权，无 FX 推断和跨币种求和。
-- 新增 binance_tradfi_market_guard.py：校验官方 mark/index、book ticker、WS/REST 交易时段、时间戳、价差和标记价偏离；NO_TRADING 只允许合格数据估值，不允许新开仓。
+- 新增 binance_tradfi_market_guard.py：校验官方 mark/index、book ticker、WS/REST 交易时段、时间戳、价差和标记价偏离；NO_TRADING 表示底层市场休市而非永续合约停牌；默认策略仅允许 REGULAR 新开仓，其他时段须显式启用并通过 EWMA 与跳空风控。
 - 新增 tradfi_perpetual_risk.py：按来源时间戳输入估算 taker 开/平仓费用、Regular/Special 资金费事件、维持保证金、逐仓强平和不利跳空/滑点；所有模型输出均 allowed=false，只作研究，不提供开仓许可。
 - 新增 binance_tradfi_eligibility.py：仅接受 Binance 账户验证和当前适用条款；不读取 IP 地理位置，不使用 VPN 或其他方式绕过资格限制。
 - 新增对应专项测试和官方文档 schema 示例 fixture：tests/fixtures/binance_fapi_exchange_info_official_docs_example.json。该 fixture 明确标记为官方文档通用样例，不是个股永续实时捕获。仍需真实脱敏个股响应补齐分类值证据。
@@ -633,3 +633,12 @@
 - 官方 fundingInfo 的 adjustedFundingRateCap/adjustedFundingRateFloor/fundingIntervalHours 已接入风险模型；股票永续要求 8 小时和 ±2% 上下限，且 Regular/Special 资金费分别记账，Special 是股票股息附加资金费。
 - 新提交：0298a09（EQUITY 候选分类）、8d4e460（分类测试）、145767e（runtime fixture）、d5b7503（非 COIN 候选目录）、336f1a6（快照存储）、5ace2dd（存储测试）、152e5a7（分类测试）、c3f52ad（资金费信息归一化）、8255e34（资金费来源时间戳）、626bd4f（资金费测试）、3ff4f17（8h/±2% 约束）、2c4410b（24/7 与底层交易时段分离）、79d5f35（时段测试）、c1f9649（风险测试）、9e69807（资金费测试）。
 - 官方来源：Binance Academy《How to Trade Stock Perpetual Contracts on Binance?》https://www.binance.com/en/academy/articles/how-to-trade-stock-perpetual-contracts-on-binance；Binance Support《What Is TradFi Perp and How to Trade on Binance?》https://www.binance.com/en/support/faq/detail/1b88e951ee42414396b0c3a86ba4be4f；USD-M REST API 文档 https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/market-data。
+
+
+### 2026-12-25 — 最新分类/资金费/交易时段修订
+- 目录候选发现与快照采集现在兼容 exchangeInfo 中 PERPETUAL 与 TRADIFI_PERPETUAL 两种合约类型候选；快照仅过滤 underlyingType=COIN，保留其他/未知 underlyingType，避免把未知产品误当作缺失或遗漏。个股分类仍需 EQUITY/STOCK 候选 + 非空 subtype，且永远标记未验证，直到真实 API fixture 确认。
+- 公开 contractInfo bracket 归一化接受 PERPETUAL/TRADIFI_PERPETUAL 两种候选 contractType，但必须同时匹配候选 symbol、EQUITY/STOCK 元数据、st=1 USD-M 标识、TRADING 状态、新鲜 bks 和当前 notional 档位；这仍是保守研究模型。
+- 风险模型新增逐合约 fundingInfo 验证：必须有最新 adjustedFundingRateCap、adjustedFundingRateFloor、fundingIntervalHours；个股永续要求 8 小时、上下限不超 ±2%，Regular 事件受 cap/floor 检查，Special 股息资金费独立计入。
+- 交易时段守卫已更正为区分 24/7 永续合约与底层股票交易时段；NO_TRADING 不代表永续合约停牌。默认策略仍仅允许 REGULAR，新时段需显式配置并通过 ORDERBOOK_EWMA 来源校验及额外跳空压力模型。
+- CI run 51791402512 自动化测试失败仅因旧测试仍要求 PERPETUAL 合约类型必须被拒绝；同轮 2770 项测试通过，覆盖率 82.46%，Docker、PWA、密钥扫描成功。已修正过时断言并补充标准 PERPETUAL 候选测试，等待新 CI 复验。
+- 新提交：d5b7503、336f1a6、5ace2dd、152e5a7、fd4c51c、cd99ee5、8e76162、4d82083、d4a118c、2428adb。
