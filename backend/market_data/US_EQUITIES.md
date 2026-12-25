@@ -42,3 +42,15 @@ odd lots, fractional shares, short-sale restrictions, borrow, or equity
 execution. Those must be implemented in a separate equity paper-trading
 ledger/engine before enabling simulated orders. No Alpaca brokerage or trading
 credentials are needed or accepted by this adapter.
+
+
+## Cross-market research context
+
+`backend.market_data.cross_market_context.compare_synchronized_markets` compares
+crypto and US-equity close-to-close log returns only at exactly matching UTC
+bar timestamps. It does not forward-fill closed US sessions, interpolate
+missing data, or convert IEX volume into a total-market liquidity estimate.
+It reports sample coverage, return correlation and realized volatility with
+`research_only=true` and `capital_flow_inference=false`. Correlation cannot
+establish that capital moved from crypto into equities. The function is not
+yet wired into live strategy decisions or the dashboard.
