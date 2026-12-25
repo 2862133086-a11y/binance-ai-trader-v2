@@ -33,13 +33,15 @@ def test_fetches_bounded_public_pages_and_returns_resume_cursor():
     assert all(call[1]["weight"] == 20 for call in calls)
 
 
-def test_fetch_rejects_cross_page_trade_id_gap():
+def test_fetch_preserves_cross_page_trade_id_gap_as_coverage_metadata():
     def request(url, **kwargs):
         from_id = parse_qs(urlparse(url).query).get("fromId", [None])[0]
         return [event(10), event(11)] if from_id is None else [event(13)]
 
-    with pytest.raises(ValueError, match="跨页成交ID存在缺口"):
-        fetch_agg_trade_history(limit=2, max_pages=2, request=request)
+    result = fetch_agg_trade_history(limit=2, max_pages=2, request=request)
+    assert result["count"] == 3
+    assert result["id_gap_count"] == 1
+    assert result["id_sequence_contiguous"] is False
 
 
 @pytest.mark.parametrize(
