@@ -1008,7 +1008,16 @@ class PaperTrader:
             and time.time() - self.last_stop_loss_timestamp < self.cooldown_seconds
         ):
             raise ValueError("止损后观察冷却期尚未结束，禁止新开仓")
-        account_risk = self.account_risk_manager.can_open(self.balance)
+        risk_equity = (
+            self.balance
+            if current is None
+            else self._estimate_liquidation_equity(
+                self.balance, current, reference_price,
+            )
+        )
+        account_risk = self.account_risk_manager.can_open(
+            risk_equity, has_open_position=current is not None,
+        )
         if not account_risk["allowed"]:
             raise ValueError(account_risk["reason"])
 
@@ -1053,14 +1062,25 @@ class PaperTrader:
             entry_slippage=new_entry_slippage, is_altcoin=is_altcoin,
             take_profit=take_profit, entry_order_id=order_id,
         )
-        result = self._persist_state(
-            balance=new_balance, position=new_position,
-            paper_order_id=order_id, paper_order_version=expected_order_version,
-            paper_order_event_id=event_id,
-            paper_order_partial_fill_quantity=quantity,
-            paper_order_partial_fill_price=execution_price,
-            paper_order_event_time=event_time,
-        )
+        previous_risk_state = self.account_risk_manager.snapshot()
+        try:
+            self.account_risk_manager.record_equity(
+                self._estimate_liquidation_equity(
+                    new_balance, new_position, reference_price,
+                ),
+                has_open_position=True,
+            )
+            result = self._persist_state(
+                balance=new_balance, position=new_position,
+                paper_order_id=order_id, paper_order_version=expected_order_version,
+                paper_order_event_id=event_id,
+                paper_order_partial_fill_quantity=quantity,
+                paper_order_partial_fill_price=execution_price,
+                paper_order_event_time=event_time,
+            )
+        except (ValueError, RuntimeError):
+            self.account_risk_manager.restore(previous_risk_state)
+            raise
         if result and result.get("idempotent_replay"):
             return {
                 "status": "duplicate", "order": result["order"],
