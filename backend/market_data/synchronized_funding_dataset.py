@@ -10,6 +10,8 @@ import sqlite3
 import statistics
 import time
 from contextlib import contextmanager
+
+from backend.market_data.archive_activity_guard import activity_lease
 from pathlib import Path
 
 _MAX_CANDLES = 100_000
@@ -96,7 +98,7 @@ def _normalize_borrow_rates(symbol, snapshots):
     return result
 
 
-def build_synchronized_funding_dataset(
+def _build_synchronized_funding_dataset(
     kline_store,
     funding_history_store,
     *,
@@ -320,6 +322,39 @@ def build_synchronized_funding_dataset(
             ],
         },
     }
+
+
+def build_synchronized_funding_dataset(
+    kline_store,
+    funding_history_store,
+    *,
+    symbol,
+    interval,
+    start_time_ms,
+    end_time_ms,
+    borrow_rate_snapshots=None,
+    max_spot_price_age_ms=5_000,
+    max_borrow_rate_age_ms=86_400_000,
+    limit=100_000,
+    activity_lock_database="data/archive_activity.sqlite3",
+):
+    """在读取归档和构建研究数据集期间登记跨进程活动租约。"""
+    with activity_lease(
+        activity_lock_database,
+        "synchronized-funding-dataset",
+    ):
+        return _build_synchronized_funding_dataset(
+            kline_store,
+            funding_history_store,
+            symbol=symbol,
+            interval=interval,
+            start_time_ms=start_time_ms,
+            end_time_ms=end_time_ms,
+            borrow_rate_snapshots=borrow_rate_snapshots,
+            max_spot_price_age_ms=max_spot_price_age_ms,
+            max_borrow_rate_age_ms=max_borrow_rate_age_ms,
+            limit=limit,
+        )
 
 
 class SynchronizedFundingDatasetStore:
