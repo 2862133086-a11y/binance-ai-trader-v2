@@ -49,6 +49,7 @@ def create_app(
     runtime_status_provider: Callable[[], dict] | None = None,
     api_key=None,
     admin_key=None,
+    operator_keys=None,
     funding_history_store=None,
     alert_audit_log=None,
     allowed_hosts=None,
@@ -71,6 +72,28 @@ def create_app(
         and hmac.compare_digest(expected_api_key, expected_admin_key)
     ):
         raise ValueError("PAPER_API_KEY与PAPER_ADMIN_KEY必须使用不同密钥")
+
+    if operator_keys is not None:
+        if not isinstance(operator_keys, dict) or not operator_keys:
+            raise ValueError("operator_keys必须是非空的操作员ID到密钥映射")
+        seen_operator_secrets = set()
+        for operator_id, operator_secret in operator_keys.items():
+            if (
+                not isinstance(operator_id, str)
+                or not operator_id
+                or len(operator_id) > 64
+                or any(not (char.isascii() and (char.isalnum() or char in "_.@-")) for char in operator_id)
+            ):
+                raise ValueError("operator_keys包含无效操作员ID")
+            if not isinstance(operator_secret, str) or len(operator_secret) < 24:
+                raise ValueError("每个操作员密钥必须至少24个字符")
+            if operator_secret in seen_operator_secrets:
+                raise ValueError("不同操作员必须使用不同密钥")
+            if expected_api_key and hmac.compare_digest(operator_secret, expected_api_key):
+                raise ValueError("操作员密钥不能与PAPER_API_KEY相同")
+            if expected_admin_key and hmac.compare_digest(operator_secret, expected_admin_key):
+                raise ValueError("操作员密钥不能与PAPER_ADMIN_KEY相同")
+            seen_operator_secrets.add(operator_secret)
 
     app = FastAPI(
         title="Binance AI Trader Paper API",
@@ -115,6 +138,16 @@ def create_app(
         ):
             raise HTTPException(status_code=400, detail="X-Operator-ID必须是1到128字符")
         return x_operator_id.strip()
+
+    def require_alert_operator(
+        authorization: str | None = Header(default=None),
+    ):
+        if not operator_keys:
+            raise HTTPException(status_code=503, detail="告警操作员凭据未配置")
+        for operator_id, operator_secret in operator_keys.items():
+            if _bearer_matches(authorization, operator_secret):
+                return operator_id
+        raise HTTPException(status_code=401, detail="操作员认证失败")
 
     def require_service():
         if service is None:
@@ -285,6 +318,7 @@ def create_app(
                 "event_id": event_id,
                 "status": audit.review_status(event_id),
                 "reviews": audit.list_reviews(event_id),
+                "retry_operations": audit.list_retry_operations(event_id),
             }
         except AlertAuditError as error:
             status = 404 if "不存在" in str(error) else 422
@@ -296,7 +330,7 @@ def create_app(
     def acknowledge_alert(
         event_id: int,
         request: AlertReviewRequest,
-        operator_id=Depends(require_admin_access),
+        operator_id=Depends(require_alert_operator),
         audit=Depends(require_alert_audit),
     ):
         try:
@@ -313,7 +347,7 @@ def create_app(
     def resolve_alert(
         event_id: int,
         request: AlertResolveRequest,
-        operator_id=Depends(require_admin_access),
+        operator_id=Depends(require_alert_operator),
         audit=Depends(require_alert_audit),
     ):
         try:
@@ -329,11 +363,11 @@ def create_app(
     @app.post("/api/v1/alerts/audit/{event_id}/retry")
     def retry_alert(
         event_id: int,
-        operator_id=Depends(require_admin_access),
+        operator_id=Depends(require_alert_operator),
         audit=Depends(require_alert_audit),
     ):
         try:
-            return audit.retry_failed(event_id)
+            return audit.retry_failed(event_id, actor=operator_id)
         except AlertAuditError as error:
             status = 404 if "不存在" in str(error) else 409
             raise HTTPException(status_code=status, detail=str(error)) from None

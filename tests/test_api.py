@@ -10,6 +10,7 @@ from backend.api.app import create_app
 
 READ_KEY = "r" * 32
 ADMIN_KEY = "a" * 32
+OPERATOR_KEY = "o" * 32
 
 
 class FakeService:
@@ -325,6 +326,7 @@ def test_alert_audit_api_requires_read_and_admin_access_and_tracks_review(tmp_pa
         api_key=READ_KEY,
         admin_key=ADMIN_KEY,
         alert_audit_log=audit,
+        operator_keys={"risk-operator": OPERATOR_KEY},
     ))
     path = f"/api/v1/alerts/audit/{event_id}"
 
@@ -341,12 +343,15 @@ def test_alert_audit_api_requires_read_and_admin_access_and_tracks_review(tmp_pa
         f"{path}/acknowledge",
         headers=auth(ADMIN_KEY),
         json={"note": "seen"},
-    ).status_code == 400
+    ).status_code == 401
 
-    admin_headers = {
-        **auth(ADMIN_KEY),
-        "X-Operator-ID": "risk-operator",
-    }
+    # A caller cannot impersonate an operator by supplying a header with the shared admin key.
+    assert client.post(
+        f"{path}/acknowledge",
+        headers={**auth(ADMIN_KEY), "X-Operator-ID": "risk-operator"},
+        json={"note": "spoofed identity"},
+    ).status_code == 401
+    admin_headers = auth(OPERATOR_KEY)
     acknowledged = client.post(
         f"{path}/acknowledge",
         headers=admin_headers,
@@ -365,6 +370,7 @@ def test_alert_audit_api_requires_read_and_admin_access_and_tracks_review(tmp_pa
     )
     assert reviews.status_code == 200
     assert reviews.json()["status"] == "resolved"
+    assert reviews.json()["retry_operations"] == []
     assert [row["action"] for row in reviews.json()["reviews"]] == [
         "resolved", "acknowledged",
     ]
@@ -400,13 +406,16 @@ def test_alert_audit_api_explicit_retry_is_admin_only_and_preserves_history(tmp_
         api_key=READ_KEY,
         admin_key=ADMIN_KEY,
         alert_audit_log=audit,
+        operator_keys={"risk-operator": OPERATOR_KEY},
     ))
     path = f"/api/v1/alerts/audit/{failed_id}/retry"
     assert client.post(path, headers=auth(READ_KEY)).status_code == 401
-    headers = {**auth(ADMIN_KEY), "X-Operator-ID": "risk-operator"}
+    headers = auth(OPERATOR_KEY)
     response = client.post(path, headers=headers)
     assert response.status_code == 200
     assert response.json()["status"] == "retried"
+    assert response.json()["actor"] == "risk-operator"
+    assert audit.list_retry_operations(failed_id)[0]["actor"] == "risk-operator"
     rows = audit.list_events()
     assert len(rows) == 2
     assert {row["delivery_status"] for row in rows} == {"failed", "delivered"}
@@ -438,8 +447,9 @@ def test_alert_audit_api_fails_closed_when_audit_store_is_missing_or_state_inval
             api_key=READ_KEY,
             admin_key=ADMIN_KEY,
             alert_audit_log=audit,
+            operator_keys={"risk-operator": OPERATOR_KEY},
         ))
-        headers = {**auth(ADMIN_KEY), "X-Operator-ID": "risk-operator"}
+        headers = auth(OPERATOR_KEY)
         assert configured.post(
             f"/api/v1/alerts/audit/{event_id}/resolve",
             headers=headers,
@@ -449,3 +459,18 @@ def test_alert_audit_api_fails_closed_when_audit_store_is_missing_or_state_inval
             "/api/v1/alerts/audit?delivery_status=invalid",
             headers=auth(READ_KEY),
         ).status_code == 422
+
+
+
+def test_alert_operator_credentials_are_required_unique_and_distinct():
+    import pytest
+
+    with pytest.raises(ValueError, match="至少24个字符"):
+        create_app(operator_keys={"risk-operator": "short"})
+    with pytest.raises(ValueError, match="不同密钥"):
+        create_app(operator_keys={
+            "risk-a": OPERATOR_KEY,
+            "risk-b": OPERATOR_KEY,
+        })
+    with pytest.raises(ValueError, match="不能与PAPER_ADMIN_KEY相同"):
+        create_app(admin_key=ADMIN_KEY, operator_keys={"risk-operator": ADMIN_KEY})
