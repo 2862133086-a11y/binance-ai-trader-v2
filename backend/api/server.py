@@ -29,6 +29,13 @@ from backend.trading.paper_runtime import (
 LOGGER = logging.getLogger("backend.api.server")
 
 
+def _individual_admin_policy(value):
+    """Parse a fail-closed production policy toggle."""
+    if not isinstance(value, str) or value.strip().lower() not in {"true", "false"}:
+        raise ValueError("PAPER_REQUIRE_INDIVIDUAL_ADMIN_KEYS必须明确设置为true或false")
+    return value.strip().lower() == "true"
+
+
 def _safe_runtime_result(result):
     """Strip internal exception strings before returning runtime state to API clients."""
     if not isinstance(result, dict):
@@ -106,6 +113,16 @@ def main():
     if not admin_keys and not admin_operator_keys:
         raise SystemExit(
             "启动API前必须配置PAPER_ADMIN_KEYS或PAPER_ADMIN_OPERATOR_KEYS"
+        )
+    try:
+        require_individual_admin = _individual_admin_policy(
+            os.getenv("PAPER_REQUIRE_INDIVIDUAL_ADMIN_KEYS", "false")
+        )
+    except ValueError as error:
+        raise SystemExit(str(error)) from None
+    if require_individual_admin and (not admin_operator_keys or admin_keys):
+        raise SystemExit(
+            "当前部署要求独立管理员身份：只配置PAPER_ADMIN_OPERATOR_KEYS，禁止共享管理员密钥"
         )
 
     try:
