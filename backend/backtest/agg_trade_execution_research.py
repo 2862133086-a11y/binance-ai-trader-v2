@@ -45,6 +45,8 @@ def build_agg_trade_execution_research_report(
     seen_multipliers = set()
     for value in queue_ahead_multipliers:
         multiplier = _finite_nonnegative(value, "前置队列倍率")
+        if multiplier > Decimal("1000"):
+            raise ValueError("前置队列倍率不能超过1000")
         if multiplier in seen_multipliers:
             raise ValueError("前置队列倍率不能重复")
         seen_multipliers.add(multiplier)
