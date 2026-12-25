@@ -66,7 +66,11 @@ class MarketStressGuard:
             return {"status": "error", "allowed": False,
                     "reason": "市场压力指标计算溢出", "breaches": ["invalid_metric"]}
         maximum_range = max(range_ratios)
-        rolling_abs_return = math.fsum(absolute_returns)
+        try:
+            rolling_abs_return = math.fsum(absolute_returns)
+        except OverflowError:
+            return {"status": "error", "allowed": False,
+                    "reason": "连续收益累计计算溢出", "breaches": ["invalid_metric"]}
         maximum_gap = max(gap_ratios)
         breaches = []
         if maximum_range > range_limit:
