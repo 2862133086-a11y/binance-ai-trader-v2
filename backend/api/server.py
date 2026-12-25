@@ -20,6 +20,7 @@ from backend.market_data.synchronized_funding_dataset import (
 )
 from backend.strategy.registry import StrategyRegistry
 from backend.strategy.research_queue import StrategyResearchQueue
+from backend.market_data.alpaca_stocks import AlpacaStockDataProvider
 from backend.trading.paper_runtime import (
     PaperRuntimeConfig, PaperTradingRuntime, runtime_exit_code,
 )
@@ -167,6 +168,17 @@ def main():
                 "data/funding_datasets.sqlite3",
             )
         )
+        alpaca_key = os.getenv("ALPACA_API_KEY", "").strip()
+        alpaca_secret = os.getenv("ALPACA_SECRET_KEY", "").strip()
+        equity_provider = None
+        if bool(alpaca_key) != bool(alpaca_secret):
+            raise SystemExit("美股行情必须同时配置ALPACA_API_KEY和ALPACA_SECRET_KEY")
+        if alpaca_key and alpaca_secret:
+            equity_provider = AlpacaStockDataProvider(
+                alpaca_key,
+                alpaca_secret,
+                feed=os.getenv("ALPACA_STOCK_FEED", "iex").strip().lower(),
+            )
         application = create_app(
             service=runtime.service,
             runtime_status_provider=status_provider,
@@ -178,6 +190,7 @@ def main():
             research_queue=research_queue,
             strategy_registry=strategy_registry,
             research_dataset_store=research_dataset_store,
+            equity_market_data_provider=equity_provider,
             allowed_hosts=hosts,
             cors_origins=origins,
             rate_limit_requests_per_window=rate_limit_requests,
