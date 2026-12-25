@@ -100,3 +100,21 @@ def test_official_documentation_schema_fixture_is_not_misclassified_as_stock():
     assert snapshot["count"] == 0
     assert snapshot["classification_values_verified"] is False
     assert snapshot["automatic_trading_allowed"] is False
+
+
+def test_snapshot_keeps_all_tradfi_contracts_for_catalog_change_audit():
+    payload = {
+        "symbols": [
+            _record(),
+            _record(symbol="ETFUSDT", baseAsset="ETF", underlyingType="ETF",
+                    underlyingSubType=["ETF"]),
+            _record(symbol="UNKNOWNUSDT", baseAsset="UNKNOWN",
+                    underlyingType="UNKNOWN", underlyingSubType=["UNKNOWN"]),
+        ]
+    }
+    snapshot = build_catalog_snapshot(payload, observed_at_ms=1800000000000)
+    assert snapshot["count"] == 3
+    assert snapshot["candidate_count"] == 1
+    assert snapshot["symbols"][0]["settlement_asset"] is None
+    assert snapshot["symbols"][0]["settlement_asset_verified"] is False
+    assert snapshot["automatic_trading_allowed"] is False
