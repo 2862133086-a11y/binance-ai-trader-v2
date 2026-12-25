@@ -405,7 +405,7 @@ class StrategyRegistry:
 
     def rollback(
         self, strategy_id, version, *, approved_by,
-        expected_active_version, reason,
+        expected_active_version, reason, approval_signature=None,
     ):
         return self._set_active(
             strategy_id, version, approved_by=approved_by,
