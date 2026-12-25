@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import os
+import time
 from typing import Any
 
 import httpx
@@ -109,6 +110,7 @@ class OpenAIResearchProvider:
             "max_output_tokens": self._config.max_output_tokens,
             "store": False,
         }
+        started = time.perf_counter()
         try:
             response = self._client.post(
                 OPENAI_RESPONSES_URL,
@@ -152,9 +154,11 @@ class OpenAIResearchProvider:
         usage = data.get("usage", {}) if isinstance(data, dict) else {}
         if not isinstance(usage, dict):
             usage = {}
+        latency_ms = (time.perf_counter() - started) * 1000
         return {
             "status": "success",
             "provider": "openai",
+            "latency_ms": round(latency_ms, 3),
             "model": self._config.model,
             "text": text.strip(),
             "usage": {
