@@ -845,21 +845,21 @@
 - [x] aggTrade清理后重置每个交易对首条保留记录的前置缺口标记；官方来源文件SHA-256清单不随行情行删除。
 - [x] 新增按服务账户拆分的清理CLI和每日systemd timer：K线/aggTrade由binance-market-archive维护，借币历史由binance-trader维护，资金费历史由binance-funding-archive维护。
 - [x] 明确不清理模拟账户、订单、风险/告警审计、策略审批和实验注册表；清理前必须确认没有活动研究任务依赖两年前数据。
-- [~] 最新完整CI已通过（2330 passed）；systemd模板尚未在真实服务器安装启用，不能声称服务器已开始自动清理。
+- [~] 最新完整CI已通过（2335 passed）；systemd模板尚未在真实服务器安装启用，不能声称服务器已开始自动清理。
 
 
 ### 2026-12-25 API安全审查与整改
 - [x] 修复暂停/恢复/紧急模拟平仓接口的操作者身份伪造：新增PAPER_ADMIN_OPERATOR_KEYS，按独立Bearer凭据映射身份；旧共享管理员密钥模式固定记为admin，不再信任X-Operator-ID。
 - [x] 修复API启动配置失败可能遗留PaperTradingRuntime后台线程或账户租约的问题；服务器配置验证完成后才启动运行线程，未启动路径主动关闭运行器/WebSocket并释放账户租约，构造中途失败也会尝试清理资源。
 - [x] 新增管理员密钥角色隔离、身份绑定、共享密钥伪造防护和启动失败资源回收测试。
-- [x] 最新完整CI run #51729947407：2330 passed，基础静态检查、核心覆盖率、pip-audit、CycloneDX SBOM、Docker非root/只读和CRITICAL/HIGH扫描门禁通过。
-- [~] 全历史密钥扫描、第三方渗透测试、真实主机故障注入和日志全进程脱敏仍未完成；不得将本轮代码审查视为生产安全认证。
+- [x] 最新完整CI run #51732139657：2335 passed，基础静态检查、核心覆盖率、pip-audit、CycloneDX SBOM、Docker非root/只读和CRITICAL/HIGH扫描门禁通过。
+- [~] 第三方渗透测试、真实主机故障注入和日志全进程脱敏仍未完成；Gitleaks全历史扫描已通过；不得将本轮代码审查视为生产安全认证。
 
 
-- [x] CI已接入固定SHA的Gitleaks Action v3与固定版本8.30.1全历史扫描；修正一个测试订单ID的非凭证误报后，run #51732139657扫描2509个提交，结果no leaks found。
+- [x] CI已接入固定SHA的Gitleaks Action v3与固定版本8.30.1全历史扫描；修正一个测试订单ID的非凭证误报后，run #51732139657扫描2537个提交，结果no leaks found。
 - [x] 生产模拟运行与API systemd模板强制启用PAPER_REQUIRE_ACCOUNT_LEASE=true，防止同机同SQLite账户多实例并发接管；不支持跨主机分布式锁。
 
-- [x] API运行器构造/启动失败路径增加账户租约释放测试；run #51732139657自动化测试2333 passed，基础静态检查、覆盖率门槛、pip-audit、SBOM及容器安全门禁通过。
+- [x] API运行器构造/启动失败路径增加账户租约释放测试；run #51732139657自动化测试2335 passed，基础静态检查、覆盖率门槛、pip-audit、SBOM及容器安全门禁通过。
 
 
 ### 2026-12-25 Linux服务账户与数据目录隔离
