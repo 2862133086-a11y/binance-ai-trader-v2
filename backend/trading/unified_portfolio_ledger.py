@@ -159,20 +159,38 @@ class UnifiedPaperPortfolioLedger:
                     reservation_id TEXT NOT NULL,
                     created_at_ms INTEGER NOT NULL
                 );
-                CREATE TABLE IF NOT EXISTS portfolio_arbitrage_closures (
+                CREATE TABLE IF NOT EXISTS portfolio_arbitrage_leg_fill_details (
+                    fill_id TEXT PRIMARY KEY,
+                    pair_id TEXT NOT NULL,
+                    leg TEXT NOT NULL CHECK(leg IN ('spot','perpetual')),
+                    quantity TEXT NOT NULL,
+                    average_price TEXT NOT NULL,
+                    notional TEXT NOT NULL,
+                    event_id TEXT NOT NULL UNIQUE,
+                    created_at_ms INTEGER NOT NULL
+                );
+                CREATE TRIGGER IF NOT EXISTS portfolio_arbitrage_leg_fill_details_no_update
+                BEFORE UPDATE ON portfolio_arbitrage_leg_fill_details BEGIN
+                    SELECT RAISE(ABORT, 'arbitrage fill details are immutable');
+                END;
+                CREATE TRIGGER IF NOT EXISTS portfolio_arbitrage_leg_fill_details_no_delete
+                BEFORE DELETE ON portfolio_arbitrage_leg_fill_details BEGIN
+                    SELECT RAISE(ABORT, 'arbitrage fill details are immutable');
+                END;
+                CREATE TABLE IF NOT EXISTS portfolio_arbitrage_closures_v2 (
                     pair_id TEXT PRIMARY KEY,
                     event_id TEXT NOT NULL UNIQUE,
-                    spot_closed_notional TEXT NOT NULL,
-                    perpetual_closed_notional TEXT NOT NULL,
+                    spot_closed_quantity TEXT NOT NULL,
+                    perpetual_closed_quantity TEXT NOT NULL,
                     cash_flows_json TEXT NOT NULL,
                     created_at_ms INTEGER NOT NULL
                 );
-                CREATE TRIGGER IF NOT EXISTS portfolio_arbitrage_closures_no_update
-                BEFORE UPDATE ON portfolio_arbitrage_closures BEGIN
+                CREATE TRIGGER IF NOT EXISTS portfolio_arbitrage_closures_v2_no_update
+                BEFORE UPDATE ON portfolio_arbitrage_closures_v2 BEGIN
                     SELECT RAISE(ABORT, 'arbitrage closure records are immutable');
                 END;
-                CREATE TRIGGER IF NOT EXISTS portfolio_arbitrage_closures_no_delete
-                BEFORE DELETE ON portfolio_arbitrage_closures BEGIN
+                CREATE TRIGGER IF NOT EXISTS portfolio_arbitrage_closures_v2_no_delete
+                BEFORE DELETE ON portfolio_arbitrage_closures_v2 BEGIN
                     SELECT RAISE(ABORT, 'arbitrage closure records are immutable');
                 END;
                 CREATE TRIGGER IF NOT EXISTS portfolio_events_no_update
