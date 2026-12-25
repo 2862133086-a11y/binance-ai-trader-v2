@@ -41,7 +41,7 @@ def _valid_levels(levels):
     )
 
 
-def make_decision(trend, atr, structure, liquidity, volume):
+def _make_core_decision(trend, atr, structure, liquidity, volume):
     """综合分析市场数据，生成交易方向。"""
 
     inputs = {
@@ -221,3 +221,52 @@ def make_decision(trend, atr, structure, liquidity, volume):
 
     # 9. 其他情况全部观望
     return _hold("趋势与市场结构没有形成一致方向，继续观望")
+
+
+
+def make_decision(
+    trend, atr, structure, liquidity, volume, *, pattern_evidence=None,
+):
+    """Return the core decision with optional strictly advisory pattern context.
+
+    Pattern evidence is metadata only: it cannot change the decision, reasons,
+    risk limits, or execution permissions. The core decision is computed first.
+    """
+    result = _make_core_decision(trend, atr, structure, liquidity, volume)
+    if pattern_evidence is None:
+        return result
+
+    if isinstance(pattern_evidence, dict):
+        candidates = [pattern_evidence]
+    elif isinstance(pattern_evidence, list) and len(pattern_evidence) <= 8:
+        candidates = pattern_evidence
+    else:
+        candidates = []
+
+    allowed_fields = (
+        "pattern", "status", "direction", "signal", "reason",
+        "breakout_level", "invalidation_level", "volume_ratio",
+        "structure_id",
+    )
+    safe_candidates = []
+    for candidate in candidates:
+        if not isinstance(candidate, dict):
+            continue
+        item = {}
+        for field in allowed_fields:
+            value = candidate.get(field)
+            if isinstance(value, (str, int, float)) and not isinstance(value, bool):
+                if isinstance(value, float) and not math.isfinite(value):
+                    continue
+                item[field] = value
+        if item:
+            safe_candidates.append(item)
+
+    result = dict(result)
+    result["pattern_context"] = {
+        "role": "advisory_only",
+        "used_for_direction": False,
+        "used_for_order_authority": False,
+        "candidates": safe_candidates,
+    }
+    return result
