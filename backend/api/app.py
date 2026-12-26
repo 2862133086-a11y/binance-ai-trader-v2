@@ -273,9 +273,7 @@ def create_app(
                 *(operator_keys or {}).values(),
                 *(admin_operator_keys or {}).values(),
             )
-            credential_is_valid = False
-            for expected in known_keys:
-                credential_is_valid = hmac.compare_digest(supplied, expected) | credential_is_valid
+            credential_is_valid = supplied in known_keys
             if credential_is_valid:
                 fingerprint = hashlib.sha256(supplied.encode("utf-8")).hexdigest()
                 client_key = f"credential:{fingerprint}"
