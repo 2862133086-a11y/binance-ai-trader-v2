@@ -266,6 +266,22 @@ def test_restore_clears_legacy_paper_loss_threshold_halts():
     assert manager.can_open(192)["allowed"] is True
 
 
+def test_restore_preserves_legacy_cross_day_attribution_halt_without_flag():
+    manager = AccountRiskManager()
+    manager.restore({
+        "current_day": "2026-12-24",
+        "day_start_balance": 200,
+        "daily_net_pnl": -2,
+        "consecutive_losses": 0,
+        "daily_halted": True,
+        "halt_reason": "跨日持仓盯市间隔超过5分钟，日内盈亏归属不完整，暂停新开仓",
+    })
+
+    assert manager.daily_attribution_complete is False
+    assert manager.daily_halted is True
+    assert manager.can_open(198)["allowed"] is False
+
+
 def test_legacy_open_position_without_equity_baseline_blocks_new_entries():
     manager = AccountRiskManager()
     now = datetime(2026, 12, 24, 10, tzinfo=timezone.utc)
