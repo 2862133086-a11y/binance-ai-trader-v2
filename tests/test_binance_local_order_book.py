@@ -151,3 +151,16 @@ def test_public_depth_snapshot_fetch_is_unauthenticated_and_symbol_scoped():
     )]
     with pytest.raises(ValueError):
         fetch_usdm_depth_snapshot("BTCUSD")
+
+
+def test_usdc_contract_uses_the_same_fail_closed_local_depth_book():
+    book = LocalUsdMOrderBook("NVDAUSDC")
+    event = depth_event(s="NVDAUSDC")
+    normalized = normalize_depth_event(
+        event, expected_symbol="NVDAUSDC",
+    )
+    assert normalized["symbol"] == "NVDAUSDC"
+    assert book.buffer_event(event) is True
+    assert book.apply_snapshot(snapshot()) is True
+    assert book.snapshot()["ready"] is True
+    assert book.snapshot()["automatic_trading_allowed"] is False
