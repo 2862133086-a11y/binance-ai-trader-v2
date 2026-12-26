@@ -1598,9 +1598,13 @@ def test_account_lease_acquisition_retries_only_within_configured_startup_window
     store = PaperOrderStateStore(tmp_path / "lease-retry.sqlite3")
     attempts = []
 
+    acquire_real_lease = store.acquire_account_lease
+
     def acquire_with_one_transient_conflict(*args, **kwargs):
         attempts.append((args, kwargs))
-        return len(attempts) >= 2
+        if len(attempts) == 1:
+            return False
+        return acquire_real_lease(*args, **kwargs)
 
     monkeypatch.setattr(store, "acquire_account_lease", acquire_with_one_transient_conflict)
     monkeypatch.setattr(service_module.time, "sleep", lambda _seconds: None)
