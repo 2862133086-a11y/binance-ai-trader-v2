@@ -13,6 +13,10 @@ fi
 [[ "$APP_DIR" == "/opt/binance-ai-trader-v2" ]] || { echo "Repository must be installed at /opt/binance-ai-trader-v2 to match the systemd unit." >&2; exit 1; }
 id binance-control-api >/dev/null 2>&1 || { echo "Missing system user binance-control-api." >&2; exit 1; }
 [[ -x "$APP_DIR/.venv/bin/python" ]] || { echo "Missing project virtualenv Python." >&2; exit 1; }
+command -v runuser >/dev/null 2>&1 || { echo "Missing runuser for service-account preflight." >&2; exit 1; }
+runuser -u binance-control-api -- test -x "$APP_DIR/.venv/bin/python" || { echo "Service account cannot execute the project virtualenv Python." >&2; exit 1; }
+runuser -u binance-control-api -- test -r "$APP_DIR/backend/api/control_server.py" || { echo "Service account cannot read the control API source." >&2; exit 1; }
+runuser -u binance-control-api -- bash -c 'cd "$1" && "$1/.venv/bin/python" -c "import backend.api.control_server"' _ "$APP_DIR" || { echo "Control API dependencies/import are not usable by the service account." >&2; exit 1; }
 [[ -f "$ENV_FILE" ]] || { echo "Missing $ENV_FILE." >&2; exit 1; }
 [[ "$(stat -c '%U:%G:%a' "$ENV_FILE")" == "root:binance-control-api:640" ]] || {
     echo "Environment file must be root:binance-control-api mode 0640." >&2
