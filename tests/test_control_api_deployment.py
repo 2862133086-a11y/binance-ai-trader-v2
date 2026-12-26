@@ -137,6 +137,11 @@ def test_rollback_only_disables_new_control_api_unit():
     assert "binance-paper-runtime.service" not in rollback
     assert "systemctl restart caddy" not in rollback.lower()
     assert "systemctl stop caddy" not in rollback.lower()
+    assert 'systemctl stop "$UNIT"' in rollback
+    assert 'systemctl show --property=ActiveState --value "$UNIT"' in rollback
+    assert '"$ACTIVE_STATE" != "inactive" && "$ACTIVE_STATE" != "failed"' in rollback
+    assert 'systemctl stop "$UNIT" || true' not in rollback
+    assert "credentials, and Caddy configuration were left untouched" in rollback
 
 
 def test_caddy_dashboard_template_serves_pwa_and_proxies_only_api():
