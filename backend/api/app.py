@@ -61,6 +61,29 @@ class ResearchApprovalRequest(BaseModel):
 class ResearchRejectRequest(BaseModel):
     reason: str = Field(min_length=1, max_length=1000)
 
+def create_app(
+    *,
+    service=None,
+    runtime_status_provider: Callable[[], dict] | None = None,
+    session_auth: SessionAuth | None = None,
+    funding_history_store=None,
+    unified_portfolio_ledger=None,
+    paper_order_state_store=None,
+    paper_account_key="paper-main",
+    alert_audit_log=None,
+    research_queue=None,
+    strategy_registry=None,
+    research_dataset_store=None,
+    equity_market_data_provider=None,
+    allowed_hosts=None,
+    cors_origins=None,
+    rate_limit_requests_per_window=120,
+    rate_limit_window_seconds=60.0,
+    rate_limit_max_clients=10_000,
+):
+    """Create the Paper API using web sessions rather than API keys."""
+    session_auth = session_auth or SessionAuth.from_environment()
+
 
     app = FastAPI(
         title="Binance AI Trader Paper API",
@@ -178,21 +201,6 @@ class ResearchRejectRequest(BaseModel):
         if service is None:
             raise HTTPException(status_code=503, detail="PaperTradingService未连接")
         return service
-
-    def require_named_admin_operator(
-        authorization: str | None = Header(default=None),
-    ):
-        # Research approvals require an individually authenticated human;
-        # a shared admin key cannot establish a named approver identity.
-        if not admin_operator_keys:
-            raise HTTPException(status_code=503, detail="具名研究审批管理员凭据未配置")
-        matched_operator = None
-        for operator_id, operator_secret in admin_operator_keys.items():
-            if _bearer_matches(authorization, operator_secret):
-                matched_operator = operator_id
-        if matched_operator is None:
-            raise HTTPException(status_code=401, detail="研究审批管理员认证失败")
-        return matched_operator
 
     @app.get("/healthz")
     def healthz():
