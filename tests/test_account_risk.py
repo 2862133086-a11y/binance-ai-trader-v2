@@ -15,10 +15,10 @@ def test_account_risk_allows_opening_initially():
     assert result["daily_net_pnl"] == 0
 
 
-def test_daily_loss_limit_blocks_new_positions():
+def test_daily_loss_percentage_does_not_block_paper_entries():
     manager = AccountRiskManager(
         max_daily_loss_percent=0.02,
-        max_consecutive_losses=10,
+        max_consecutive_losses=3,
     )
     now = datetime(2026, 12, 24, 10, tzinfo=timezone.utc)
 
@@ -29,8 +29,8 @@ def test_daily_loss_limit_blocks_new_positions():
 
     result = manager.can_open(196, now=now)
 
-    assert result["allowed"] is False
-    assert "每日风险上限" in result["reason"]
+    assert result["allowed"] is True
+    assert result["daily_net_pnl"] == pytest.approx(-4)
 
 
 def test_three_consecutive_losses_do_not_trigger_daily_pause():
@@ -72,7 +72,7 @@ def test_breakeven_trade_does_not_break_loss_streak():
     assert state["consecutive_losses"] == 1
 
 
-def test_new_utc_day_resets_daily_pause():
+def test_new_utc_day_resets_daily_pnl_tracking():
     manager = AccountRiskManager(
         max_daily_loss_percent=0.02,
         max_consecutive_losses=3,
@@ -84,13 +84,13 @@ def test_new_utc_day_resets_daily_pause():
     manager.record_trade(-2.0, now=day_one)
     manager.record_trade(-2.0, now=day_one)
 
-    assert manager.can_open(196.0, now=day_one)["allowed"] is False
+    assert manager.can_open(196.0, now=day_one)["allowed"] is True
     assert manager.can_open(196.0, now=day_two)["allowed"] is True
     assert manager.consecutive_losses == 0
     assert manager.daily_net_pnl == 0
 
 
-def test_daily_loss_uses_utc_date_for_rollover():
+def test_daily_pnl_uses_utc_date_for_rollover():
     manager = AccountRiskManager()
     late_utc = datetime(2026, 12, 24, 23, 30, tzinfo=timezone.utc)
     next_utc = datetime(2026, 12, 25, 0, 30, tzinfo=timezone.utc)
@@ -144,7 +144,7 @@ def test_naive_datetime_is_rejected():
     assert "参数无效" in result["reason"]
 
 
-def test_mark_to_market_unrealized_loss_counts_toward_daily_limit():
+def test_mark_to_market_unrealized_loss_is_tracked_without_paper_halt():
     manager = AccountRiskManager(max_daily_loss_percent=0.02)
     before_midnight = datetime(2026, 12, 24, 23, 55, tzinfo=timezone.utc)
 
@@ -165,9 +165,8 @@ def test_mark_to_market_unrealized_loss_counts_toward_daily_limit():
         now=before_midnight + timedelta(minutes=3),
         has_open_position=True,
     )
-    assert result["allowed"] is False
+    assert result["allowed"] is True
     assert result["daily_net_pnl"] == pytest.approx(-5)
-    assert "每日风险上限" in result["reason"]
 
 
 def test_cross_day_open_position_uses_last_pre_midnight_equity_as_baseline():
