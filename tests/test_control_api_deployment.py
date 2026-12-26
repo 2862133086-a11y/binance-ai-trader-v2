@@ -1,0 +1,64 @@
+"""静态验收独立控制 API 的 systemd、Caddy 和回滚边界。"""
+from pathlib import Path
+import subprocess
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def read(relative):
+    return (ROOT / relative).read_text(encoding="utf-8")
+
+
+def test_systemd_unit_runs_only_isolated_loopback_control_api():
+    unit = read("deploy/systemd/binance-control-api.service")
+    assert "User=binance-control-api" in unit
+    assert "Group=binance-control-api" in unit
+    assert "EnvironmentFile=/etc/binance-ai-trader/control-api.env" in unit
+    assert "ExecStart=/opt/binance-ai-trader-v2/.venv/bin/python -m backend.api.control_server" in unit
+    assert "backend.api.server" not in unit
+    assert "backend.trading.paper_runtime" not in unit
+    assert "PAPER_RUNTIME_ENABLED" not in unit
+    assert "PAPER_RUNTIME_EXECUTE" not in unit
+    for directive in (
+        "NoNewPrivileges=true",
+        "PrivateTmp=true",
+        "PrivateDevices=true",
+        "ProtectSystem=strict",
+        "ProtectHome=true",
+        "ProtectKernelTunables=true",
+        "ProtectKernelModules=true",
+        "ProtectControlGroups=true",
+        "RestrictSUIDSGID=true",
+        "CapabilityBoundingSet=",
+    ):
+        assert directive in unit
+
+
+def test_caddy_template_preserves_loopback_host_and_hides_health_endpoint():
+    caddy = read("deploy/caddy/control-api.Caddyfile.example")
+    assert "reverse_proxy 127.0.0.1:8000" in caddy
+    assert "header_up Host 127.0.0.1" in caddy
+    assert '@health path /healthz' in caddy
+    assert 'respond @health "Not Found" 404' in caddy
+    assert "CONTROL_API_DOMAIN" in caddy
+
+
+def test_deployment_scripts_are_valid_bash():
+    scripts = sorted((ROOT / "deploy/scripts").glob("*control-api.sh"))
+    assert {p.name for p in scripts} == {
+        "control-api-healthcheck.sh",
+        "install-control-api.sh",
+        "preflight-control-api.sh",
+        "rollback-control-api.sh",
+    }
+    for script in scripts:
+        subprocess.run(["bash", "-n", str(script)], check=True)
+
+
+def test_rollback_only_disables_new_control_api_unit():
+    rollback = read("deploy/scripts/rollback-control-api.sh")
+    assert "binance-control-api.service" in rollback
+    assert "binance-paper-api.service" not in rollback
+    assert "binance-paper-runtime.service" not in rollback
+    assert "caddy" not in rollback.lower()
