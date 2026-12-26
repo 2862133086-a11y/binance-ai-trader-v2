@@ -80,6 +80,7 @@ def test_deployment_scripts_are_valid_bash():
         "preflight-control-api.sh",
         "reveal-control-api-keys-once.sh",
         "rollback-control-api.sh",
+        "setup-control-api-account.sh",
     }
     for script in scripts:
         subprocess.run(["bash", "-n", str(script)], check=True)
@@ -183,3 +184,16 @@ def test_one_time_credential_reveal_is_interactive_root_only_and_single_use():
     assert 'sys.stdout.isatty()' in script
     assert 'tee ' not in script
     assert 'systemctl' not in script
+
+
+def test_control_api_account_setup_is_noninteractive_and_refuses_identity_drift():
+    script = read("deploy/scripts/setup-control-api-account.sh")
+    assert 'GROUP="binance-control-api"' in script
+    assert 'USER="binance-control-api"' in script
+    assert 'groupadd --system "$GROUP"' in script
+    assert 'useradd --system --gid "$GROUP"' in script
+    assert '--home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin' in script
+    assert "refusing to modify it" in script
+    assert "No application files, credentials, systemd units, or running services were changed." in script
+    assert "systemctl" not in script
+    assert "PAPER_API_KEYS" not in script
