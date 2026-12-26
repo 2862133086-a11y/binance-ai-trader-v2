@@ -233,51 +233,13 @@ export default function App() {
     [health],
   );
 
-  const adminAction = async (action) => {
-    if (action === "emergency-close" && !window.confirm(
-      "确认使用最新有效公开行情，对当前持仓执行模拟紧急平仓？此操作不可撤销。",
-    )) {
-      return;
-    }
-    setError("人工控制接口已停用：API Key认证已移除，暂不接受未认证操作。");
-    return;
-    setBusy(true);
-    setError("");
-    setNotice("");
-    try {
-      const body = action === "pause"
-        ? { reason: "dashboard manual pause" }
-        : action === "emergency-close"
-          ? { reason: "dashboard emergency close" }
-          : null;
-      const result = await request(
-        `/api/v1/paper/${action}`,
-        {
-          method: "POST",
-          ...(body ? { body: JSON.stringify(body) } : {}),
-        },
-      );
-      await loadDashboard();
-      if (action === "pause") {
-        setNotice("已暂停新开仓");
-      } else if (action === "resume") {
-        setNotice("已恢复新开仓");
-      } else if (result.status === "closed") {
-        setNotice("模拟紧急平仓已完成");
-      } else {
-        setError(result.reason || "模拟紧急平仓未能安全完成，请人工核对");
-      }
-      return result;
-    } catch (cause) {
-      setError(cause.message || "管理员操作失败");
-    } finally {
-      setBusy(false);
-    }
+  const adminAction = async () => {
+    setError("人工控制接口已停用：API Key认证已移除，尚无替代身份认证。");
   };
 
   const loadResearchJobs = async () => {
     if (true) {
-      setResearchError("需要具名研究审批管理员密钥；共享管理员密钥不具备研究审批权限。");
+      setResearchError("研究审批已停用：当前没有经过批准的替代身份认证。");
       return;
     }
     setResearchLoading(true);
@@ -392,7 +354,7 @@ export default function App() {
         <div>
           <p className="eyebrow">AI量化交易平台 · 仅模拟</p>
           <h1>模拟交易控制台</h1>
-          <p className="subhead">只读监控与人工暂停控制，不提供真实交易入口。</p>
+          <p className="subhead">只读监控，不提供未经认证的人工控制或真实交易入口。</p>
         </div>
         <div className="mode-tag"><span /> 模拟模式</div>
       </header>
@@ -400,8 +362,8 @@ export default function App() {
       {!connected ? (
         <Panel title="控制台登录" className="connect-panel">
           <form onSubmit={connect} className="connect-form">
-            <p className="hint">API Key 登录已移除。当前控制台仅开放只读监控。</p>
-            <button disabled={busy}>{busy ? "验证中…" : "登录"}</button>
+            <p className="hint">API Key 功能已彻底移除。无需密钥即可查看只读监控；所有人工控制和审批操作均已关闭。</p>
+            <button disabled={busy}>{busy ? "连接中…" : "连接只读控制台"}</button>
           </form>
           
         </Panel>
@@ -412,7 +374,7 @@ export default function App() {
             <button className="button-secondary" onClick={disconnect}>断开控制台</button>
           </div>
           {runtime?.status === "disconnected" && (
-            <p className="hint">认证已通过，控制 API 在线；模拟交易运行时按安全要求保持关闭，因此账户、行情与订单业务数据暂不可用。</p>
+            <p className="hint">只读控制 API 已连接；模拟交易运行时仍按安全要求保持关闭。</p>
           )}
 
           <div className="metric-grid">
