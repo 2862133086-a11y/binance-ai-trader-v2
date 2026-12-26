@@ -63,6 +63,9 @@ printf '%s\n' "$RELEASE_SHA" > "$STAGE_DIR/RELEASE_COMMIT"
 [[ -f "$STAGE_DIR/requirements.txt" ]] || fail "requirements.txt is missing from the selected commit."
 [[ -f "$STAGE_DIR/frontend/package-lock.json" ]] || fail "frontend package-lock.json is missing from the selected commit."
 [[ -f "$STAGE_DIR/frontend/package.json" ]] || fail "frontend package.json is missing from the selected commit."
+if find "$STAGE_DIR" -type l -print -quit | grep -q .; then
+    fail "source archive contains symlinks; refusing an ambiguous release tree."
+fi
 
 # Run package installation/build hooks as the unprivileged repository owner, never root.
 chown -R "$SOURCE_OWNER:$SOURCE_GROUP" "$STAGE_DIR"
