@@ -48,6 +48,7 @@ def test_altcoin_install_script_requires_root_and_existing_deployed_code():
     assert "systemctl daemon-reload" in script
     assert "WAS_ACTIVE=true" in script
     assert "rollback_tmp" not in script
+    assert 'mktemp "${UNIT_TARGET}.rollback.XXXXXX"' in script
     assert "restore_tmp" in script
     assert "systemctl enable" not in script
     assert "BACKUP_ROOT" in script
