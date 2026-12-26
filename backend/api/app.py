@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import hmac
 import json
 import time
@@ -259,6 +260,25 @@ def create_app(
             if request.client is not None and request.client.host
             else "unknown"
         )
+        # Reverse proxies may make every browser appear as 127.0.0.1.
+        # Give only a credential that is actually configured its own bucket;
+        # invalid/missing credentials remain grouped by peer address, so
+        # random Authorization values cannot allocate unbounded identities.
+        authorization = request.headers.get("authorization", "")
+        if authorization.startswith("Bearer "):
+            supplied = authorization[7:]
+            known_keys = (
+                *expected_api_keys,
+                *expected_admin_keys,
+                *(operator_keys or {}).values(),
+                *(admin_operator_keys or {}).values(),
+            )
+            credential_is_valid = False
+            for expected in known_keys:
+                credential_is_valid = hmac.compare_digest(supplied, expected) | credential_is_valid
+            if credential_is_valid:
+                fingerprint = hashlib.sha256(supplied.encode("utf-8")).hexdigest()
+                client_key = f"credential:{fingerprint}"
         allowed, retry_after = limiter.allow(client_key)
         if not allowed:
             return JSONResponse(
