@@ -1,4 +1,4 @@
-const CACHE_NAME = "binance-paper-shell-v1";
+const CACHE_NAME = "binance-paper-shell-v2";
 const SHELL_URLS = ["/", "/manifest.webmanifest", "/icon.svg"];
 
 self.addEventListener("install", (event) => {
@@ -32,9 +32,16 @@ async function cacheStaticResponse(request) {
   const cache = await caches.open(CACHE_NAME);
   const cached = await cache.match(request);
   if (cached) return cached;
+
   const response = await fetch(request);
   const cacheControl = response.headers.get("Cache-Control") || "";
-  if (response.ok && response.type === "basic" && !/no-store|private/i.test(cacheControl)) {
+  if (
+    response.ok
+    && response.type === "basic"
+    && /(?:^|,)\s*public\b/i.test(cacheControl)
+    && /\bimmutable\b/i.test(cacheControl)
+    && !/no-store|no-cache|private/i.test(cacheControl)
+  ) {
     await cache.put(request, response.clone());
   }
   return response;
@@ -55,7 +62,10 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  if (["script", "style", "image", "font"].includes(request.destination)) {
+  if (
+    url.pathname.startsWith("/assets/")
+    && ["script", "style", "image", "font"].includes(request.destination)
+  ) {
     event.respondWith(cacheStaticResponse(request));
   }
 });
