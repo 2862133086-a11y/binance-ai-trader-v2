@@ -605,7 +605,7 @@ export default function App() {
                         <button disabled={busy || Boolean(researchBusyJob)} onClick={() => approveResearchJob(job.job_id)}>
                           {researchBusyJob === job.job_id ? "处理中…" : "批准进入回测"}
                         </button>
-                        <button className="button-danger" disabled={busy || Boolean(researchBusyJob) || true} onClick={() => rejectResearchJob(job.job_id)}>
+                        <button className="button-danger" disabled={busy || Boolean(researchBusyJob)} onClick={() => rejectResearchJob(job.job_id)}>
                           拒绝
                         </button>
                       </div>
