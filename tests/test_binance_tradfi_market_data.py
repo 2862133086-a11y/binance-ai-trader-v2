@@ -299,3 +299,23 @@ def test_runtime_records_event_to_receive_latency_for_accepted_events():
         "market", dumps({"data": mark_event()}),
     ) is True
     assert metrics.events == [("NVDAUSDT", 1800000000000)]
+
+
+def test_usdc_settled_equity_symbol_is_supported_by_read_only_stream_plan():
+    plan = build_tradfi_stream_plan(["NVDAUSDC"])
+    assert plan["symbols"] == ["NVDAUSDC"]
+    assert "nvd ausdc" not in plan["market"]["streams"]
+    assert "nvdausdc@markPrice@1s" in plan["market"]["streams"]
+    assert "nvdausdc@bookTicker" in plan["public"]["streams"]
+    assert plan["authenticated"] is False
+    assert plan["trading_authorized"] is False
+
+    state = TradFiMarketDataState(["NVDAUSDC"])
+    assert state.ingest_mark_price(
+        mark_event(s="NVDAUSDC"),
+    ) is True
+    assert state.ingest_book_ticker(
+        book_event(s="NVDAUSDC"),
+    ) is True
+    assert state.snapshot("NVDAUSDC")["ready"] is False
+    assert state.snapshot("NVDAUSDC")["automatic_trading_allowed"] is False
