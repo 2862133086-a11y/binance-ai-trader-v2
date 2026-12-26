@@ -13,13 +13,14 @@ from collections.abc import Mapping
 
 _SENSITIVE_KEYS = {
     "apikey", "apisecret", "secret", "signature", "authorization",
-    "token", "accesstoken", "refreshtoken", "listenkey",
-    "xmbxapikey", "password", "privatekey", "cookie", "setcookie",
+    "token", "accesstoken", "refreshtoken", "idtoken", "clientsecret", "sessionid",
+    "accesskey", "secretkey", "passphrase", "jwt", "listenkey",
+    "xmbxapikey", "xapikey", "password", "privatekey", "cookie", "setcookie",
 }
 _KEY_VALUE_PATTERN = re.compile(
     r"""(?ix)
     (["']?(?:api[_-]?key|api[_-]?secret|secret|signature|authorization|
-        access[_-]?token|refresh[_-]?token|listen[_-]?key|x-mbx-apikey|
+        access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|session[_-]?id|\n        access[_-]?key|secret[_-]?key|passphrase|jwt|listen[_-]?key|x-mbx-apikey|x-api-key|
         password|private[_-]?key|cookie|set-cookie)["']\s*:\s*["']?
       |
       (?:api[_-]?key|api[_-]?secret|secret|signature|authorization|
