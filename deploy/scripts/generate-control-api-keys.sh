@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ENV_FILE="/etc/binance-ai-trader/control-api.env"
+ENV_FILE="/etc/binance-ai-trader-control-api/control-api.env"
 SERVICE_GROUP="binance-control-api"
 
 if [[ "$EUID" -ne 0 ]]; then
