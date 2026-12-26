@@ -16,7 +16,7 @@
 在服务器仓库目录（默认 `/opt/binance-ai-trader-v2`）执行。若专用用户不存在，创建它：
 
 ```bash
-sudo useradd --system --user-group --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin binance-control-api
+getent passwd binance-control-api >/dev/null || sudo useradd --system --user-group --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin binance-control-api
 sudo install -d -o root -g root -m 0700 /etc/binance-ai-trader
 sudo install -o root -g binance-control-api -m 0640 deploy/env/control-api.env.example /etc/binance-ai-trader/control-api.env
 sudoedit /etc/binance-ai-trader/control-api.env

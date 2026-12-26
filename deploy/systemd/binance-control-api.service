@@ -2,6 +2,8 @@
 Description=Binance AI Trader - Isolated Loopback Control API (paper-only, runtime disconnected)
 Wants=network-online.target
 After=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
 
 [Service]
 Type=simple
@@ -16,8 +18,6 @@ UMask=0077
 ExecStart=/opt/binance-ai-trader-v2/.venv/bin/python -m backend.api.control_server
 Restart=on-failure
 RestartSec=10
-StartLimitIntervalSec=300
-StartLimitBurst=5
 TimeoutStartSec=30
 TimeoutStopSec=20
 KillSignal=SIGTERM

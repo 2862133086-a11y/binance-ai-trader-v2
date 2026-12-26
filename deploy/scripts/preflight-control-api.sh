@@ -4,7 +4,7 @@ set -euo pipefail
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 ENV_FILE="${CONTROL_API_ENV_FILE:-/etc/binance-ai-trader/control-api.env}"
 UNIT_FILE="$APP_DIR/deploy/systemd/binance-control-api.service"
-PORT="${API_PORT:-8000}"
+PORT="8000"
 
 if [[ "$EUID" -ne 0 ]]; then
     echo "Run with sudo/root." >&2
@@ -17,10 +17,13 @@ id binance-control-api >/dev/null 2>&1 || { echo "Missing system user binance-co
     echo "Environment file must be root:binance-control-api mode 0640." >&2
     exit 1
 }
-if grep -Eq '^(BINANCE_API_KEY|BINANCE_API_SECRET|OPENAI_API_KEY|DEEPSEEK_API_KEY|PAPER_RUNTIME_ENABLED|PAPER_RUNTIME_EXECUTE)=' "$ENV_FILE"; then
+if grep -Eq '^(BINANCE_|OPENAI_API_KEY=|DEEPSEEK_API_KEY=|AI_|PAPER_RUNTIME_)' "$ENV_FILE"; then
     echo "Control API environment must not contain exchange/AI credentials or runtime switches." >&2
     exit 1
 fi
+PORT="$(awk -F= '$1 == "API_PORT" {print $2; exit}' "$ENV_FILE")"
+PORT="${PORT:-8000}"
+[[ "$PORT" =~ ^[0-9]+$ ]] || { echo "Invalid API_PORT in environment file." >&2; exit 1; }
 [[ -f "$UNIT_FILE" ]] || { echo "Missing systemd unit template." >&2; exit 1; }
 systemd-analyze verify "$UNIT_FILE"
 "$APP_DIR/.venv/bin/python" - "$APP_DIR/backend/api/control_server.py" <<'PY'
