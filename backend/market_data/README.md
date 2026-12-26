@@ -400,6 +400,6 @@ python -m backend.market_data.binance_force_order_runtime
 
 `binance_tradfi_equity_catalog.py`从完整USD-M `exchangeInfo`动态发现个股永续候选，支持USDT和USDC两种结算资产；要求quoteAsset、marginAsset、settlementAsset与合约符号后缀严格一致。旧的USDT-only发现/采集接口继续保留兼容。ETF、指数、商品、外汇及未知分类不进入个股候选集。
 
-`binance_tradfi_market_runtime.collect_all_listed_equity_perpetual_snapshots`对每个候选读取公开premiumIndex、bookTicker、depth、aggTrades、fundingRate和K线；`binance_tradfi_market_data.py`的只读WebSocket订阅计划也支持显式白名单中的USDC合约。数据报告逐合约保留结算币种，并明确标记 `fx_conversion_performed=false`、`automatic_trading_allowed=false`。旧的 `collect_all_listed_usdt_equity_perpetual_snapshots`仍仅返回USDT合约。
+`binance_tradfi_market_runtime.collect_all_listed_equity_perpetual_snapshots`对每个候选读取公开premiumIndex、bookTicker、depth、aggTrades、fundingRate和K线；`binance_tradfi_market_data.py`的只读WebSocket订阅计划及`binance_local_order_book.py`本地深度簿也支持显式白名单中的USDC合约。数据报告逐合约保留结算币种，并明确标记 `fx_conversion_performed=false`、`automatic_trading_allowed=false`。旧的 `collect_all_listed_usdt_equity_perpetual_snapshots`仍仅返回USDT合约。
 
 **资金隔离：** 统一模拟账户仍只有初始200 USDT。USDC不与USDT按1:1合并；只有独立记账的USDC余额才可满足USDC保证金/结算要求。仅有200 USDT时，现有币种隔离风控必须拒绝USDC合约保证金授权。该改动只扩展公开行情观察，不接通USDC模拟下单，也不启用任何交易。完整边界见`docs/BINANCE_TRADFI_USDC_MARKET_DATA.md`。
