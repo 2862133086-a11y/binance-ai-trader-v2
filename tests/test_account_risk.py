@@ -249,6 +249,23 @@ def test_equity_tracking_state_round_trips_and_legacy_state_is_supported():
     assert legacy.equity_tracking_enabled is False
 
 
+def test_restore_clears_legacy_paper_loss_threshold_halts():
+    manager = AccountRiskManager()
+    manager.restore({
+        "current_day": "2026-12-24",
+        "day_start_balance": 200,
+        "daily_net_pnl": -8,
+        "consecutive_losses": 3,
+        "daily_halted": True,
+        "halt_reason": "连续亏损达到3笔，暂停当日新开仓",
+        "daily_attribution_complete": True,
+    })
+
+    assert manager.daily_halted is False
+    assert manager.halt_reason is None
+    assert manager.can_open(192)["allowed"] is True
+
+
 def test_legacy_open_position_without_equity_baseline_blocks_new_entries():
     manager = AccountRiskManager()
     now = datetime(2026, 12, 24, 10, tzinfo=timezone.utc)
