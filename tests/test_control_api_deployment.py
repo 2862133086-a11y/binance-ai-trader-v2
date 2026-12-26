@@ -97,6 +97,7 @@ def test_release_staging_is_exact_commit_atomic_and_does_not_touch_live_services
     assert 'mv -T -- "$STAGE_DIR" "$TARGET"' in script
     assert 'python3 -m venv "$STAGE_DIR/.venv"' in script
     assert 'runuser -u "$SOURCE_OWNER" -- env HOME="$SOURCE_HOME"' in script
+    assert 'SOURCE_HOME="$(getent passwd "$SOURCE_OWNER" | cut -d: -f6)"' in script
     assert 'npm ci --no-audit --no-fund' in script
     assert 'rm -rf -- "$STAGE_DIR/frontend/node_modules"' in script
     assert 'post-move virtualenv verification failed' in script
