@@ -38,6 +38,7 @@ def test_altcoin_install_script_requires_root_and_existing_deployed_code():
     assert 'APP_DIR="/opt/binance-ai-trader-v2"' in script
     assert 'PYTHON="${APP_DIR}/.venv/bin/python"' in script
     assert "systemd-analyze verify" in script
+    assert 'cd -- "${APP_DIR}"' in script
     assert "systemctl enable --now binance-altcoin-research.service" in script
     assert "git reset --hard" not in script
     assert "chmod 777" not in script
