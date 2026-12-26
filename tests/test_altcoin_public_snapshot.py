@@ -142,3 +142,13 @@ def test_monitor_rejects_same_private_and_public_path(tmp_path):
             output_path=target,
             public_output_path=target,
         )
+
+
+@pytest.mark.parametrize("malformed", [[], {}, None])
+def test_public_snapshot_handles_malformed_status_values(malformed):
+    record = sample_record()
+    record["result"]["status"] = malformed
+    record["result"]["results"][0]["status"] = malformed
+    snapshot = build_public_snapshot(record)
+    assert snapshot["status"] == "error"
+    assert snapshot["results"][0]["status"] == "error"
