@@ -10,11 +10,95 @@ import math
 import os
 from pathlib import Path
 import signal
+import tempfile
 import threading
 
 from backend.strategy.altcoin_scanner import AltcoinAnomalyScanner
 from backend.strategy.altcoin_public_snapshot import write_public_snapshot
 from backend.security.redaction import install_secret_redaction
+
+
+def _public_snapshot(record):
+    """Return a strict allowlist view; never expose raw scanner payloads."""
+    result = record.get("result")
+    if not isinstance(result, dict):
+        result = {}
+    status = result.get("status")
+    if status not in {"success", "partial", "error"}:
+        status = "error"
+
+    def safe_number(value):
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            return None
+        return value
+
+    items = []
+    raw_items = result.get("results")
+    if isinstance(raw_items, list):
+        for item in raw_items[:50]:
+            if not isinstance(item, dict):
+                continue
+            symbol = item.get("symbol")
+            if not isinstance(symbol, str) or not symbol.isascii() or not symbol.isalnum() or not 5 <= len(symbol) <= 30:
+                continue
+            market = item.get("market_context")
+            if not isinstance(market, dict):
+                market = {}
+            item_status = item.get("status")
+            if item_status not in {"success", "error"}:
+                item_status = "error"
+            stage = item.get("stage")
+            if not isinstance(stage, str) or len(stage) > 32:
+                stage = "unknown"
+            items.append({
+                "symbol": symbol,
+                "status": item_status,
+                "stage": stage,
+                "anomaly_score": safe_number(item.get("anomaly_score")),
+                "alert": item_status == "success" and item.get("alert") is True,
+                "quote_volume": safe_number(market.get("quote_volume")),
+                "price_change_percent": safe_number(market.get("price_change_percent")),
+                "last_price": safe_number(market.get("last_price")),
+            })
+
+    return {
+        "schema_version": 1,
+        "scanned_at": record.get("scanned_at"),
+        "iteration": record.get("iteration"),
+        "status": status,
+        "scanned": safe_number(result.get("scanned")) or 0,
+        "error_count": safe_number(result.get("error_count")) or 0,
+        "candidate_count": safe_number(result.get("candidate_count")) or 0,
+        "alert_count": sum(1 for item in items if item["alert"]),
+        "results": items,
+        "trading_enabled": False,
+        "research_only": True,
+    }
+
+
+def _write_public_snapshot(path, record):
+    """Atomically publish a bounded, sanitized JSON snapshot."""
+    snapshot = _public_snapshot(record)
+    encoded = json.dumps(snapshot, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    if len(encoded.encode("utf-8")) > 64 * 1024:
+        raise ValueError("公开研究快照超过64KiB限制")
+    destination = Path(path)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=destination.parent,
+            prefix=".altcoin-snapshot-", suffix=".tmp", delete=False,
+        ) as file:
+            temporary = Path(file.name)
+            file.write(encoded)
+            file.flush()
+            os.fsync(file.fileno())
+            os.fchmod(file.fileno(), 0o640)
+        os.replace(temporary, destination)
+    finally:
+        if temporary is not None and temporary.exists():
+            temporary.unlink()
 
 
 def run_monitor(
@@ -25,6 +109,7 @@ def run_monitor(
     interval="5m",
     limit=100,
     output_path="data/altcoin_scan_history.jsonl",
+    public_snapshot_path=None,
     public_output_path=None,
     max_log_bytes=50 * 1024 * 1024,
     backup_count=3,
@@ -182,6 +267,14 @@ def run_monitor(
                     f"公开研究快照持久化失败，监控器已停止：{error}"
                 ) from None
 
+        if public_snapshot_path is not None:
+            try:
+                _write_public_snapshot(public_snapshot_path, record)
+            except (OSError, TypeError, ValueError, OverflowError) as error:
+                raise RuntimeError(
+                    f"公开研究快照写入失败，监控器已停止：{error}"
+                ) from None
+
         iterations += 1
         last_result = result
         if progress_fn is not None:
@@ -236,6 +329,11 @@ def main():
         help="可选：写入字段白名单过滤后的公开研究快照JSON",
     )
     parser.add_argument(
+        "--public-snapshot",
+        default=None,
+        help="可选：写入经过字段白名单筛选的只读公开JSON快照",
+    )
+    parser.add_argument(
         "--once",
         action="store_true",
         help="只扫描一轮后退出",
@@ -269,6 +367,7 @@ def main():
         interval=args.interval,
         limit=args.limit,
         output_path=args.output,
+        public_snapshot_path=args.public_snapshot,
         public_output_path=args.public_output,
         max_iterations=1 if args.once else None,
         stop_event=stop_event,
