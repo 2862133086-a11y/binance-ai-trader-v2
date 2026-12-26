@@ -48,6 +48,11 @@ def test_preflight_uses_strict_control_plane_environment_allowlist():
     script = read("deploy/scripts/preflight-control-api.sh")
     assert 'Repository must be installed at /opt/binance-ai-trader-v2' in script
     assert 'UNIT_DST="/etc/systemd/system/binance-control-api.service"' in script
+    assert 'ENV_FILE="/etc/binance-ai-trader/control-api.env"' in script
+    assert "CONTROL_API_ENV_FILE" not in script
+    assert '[[ ! -L "$ENV_DIR" && -d "$ENV_DIR" ]]' in script
+    assert '[[ ! -L "$ENV_FILE" && -f "$ENV_FILE" ]]' in script
+    assert 'root:binance-control-api mode 0750' in script
     assert '[[ -e "$UNIT_DST" || -L "$UNIT_DST" ]]' in script
     assert "systemctl show --property=LoadState --value" in script
     assert "refusing to overwrite or adopt it" in script
