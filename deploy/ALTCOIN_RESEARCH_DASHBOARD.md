@@ -40,10 +40,7 @@ sudo /usr/bin/python3 /home/ubuntu/binance-ai-trader-v2/deploy/sync_altcoin_rese
 
 This sync does not change systemd, Caddy, website files, permissions, private
 JSONL history, or any trading/runtime setting. Verify Python imports and the
-monitor's `--help` before separately changing the service unit. The installer
-script now points to the isolated directory and system Python, but it enables
-and starts the service; do not run it until the public directory ACL, Caddy
-route, and systemd unit have each been reviewed and prepared.
+monitor's `--help` before separately changing the service unit. The installer script points to the isolated directory and system Python. Its default mode is a read-only preflight; only an explicit `--activate` replaces the existing unit and restarts the research service. It deliberately does not enable the service or change its boot-time enablement state. Activation backs up the prior unit and restores it if unit installation, verification, `daemon-reload`, or service restart fails. If the service was active before activation, rollback attempts to restart the restored unit; if it was inactive, rollback leaves it stopped. Do not run `--activate` until the public directory ACL, Caddy route, and systemd unit have each been reviewed and prepared.
 
 ## Directory permissions
 
@@ -85,4 +82,4 @@ sudo caddy validate --config /etc/caddy/Caddyfile
 sudo systemctl reload caddy
 ```
 
-After deploying the reviewed monitor code and unit, reload systemd and restart only the altcoin research service. Verify the public file returns JSON, has a recent `scanned_at`, and contains no fields outside the documented allowlist. Do not start the paper runtime as part of this deployment.
+The installer performs `daemon-reload` and restarts only the altcoin research service when invoked with `--activate`; do not repeat those actions manually unless recovering from a documented failure. Verify the public file returns JSON, has a recent `scanned_at`, and contains no fields outside the documented allowlist. The installer does not run `systemctl enable`; preserve the service's existing boot-time enablement state. Do not start the paper runtime as part of this deployment.

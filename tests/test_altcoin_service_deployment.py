@@ -43,6 +43,16 @@ def test_altcoin_install_script_requires_root_and_existing_deployed_code():
     assert 'cd -- "${APP_DIR}"' in script
     assert "--activate" in script
     assert "systemctl restart binance-altcoin-research.service" in script
+    assert "trap rollback_activation EXIT" in script
+    assert "ACTIVATION_STARTED=true" in script
+    assert "systemctl daemon-reload" in script
+    assert "WAS_ACTIVE=true" in script
+    assert "rollback_tmp" not in script
+    assert 'mktemp "${UNIT_TARGET}.rollback.XXXXXX"' in script
+    assert "restore_tmp" in script
+    assert "systemctl enable" not in script
+    assert 'mktemp "${BACKUP_ROOT}/binance-altcoin-research.service.XXXXXXXX.bak"' in script
+    assert "BACKUP_ROOT" in script
     assert "systemctl enable --now" not in script
     assert '@altcoinResearch path /research/altcoin-research.json' in script
     assert 'handle @altcoinResearch {' in script
@@ -66,3 +76,14 @@ def test_isolated_sync_uses_pinned_public_remote_and_disables_git_hooks():
     assert "if snapshot_missing:" in script
     assert "snapshot_path.unlink(missing_ok=True)" in script
     assert "fsync_directory(snapshot_path.parent)" in script
+
+
+def test_altcoin_install_documentation_matches_explicit_activation_behavior():
+    doc = (
+        ROOT / "deploy/ALTCOIN_RESEARCH_DASHBOARD.md"
+    ).read_text(encoding="utf-8")
+
+    assert "read-only preflight" in doc
+    assert "explicit `--activate`" in doc
+    assert "does not enable the service" in doc
+    assert "restores it if unit installation, verification, `daemon-reload`, or service restart fails" in doc
