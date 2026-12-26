@@ -1,0 +1,47 @@
+[Unit]
+Description=Binance AI Trader - Altcoin Public-Market Anomaly Monitor (no orders)
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=3600
+StartLimitBurst=3
+
+[Service]
+Type=simple
+User=binance-altcoin-research
+Group=binance-altcoin-research
+WorkingDirectory=/opt/binance-ai-trader-v2
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+StateDirectory=binance-altcoin-research
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/opt/binance-ai-trader-v2/.venv/bin/python -m backend.strategy.altcoin_monitor --interval 5m --limit 100 --max-symbols 20 --min-quote-volume 5000000 --interval-seconds 300 --output /var/lib/binance-altcoin-research/altcoin_scan_history.jsonl
+Restart=on-failure
+RestartSec=60
+TimeoutStopSec=30
+KillSignal=SIGTERM
+CPUQuota=35%
+MemoryMax=384M
+TasksMax=32
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectKernelLogs=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+AmbientCapabilities=
+ReadWritePaths=/var/lib/binance-altcoin-research
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
