@@ -384,6 +384,7 @@ export default function App() {
     setResearchBusyJob("");
     setAdminKey("");
     setReadKey("");
+    setOperatorId("");
     setNotice("");
     setError("");
   };
@@ -414,7 +415,7 @@ export default function App() {
             </label>
             <button disabled={busy || !readKey.trim()}>{busy ? "连接中…" : "连接"}</button>
           </form>
-          <p className="hint">密钥仅保存在当前页面内存中，刷新或断开后清除，不写入 localStorage。</p>
+          <p className="hint">首次使用需由服务器管理员创建并安全交付只读 API 密钥；此页面不会自行生成密钥。密钥仅保存在当前页面内存中，刷新或断开后清除，不写入 localStorage。</p>
         </Panel>
       ) : (
         <>
