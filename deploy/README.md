@@ -17,7 +17,7 @@
 
 ```bash
 getent passwd binance-control-api >/dev/null || sudo useradd --system --user-group --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin binance-control-api
-sudo deploy/scripts/generate-control-api-keys.sh
+sudo bash deploy/scripts/generate-control-api-keys.sh
 ```
 
 环境文件只放控制 API 的认证密钥和监听/限流设置。生成脚本使用 Python `secrets` 生成两把互不相同的256位密钥：一把只读密钥写入 `PAPER_API_KEYS`，另一把以 `risk-admin` 身份写入 `PAPER_ADMIN_OPERATOR_KEYS`。脚本以独占创建方式写入文件（拒绝覆盖已有文件），权限为 `root:binance-control-api 0640`，并确保服务组可以遍历配置目录；密钥值不会打印到终端。若目标文件已存在，脚本会停止，不能为了重新生成而覆盖旧密钥。丢失密钥时应按轮换流程更换，而不是尝试恢复原值。管理员 JSON 结构示例：
