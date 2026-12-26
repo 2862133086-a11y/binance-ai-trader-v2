@@ -563,7 +563,7 @@ export default function App() {
                   <div><span>候选币数量</span><strong>{altcoinSnapshot.candidate_count ?? 0}</strong></div>
                   <div><span>研究预警</span><strong>{altcoinSnapshot.alert_count ?? 0}</strong></div>
                 </div>
-                <p className="hint">最近扫描：{altcoinSnapshot.scanned_at || "—"} · 错误数量：{altcoinSnapshot.error_count ?? 0} · 自动刷新间隔30秒</p>
+                <p className="hint">最近扫描：{altcoinSnapshot.scanned_at || "—"} · 错误数量：{altcoinSnapshot.error_count ?? 0} · 数据状态：{Number.isFinite(Date.parse(altcoinSnapshot.scanned_at)) && Date.now() - Date.parse(altcoinSnapshot.scanned_at) > 600_000 ? "过期（超过10分钟）" : "时间有效"} · 自动刷新间隔30秒</p>
                 <div className="table-wrap">
                   <table>
                     <thead><tr><th>交易对</th><th>阶段</th><th>异动评分</th><th>预警</th><th>涨跌幅</th><th>最新价格</th></tr></thead>
