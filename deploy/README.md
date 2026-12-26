@@ -13,14 +13,14 @@
 
 ### 1. 创建专用服务用户和环境文件
 
-在服务器仓库目录（默认 `/opt/binance-ai-trader-v2`）执行。若专用用户不存在，创建它：
+在服务器仓库目录（默认 `/opt/binance-ai-trader-v2`）执行。先创建专用非登录系统账户，再生成独立密钥：
 
 ```bash
-getent group binance-control-api >/dev/null || sudo groupadd --system binance-control-api
-getent passwd binance-control-api >/dev/null || sudo useradd --system --gid binance-control-api --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin binance-control-api
- id -Gn binance-control-api | tr " " "\n" | grep -Fxq binance-control-api || { echo "服务账户未加入专用组"; exit 1; }
+sudo deploy/scripts/setup-control-api-account.sh
 sudo bash deploy/scripts/generate-control-api-keys.sh
 ```
+
+账户脚本只创建专用系统组和不可登录用户；若同名账户已存在但身份配置不符合要求，会拒绝修改。它不会安装软件、创建密钥、安装 systemd unit 或启动服务。
 
 环境文件只放控制 API 的认证密钥和监听/限流设置。生成脚本使用 Python `secrets` 生成两把互不相同的256位密钥：一把只读密钥写入 `PAPER_API_KEYS`，另一把以 `risk-admin` 身份写入 `PAPER_ADMIN_OPERATOR_KEYS`。脚本以独占创建方式写入文件（拒绝覆盖已有文件），权限为 `root:binance-control-api 0640`，并确保服务组可以遍历配置目录；密钥值不会打印到终端。若目标文件已存在，脚本会停止，不能为了重新生成而覆盖旧密钥。丢失密钥时应按轮换流程更换，而不是尝试恢复原值。
 
