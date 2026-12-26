@@ -19,7 +19,7 @@
 sudo deploy/scripts/stage-control-api-release.sh <完整40位提交SHA>
 ```
 
-脚本只从 `feat/isolated-control-api` 获取提交，并要求指定提交确实属于该分支；随后用 `git archive` 导出精确提交（不包含工作树未跟踪文件），在 `/opt` 下新建临时发布目录，重新创建独立 Python 虚拟环境、安装固定依赖、执行 `npm ci` 和前端构建，最后以同文件系统原子重命名发布到 `/opt/binance-ai-trader-v2`。发布目录由root拥有，服务账户只读。失败时只清理脚本自身创建的私有临时目录。
+脚本只从 `feat/isolated-control-api` 获取提交，并要求指定提交确实属于该分支；随后用 `git archive` 导出精确提交（不包含工作树未跟踪文件），在 `/opt` 下新建临时发布目录，以仓库所有者的非特权身份重新创建独立 Python 虚拟环境、安装固定依赖、执行 `npm ci` 和前端构建，随后移除构建用 `node_modules` 并验证移动后的 Python 环境，最后以同文件系统原子重命名发布到 `/opt/binance-ai-trader-v2`。发布目录由root拥有，服务账户只读。失败时只清理脚本自身创建的私有临时目录。
 
 该脚本拒绝覆盖已存在的目标目录；不会修改 `/home/ubuntu` 仓库或其现有 `.venv`，不会创建密钥、安装/启用systemd unit、启动服务、修改Caddy或防火墙，也不会启动Paper Runtime。运行前仍须人工确认指定SHA对应的PR提交和CI状态。发布目录构建成功不代表可以启动服务。
 
