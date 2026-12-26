@@ -741,13 +741,14 @@ def test_paper_trader_allows_new_position_after_three_losses_at_same_risk():
     assert trader.account_risk_manager.consecutive_losses == 3
 
 
-def test_paper_trader_blocks_new_positions_at_daily_loss_limit():
+def test_paper_trader_allows_new_positions_after_daily_loss_threshold():
     trader = PaperTrader(
         initial_balance=200,
         fee_rate=0,
         slippage_rate=0,
         max_daily_loss_percent=0.02,
         max_consecutive_losses=10,
+        cooldown_seconds=0,
     )
 
     for _ in range(4):
@@ -762,14 +763,14 @@ def test_paper_trader_blocks_new_positions_at_daily_loss_limit():
 
     assert trader.account_risk_manager.daily_net_pnl == pytest.approx(-4)
 
-    with pytest.raises(ValueError, match="每日风险上限"):
-        trader.open_position(
-            symbol="BTCUSDT",
-            side="long",
-            quantity=0.1,
-            entry_price=100,
-            stop_loss=95,
-        )
+    position = trader.open_position(
+        symbol="BTCUSDT",
+        side="long",
+        quantity=0.1,
+        entry_price=100,
+        stop_loss=95,
+    )
+    assert position is not None
 
 
 def test_paper_trader_restores_open_position_and_balance(tmp_path):
