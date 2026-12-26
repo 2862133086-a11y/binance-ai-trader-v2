@@ -8,8 +8,13 @@ if [[ "$EUID" -ne 0 ]]; then
     echo "Run with sudo/root." >&2
     exit 1
 fi
-if ! getent group "$SERVICE_GROUP" >/dev/null; then
-    echo "Missing service group $SERVICE_GROUP; create the dedicated service account first." >&2
+if ! id binance-control-api >/dev/null 2>&1 || ! getent group "$SERVICE_GROUP" >/dev/null; then
+    echo "Missing dedicated service account or group; install the isolated control API account first." >&2
+    exit 1
+fi
+ENV_DIR="$(dirname "$ENV_FILE")"
+if [[ -L "$ENV_DIR" ]]; then
+    echo "Refusing to use a symlink as the credential directory." >&2
     exit 1
 fi
 if [[ -e "$ENV_FILE" || -L "$ENV_FILE" ]]; then
@@ -17,7 +22,11 @@ if [[ -e "$ENV_FILE" || -L "$ENV_FILE" ]]; then
     exit 1
 fi
 
-install -d -o root -g "$SERVICE_GROUP" -m 0750 "$(dirname "$ENV_FILE")"
+install -d -o root -g "$SERVICE_GROUP" -m 0750 "$ENV_DIR"
+if [[ "$(stat -c '%U:%G:%a' "$ENV_DIR")" != "root:$SERVICE_GROUP:750" ]]; then
+    echo "Credential directory ownership or permissions are incorrect." >&2
+    exit 1
+fi
 
 python3 - "$ENV_FILE" "$SERVICE_GROUP" <<'PY'
 import grp
