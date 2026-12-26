@@ -233,15 +233,31 @@ export default function App() {
     [health],
   );
 
-  const adminAction = async () => {
-    setError("人工控制接口已停用：API Key认证已移除，尚无替代身份认证。");
+  const adminAction = async (action) => {
+    const labels = { pause: "暂停新开仓", resume: "恢复新开仓", "emergency-close": "模拟紧急平仓" };
+    const confirmed = window.confirm(`确认执行：${labels[action]}？此操作仅作用于模拟账户。`);
+    if (!confirmed) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      if (action === "pause") {
+        await request("/api/v1/paper/pause", { method: "POST", body: JSON.stringify({ reason: "owner console action" }) });
+      } else if (action === "resume") {
+        await request("/api/v1/paper/resume", { method: "POST" });
+      } else if (action === "emergency-close") {
+        await request("/api/v1/paper/emergency-close", { method: "POST", body: JSON.stringify({ reason: "owner console action" }) });
+      }
+      setNotice(`${labels[action]}已提交。`);
+      await loadDashboard();
+    } catch (cause) {
+      setError(cause.message || "模拟控制操作失败");
+    } finally {
+      setBusy(false);
+    }
   };
 
   const loadResearchJobs = async () => {
-    if (true) {
-      setResearchError("人工风险控制和研究审批已停用，等待单独批准安全身份认证方案。");
-      return;
-    }
     setResearchLoading(true);
     setResearchError("");
     try {
@@ -354,7 +370,7 @@ export default function App() {
         <div>
           <p className="eyebrow">AI量化交易平台 · 仅模拟</p>
           <h1>模拟交易控制台</h1>
-          <p className="subhead">只读监控；人工控制已关闭，不提供真实交易入口。</p>
+          <p className="subhead">单人自用 Paper 模拟交易控制台；不接入实盘。</p>
         </div>
         <div className="mode-tag"><span /> 模拟模式</div>
       </header>
@@ -362,8 +378,8 @@ export default function App() {
       {!connected ? (
         <Panel title="控制台登录" className="connect-panel">
           <form onSubmit={connect} className="connect-form">
-            <p className="hint">API Key 功能已彻底移除。无需密钥即可查看只读监控；所有人工控制和审批操作均已关闭。</p>
-            <button disabled={busy}>{busy ? "连接中…" : "连接只读控制台"}</button>
+            <p className="hint">API Key 功能已彻底移除。无需登录或输入密钥，直接连接你的模拟交易控制台。</p>
+            <button disabled={busy}>{busy ? "连接中…" : "进入模拟交易控制台"}</button>
           </form>
           
         </Panel>
@@ -374,7 +390,7 @@ export default function App() {
             <button className="button-secondary" onClick={disconnect}>断开控制台</button>
           </div>
           {runtime?.status === "disconnected" && (
-            <p className="hint">只读控制 API 已连接；模拟交易运行时仍按安全要求保持关闭。</p>
+            <p className="hint">控制 API 已连接；请确认模拟运行时状态。</p>
           )}
 
           <div className="metric-grid">
@@ -519,11 +535,11 @@ export default function App() {
             <div className="admin-controls">
               <p className="hint">人工操作已停用：尚未配置经批准的替代身份认证。</p>
               <div className="admin-buttons">
-                <button className="button-danger" disabled={true} onClick={() => adminAction("pause")}>暂停新开仓</button>
-                <button className="button-secondary" disabled={true} onClick={() => adminAction("resume")}>恢复新开仓</button>
+                <button className="button-danger" disabled={busy} onClick={() => adminAction("pause")}>暂停新开仓</button>
+                <button className="button-secondary" disabled={busy} onClick={() => adminAction("resume")}>恢复新开仓</button>
                 <button
                   className="button-danger"
-                  disabled={true}
+                  disabled={busy}
                   onClick={() => adminAction("emergency-close")}
                 >
                   紧急平仓（仅模拟）
@@ -536,7 +552,7 @@ export default function App() {
           <Panel title="AI研究作业人工审批（仅回测）" className="review-panel">
             <div className="research-toolbar">
               <p className="hint">研究审批接口暂时关闭。批准只会将任务放入回测队列，不会修改风控参数、晋级策略、部署或下单。</p>
-              <button className="button-secondary" disabled={researchLoading || true} onClick={loadResearchJobs}>
+              <button className="button-secondary" disabled={researchLoading} onClick={loadResearchJobs}>
                 {researchLoading ? "读取中…" : "刷新待审批任务"}
               </button>
             </div>
@@ -586,7 +602,7 @@ export default function App() {
                         </label>
                       </div>
                       <div className="admin-buttons">
-                        <button disabled={busy || Boolean(researchBusyJob) || true} onClick={() => approveResearchJob(job.job_id)}>
+                        <button disabled={busy || Boolean(researchBusyJob)} onClick={() => approveResearchJob(job.job_id)}>
                           {researchBusyJob === job.job_id ? "处理中…" : "批准进入回测"}
                         </button>
                         <button className="button-danger" disabled={busy || Boolean(researchBusyJob) || true} onClick={() => rejectResearchJob(job.job_id)}>
@@ -679,7 +695,7 @@ export default function App() {
 
       {error && <div className="toast error" role="alert">{error}</div>}
       {notice && <div className="toast success" role="status">{notice}</div>}
-      <footer>仅模拟交易 · 默认不执行真实资金操作 · API Key已移除 · 仅只读监控</footer>
+      <footer>仅模拟交易 · 默认不执行真实资金操作 · 无需 API Key · 单人自用 Paper 模拟</footer>
     </main>
   );
 }
