@@ -19,6 +19,6 @@
     reverse_proxy 127.0.0.1:8000 {
         # FastAPI TrustedHostMiddleware allows only this upstream Host.
         header_up Host 127.0.0.1
-        # Caddy manages X-Forwarded-For; Uvicorn trusts it only from loopback.
+        # Forwarded headers are intentionally ignored by Uvicorn; see deploy/README.md.
     }
 }
