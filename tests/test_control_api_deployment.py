@@ -116,7 +116,8 @@ def test_credential_generator_is_atomic_private_and_never_prints_secrets():
     script = read("deploy/scripts/generate-control-api-keys.sh")
     assert 'ENV_FILE="/etc/binance-ai-trader/control-api.env"' in script
     assert "secrets.token_hex(32)" in script
-    assert "os.O_EXCL" in script
+    assert "tempfile.mkstemp" in script
+    assert "os.link(temporary_path, path, follow_symlinks=False)" in script
     assert "os.O_NOFOLLOW" in script
     assert "os.fchmod(fd, 0o640)" in script
     assert 'install -d -o root -g "$SERVICE_GROUP" -m 0750' in script
