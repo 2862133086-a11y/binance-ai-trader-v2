@@ -279,7 +279,8 @@ def test_restore_preserves_legacy_cross_day_attribution_halt_without_flag():
 
     assert manager.daily_attribution_complete is False
     assert manager.daily_halted is True
-    assert manager.can_open(198)["allowed"] is False
+    same_day = datetime(2026, 12, 24, 10, tzinfo=timezone.utc)
+    assert manager.can_open(198, now=same_day)["allowed"] is False
 
 
 def test_legacy_open_position_without_equity_baseline_blocks_new_entries():
