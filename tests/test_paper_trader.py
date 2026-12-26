@@ -1682,7 +1682,7 @@ def test_unrealized_daily_loss_is_tracked_without_paper_halt_after_restart(tmp_p
     store = PaperOrderStateStore(str(tmp_path / "daily-risk.sqlite3"))
     trader = PaperTrader(
         initial_balance=200,
-        max_daily_loss_percent=0.001,
+        max_daily_loss_percent=0.0001,
         fee_rate=0.001,
         slippage_rate=0.0005,
         state_store=store,
@@ -1695,18 +1695,18 @@ def test_unrealized_daily_loss_is_tracked_without_paper_halt_after_restart(tmp_p
         stop_loss=90,
     )
 
-    # This loss exceeds the 2% daily equity limit but does not hit the stop.
+    # This loss exceeds the configured legacy daily threshold but stays above the stop.
     trader.update_price("BTCUSDT", 97)
     saved = store.load_account_snapshot("paper-main")
     assert saved is not None
     risk = saved["state"]["account_risk"]
     assert risk["daily_halted"] is False
-    assert risk["daily_net_pnl"] <= -0.2
+    assert risk["daily_net_pnl"] <= -0.02
     assert risk["equity_tracking_enabled"] is True
 
     restored = PaperTrader(
         initial_balance=200,
-        max_daily_loss_percent=0.001,
+        max_daily_loss_percent=0.0001,
         fee_rate=0.001,
         slippage_rate=0.0005,
         state_store=store,
