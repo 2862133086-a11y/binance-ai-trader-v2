@@ -114,6 +114,15 @@ def create_app(
     def require_read_access():
         return True
 
+    # Private Paper/account/audit data must not become public merely because
+    # its HTTP method is GET. Keep these routes closed until an approved
+    # identity mechanism or enforced private network boundary exists.
+    def require_private_read_access():
+        raise HTTPException(
+            status_code=503,
+            detail="敏感只读接口已停用：尚无获批准的身份认证或私有网络访问边界",
+        )
+
     # Without an approved replacement identity mechanism, all state-changing
     # and audited operator actions stay fail-closed rather than becoming public.
     def require_admin_access():
@@ -235,7 +244,7 @@ def create_app(
 
     @app.get("/api/v1/runtime/status")
     def runtime_status(
-        _authenticated=Depends(require_read_access),
+        _authenticated=Depends(require_private_read_access),
     ):
         if runtime_status_provider is not None:
             status = runtime_status_provider()
@@ -340,7 +349,7 @@ def create_app(
 
     @app.get("/api/v1/paper/account")
     def paper_account(
-        _authenticated=Depends(require_read_access),
+        _authenticated=Depends(require_private_read_access),
         current_service=Depends(require_service),
     ):
         trader = getattr(
@@ -381,7 +390,7 @@ def create_app(
     def funding_opportunities(
         lookback_days: int = 7,
         limit: int = 100,
-        _authenticated=Depends(require_read_access),
+        _authenticated=Depends(require_private_read_access),
     ):
         if funding_history_store is None:
             raise HTTPException(status_code=503, detail="资金费研究历史库未连接")
@@ -400,7 +409,7 @@ def create_app(
 
     @app.get("/api/v1/paper/review")
     def paper_review(
-        _authenticated=Depends(require_read_access),
+        _authenticated=Depends(require_private_read_access),
         current_service=Depends(require_service),
     ):
         trader = getattr(
@@ -420,7 +429,7 @@ def create_app(
 
     @app.get("/api/v1/paper/orders")
     def paper_orders(
-        _authenticated=Depends(require_read_access),
+        _authenticated=Depends(require_private_read_access),
         current_service=Depends(require_service),
     ):
         store = getattr(current_service, "order_state_store", None)
@@ -443,7 +452,7 @@ def create_app(
         limit: int = 100,
         category: str | None = None,
         delivery_status: str | None = None,
-        _authenticated=Depends(require_read_access),
+        _authenticated=Depends(require_private_read_access),
         audit=Depends(require_alert_audit),
     ):
         if not 1 <= limit <= 1000:
@@ -467,7 +476,7 @@ def create_app(
     @app.get("/api/v1/alerts/audit/{event_id}/reviews")
     def alert_audit_reviews(
         event_id: int,
-        _authenticated=Depends(require_read_access),
+        _authenticated=Depends(require_private_read_access),
         audit=Depends(require_alert_audit),
     ):
         try:
