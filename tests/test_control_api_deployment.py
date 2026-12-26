@@ -279,7 +279,7 @@ def _run_tty_python(code, response):
     try:
         while prompt not in output:
             output.extend(os.read(master_fd, 4096))
-        os.write(master_fd, response.encode() + b"\\n")
+        os.write(master_fd, response.encode() + b"\n")
         while True:
             try:
                 chunk = os.read(master_fd, 4096)
@@ -300,7 +300,7 @@ def test_credential_generator_embedded_python_runs_in_isolated_subprocess(tmp_pa
     script = read("deploy/scripts/generate-control-api-keys.sh")
     code = _embedded_python(
         script,
-        r'python3 - "\\$ENV_FILE" "\\$SERVICE_GROUP" <<\'PY\'\\n(.*?)\\nPY',
+        r'python3 - "\$ENV_FILE" "\$SERVICE_GROUP" <<\'PY\'\n(.*?)\nPY',
     )
     code = code.replace(
         "gid = grp.getgrnam(group_name).gr_gid",
@@ -338,15 +338,15 @@ def test_one_time_credential_reveal_subprocess_requires_tty_confirmation_and_con
     script = read("deploy/scripts/reveal-control-api-keys-once.sh")
     code = _embedded_python(
         script,
-        r"python3 - <<'PY'\\n(.*?)\\nPY",
+        r"python3 - <<'PY'\n(.*?)\nPY",
     )
     env_dir = tmp_path
     env_file = env_dir / "control-api.env"
     read_key = "1" * 64
     admin_key = "2" * 64
     env_file.write_text(
-        f"PAPER_API_KEYS={read_key}\\n"
-        f"PAPER_ADMIN_OPERATOR_KEYS='{{\\"risk-admin\\":\\"{admin_key}\\"}}'\\n"
+        f"PAPER_API_KEYS={read_key}\n"
+        f"PAPER_ADMIN_OPERATOR_KEYS='{{\"risk-admin\":\"{admin_key}\"}}'\n"
     )
     env_file.chmod(0o640)
     env_dir.chmod(0o750)
@@ -373,7 +373,7 @@ def test_one_time_credential_reveal_subprocess_requires_tty_confirmation_and_con
 
     non_tty = subprocess.run(
         [sys.executable, "-c", code],
-        input="DISPLAY ONCE\\n",
+        input="DISPLAY ONCE\n",
         capture_output=True,
         text=True,
         check=False,
