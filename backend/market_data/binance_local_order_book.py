@@ -40,8 +40,8 @@ def _decimal(value: Any, field: str, *, allow_zero: bool = False) -> Decimal:
 def _symbol(value: Any) -> str:
     if not isinstance(value, str) or value != value.strip().upper():
         raise ValueError("symbol must be normalized uppercase")
-    if not value.endswith("USDT") or len(value) > 64:
-        raise ValueError("only USDT-margined symbols are supported")
+    if not value.endswith(("USDT", "USDC")) or len(value) > 64:
+        raise ValueError("only USD-M USDT/USDC symbols are supported")
     return value
 
 
