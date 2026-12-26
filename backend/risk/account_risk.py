@@ -237,8 +237,14 @@ class AccountRiskManager:
         self.daily_net_pnl = daily_net_pnl
         self.consecutive_losses = consecutive_losses
         self.last_approved_trade_risk = last_approved_trade_risk
-        self.daily_halted = daily_halted
-        self.halt_reason = halt_reason
+        # Clear legacy Paper loss-threshold halts when restoring old snapshots.
+        # Only incomplete cross-day equity attribution remains an entry blocker.
+        self.daily_halted = not daily_attribution_complete
+        self.halt_reason = (
+            "跨日持仓盯市间隔超过5分钟，日内盈亏归属不完整，暂停新开仓"
+            if not daily_attribution_complete
+            else None
+        )
         self.equity_tracking_enabled = equity_tracking_enabled
         self.last_equity = last_equity
         self.last_equity_timestamp_ms = last_equity_timestamp_ms
