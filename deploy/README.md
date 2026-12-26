@@ -262,3 +262,23 @@ sudo systemctl disable --now binance-altcoin-research.service
 ```
 
 不要为该服务添加交易所密钥、AI密钥、模拟账户数据库访问权限或公网API入口。
+
+
+## 山寨币研究服务：受限代码同步
+
+为避免直接覆盖生产目录，仓库提供 `deploy/sync_approved_altcoin_release.py`。它固定到已审核的 PR #177 合并提交，只同步监控模块及其明确依赖。默认只读检查；现有文件内容不同则整体拒绝，不覆盖任何文件；不删除文件，不触碰虚拟环境、环境配置、数据库、状态目录或前端文件。
+
+先以普通 `ubuntu` 用户更新源码仓库的远端引用，再以root执行只读预检：
+
+```bash
+git -C /home/ubuntu/binance-ai-trader-v2 fetch origin main
+sudo python3 /home/ubuntu/binance-ai-trader-v2/deploy/sync_approved_altcoin_release.py
+```
+
+只有预检列出的文件均为“待新增”或“已一致，跳过”，且没有冲突时，才执行写入：
+
+```bash
+sudo python3 /home/ubuntu/binance-ai-trader-v2/deploy/sync_approved_altcoin_release.py --apply
+```
+
+写入只通过原子方式新增缺失文件，属主为 `root:binance-trader`、权限为 `0640`；已有文件永不覆盖。若提示版本SHA不匹配或文件内容冲突，立即停止，不要手工强制覆盖；应先重新审查生产目录与仓库版本差异。同步后再执行本文件中的山寨币服务安装步骤。该脚本不重启或修改现有Paper API服务。
