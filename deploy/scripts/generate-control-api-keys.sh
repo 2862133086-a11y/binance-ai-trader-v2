@@ -24,6 +24,7 @@ import grp
 import os
 import secrets
 import sys
+import tempfile
 
 path, group_name = sys.argv[1:]
 gid = grp.getgrnam(group_name).gr_gid
@@ -42,10 +43,8 @@ content = (
     "PAPER_API_RATE_LIMIT_WINDOW_SECONDS=60\n"
     "PAPER_API_RATE_LIMIT_MAX_CLIENTS=10000\n"
 )
-flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
-if hasattr(os, "O_NOFOLLOW"):
-    flags |= os.O_NOFOLLOW
-fd = os.open(path, flags, 0o640)
+directory = os.path.dirname(path)
+fd, temporary_path = tempfile.mkstemp(prefix=".control-api.env.", dir=directory)
 try:
     os.fchown(fd, 0, gid)
     os.fchmod(fd, 0o640)
@@ -53,9 +52,18 @@ try:
         stream.write(content)
         stream.flush()
         os.fsync(fd)
-finally:
     os.close(fd)
-directory_fd = os.open(os.path.dirname(path), os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    fd = -1
+    # Hard-link publication is atomic and fails if the destination already exists.
+    os.link(temporary_path, path, follow_symlinks=False)
+finally:
+    if fd >= 0:
+        os.close(fd)
+    try:
+        os.unlink(temporary_path)
+    except FileNotFoundError:
+        pass
+directory_fd = os.open(directory, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
 try:
     os.fsync(directory_fd)
 finally:
