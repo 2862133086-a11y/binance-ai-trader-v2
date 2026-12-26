@@ -16,6 +16,7 @@ async function request(path, token, options = {}) {
       ...(options.headers || {}),
     },
     cache: "no-store",
+    redirect: "error",
   });
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
