@@ -1,6 +1,12 @@
 """静态验收独立控制 API 的 systemd、Caddy 和回滚边界。"""
 from pathlib import Path
+import errno
+import os
+import pty
+import re
 import subprocess
+import sys
+import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -255,3 +261,142 @@ def test_control_api_account_setup_is_noninteractive_and_refuses_identity_drift(
     assert "systemctl" not in script
     assert "PAPER_API_KEYS" not in script
     assert 'id -Gn "$USER")" == "$GROUP"' in script
+
+
+
+def _embedded_python(script, pattern):
+    match = re.search(pattern, script, re.DOTALL)
+    assert match, "embedded Python block not found"
+    return match.group(1)
+
+
+def _run_tty_python(code, response):
+    pid, master_fd = pty.fork()
+    if pid == 0:
+        os.execv(sys.executable, [sys.executable, "-c", code])
+    output = bytearray()
+    prompt = b"Type DISPLAY ONCE to continue: "
+    try:
+        while prompt not in output:
+            output.extend(os.read(master_fd, 4096))
+        os.write(master_fd, response.encode() + b"\\n")
+        while True:
+            try:
+                chunk = os.read(master_fd, 4096)
+            except OSError as error:
+                if error.errno == errno.EIO:
+                    break
+                raise
+            if not chunk:
+                break
+            output.extend(chunk)
+    finally:
+        os.close(master_fd)
+    _, status = os.waitpid(pid, 0)
+    return os.waitstatus_to_exitcode(status), output.decode(errors="replace")
+
+
+def test_credential_generator_embedded_python_runs_in_isolated_subprocess(tmp_path):
+    script = read("deploy/scripts/generate-control-api-keys.sh")
+    code = _embedded_python(
+        script,
+        r'python3 - "\\$ENV_FILE" "\\$SERVICE_GROUP" <<\'PY\'\\n(.*?)\\nPY',
+    )
+    code = code.replace(
+        "gid = grp.getgrnam(group_name).gr_gid",
+        "gid = os.getgid()",
+    ).replace(
+        "os.fchown(fd, 0, gid)",
+        "os.fchown(fd, os.getuid(), gid)",
+    )
+    env_file = tmp_path / "control-api.env"
+    command = [sys.executable, "-c", code, str(env_file), "isolated-test-group"]
+
+    first = subprocess.run(command, capture_output=True, text=True, check=False)
+    assert first.returncode == 0, first.stderr
+    assert first.stdout == ""
+    assert "token_hex" not in first.stderr
+    assert env_file.stat().st_mode & 0o777 == 0o640
+
+    contents = env_file.read_text()
+    read_match = re.search(r"^PAPER_API_KEYS=([0-9a-f]{64})$", contents, re.MULTILINE)
+    admin_match = re.search(
+        r'^PAPER_ADMIN_OPERATOR_KEYS=\'\{"risk-admin":"([0-9a-f]{64})"\}\'$',
+        contents,
+        re.MULTILINE,
+    )
+    assert read_match and admin_match
+    assert read_match.group(1) != admin_match.group(1)
+    original = env_file.read_bytes()
+
+    second = subprocess.run(command, capture_output=True, text=True, check=False)
+    assert second.returncode != 0
+    assert env_file.read_bytes() == original
+
+
+def test_one_time_credential_reveal_subprocess_requires_tty_confirmation_and_consumes_marker(tmp_path):
+    script = read("deploy/scripts/reveal-control-api-keys-once.sh")
+    code = _embedded_python(
+        script,
+        r"python3 - <<'PY'\\n(.*?)\\nPY",
+    )
+    env_dir = tmp_path
+    env_file = env_dir / "control-api.env"
+    read_key = "1" * 64
+    admin_key = "2" * 64
+    env_file.write_text(
+        f"PAPER_API_KEYS={read_key}\\n"
+        f"PAPER_ADMIN_OPERATOR_KEYS='{{\\"risk-admin\\":\\"{admin_key}\\"}}'\\n"
+    )
+    env_file.chmod(0o640)
+    env_dir.chmod(0o750)
+
+    code = code.replace(
+        'env_file = "/etc/binance-ai-trader-control-api/control-api.env"',
+        f"env_file = {str(env_file)!r}",
+    ).replace(
+        'env_dir = "/etc/binance-ai-trader-control-api"',
+        f"env_dir = {str(env_dir)!r}",
+    ).replace(
+        'gid = grp.getgrnam("binance-control-api").gr_gid',
+        "gid = os.getgid()",
+    ).replace(
+        "(directory_stat.st_uid, directory_stat.st_gid, stat.S_IMODE(directory_stat.st_mode)) != (0, gid, 0o750)",
+        "(directory_stat.st_uid, directory_stat.st_gid, stat.S_IMODE(directory_stat.st_mode)) != (os.getuid(), gid, 0o750)",
+    ).replace(
+        "(file_stat.st_uid, file_stat.st_gid, stat.S_IMODE(file_stat.st_mode)) != (0, gid, 0o640)",
+        "(file_stat.st_uid, file_stat.st_gid, stat.S_IMODE(file_stat.st_mode)) != (os.getuid(), gid, 0o640)",
+    ).replace(
+        "os.fchown(fd, 0, 0)",
+        "os.fchown(fd, os.getuid(), os.getgid())",
+    )
+
+    non_tty = subprocess.run(
+        [sys.executable, "-c", code],
+        input="DISPLAY ONCE\\n",
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert non_tty.returncode != 0
+    assert "Refusing non-interactive output" in non_tty.stderr
+    assert read_key not in non_tty.stdout + non_tty.stderr
+    assert not list(env_dir.glob("control-api.keys-shown.*"))
+
+    wrong_status, wrong_output = _run_tty_python(code, "NO")
+    assert wrong_status != 0
+    assert "Cancelled" in wrong_output
+    assert read_key not in wrong_output and admin_key not in wrong_output
+    assert not list(env_dir.glob("control-api.keys-shown.*"))
+
+    success_status, success_output = _run_tty_python(code, "DISPLAY ONCE")
+    assert success_status == 0
+    assert read_key in success_output and admin_key in success_output
+    markers = list(env_dir.glob("control-api.keys-shown.*"))
+    assert len(markers) == 1
+    assert markers[0].stat().st_mode & 0o777 == 0o600
+
+    repeat_status, repeat_output = _run_tty_python(code, "DISPLAY ONCE")
+    assert repeat_status != 0
+    assert "already been displayed once" in repeat_output
+    assert read_key not in repeat_output and admin_key not in repeat_output
