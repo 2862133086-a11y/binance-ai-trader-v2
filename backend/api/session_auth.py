@@ -51,8 +51,8 @@ class SessionAuth:
             raise ValueError("session TTL must be between 5 minutes and 7 days")
         if cookie_name != "__Host-paper_session":
             raise ValueError("production session cookie must use the __Host- prefix")
-        if not isinstance(users, Mapping) or not 1 <= len(users) <= 100:
-            raise ValueError("one to 100 web users must be configured")
+        if not isinstance(users, Mapping) or len(users) > 100:
+            raise ValueError("at most 100 web users may be configured")
         self.users = {}
         for username, item in users.items():
             if not isinstance(username, str) or not _USERNAME.fullmatch(username) or not isinstance(item, Mapping):
@@ -74,7 +74,7 @@ class SessionAuth:
     @classmethod
     def from_environment(cls):
         try:
-            users = json.loads(os.getenv("PAPER_WEB_USERS", ""))
+            users = json.loads(os.getenv("PAPER_WEB_USERS", "{}"))
         except (TypeError, json.JSONDecodeError):
             raise ValueError("PAPER_WEB_USERS must be a JSON object of password hashes") from None
         return cls(os.getenv("PAPER_SESSION_DB", "var/paper-sessions.sqlite3"), users, session_ttl_seconds=int(os.getenv("PAPER_SESSION_TTL_SECONDS", "28800")))
