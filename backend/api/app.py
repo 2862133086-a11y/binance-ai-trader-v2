@@ -183,14 +183,13 @@ def create_app(
 
     @app.get("/api/v1/auth/session")
     def auth_session(request: Request):
-        session = session_auth.get_session(request.cookies.get(session_auth.cookie_name))
-        if session is None:
+        restored = session_auth.rotate_csrf(request.cookies.get(session_auth.cookie_name))
+        if restored is None:
             raise HTTPException(status_code=401, detail="请先登录")
-        identity, csrf_hash, expires_at = session
-        # CSRF token is intentionally not recoverable from its stored digest.
-        # The browser retains it in memory after login; page reload requires re-login.
+        identity, csrf_token, expires_at = restored
         return {"authenticated": True, "username": identity.username,
-                "roles": sorted(identity.roles), "expires_at": expires_at}
+                "roles": sorted(identity.roles), "expires_at": expires_at,
+                "csrf_token": csrf_token}
 
     @app.post("/api/v1/auth/logout")
     def logout(request: Request, response: Response):
