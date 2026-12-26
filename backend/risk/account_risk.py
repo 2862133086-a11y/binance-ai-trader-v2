@@ -222,7 +222,19 @@ class AccountRiskManager:
             or last_equity_timestamp_ms <= 0
         ):
             raise ValueError("最近权益盯市时间无效")
-        daily_attribution_complete = state.get("daily_attribution_complete", True)
+        if "daily_attribution_complete" in state:
+            daily_attribution_complete = state["daily_attribution_complete"]
+        else:
+            # Older snapshots predate the explicit attribution flag. Preserve
+            # a legacy data-integrity halt, while clearing only loss-threshold halts.
+            legacy_attribution_halt = daily_halted and isinstance(
+                halt_reason, str
+            ) and (
+                "跨日持仓盯市间隔" in halt_reason
+                or "日内盈亏归属不完整" in halt_reason
+                or "cross-day equity attribution" in halt_reason.lower()
+            )
+            daily_attribution_complete = not legacy_attribution_halt
         if not isinstance(daily_attribution_complete, bool):
             raise ValueError("日内盈亏归属状态无效")
         if equity_tracking_enabled and (
