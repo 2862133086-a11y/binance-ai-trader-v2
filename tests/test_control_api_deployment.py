@@ -88,9 +88,20 @@ def test_caddy_dashboard_template_serves_pwa_and_proxies_only_api():
     assert "try_files {path} /index.html" in caddy
     assert "file_server" in caddy
     assert "@api path /api /api/*" in caddy
-    assert "reverse_proxy 127.0.0.1:8000" in caddy
+    assert "reverse_proxy @api 127.0.0.1:8000" in caddy
     assert "header_up Host 127.0.0.1" in caddy
     assert "Content-Security-Policy" in caddy
     assert "frame-ancestors 'none'" in caddy
     assert '@health path /healthz' in caddy
     assert 'respond @health "Not Found" 404' in caddy
+
+
+def test_service_worker_never_caches_api_or_credentialed_requests():
+    service_worker = read("frontend/public/sw.js")
+    assert 'url.pathname === "/api"' in service_worker
+    assert 'url.pathname.startsWith("/api/")' in service_worker
+    assert 'url.pathname === "/healthz"' in service_worker
+    assert 'request.headers.has("authorization")' in service_worker
+    assert 'request.headers.has("cookie")' in service_worker
+    assert 'request.method !== "GET"' in service_worker
+    assert 'url.origin !== self.location.origin' in service_worker
