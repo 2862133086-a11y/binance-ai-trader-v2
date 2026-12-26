@@ -68,8 +68,12 @@ class SessionAuth:
             self.users[username] = {"password_hash": password_hash, "roles": frozenset(roles), "operator_id": operator_id}
         self.database_path, self.session_ttl_seconds, self.cookie_name = database_path, session_ttl_seconds, cookie_name
         if database_path != ":memory:":
-            Path(database_path).parent.mkdir(parents=True, exist_ok=True)
+            parent = Path(database_path).parent
+            parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            os.chmod(parent, 0o700)
         self._initialize()
+        if database_path != ":memory:":
+            os.chmod(database_path, 0o600)
 
     @classmethod
     def from_environment(cls):
