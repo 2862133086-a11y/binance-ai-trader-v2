@@ -419,7 +419,7 @@ export default function App() {
             </label>
             <button disabled={busy || !readKey.trim()}>{busy ? "验证中…" : "登录"}</button>
           </form>
-          <p className="hint">首次使用需由服务器管理员创建并安全交付只读 API 密钥；此页面不会自行生成密钥。密钥仅保存在当前页面内存中，刷新或断开后清除，不写入 localStorage。</p>
+          <p className="hint">首次使用需由服务器管理员创建并安全交付只读 API 密钥；先用只读密钥登录，登录后如需人工风险控制，再在对应区域输入管理员密钥。此页面不会自行生成密钥；密钥仅保存在当前页面内存中，刷新或断开后清除，不写入 localStorage。</p>
         </Panel>
       ) : (
         <>
