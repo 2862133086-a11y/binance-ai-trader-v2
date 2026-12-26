@@ -11,39 +11,51 @@
 
 ## API控制面部署
 
+当前Paper控制台采用单人自用模式：浏览器不输入API Key，API不使用Bearer/Cookie登录。API只绑定本机回环地址，由现有Caddy站点通过HTTPS反向代理；不要把8000端口暴露到公网。
+
 1. 按项目README准备Python虚拟环境、依赖和`binance-trader`非root系统用户。
-2. 复制`deploy/systemd/binance-paper-api.service`到`/etc/systemd/system/`。
-3. 创建`/etc/binance-ai-trader/paper-runtime.env`，至少设置：
-   - `PAPER_RUNTIME_ENABLED=true`
-   - `PAPER_RUNTIME_EXECUTE=false`
-   - `PAPER_RUNTIME_SYMBOLS=BTCUSDT,ETHUSDT`
-   - `PAPER_API_KEYS=`与`PAPER_ADMIN_KEYS=`：两个不同角色的密钥环，逗号分隔，每环最多5把，每把至少24字符；旧版`PAPER_API_KEY`/`PAPER_ADMIN_KEY`仍可作为回退
-   - 可选：`PAPER_ALERT_OPERATOR_KEYS=`：JSON对象，将独立操作员ID映射到至少24字符的不同密钥；未配置时告警确认/解决/重试接口保持关闭
-   - `API_ALLOWED_HOSTS=localhost,127.0.0.1`
-   - `API_HOST=127.0.0.1`
-   - 可选：`PAPER_API_RATE_LIMIT_REQUESTS=120`、`PAPER_API_RATE_LIMIT_WINDOW_SECONDS=60`、`PAPER_API_RATE_LIMIT_MAX_CLIENTS=10000`，用于进程内客户端IP令牌桶限流
-4. 确保环境文件权限为`0600`，目录权限为`0700`，文件归属`root:binance-trader`。
-5. 若此前启用了后台runtime unit，先停用它，再启用API unit：
+2. 创建`/etc/binance-ai-trader/paper-runtime.env`，至少设置：
 
 ```bash
-sudo systemctl disable --now binance-paper-runtime.service
-sudo systemctl daemon-reload
-sudo systemctl enable --now binance-paper-api.service
-sudo systemctl status binance-paper-api.service
+PAPER_RUNTIME_ENABLED=true
+PAPER_RUNTIME_EXECUTE=false
+TRADING_MODE=paper
+LIVE_TRADING_ENABLED=false
+PAPER_RUNTIME_SYMBOLS=BTCUSDT,ETHUSDT
+PAPER_ACCOUNT_KEY=paper-main
+API_ALLOWED_HOSTS=paperharbor.duckdns.org,localhost,127.0.0.1
+API_HOST=127.0.0.1
+API_PORT=8000
+PAPER_API_RATE_LIMIT_REQUESTS=120
+PAPER_API_RATE_LIMIT_WINDOW_SECONDS=60
+PAPER_API_RATE_LIMIT_MAX_CLIENTS=10000
 ```
 
-6. 默认API只监听本机回环地址。需要远程访问时，应先配置TLS反向代理、严格Host白名单和网络访问控制；不要直接把8000端口暴露到公网。CORS默认关闭。API另有进程内IP令牌桶限流（默认120次/60秒、最多跟踪10000个客户端）；它不跨worker/主机共享，不能替代Nginx/网关限流。
+3. 环境文件权限设为`0640 root:binance-trader`，父目录权限设为`0750 root:binance-trader`。不要在该文件配置交易所私有API Key、实盘凭证或AI模型Key。
+4. 安装`deploy/systemd/binance-paper-api.service`，检查并启动：
 
-## API权限
+```bash
+sudo systemd-analyze verify /etc/systemd/system/binance-paper-api.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now binance-paper-api.service
+sudo systemctl status binance-paper-api.service --no-pager
+```
 
-- `PAPER_API_KEYS`只允许读取运行状态、行情健康、模拟账户和订单；`PAPER_ADMIN_KEYS`单独用于暂停/恢复新开仓。
-- 轮换时先将新旧密钥同时放入对应密钥环并受控重启，验证新密钥可用后，再移除旧密钥并再次重启。密钥环不支持在线热更新。
-- 暂停只阻止新开仓，不自动撤单、不强制平仓；已有订单和仓位必须人工复核。
-- API不提供真实交易下单路由。实盘凭证不应配置在此服务中。
+5. 只启动`binance-paper-api.service`。它在同一进程内管理一个PaperRuntime和FastAPI；不要再启动`binance-paper-runtime.service`，避免账户租约冲突。
+6. Caddy域名站点应使用以下路由原则：静态根目录指向`/opt/binance-ai-trader-v2/frontend/dist`；`/api`和`/api/*`反向代理到`127.0.0.1:8000`；`/healthz`反向代理到同一地址；其余路径使用SPA fallback。修改前备份Caddyfile，验证后执行reload，不要替换已有Caddy服务。
+7. API限流为进程内IP令牌桶，不跨worker/主机共享。CORS默认关闭；同源Caddy代理不需要额外开放CORS。
+
+## API功能边界与状态说明
+
+- Paper账户、订单、运行状态、暂停/恢复和紧急模拟平仓通过同源API提供；无真实交易下单路由。
+- 告警审计SQLite库由API创建并可查询/复核；当前未配置通知投递器或告警重试worker，因此不能宣称外部通知投递/重试已启用。
+- 统一现金账本目前仍是独立记账组件，尚未与普通策略成交、持仓和保证金状态实现同一事务原子集成。API对账接口会如实报告集成状态；不得把独立账本余额当作普通Paper账户的已同步余额，也不得绕过对账告警。
+- 美股行情仅在同时配置有效的`ALPACA_API_KEY`和`ALPACA_SECRET_KEY`后启用；未配置时接口返回不可用，不会伪造报价。
+- `PAPER_RUNTIME_EXECUTE=false`时只扫描行情和策略，不创建模拟订单。保持该设置用于首次上线观察；后续启用模拟执行必须单独验收。无论如何都不得启用实盘模式。
 
 ## 数据目录
 
-systemd通过`StateDirectory=binance-ai-trader`提供`/var/lib/binance-ai-trader`可写目录。SQLite数据库、归档文件和备份应放在该目录或明确配置的受控路径中。
+systemd通过`StateDirectory=binance-ai-trader`提供`/var/lib/binance-ai-trader`可写目录。订单状态、统一现金账本、告警审计、策略注册表、研究队列、资金费研究历史和同步数据集均固定放在此本地持久化目录。服务启用`PAPER_REQUIRE_LOCAL_SQLITE_FILESYSTEM=true`和`PAPER_REQUIRE_ACCOUNT_LEASE=true`；SQLite数据库必须位于受支持的本地文件系统，且同一Paper账户只能由一个运行实例持有租约。
 
 ## 历史归档活动任务跨进程协调
 
@@ -73,12 +85,13 @@ sudo systemctl restart binance-paper-api.service
 
 手动运行的回测/研究CLI也必须使用同一路径，例如设置`ARCHIVE_ACTIVITY_LOCK_DATABASE`环境变量。已接入的Walk-forward、同步资金费数据集构建、资金费套利回测信号构建、已存预测准确率评估、K线归档周期、资金费历史归档周期，以及实时aggTrade WebSocket单条消息写入、市场数据质量报告读取、Binance Vision月度K线/aggTrade导入，以及一次性资金费历史和K线归档CLI写入会自动登记活动租约。两个一次性CLI支持`--activity-lock-database`，默认读取共享协调数据库环境变量。归档服务只在每个有限周期/消息处理期间持有租约，不会在轮询间隔或WebSocket空闲期间长期占锁。若清理窗口先取得独占租约，K线/资金费归档周期返回blocked并在下一轮重试；实时aggTrade消息被拒绝并触发WebSocket重连。其他未接入入口不会自动受到保护，不能因为服务共享了数据库就认为所有任务已登记。SQLite租约只适用于单机本地文件系统，不可放在NFS/SMB等共享网络文件系统，也不是跨主机分布式锁。
 
-## 前端与Nginx
+## 前端与Caddy
 
-1. 在项目目录执行`cd frontend && npm install && npm run build`。
-2. 将`deploy/nginx/binance-paper.conf`复制到Nginx配置目录，替换`paper.example.com`及证书路径；配置API_HOST仍为`127.0.0.1`，并将域名加入`API_ALLOWED_HOSTS`。
-3. Nginx托管`frontend/dist`并把`/api`、`/healthz`代理到本机FastAPI。示例包含TLS、CSP、HSTS、Referrer-Policy、Permissions-Policy和基础API速率限制。
-4. 不要把API/admin密钥放入`VITE_*`变量或静态文件；浏览器分别输入密钥，凭证只驻留页面内存。
+1. 在项目目录执行`cd frontend && npm ci && npm run build`。
+2. 将`frontend/dist`部署到Caddy可读取的目录；当前systemd/部署约定为`/opt/binance-ai-trader-v2/frontend/dist`。
+3. 继续使用服务器现有Caddy，不要并行安装Nginx或Certbot。域名站点将`/api`、`/api/*`和`/healthz`代理到`127.0.0.1:8000`，其余请求由静态文件服务和SPA fallback处理。
+4. 确保`paperharbor.duckdns.org`在`API_ALLOWED_HOSTS`中；修改Caddyfile后先运行`sudo caddy validate --config /etc/caddy/Caddyfile`，成功后执行`sudo systemctl reload caddy`。
+5. 不要把任何密钥写入前端构建变量或静态文件。浏览器无需API Key输入。
 
 
 ## 资金费率研究扫描器
