@@ -31,8 +31,8 @@ else
     useradd --system --gid "$GROUP" --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin "$USER"
 fi
 
-id -Gn "$USER" | tr ' ' '\n' | grep -Fxq "$GROUP" || {
-    echo "Dedicated service account is not in its required group." >&2
+[[ "$(id -Gn "$USER")" == "$GROUP" ]] || {
+    echo "Service account must belong only to its dedicated group; refusing supplementary group access." >&2
     exit 1
 }
 [[ "$(getent passwd "$USER" | cut -d: -f7)" == "/usr/sbin/nologin" ]] || {
