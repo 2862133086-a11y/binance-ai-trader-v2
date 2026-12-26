@@ -405,7 +405,7 @@ export default function App() {
       </header>
 
       {!connected ? (
-        <Panel title="连接模拟交易服务" className="connect-panel">
+        <Panel title="控制台登录" className="connect-panel">
           <form onSubmit={connect} className="connect-form">
             <label>
               只读 API 密钥
@@ -414,10 +414,10 @@ export default function App() {
                 value={readKey}
                 onChange={(event) => setReadKey(event.target.value)}
                 autoComplete="off"
-                placeholder="PAPER_API_KEY"
+                placeholder="粘贴只读 API 密钥"
               />
             </label>
-            <button disabled={busy || !readKey.trim()}>{busy ? "连接中…" : "连接"}</button>
+            <button disabled={busy || !readKey.trim()}>{busy ? "验证中…" : "登录"}</button>
           </form>
           <p className="hint">首次使用需由服务器管理员创建并安全交付只读 API 密钥；此页面不会自行生成密钥。密钥仅保存在当前页面内存中，刷新或断开后清除，不写入 localStorage。</p>
         </Panel>
