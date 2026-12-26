@@ -26,6 +26,9 @@ fail() { echo "release staging: $*" >&2; exit 1; }
 readonly RELEASE_SHA="$1"
 [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "commit SHA must be exactly 40 lowercase hexadecimal characters."
 [[ -d /opt && ! -L /opt ]] || fail "/opt must be an existing real directory."
+[[ "$(stat -c '%U' /opt)" == "root" ]] || fail "/opt must be owned by root."
+OPT_MODE="$(stat -c '%a' /opt)"
+(( (8#$OPT_MODE & 0022) == 0 )) || fail "/opt must not be group- or world-writable."
 [[ ! -e "$TARGET" && ! -L "$TARGET" ]] || fail "$TARGET already exists; refusing to overwrite or adopt it."
 [[ -d "$SOURCE_DIR/.git" && ! -L "$SOURCE_DIR/.git" ]] || fail "source must be a normal Git working tree."
 [[ "$(git -C "$SOURCE_DIR" rev-parse --show-toplevel)" == "$SOURCE_DIR" ]] || fail "source Git root mismatch."
@@ -43,15 +46,15 @@ node --version >/dev/null 2>&1 || fail "Node.js is required."
 
 # Fetch only the named feature branch as the unprivileged repository owner.
 runuser -u "$SOURCE_OWNER" -- git -C "$SOURCE_DIR" fetch --no-tags origin "refs/heads/$EXPECTED_BRANCH"
-git -C "$SOURCE_DIR" cat-file -e "$RELEASE_SHA^{commit}" 2>/dev/null || fail "requested commit is not present after fetch."
-git -C "$SOURCE_DIR" merge-base --is-ancestor "$RELEASE_SHA" FETCH_HEAD || fail "requested commit is not contained in the fetched feature branch."
+runuser -u "$SOURCE_OWNER" -- git -C "$SOURCE_DIR" cat-file -e "$RELEASE_SHA^{commit}" 2>/dev/null || fail "requested commit is not present after fetch."
+runuser -u "$SOURCE_OWNER" -- git -C "$SOURCE_DIR" merge-base --is-ancestor "$RELEASE_SHA" FETCH_HEAD || fail "requested commit is not contained in the fetched feature branch."
 
 STAGE_DIR="$(mktemp -d /opt/.binance-ai-trader-v2.stage.XXXXXXXX)"
 [[ -d "$STAGE_DIR" && ! -L "$STAGE_DIR" ]] || fail "could not create a private staging directory."
 chmod 0700 "$STAGE_DIR"
 
 # Export exactly the reviewed commit; untracked files in the source checkout are excluded.
-git -C "$SOURCE_DIR" archive --format=tar "$RELEASE_SHA" | tar --extract --no-same-owner --no-same-permissions --directory "$STAGE_DIR"
+runuser -u "$SOURCE_OWNER" -- git -C "$SOURCE_DIR" archive --format=tar "$RELEASE_SHA" | tar --extract --no-same-owner --no-same-permissions --directory "$STAGE_DIR"
 printf '%s\n' "$RELEASE_SHA" > "$STAGE_DIR/RELEASE_COMMIT"
 
 [[ -f "$STAGE_DIR/requirements.txt" ]] || fail "requirements.txt is missing from the selected commit."
@@ -71,7 +74,6 @@ python3 -m venv "$STAGE_DIR/.venv"
 chown -R root:root "$STAGE_DIR"
 find "$STAGE_DIR" -type d -exec chmod 0755 {} +
 find "$STAGE_DIR" -type f -exec chmod go-w {} +
-chmod 0755 "$STAGE_DIR/.venv/bin/python" "$STAGE_DIR/.venv/bin/python3" 2>/dev/null || true
 [[ ! -e "$TARGET" && ! -L "$TARGET" ]] || fail "release target appeared during build; refusing to replace it."
 
 # Same-filesystem rename publishes the fully built tree atomically.
