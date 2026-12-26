@@ -60,8 +60,7 @@ def test_invalid_server_config_does_not_start_runtime_and_closes_store(tmp_path,
         server, "create_app",
         lambda **kwargs: state.update({"app_kwargs": kwargs}) or object(),
     )
-    monkeypatch.setenv("PAPER_API_RATE_LIMIT_REQUESTS", "not-a-number")
-    monkeypatch.setenv("FUNDING_RESEARCH_DB_PATH", str(tmp_path / "funding.sqlite3"))
+    monkeypatch.setenv("API_PORT", "not-a-number")
     monkeypatch.setenv("FUNDING_RESEARCH_DB_PATH", str(tmp_path / "funding.sqlite3"))
     monkeypatch.setenv("PAPER_STRATEGY_REGISTRY_DB_PATH", str(tmp_path / "registry.sqlite3"))
     monkeypatch.setenv("PAPER_STRATEGY_RESEARCH_QUEUE_DB_PATH", str(tmp_path / "queue.sqlite3"))
