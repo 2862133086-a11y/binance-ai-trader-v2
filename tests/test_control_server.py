@@ -119,8 +119,7 @@ def test_main_starts_only_single_loopback_worker_without_reload(monkeypatch):
         "workers": 1,
         "reload": False,
         "log_level": "warning",
-        "proxy_headers": True,
-        "forwarded_allow_ips": "127.0.0.1",
+        "proxy_headers": False,
     })]
 
 
