@@ -80,7 +80,7 @@ find "$STAGE_DIR" -type f -exec chmod go-w {} +
 
 # Same-filesystem rename publishes the fully built tree atomically.
 mv -T -- "$STAGE_DIR" "$TARGET"
-if ! "$TARGET/.venv/bin/python" -c 'import fastapi, uvicorn, backend.api.control_server, sys; assert sys.prefix == sys.argv[1]' "$TARGET/.venv"; then
+if ! (cd "$TARGET" && "$TARGET/.venv/bin/python" -c 'import fastapi, uvicorn, backend.api.control_server, sys; assert sys.prefix == sys.argv[1]' "$TARGET/.venv"); then
     mv -T -- "$TARGET" "$STAGE_DIR"
     fail "post-move virtualenv verification failed; staged files will be cleaned."
 fi
