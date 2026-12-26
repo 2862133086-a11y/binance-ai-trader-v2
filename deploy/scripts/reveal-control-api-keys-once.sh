@@ -22,28 +22,45 @@ env_dir = "/etc/binance-ai-trader-control-api"
 
 if not sys.stdin.isatty() or not sys.stdout.isatty():
     raise SystemExit("Refusing non-interactive output; run directly in a private terminal.")
-if os.path.islink(env_dir) or not os.path.isdir(env_dir):
-    raise SystemExit("Credential directory is missing or unsafe.")
-directory_stat = os.stat(env_dir, follow_symlinks=False)
+directory_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+if hasattr(os, "O_NOFOLLOW"):
+    directory_flags |= os.O_NOFOLLOW
+try:
+    directory_fd = os.open(env_dir, directory_flags)
+except OSError:
+    raise SystemExit("Credential directory is missing or unsafe.") from None
+directory_stat = os.fstat(directory_fd)
 gid = grp.getgrnam("binance-control-api").gr_gid
 if (directory_stat.st_uid, directory_stat.st_gid, stat.S_IMODE(directory_stat.st_mode)) != (0, gid, 0o750):
+    os.close(directory_fd)
     raise SystemExit("Credential directory must be root:binance-control-api mode 0750.")
-if os.path.islink(env_file) or not os.path.isfile(env_file):
-    raise SystemExit("Credential file is missing or unsafe.")
-file_stat = os.stat(env_file, follow_symlinks=False)
+
+file_flags = os.O_RDONLY
+if hasattr(os, "O_NOFOLLOW"):
+    file_flags |= os.O_NOFOLLOW
+try:
+    credential_fd = os.open("control-api.env", file_flags, dir_fd=directory_fd)
+except OSError:
+    os.close(directory_fd)
+    raise SystemExit("Credential file is missing or unsafe.") from None
+file_stat = os.fstat(credential_fd)
 if (file_stat.st_uid, file_stat.st_gid, stat.S_IMODE(file_stat.st_mode)) != (0, gid, 0o640):
+    os.close(credential_fd)
+    os.close(directory_fd)
     raise SystemExit("Credential file must be root:binance-control-api mode 0640.")
 values = {}
-with open(env_file, encoding="utf-8") as stream:
+with os.fdopen(credential_fd, encoding="utf-8") as stream:
     for number, raw in enumerate(stream, 1):
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
         parts = shlex.split(line, comments=False, posix=True)
         if len(parts) != 1 or "=" not in parts[0]:
+            os.close(directory_fd)
             raise SystemExit(f"Invalid credential file syntax on line {number}.")
         key, value = parts[0].split("=", 1)
         if key in values:
+            os.close(directory_fd)
             raise SystemExit(f"Duplicate setting {key}.")
         values[key] = value
 
@@ -64,8 +81,13 @@ if read_keys[0] == admin_key:
     raise SystemExit("Read-only and administrator keys must be different.")
 
 fingerprint = hashlib.sha256((read_keys[0] + ":" + admin_key).encode("utf-8")).hexdigest()
-marker = os.path.join(env_dir, f"control-api.keys-shown.{fingerprint}")
-if os.path.lexists(marker):
+marker = f"control-api.keys-shown.{fingerprint}"
+try:
+    os.stat(marker, dir_fd=directory_fd, follow_symlinks=False)
+except FileNotFoundError:
+    pass
+else:
+    os.close(directory_fd)
     raise SystemExit("This credential pair has already been displayed once. Rotate it if it was lost.")
 
 confirmation = input("This displays both secrets once on this terminal. Type DISPLAY ONCE to continue: ")
@@ -76,7 +98,7 @@ flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
 if hasattr(os, "O_NOFOLLOW"):
     flags |= os.O_NOFOLLOW
 try:
-    fd = os.open(marker, flags, 0o600)
+    fd = os.open(marker, flags, 0o600, dir_fd=directory_fd)
 except FileExistsError:
     raise SystemExit("Credentials have already been displayed once.") from None
 try:
@@ -86,7 +108,6 @@ try:
     os.fsync(fd)
 finally:
     os.close(fd)
-directory_fd = os.open(env_dir, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
 try:
     os.fsync(directory_fd)
 finally:
