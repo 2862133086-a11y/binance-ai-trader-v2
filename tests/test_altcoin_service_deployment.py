@@ -46,3 +46,15 @@ def test_altcoin_install_script_requires_root_and_existing_deployed_code():
     assert "systemctl enable --now" not in script
     assert "git reset --hard" not in script
     assert "chmod 777" not in script
+
+
+def test_isolated_sync_uses_pinned_public_remote_and_disables_git_hooks():
+    script = (
+        ROOT / "deploy/sync_altcoin_research_dashboard_release.py"
+    ).read_text(encoding="utf-8")
+
+    assert '"GIT_CONFIG_NOSYSTEM": "1"' in script
+    assert '"core.hooksPath"' in script
+    assert '"https://github.com/2862133086-a11y/binance-ai-trader-v2.git"' in script
+    assert 'git("fetch", "--no-tags", "origin", PR_REF)' not in script
+    assert '"/opt/binance-altcoin-research"' in script
