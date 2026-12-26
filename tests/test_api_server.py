@@ -1,5 +1,6 @@
 """API启动失败时的运行线程和数据库资源清理测试。"""
 import threading
+from types import SimpleNamespace
 
 import pytest
 
@@ -41,7 +42,7 @@ def test_invalid_server_config_does_not_start_runtime_and_closes_store(tmp_path,
             state["store_closed"] = True
 
     monkeypatch.setattr(server, "install_secret_redaction", lambda: None)
-    monkeypatch.setattr(server.PaperRuntimeConfig, "from_env", staticmethod(lambda: object()))
+    monkeypatch.setattr(server.PaperRuntimeConfig, "from_env", staticmethod(lambda: SimpleNamespace(account_key="paper-test")))
     monkeypatch.setattr(server, "PaperTradingRuntime", Runtime)
     class Registry:
         def __init__(self, path, *, approver_keys):
