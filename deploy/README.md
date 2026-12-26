@@ -22,7 +22,7 @@ getent passwd binance-control-api >/dev/null || sudo useradd --system --gid bina
 sudo bash deploy/scripts/generate-control-api-keys.sh
 ```
 
-环境文件只放控制 API 的认证密钥和监听/限流设置。生成脚本使用 Python `secrets` 生成两把互不相同的256位密钥：一把只读密钥写入 `PAPER_API_KEYS`，另一把以 `risk-admin` 身份写入 `PAPER_ADMIN_OPERATOR_KEYS`。脚本以独占创建方式写入文件（拒绝覆盖已有文件），权限为 `root:binance-control-api 0640`，并确保服务组可以遍历配置目录；密钥值不会打印到终端。若目标文件已存在，脚本会停止，不能为了重新生成而覆盖旧密钥。丢失密钥时应按轮换流程更换，而不是尝试恢复原值。管理员 JSON 结构示例：
+环境文件只放控制 API 的认证密钥和监听/限流设置。生成脚本使用 Python `secrets` 生成两把互不相同的256位密钥：一把只读密钥写入 `PAPER_API_KEYS`，另一把以 `risk-admin` 身份写入 `PAPER_ADMIN_OPERATOR_KEYS`。脚本以独占创建方式写入文件（拒绝覆盖已有文件），权限为 `root:binance-control-api 0640`，并确保服务组可以遍历配置目录；密钥值不会打印到终端。若目标文件已存在，脚本会停止，不能为了重新生成而覆盖旧密钥。丢失密钥时应按轮换流程更换，而不是尝试恢复原值。\n\n首次交付密钥时，在确认当前终端为本人私密会话、没有启用终端录屏/会话日志后，执行一次：\n\n```bash\nsudo bash deploy/scripts/reveal-control-api-keys-once.sh\n```\n\n脚本要求交互式终端和明确输入 `DISPLAY ONCE`，仅允许 root 读取权限正确的凭据文件，并通过原子创建的 root-only 标记确保只显示一次；密钥只输出到当前终端，不接受重定向/管道。请直接复制到可信密码管理器，再分别粘贴到 HTTPS 控制台的只读密钥和管理员密钥输入框。不要截图、录屏、复制到聊天或保存到 shell 历史。若显示中断或密钥丢失，必须轮换，不得删除一次性标记来重放。管理员 JSON 结构示例：
 
 ```text
 PAPER_ADMIN_OPERATOR_KEYS='{"risk-admin":"<独立随机密钥>"}'
