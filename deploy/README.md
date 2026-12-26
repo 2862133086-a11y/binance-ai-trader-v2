@@ -1,45 +1,76 @@
 # Linux模拟运行部署
 
-## 运行模式选择
+## 第一阶段：独立控制 API（不启动交易运行时）
 
-同一模拟账户同一时刻只能由一个PaperTradingRuntime持有账户租约。二选一：
+第一阶段只部署独立的 `binance-control-api.service`。它运行 `python -m backend.api.control_server`，只监听 `127.0.0.1:8000`，不启动 `PaperTradingRuntime`、不连接交易所私有 API、不加载交易所凭证，也不创建订单。运行状态应为 `disconnected / paper_only`。
 
-- 仅后台模拟运行：`binance-paper-runtime.service`
-- 后台模拟运行 + FastAPI控制面：`binance-paper-api.service`
+**第一阶段禁止启动**：
+- `binance-paper-api.service`（旧入口会启动 Paper Runtime + API）
+- `binance-paper-runtime.service`
+- 任何真实交易、自动执行、研究worker或策略执行服务
 
-**不要同时启用这两个unit。** 两者使用同一数据库和账户租约；同时启动时第二个实例应因租约冲突失败关闭。
+这两个旧 unit 保留给后续经过单独验收的模拟阶段；本阶段不停止、不重启、不覆盖它们，也不修改现有 Caddy 配置。
 
-## API控制面部署
+### 1. 创建专用服务用户和环境文件
 
-1. 按项目README准备Python虚拟环境、依赖和`binance-trader`非root系统用户。
-2. 复制`deploy/systemd/binance-paper-api.service`到`/etc/systemd/system/`。
-3. 创建`/etc/binance-ai-trader/paper-runtime.env`，至少设置：
-   - `PAPER_RUNTIME_ENABLED=true`
-   - `PAPER_RUNTIME_EXECUTE=false`
-   - `PAPER_RUNTIME_SYMBOLS=BTCUSDT,ETHUSDT`
-   - `PAPER_API_KEYS=`与`PAPER_ADMIN_KEYS=`：两个不同角色的密钥环，逗号分隔，每环最多5把，每把至少24字符；旧版`PAPER_API_KEY`/`PAPER_ADMIN_KEY`仍可作为回退
-   - 可选：`PAPER_ALERT_OPERATOR_KEYS=`：JSON对象，将独立操作员ID映射到至少24字符的不同密钥；未配置时告警确认/解决/重试接口保持关闭
-   - `API_ALLOWED_HOSTS=localhost,127.0.0.1`
-   - `API_HOST=127.0.0.1`
-   - 可选：`PAPER_API_RATE_LIMIT_REQUESTS=120`、`PAPER_API_RATE_LIMIT_WINDOW_SECONDS=60`、`PAPER_API_RATE_LIMIT_MAX_CLIENTS=10000`，用于进程内客户端IP令牌桶限流
-4. 确保环境文件权限为`0600`，目录权限为`0700`，文件归属`root:binance-trader`。
-5. 若此前启用了后台runtime unit，先停用它，再启用API unit：
+在服务器仓库目录（默认 `/opt/binance-ai-trader-v2`）执行。若专用用户不存在，创建它：
 
 ```bash
-sudo systemctl disable --now binance-paper-runtime.service
-sudo systemctl daemon-reload
-sudo systemctl enable --now binance-paper-api.service
-sudo systemctl status binance-paper-api.service
+sudo useradd --system --user-group --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin binance-control-api
+sudo install -d -o root -g root -m 0700 /etc/binance-ai-trader
+sudo install -o root -g binance-control-api -m 0640 deploy/env/control-api.env.example /etc/binance-ai-trader/control-api.env
+sudoedit /etc/binance-ai-trader/control-api.env
 ```
 
-6. 默认API只监听本机回环地址。需要远程访问时，应先配置TLS反向代理、严格Host白名单和网络访问控制；不要直接把8000端口暴露到公网。CORS默认关闭。API另有进程内IP令牌桶限流（默认120次/60秒、最多跟踪10000个客户端）；它不跨worker/主机共享，不能替代Nginx/网关限流。
+环境文件只放控制 API 的认证密钥和监听/限流设置。生成两把互不相同的随机密钥（每把至少32字节），例如分别运行 `openssl rand -hex 32`。将只读密钥填入 `PAPER_API_KEYS`，将具名管理员映射填入 `PAPER_ADMIN_OPERATOR_KEYS`。管理员 JSON 示例：
 
-## API权限
+```text
+PAPER_ADMIN_OPERATOR_KEYS={"risk-admin":"<独立随机密钥>"}
+```
 
-- `PAPER_API_KEYS`只允许读取运行状态、行情健康、模拟账户和订单；`PAPER_ADMIN_KEYS`单独用于暂停/恢复新开仓。
-- 轮换时先将新旧密钥同时放入对应密钥环并受控重启，验证新密钥可用后，再移除旧密钥并再次重启。密钥环不支持在线热更新。
-- 暂停只阻止新开仓，不自动撤单、不强制平仓；已有订单和仓位必须人工复核。
-- API不提供真实交易下单路由。实盘凭证不应配置在此服务中。
+必须保留 `PAPER_REQUIRE_INDIVIDUAL_ADMIN_KEYS=true`，并确保 `PAPER_ADMIN_KEYS` 为空。不要把真实密钥粘贴到聊天、Git、终端截图或前端变量中。环境文件最终权限必须为 `root:binance-control-api 0640`。不要在该文件配置 `BINANCE_API_KEY`、交易所密钥、AI供应商密钥、`PAPER_RUNTIME_ENABLED` 或 `PAPER_RUNTIME_EXECUTE`。
+
+### 2. 预检并安装独立 systemd unit
+
+确认仓库和虚拟环境位于 `/opt/binance-ai-trader-v2`，依赖已安装，且控制 API 专用环境文件已填写有效密钥。然后：
+
+```bash
+cd /opt/binance-ai-trader-v2
+sudo deploy/scripts/preflight-control-api.sh
+sudo deploy/scripts/install-control-api.sh
+sudo systemctl status binance-control-api.service --no-pager
+```
+
+安装脚本会验证专用用户、环境文件权限、systemd unit 和 Python 源文件；随后只安装并启动 `binance-control-api.service`，并执行本机健康检查。若启动或健康检查失败，会自动停用这个新 unit。脚本不会启动/停止旧 Paper Runtime、研究worker，不会更改防火墙、Caddy 或其他 Agent。
+
+### 3. Host 白名单、Caddy 与反向代理
+
+应用的 TrustedHost 白名单固定为 `127.0.0.1`，因此 Caddy 必须将上游 Host 改写为 `127.0.0.1`。仓库提供 `deploy/caddy/control-api.Caddyfile.example` 模板，但**不会自动安装或覆盖服务器现有 Caddyfile**。
+
+只有在你已有域名、DNS A/AAAA 已指向服务器、且确认现有 Caddy 配置可安全合并后，才可将模板中的 `CONTROL_API_DOMAIN` 替换为真实域名并人工合并。Caddy 可为域名自动申请/续期 HTTPS 证书；目前没有已确认域名时，不要加载模板、不要伪造证书路径，也不要开放公网 8000 端口。模板会把公网 `/healthz` 隐藏；本机健康检查仍可访问。
+
+Caddy 默认设置 `X-Forwarded-For`。Uvicorn 只信任来自 `127.0.0.1` 的代理头（`forwarded_allow_ips=127.0.0.1`），以便限流按真实客户端 IP 分桶；绝不信任任意来源的转发头。控制 API 仍只监听 loopback。若 Caddy 与 API 不在同一主机，不能沿用此信任配置。
+
+### 4. 健康检查、回滚与边界
+
+- `deploy/scripts/control-api-healthcheck.sh` 只检查本机 `/healthz` 是否返回 `status=ok`、`mode=paper_only`。
+- `/healthz` 不需要认证、不参与限流，只表示进程存活；它**不代表**模拟运行时在线、行情正常或账本一致。
+- 失败回滚：`sudo deploy/scripts/rollback-control-api.sh`。它只停止并禁用新建的 `binance-control-api.service`，不会停止其他服务、删除环境文件或触碰 Caddy。
+- API 运行状态用只读密钥请求 `/api/v1/runtime/status`；第一阶段预期 `disconnected`。账户和订单业务路由在没有运行时服务时应返回 `503`。
+- API 8000 端口只允许本机访问；远程访问必须先完成域名、TLS、Caddy 配置审查和网络访问控制。CORS 默认关闭。
+
+### 5. 旧版 Paper API（不要用于第一阶段）
+
+`binance-paper-api.service` 的 ExecStart 是 `python -m backend.api.server`，会启动旧的 Paper Runtime + API 组合，并读取 `paper-runtime.env`。它不是独立控制 API。不要把本节之后的旧模拟运行说明用于第一阶段，也不要为了安装新控制 API 而停用或重启它。
+
+## 运行模式选择（后续模拟阶段）
+
+同一模拟账户同一时刻只能由一个PaperTradingRuntime持有账户租约。后续模拟阶段二选一：
+
+- 仅后台模拟运行：`binance-paper-runtime.service`
+- 后台模拟运行 + 旧版FastAPI控制面：`binance-paper-api.service`
+
+**不要同时启用这两个旧 unit。** 第一阶段独立控制 API 不持有模拟账户租约，不替代上述运行时，也不应与它们混为一谈。
 
 ## 数据目录
 
@@ -73,12 +104,14 @@ sudo systemctl restart binance-paper-api.service
 
 手动运行的回测/研究CLI也必须使用同一路径，例如设置`ARCHIVE_ACTIVITY_LOCK_DATABASE`环境变量。已接入的Walk-forward、同步资金费数据集构建、资金费套利回测信号构建、已存预测准确率评估、K线归档周期、资金费历史归档周期，以及实时aggTrade WebSocket单条消息写入、市场数据质量报告读取、Binance Vision月度K线/aggTrade导入，以及一次性资金费历史和K线归档CLI写入会自动登记活动租约。两个一次性CLI支持`--activity-lock-database`，默认读取共享协调数据库环境变量。归档服务只在每个有限周期/消息处理期间持有租约，不会在轮询间隔或WebSocket空闲期间长期占锁。若清理窗口先取得独占租约，K线/资金费归档周期返回blocked并在下一轮重试；实时aggTrade消息被拒绝并触发WebSocket重连。其他未接入入口不会自动受到保护，不能因为服务共享了数据库就认为所有任务已登记。SQLite租约只适用于单机本地文件系统，不可放在NFS/SMB等共享网络文件系统，也不是跨主机分布式锁。
 
-## 前端与Nginx
+## 前端与反向代理（Caddy）
 
-1. 在项目目录执行`cd frontend && npm install && npm run build`。
-2. 将`deploy/nginx/binance-paper.conf`复制到Nginx配置目录，替换`paper.example.com`及证书路径；配置API_HOST仍为`127.0.0.1`，并将域名加入`API_ALLOWED_HOSTS`。
-3. Nginx托管`frontend/dist`并把`/api`、`/healthz`代理到本机FastAPI。示例包含TLS、CSP、HSTS、Referrer-Policy、Permissions-Policy和基础API速率限制。
-4. 不要把API/admin密钥放入`VITE_*`变量或静态文件；浏览器分别输入密钥，凭证只驻留页面内存。
+- 前端构建：`cd frontend && npm ci && npm run build`。
+- 当前服务器已有 Caddy，不安装或覆盖 Nginx，也不自动修改 Caddyfile。
+- 独立控制 API 的 Caddy 示例为 `deploy/caddy/control-api.Caddyfile.example`。只在域名和 DNS 已确认后人工合并；上游必须保持 `127.0.0.1:8000`，并设置 `header_up Host 127.0.0.1`。
+- Caddy 与 API 必须在同一台主机。Uvicorn 仅信任 loopback 代理的 `X-Forwarded-For`，用于按真实客户端地址限流；不能将 `forwarded_allow_ips` 改成 `*`。
+- 不要把 API/admin 密钥放入 `VITE_*`变量或静态文件；浏览器分别输入密钥，凭证只驻留页面内存。
+- 没有域名和证书时，保持 API 仅本机访问；不要对公网开放8000端口。
 
 
 ## 资金费率研究扫描器

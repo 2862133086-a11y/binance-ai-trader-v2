@@ -1,0 +1,47 @@
+[Unit]
+Description=Binance AI Trader - Isolated Loopback Control API (paper-only, runtime disconnected)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=binance-control-api
+Group=binance-control-api
+WorkingDirectory=/opt/binance-ai-trader-v2
+EnvironmentFile=/etc/binance-ai-trader/control-api.env
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONFAULTHANDLER=1
+UMask=0077
+ExecStart=/opt/binance-ai-trader-v2/.venv/bin/python -m backend.api.control_server
+Restart=on-failure
+RestartSec=10
+StartLimitIntervalSec=300
+StartLimitBurst=5
+TimeoutStartSec=30
+TimeoutStopSec=20
+KillSignal=SIGTERM
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+ProcSubset=pid
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target

@@ -142,6 +142,9 @@ def main():
         workers=1,
         reload=False,
         log_level=settings["log_level"],
+        # Only the local Caddy reverse proxy is trusted to supply X-Forwarded-For.
+        proxy_headers=True,
+        forwarded_allow_ips="127.0.0.1",
     )
 
 
