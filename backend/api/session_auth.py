@@ -70,7 +70,6 @@ class SessionAuth:
         if database_path != ":memory:":
             parent = Path(database_path).parent
             parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            os.chmod(parent, 0o700)
         self._initialize()
         if database_path != ":memory:":
             os.chmod(database_path, 0o600)
