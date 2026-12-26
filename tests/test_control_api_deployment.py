@@ -225,6 +225,11 @@ def test_one_time_credential_reveal_is_interactive_root_only_and_single_use():
     assert 'sys.stdout.isatty()' in script
     assert 'os.O_EXCL' in script
     assert 'os.O_NOFOLLOW' in script
+    assert 'os.open(env_dir, directory_flags)' in script
+    assert 'os.open("control-api.env", file_flags, dir_fd=directory_fd)' in script
+    assert 'os.fstat(credential_fd)' in script
+    assert 'os.stat(marker, dir_fd=directory_fd, follow_symlinks=False)' in script
+    assert 'os.open(marker, flags, 0o600, dir_fd=directory_fd)' in script
     assert 'os.fchmod(fd, 0o600)' in script
     assert 'control-api.keys-shown' in script
     assert 'DISPLAY ONCE' in script
