@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { translateStatus } from "./i18n/zh-CN.js";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || "";
-let csrfToken = "";
 
 async function request(path, options = {}) {
   const apiUrl = new URL(`${API_BASE}${path}`, window.location.origin);
@@ -11,10 +10,9 @@ async function request(path, options = {}) {
   }
   const response = await fetch(`${apiUrl.pathname}${apiUrl.search}`, {
     ...options,
-    credentials: "same-origin",
     headers: {
       ...(options.body ? { "Content-Type": "application/json" } : {}),
-      ...(options.method && options.method !== "GET" ? { "X-CSRF-Token": csrfToken } : {}),
+
       ...(options.headers || {}),
     },
     cache: "no-store",
@@ -134,9 +132,7 @@ function Panel({ title, action, children, className = "" }) {
 }
 
 export default function App() {
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
-  const [roles, setRoles] = useState([]);
+
   const [connected, setConnected] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -204,17 +200,9 @@ export default function App() {
 
   const connect = async (event) => {
     event.preventDefault();
-    if (!username.trim() || !password) return;
     setBusy(true);
     setError("");
     try {
-      const login = await request("/api/v1/auth/login", {
-        method: "POST",
-        body: JSON.stringify({ username: username.trim(), password }),
-      });
-      csrfToken = login.csrf_token;
-      setRoles(Array.isArray(login.roles) ? login.roles : []);
-      setPassword("");
       await loadDashboard();
     } catch (cause) {
       setConnected(false);
@@ -223,21 +211,6 @@ export default function App() {
       setBusy(false);
     }
   };
-
-  useEffect(() => {
-    let active = true;
-    request("/api/v1/auth/session")
-      .then((session) => {
-        if (!active) return;
-        csrfToken = session.csrf_token;
-        setRoles(Array.isArray(session.roles) ? session.roles : []);
-        return loadDashboard();
-      })
-      .catch(() => {
-        // No valid session: leave the login form visible without exposing details.
-      });
-    return () => { active = false; };
-  }, [loadDashboard]);
 
   useEffect(() => {
     if (!connected) return undefined;
@@ -266,7 +239,8 @@ export default function App() {
     )) {
       return;
     }
-    if (!roles.includes("admin") && !roles.includes("operator")) { setError("当前账户没有模拟交易管理员权限"); return; }
+    setError("人工控制接口已停用：API Key认证已移除，暂不接受未认证操作。");
+    return;
     setBusy(true);
     setError("");
     setNotice("");
@@ -302,7 +276,10 @@ export default function App() {
   };
 
   const loadResearchJobs = async () => {
-    if (!roles.includes("admin") && !roles.includes("research_admin")) { setResearchError("当前账户没有研究审批权限。"); return; }
+    if (true) {
+      setResearchError("需要具名研究审批管理员密钥；共享管理员密钥不具备研究审批权限。");
+      return;
+    }
     setResearchLoading(true);
     setResearchError("");
     try {
@@ -404,7 +381,7 @@ export default function App() {
     setResearchError("");
     setResearchLoading(false);
     setResearchBusyJob("");
-    csrfToken = ""; setRoles([]); setUsername(""); setPassword("");
+    
     setNotice("");
     setError("");
   };
@@ -423,16 +400,16 @@ export default function App() {
       {!connected ? (
         <Panel title="控制台登录" className="connect-panel">
           <form onSubmit={connect} className="connect-form">
-            <label>用户名<input type="text" value={username} onChange={(event) => setUsername(event.target.value)} autoComplete="username" /></label><label>密码<input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" /></label>
-            <button disabled={busy || !username.trim() || !password}>{busy ? "验证中…" : "登录"}</button>
+            <p className="hint">API Key 登录已移除。当前控制台仅开放只读监控。</p>
+            <button disabled={busy}>{busy ? "验证中…" : "登录"}</button>
           </form>
-          <p className="hint">使用服务器管理员分配的网页登录账户。权限由服务器端配置，不需要输入 API Key。</p>
+          
         </Panel>
       ) : (
         <>
           <div className="toolbar">
             <div className="connection"><span className="live-dot" /> 控制 API 已连接 · 每15秒刷新</div>
-            <button className="button-secondary" onClick={async () => { try { await request("/api/v1/auth/logout", { method: "POST" }); } catch (cause) { setError(cause.message || "退出登录失败"); } finally { disconnect(); } }}>退出登录</button>
+            <button className="button-secondary" onClick={disconnect}>断开控制台</button>
           </div>
           {runtime?.status === "disconnected" && (
             <p className="hint">认证已通过，控制 API 在线；模拟交易运行时按安全要求保持关闭，因此账户、行情与订单业务数据暂不可用。</p>
@@ -578,7 +555,7 @@ export default function App() {
 
           <Panel title="人工风险控制" className="admin-panel">
             <div className="admin-controls">
-              <label>管理员权限<span>由当前网页登录账户的服务端角色控制</span></label>
+              <p className="hint">人工操作已停用：尚未配置经批准的替代身份认证。</p>
               <div className="admin-buttons">
                 <button className="button-danger" disabled={busy} onClick={() => adminAction("pause")}>暂停新开仓</button>
                 <button className="button-secondary" disabled={busy} onClick={() => adminAction("resume")}>恢复新开仓</button>
@@ -591,13 +568,13 @@ export default function App() {
                 </button>
               </div>
             </div>
-            <p className="hint">暂停不会自动撤销已有订单或平仓。紧急平仓仅使用新鲜有效公开REST报价执行模拟平仓；行情无效、过期或不可用时拒绝操作。操作员身份由网页登录账户的服务端角色确定，网页不接受手填操作员身份。</p>
+            <p className="hint">暂停不会自动撤销已有订单或平仓。紧急平仓仅使用新鲜有效公开REST报价执行模拟平仓；行情无效、过期或不可用时拒绝操作。为防止未认证操作，暂停、恢复、紧急平仓和研究审批均暂时关闭。</p>
           </Panel>
 
           <Panel title="AI研究作业人工审批（仅回测）" className="review-panel">
             <div className="research-toolbar">
-              <p className="hint">研究审批权限由网页登录账户角色控制。批准只会将任务放入回测队列，不会修改风控参数、晋级策略、部署或下单。</p>
-              <button className="button-secondary" disabled={researchLoading || (!roles.includes("admin") && !roles.includes("research_admin"))} onClick={loadResearchJobs}>
+              <p className="hint">研究审批接口暂时关闭。批准只会将任务放入回测队列，不会修改风控参数、晋级策略、部署或下单。</p>
+              <button className="button-secondary" disabled={researchLoading || true} onClick={loadResearchJobs}>
                 {researchLoading ? "读取中…" : "刷新待审批任务"}
               </button>
             </div>
@@ -647,10 +624,10 @@ export default function App() {
                         </label>
                       </div>
                       <div className="admin-buttons">
-                        <button disabled={busy || Boolean(researchBusyJob) || (!roles.includes("admin") && !roles.includes("research_admin"))} onClick={() => approveResearchJob(job.job_id)}>
+                        <button disabled={busy || Boolean(researchBusyJob) || true} onClick={() => approveResearchJob(job.job_id)}>
                           {researchBusyJob === job.job_id ? "处理中…" : "批准进入回测"}
                         </button>
-                        <button className="button-danger" disabled={busy || Boolean(researchBusyJob) || (!roles.includes("admin") && !roles.includes("research_admin"))} onClick={() => rejectResearchJob(job.job_id)}>
+                        <button className="button-danger" disabled={busy || Boolean(researchBusyJob) || true} onClick={() => rejectResearchJob(job.job_id)}>
                           拒绝
                         </button>
                       </div>
@@ -740,7 +717,7 @@ export default function App() {
 
       {error && <div className="toast error" role="alert">{error}</div>}
       {notice && <div className="toast success" role="status">{notice}</div>}
-      <footer>仅模拟交易 · 默认不执行真实资金操作 · 网页登录会话保护</footer>
+      <footer>仅模拟交易 · 默认不执行真实资金操作 · API Key已移除 · 仅只读监控</footer>
     </main>
   );
 }
