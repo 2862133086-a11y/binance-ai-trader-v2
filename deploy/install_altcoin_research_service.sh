@@ -27,6 +27,7 @@ fi
 
 install -o root -g root -m 0644 "${UNIT_SOURCE}" "${UNIT_TARGET}"
 systemd-analyze verify "${UNIT_TARGET}"
+cd -- "${APP_DIR}"
 runuser -u binance-altcoin-research -- "${PYTHON}" -m backend.strategy.altcoin_monitor --help >/dev/null
 systemctl daemon-reload
 systemctl enable --now binance-altcoin-research.service
