@@ -96,7 +96,7 @@ for entry in bin_dir.iterdir():
     if entry.is_symlink() or not entry.is_file():
         continue
     data = entry.read_bytes()
-    first, separator, remainder = data.partition(b"\\n")
+    first, separator, remainder = data.partition(b"\n")
     if first.startswith(old_prefix):
         entry.write_bytes(new_prefix + first[len(old_prefix):] + separator + remainder)
 PY
