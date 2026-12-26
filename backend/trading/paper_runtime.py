@@ -244,6 +244,7 @@ class PaperTradingRuntime:
                 order_state_store=store,
                 account_key=config.account_key,
                 require_account_lease=True,
+                account_lease_acquire_timeout_seconds=65.0,
                 depth_websocket=self.depth_websocket,
                 confirmation_intervals=config.confirmation_intervals,
             )
