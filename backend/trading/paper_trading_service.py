@@ -98,6 +98,7 @@ class PaperTradingService:
         account_key=None,
         require_account_lease=None,
         account_lease_ttl_seconds=60.0,
+        account_lease_acquire_timeout_seconds=0.0,
         confirmation_intervals=None,
         market_event_filter=None,
         spot_price_source=None,
@@ -203,17 +204,37 @@ class PaperTradingService:
             or not 5 <= float(account_lease_ttl_seconds) <= 3600
         ):
             raise ValueError("account_lease_ttl_seconds必须在5到3600秒之间")
+        if (
+            isinstance(account_lease_acquire_timeout_seconds, bool)
+            or not isinstance(account_lease_acquire_timeout_seconds, (int, float))
+            or not math.isfinite(float(account_lease_acquire_timeout_seconds))
+            or not 0 <= float(account_lease_acquire_timeout_seconds) <= 3600
+        ):
+            raise ValueError("account_lease_acquire_timeout_seconds必须在0到3600秒之间")
         self.require_account_lease = require_account_lease
         self.account_lease_ttl_seconds = float(account_lease_ttl_seconds)
-        self.account_lease_owner_id = uuid.uuid4().hex
-        self._account_lease_acquired = (
-            self.order_state_store.acquire_account_lease(
-                self.account_key,
-                self.account_lease_owner_id,
-                ttl_seconds=self.account_lease_ttl_seconds,
-            )
-            if self.require_account_lease else True
+        self.account_lease_acquire_timeout_seconds = float(
+            account_lease_acquire_timeout_seconds
         )
+        self.account_lease_owner_id = uuid.uuid4().hex
+        self._account_lease_acquired = True
+        if self.require_account_lease:
+            # A crashed predecessor may leave a valid lease until its TTL expires.
+            # Retry only for this bounded startup window; never steal an unexpired
+            # lease, and leave all write paths fenced if another owner stays active.
+            deadline = time.monotonic() + self.account_lease_acquire_timeout_seconds
+            while True:
+                self._account_lease_acquired = self.order_state_store.acquire_account_lease(
+                    self.account_key,
+                    self.account_lease_owner_id,
+                    ttl_seconds=self.account_lease_ttl_seconds,
+                )
+                if self._account_lease_acquired:
+                    break
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                time.sleep(min(1.0, remaining))
 
         if trading_engine is None:
             self.trading_engine = TradingEngine(
@@ -2207,11 +2228,9 @@ class PaperTradingService:
         }
 
     def update_price(self, symbol, price, timestamp):
-        """校验新鲜行情后推送给模拟账户，监控止损和止盈。"""
-        lease_error = self._account_lease_guard()
-        if lease_error is not None:
-            return lease_error
-
+        """先独立记录行情质量，再检查账户租约并处理模拟持仓。"""
+        # Market-data observability must remain available even when account
+        # writes are fenced because this process could not acquire the lease.
         if not self.market_data_monitor.check({
             "symbol": symbol,
             "price": price,
@@ -2221,6 +2240,10 @@ class PaperTradingService:
                 "status": "rejected",
                 "reason": "行情重复、过期、无效或时间戳倒退",
             }
+
+        lease_error = self._account_lease_guard()
+        if lease_error is not None:
+            return lease_error
 
         trader = self.trading_engine.paper_trader
         order_context = {}
