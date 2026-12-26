@@ -25,7 +25,7 @@ _KEY_VALUE_PATTERN = re.compile(
         listen[_-]?key|x-mbx-apikey|x-api-key|password|private[_-]?key|
         cookie|set-cookie)["']\s*:\s*["']?
       |
-      (?:api[_-]?key|api[_-]?secret|secret|signature|authorization|
+      (?:api[_-]?key|api[_-]?secret|secret|token|signature|authorization|
         access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|
         session[_-]?id|access[_-]?key|secret[_-]?key|passphrase|jwt|
         listen[_-]?key|x-mbx-apikey|x-api-key|password|private[_-]?key|
