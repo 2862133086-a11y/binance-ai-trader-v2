@@ -44,6 +44,11 @@ def test_altcoin_install_script_requires_root_and_existing_deployed_code():
     assert "--activate" in script
     assert "systemctl restart binance-altcoin-research.service" in script
     assert "systemctl enable --now" not in script
+    assert '@altcoinResearch path /research/altcoin-research.json' in script
+    assert 'handle @altcoinResearch {' in script
+    assert 'header Cache-Control "no-store"' in script
+    assert 'caddy validate --config "${CADDYFILE}"' in script
+    assert 'systemctl is-active --quiet caddy' in script
     assert "git reset --hard" not in script
     assert "chmod 777" not in script
 
