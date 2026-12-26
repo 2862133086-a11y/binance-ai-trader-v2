@@ -13,6 +13,7 @@ import signal
 import threading
 
 from backend.strategy.altcoin_scanner import AltcoinAnomalyScanner
+from backend.strategy.altcoin_public_snapshot import write_public_snapshot
 from backend.security.redaction import install_secret_redaction
 
 
@@ -24,6 +25,7 @@ def run_monitor(
     interval="5m",
     limit=100,
     output_path="data/altcoin_scan_history.jsonl",
+    public_output_path=None,
     max_log_bytes=50 * 1024 * 1024,
     backup_count=3,
     max_iterations=None,
@@ -94,8 +96,17 @@ def run_monitor(
         raise ValueError("progress_fn必须可调用")
 
     output_file = Path(output_path) if output_path is not None else None
+    public_output_file = (
+        Path(public_output_path) if public_output_path is not None else None
+    )
     if output_file is not None:
         output_file.parent.mkdir(parents=True, exist_ok=True)
+    if (
+        output_file is not None
+        and public_output_file is not None
+        and output_file.resolve() == public_output_file.resolve()
+    ):
+        raise ValueError("私有扫描日志与公开快照必须使用不同文件")
 
     iterations = 0
     last_result = None
@@ -163,6 +174,14 @@ def run_monitor(
                     f"扫描结果持久化失败，监控器已停止：{error}"
                 ) from None
 
+        if public_output_file is not None:
+            try:
+                write_public_snapshot(record, public_output_file)
+            except (OSError, TypeError, ValueError, OverflowError) as error:
+                raise RuntimeError(
+                    f"公开研究快照持久化失败，监控器已停止：{error}"
+                ) from None
+
         iterations += 1
         last_result = result
         if progress_fn is not None:
@@ -182,6 +201,9 @@ def run_monitor(
         "iterations": iterations,
         "last_result": last_result,
         "output_path": str(output_file) if output_file else None,
+        "public_output_path": (
+            str(public_output_file) if public_output_file else None
+        ),
         "trading_enabled": False,
     }
 
@@ -207,6 +229,11 @@ def main():
     parser.add_argument(
         "--output",
         default="data/altcoin_scan_history.jsonl",
+    )
+    parser.add_argument(
+        "--public-output",
+        default=None,
+        help="可选：写入字段白名单过滤后的公开研究快照JSON",
     )
     parser.add_argument(
         "--once",
@@ -242,6 +269,7 @@ def main():
         interval=args.interval,
         limit=args.limit,
         output_path=args.output,
+        public_output_path=args.public_output,
         max_iterations=1 if args.once else None,
         stop_event=stop_event,
         progress_fn=print_progress,

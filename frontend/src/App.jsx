@@ -154,6 +154,8 @@ export default function App() {
   const [researchError, setResearchError] = useState("");
   const [researchLoading, setResearchLoading] = useState(false);
   const [researchBusyJob, setResearchBusyJob] = useState("");
+  const [altcoinSnapshot, setAltcoinSnapshot] = useState(null);
+  const [altcoinSnapshotError, setAltcoinSnapshotError] = useState("");
 
   const loadDashboard = useCallback(async (signal) => {
     const headers = signal ? { signal } : {};
@@ -210,6 +212,52 @@ export default function App() {
       controller.abort();
     };
   }, [loadDashboard]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const refreshAltcoinSnapshot = async () => {
+      try {
+        const response = await fetch("/research/altcoin-research.json", {
+          cache: "no-store",
+          redirect: "error",
+          signal: controller.signal,
+        });
+        if (!response.ok) throw new Error(`研究快照暂不可用（HTTP ${response.status}）`);
+        const payload = await response.json();
+        if (
+          payload?.schema_version !== 1
+          || !Array.isArray(payload.results)
+          || payload.results.length > 20
+          || !payload.results.every((item) => (
+            item !== null
+            && typeof item === "object"
+            && !Array.isArray(item)
+            && typeof item.symbol === "string"
+            && /^[A-Z0-9]{1,26}USDT$/.test(item.symbol)
+            && item.market !== null
+            && typeof item.market === "object"
+            && !Array.isArray(item.market)
+          ))
+          || payload.trading_enabled !== false
+          || payload.research_only !== true
+        ) {
+          throw new Error("研究快照格式或安全标记无效");
+        }
+        setAltcoinSnapshot(payload);
+        setAltcoinSnapshotError("");
+      } catch (cause) {
+        if (cause.name !== "AbortError") {
+          setAltcoinSnapshotError(cause.message || "研究快照读取失败");
+        }
+      }
+    };
+    refreshAltcoinSnapshot();
+    const timer = window.setInterval(refreshAltcoinSnapshot, 30_000);
+    return () => {
+      window.clearInterval(timer);
+      controller.abort();
+    };
+  }, []);
 
   const accountPosition = account?.position;
   const scanResults = Array.isArray(runtime?.results) ? runtime.results : [];
@@ -433,6 +481,43 @@ export default function App() {
             ) : (
               <p className="empty">{crossMarketError || "等待足够的同步美股/加密市场K线样本。"}</p>
             )}
+          </Panel>
+
+
+          <Panel title="山寨币异动研究（公开行情只读）" className="review-panel">
+            {altcoinSnapshot ? (
+              <>
+                <div className="review-summary">
+                  <div><span>扫描状态</span><strong><StatusPill value={altcoinSnapshot.status} /></strong></div>
+                  <div><span>本轮扫描</span><strong>{altcoinSnapshot.scanned ?? 0}</strong></div>
+                  <div><span>候选币数量</span><strong>{altcoinSnapshot.candidate_count ?? 0}</strong></div>
+                  <div><span>研究预警</span><strong>{altcoinSnapshot.alert_count ?? 0}</strong></div>
+                </div>
+                <p className="hint">最近扫描：{altcoinSnapshot.scanned_at || "—"} · 错误数量：{altcoinSnapshot.error_count ?? 0} · 数据状态：{Number.isFinite(Date.parse(altcoinSnapshot.scanned_at)) && Date.now() - Date.parse(altcoinSnapshot.scanned_at) > 600_000 ? "过期（超过10分钟）" : "时间有效"} · 自动刷新间隔30秒</p>
+                <div className="table-wrap">
+                  <table>
+                    <thead><tr><th>交易对</th><th>阶段</th><th>异动评分</th><th>预警</th><th>涨跌幅</th><th>最新价格</th></tr></thead>
+                    <tbody>
+                      {altcoinSnapshot.results.map((item) => (
+                        <tr key={item.symbol}>
+                          <td>{item.symbol}</td>
+                          <td>{item.stage || "—"}</td>
+                          <td>{formatNumber(item.anomaly_score, 2)}</td>
+                          <td><StatusPill value={item.alert ? "alert" : item.status === "success" ? "observe_only" : "error"} /></td>
+                          <td>{item.market?.price_change_percent == null ? "—" : `${formatNumber(item.market.price_change_percent, 2)}%`}</td>
+                          <td>{formatNumber(item.market?.last_price, 6)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                {!altcoinSnapshot.results.length && <p className="empty">本轮没有可展示的有效币种结果。</p>}
+              </>
+            ) : (
+              <p className="empty">{altcoinSnapshotError || "等待独立山寨币研究服务发布首份快照。"}</p>
+            )}
+            {altcoinSnapshotError && altcoinSnapshot && <p className="empty" role="alert">{altcoinSnapshotError}；当前保留上一份快照。</p>}
+            <p className="hint">仅公开行情研究观察，不构成交易建议，不提供可执行开仓/做空信号，不触发模拟订单或实盘订单。快照过期时应以数据不可用处理。</p>
           </Panel>
 
           <Panel title="最近策略扫描" className="review-panel">

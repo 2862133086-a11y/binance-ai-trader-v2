@@ -6,7 +6,7 @@ export const STATUS_LABELS = {
   HOLD: "观望", hold: "观望", BUY: "买入", SELL: "卖出",
   LONG: "做多", SHORT: "做空", long: "做多", short: "做空",
   buy: "买入", sell: "卖出", candidate: "候选",
-  research_only: "仅研究", SIMULATED_CANDIDATE: "模拟候选",
+  research_only: "仅研究", SIMULATED_CANDIDATE: "模拟候选", alert: "研究预警", normal: "正常观察",
   filled: "已成交", partially_filled: "部分成交", pending: "待处理",
   new: "新建", open: "未完成", closed: "已关闭", canceled: "已撤销",
   cancelled: "已撤销", rejected: "已拒绝", expired: "已过期",
