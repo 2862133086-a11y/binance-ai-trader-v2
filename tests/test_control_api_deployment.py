@@ -58,6 +58,8 @@ def test_preflight_uses_strict_control_plane_environment_allowlist():
     assert "refusing to overwrite or adopt it" in script
     assert 'runuser -u binance-control-api -- test -x' in script
     assert 'runuser -u binance-control-api -- test -r' in script
+    assert 'id -Gn binance-control-api' in script
+    assert 'runuser -u binance-control-api -- test -r "$ENV_FILE"' in script
     assert 'import backend.api.control_server' in script
     assert "allowlist-only" in script
     assert '"PAPER_API_KEYS"' in script
