@@ -58,7 +58,7 @@ jobs:
 
       - name: 验证独立控制 API 部署脚本语法
         run: |
-          for script in deploy/scripts/*.sh; do
+          for script in deploy/scripts/*control-api*.sh; do
             bash -n "$script"
           done
 
