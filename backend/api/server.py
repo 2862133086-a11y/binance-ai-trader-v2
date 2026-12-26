@@ -9,9 +9,7 @@ import uvicorn
 
 from backend.security.redaction import install_secret_redaction
 
-from backend.api.app import (
-    create_app, normalize_key_ring, normalize_operator_keys,
-)
+from backend.api.app import create_app
 from backend.api.rate_limit import InMemoryTokenBucketRateLimiter
 from backend.market_data.funding_arbitrage_history_store import (
     FundingArbitrageHistoryStore,
@@ -27,13 +25,6 @@ from backend.trading.paper_runtime import (
 )
 
 LOGGER = logging.getLogger("backend.api.server")
-
-
-def _individual_admin_policy(value):
-    """Parse a fail-closed production policy toggle."""
-    if not isinstance(value, str) or value.strip().lower() not in {"true", "false"}:
-        raise ValueError("PAPER_REQUIRE_INDIVIDUAL_ADMIN_KEYS必须明确设置为true或false")
-    return value.strip().lower() == "true"
 
 
 def _safe_runtime_result(result):
@@ -63,68 +54,6 @@ def _runtime_error_status(error_code, active_strategy):
 
 def main():
     install_secret_redaction()
-    try:
-        api_keys = normalize_key_ring(
-            os.getenv("PAPER_API_KEYS"),
-            os.getenv("PAPER_API_KEY"),
-            "PAPER_API_KEYS",
-        )
-        admin_keys = normalize_key_ring(
-            os.getenv("PAPER_ADMIN_KEYS"),
-            os.getenv("PAPER_ADMIN_KEY"),
-            "PAPER_ADMIN_KEYS",
-        )
-    except ValueError as error:
-        raise SystemExit(f"API密钥配置无效：{error}") from None
-    if not api_keys:
-        raise SystemExit("启动API前必须配置PAPER_API_KEYS，或旧版单密钥变量")
-    if any(left == right for left in api_keys for right in admin_keys):
-        raise SystemExit("只读API密钥与管理员密钥必须不同")
-    try:
-        operator_keys = normalize_operator_keys(
-            os.getenv("PAPER_ALERT_OPERATOR_KEYS")
-        )
-        admin_operator_keys = normalize_operator_keys(
-            os.getenv("PAPER_ADMIN_OPERATOR_KEYS")
-        )
-        all_operator_maps = [
-            item for item in (operator_keys, admin_operator_keys)
-            if item is not None
-        ]
-        for mapping in all_operator_maps:
-            if any(
-                operator_secret == read_key
-                for operator_secret in mapping.values()
-                for read_key in api_keys
-            ) or any(
-                operator_secret == admin_key
-                for operator_secret in mapping.values()
-                for admin_key in admin_keys
-            ):
-                raise ValueError("操作员密钥必须与只读/共享管理员密钥不同")
-        if operator_keys and admin_operator_keys and any(
-            alert_secret == admin_secret
-            for alert_secret in operator_keys.values()
-            for admin_secret in admin_operator_keys.values()
-        ):
-            raise ValueError("告警与管理员操作员必须使用不同密钥")
-    except ValueError as error:
-        raise SystemExit(f"操作员密钥配置无效：{error}") from None
-    if not admin_keys and not admin_operator_keys:
-        raise SystemExit(
-            "启动API前必须配置PAPER_ADMIN_KEYS或PAPER_ADMIN_OPERATOR_KEYS"
-        )
-    try:
-        require_individual_admin = _individual_admin_policy(
-            os.getenv("PAPER_REQUIRE_INDIVIDUAL_ADMIN_KEYS", "false")
-        )
-    except ValueError as error:
-        raise SystemExit(str(error)) from None
-    if require_individual_admin and (not admin_operator_keys or admin_keys):
-        raise SystemExit(
-            "当前部署要求独立管理员身份：只配置PAPER_ADMIN_OPERATOR_KEYS，禁止共享管理员密钥"
-        )
-
     try:
         rate_limit_requests = int(
             os.getenv("PAPER_API_RATE_LIMIT_REQUESTS", "120")
@@ -228,10 +157,6 @@ def main():
         application = create_app(
             service=runtime.service,
             runtime_status_provider=status_provider,
-            api_keys=api_keys,
-            admin_keys=admin_keys,
-            operator_keys=operator_keys,
-            admin_operator_keys=admin_operator_keys,
             funding_history_store=funding_history_store,
             research_queue=research_queue,
             strategy_registry=strategy_registry,
