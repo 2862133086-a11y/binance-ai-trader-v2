@@ -63,7 +63,7 @@ if not isinstance(admin_key, str) or not re.fullmatch(r"[0-9a-f]{64}", admin_key
 if read_keys[0] == admin_key:
     raise SystemExit("Read-only and administrator keys must be different.")
 
-fingerprint = hashlib.sha256((read_keys[0] + "\\0" + admin_key).encode("utf-8")).hexdigest()
+fingerprint = hashlib.sha256((read_keys[0] + ":" + admin_key).encode("utf-8")).hexdigest()
 marker = os.path.join(env_dir, f"control-api.keys-shown.{fingerprint}")
 if os.path.lexists(marker):
     raise SystemExit("This credential pair has already been displayed once. Rotate it if it was lost.")
