@@ -195,7 +195,8 @@ def main():
         daemon=True,
     )
     try:
-        # Server configuration is validated before the paper runtime starts.
+        # Validate the complete HTTP server configuration before starting the
+        # paper runtime. Any failure still follows the resource cleanup path.
         server = uvicorn.Server(uvicorn.Config(
             application,
             host=os.getenv("API_HOST", "127.0.0.1"),
