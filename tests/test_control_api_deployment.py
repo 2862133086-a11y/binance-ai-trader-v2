@@ -45,7 +45,7 @@ def test_caddy_template_preserves_loopback_host_and_hides_health_endpoint():
 
 
 def test_deployment_scripts_are_valid_bash():
-    scripts = sorted((ROOT / "deploy/scripts").glob("*control-api.sh"))
+    scripts = sorted((ROOT / "deploy/scripts").glob("*.sh"))
     assert {p.name for p in scripts} == {
         "control-api-healthcheck.sh",
         "install-control-api.sh",
