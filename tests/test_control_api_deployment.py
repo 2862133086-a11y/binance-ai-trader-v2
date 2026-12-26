@@ -58,7 +58,7 @@ def test_preflight_uses_strict_control_plane_environment_allowlist():
     assert "refusing to overwrite or adopt it" in script
     assert 'runuser -u binance-control-api -- test -x' in script
     assert 'runuser -u binance-control-api -- test -r' in script
-    assert 'id -Gn binance-control-api' in script
+    assert 'id -Gn binance-control-api)" == "binance-control-api"' in script
     assert "tr ' ' '\\n'" in script
     assert 'runuser -u binance-control-api -- test -r "$ENV_FILE"' in script
     assert 'import backend.api.control_server' in script
@@ -152,7 +152,7 @@ def test_credential_generator_is_atomic_private_and_never_prints_secrets():
     assert 'install -d -o root -g "$SERVICE_GROUP" -m 0750' in script
     assert "id binance-control-api" in script
     assert "tr ' ' '\\n'" in script
-    assert 'id -Gn binance-control-api' in script
+    assert 'id -Gn binance-control-api)" != "$SERVICE_GROUP"' in script
     assert '[[ -L "$ENV_DIR" ]]' in script
     assert 'stat -c \'%U:%G:%a\' "$ENV_DIR"' in script
     assert "Refusing to overwrite existing credentials" in script
