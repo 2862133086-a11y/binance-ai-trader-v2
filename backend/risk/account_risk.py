@@ -25,8 +25,8 @@ def _valid_number(value):
 class AccountRiskManager:
     """账户级风险熔断器。
 
-    默认每日最大盯市亏损为当日开始账户权益的 2%。
-    连续亏损次数只用于风险诊断，不因达到固定笔数而暂停开仓。
+    Paper 模拟不按日内亏损比例或连续亏损笔数暂停开仓。
+    仅在跨日权益归属不完整等账务/数据完整性问题时 fail closed。
     """
 
     def __init__(
@@ -125,18 +125,9 @@ class AccountRiskManager:
                 "跨日持仓盯市间隔超过5分钟，日内盈亏归属不完整，暂停新开仓"
             )
             return
-        if self.day_start_balance is not None:
-            loss_limit = (
-                self.day_start_balance
-                * self.max_daily_loss_percent
-            )
-
-            if self.daily_net_pnl <= -loss_limit:
-                self.daily_halted = True
-                self.halt_reason = (
-                    "当日累计亏损达到每日风险上限，"
-                    "暂停当日新开仓"
-                )
+        # Paper trading is a research environment: daily PnL thresholds do not
+        # disable entries. Keep attribution-integrity halts above; live trading
+        # must introduce its own separately approved account-level loss breaker.
 
 
     def snapshot(self):
