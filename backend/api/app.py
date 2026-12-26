@@ -4,26 +4,19 @@ from __future__ import annotations
 
 import time
 from dataclasses import asdict, is_dataclass
-from urllib.parse import urlsplit
 from datetime import datetime, timezone
 from typing import Callable
 
-from fastapi import Depends, FastAPI, HTTPException, Request
-from starlette.responses import JSONResponse, Response
+from fastapi import Depends, FastAPI, HTTPException
+from starlette.responses import JSONResponse
 
 from backend.api.rate_limit import InMemoryTokenBucketRateLimiter
-from backend.api.session_auth import SessionAuth
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.middleware.cors import CORSMiddleware
 from backend.trading.ai_review_report import generate_ai_review_report
 from backend.market_data.alert_audit_log import AlertAuditError
 from backend.market_data.cross_market_context import compare_synchronized_markets
-
-
-class LoginRequest(BaseModel):
-    username: str = Field(min_length=1, max_length=64)
-    password: str = Field(min_length=1, max_length=1024)
 
 
 class PauseRequest(BaseModel):
@@ -57,11 +50,11 @@ class ResearchApprovalRequest(BaseModel):
 class ResearchRejectRequest(BaseModel):
     reason: str = Field(min_length=1, max_length=1000)
 
+
 def create_app(
     *,
     service=None,
     runtime_status_provider: Callable[[], dict] | None = None,
-    session_auth: SessionAuth | None = None,
     funding_history_store=None,
     unified_portfolio_ledger=None,
     paper_order_state_store=None,
@@ -77,10 +70,7 @@ def create_app(
     rate_limit_window_seconds=60.0,
     rate_limit_max_clients=10_000,
 ):
-    """Create the Paper API using web sessions rather than API keys."""
-    session_auth = session_auth or SessionAuth.from_environment()
-
-
+    """创建注入式API；没有服务实例时，业务接口返回503而不是模拟成功。"""
     app = FastAPI(
         title="Binance AI Trader Paper API",
         version="1.0.0",
@@ -95,9 +85,9 @@ def create_app(
         app.add_middleware(
             CORSMiddleware,
             allow_origins=origins,
-            allow_credentials=True,
+            allow_credentials=False,
             allow_methods=["GET", "POST"],
-            allow_headers=["Content-Type", "X-CSRF-Token"],
+            allow_headers=["Authorization", "Content-Type", "X-Operator-ID"],
         )
 
     limiter = InMemoryTokenBucketRateLimiter(
@@ -118,87 +108,27 @@ def create_app(
                 content={"detail": "请求过于频繁，请稍后重试"},
                 headers={"Retry-After": str(max(1, int(retry_after + 0.999)))},
             )
-        if request.method not in {"GET", "HEAD", "OPTIONS"} and request.url.path not in {"/api/v1/auth/login"}:
-            origin = request.headers.get("origin")
-            if origin:
-                parsed_origin = urlsplit(origin)
-                request_host = request.headers.get("host", "").lower()
-                local_http = request_host.split(":")[0] in {"localhost", "127.0.0.1", "testserver"}
-                if parsed_origin.netloc.lower() != request_host or not (parsed_origin.scheme == "https" or (parsed_origin.scheme == "http" and local_http)):
-                    return JSONResponse(status_code=403, content={"detail": "跨站请求已拒绝"})
-            token = request.cookies.get(session_auth.cookie_name)
-            session = session_auth.get_session(token)
-            if not session or not session_auth.verify_csrf(session, request.headers.get("x-csrf-token")):
-                return JSONResponse(status_code=403, content={"detail": "CSRF校验失败"})
         return await call_next(request)
 
-    def current_identity(request: Request):
-        session = session_auth.get_session(request.cookies.get(session_auth.cookie_name))
-        if session is None:
-            raise HTTPException(status_code=401, detail="请先登录")
-        return session[0]
+    # Read-only market and Paper dashboard endpoints no longer require API keys.
+    def require_read_access():
+        return True
 
-    def require_read_access(identity=Depends(current_identity)):
-        if "reader" not in identity.roles and not {"operator", "admin", "alert_operator", "research_admin"}.intersection(identity.roles):
-            raise HTTPException(status_code=403, detail="当前账户没有只读访问权限")
-        return identity
+    # Without an approved replacement identity mechanism, all state-changing
+    # and audited operator actions stay fail-closed rather than becoming public.
+    def require_admin_access():
+        raise HTTPException(status_code=503, detail="人工控制接口已停用：API Key认证已移除，尚无替代身份认证")
 
-    def require_admin_access(identity=Depends(current_identity)):
-        if "admin" not in identity.roles and "operator" not in identity.roles:
-            raise HTTPException(status_code=403, detail="需要模拟交易管理员权限")
-        return identity.operator_id
-
-    def require_alert_operator(identity=Depends(current_identity)):
-        if "alert_operator" not in identity.roles and "admin" not in identity.roles:
-            raise HTTPException(status_code=403, detail="需要告警操作员权限")
-        return identity.operator_id
-
-    def require_named_admin_operator(identity=Depends(current_identity)):
-        if "research_admin" not in identity.roles and "admin" not in identity.roles:
-            raise HTTPException(status_code=403, detail="需要具名研究审批管理员权限")
-        return identity.operator_id
-
-    @app.post("/api/v1/auth/login")
-    def login(payload: LoginRequest, response: Response):
-        identity = session_auth.authenticate(payload.username, payload.password)
-        if identity is None:
-            raise HTTPException(status_code=401, detail="用户名或密码错误")
-        token, csrf_token = session_auth.create_session(identity)
-        response.set_cookie(
-            key=session_auth.cookie_name,
-            value=token,
-            max_age=session_auth.session_ttl_seconds,
-            httponly=True,
-            secure=True,
-            samesite="strict",
-            path="/",
-        )
-        return {"authenticated": True, "username": identity.username,
-                "roles": sorted(identity.roles), "csrf_token": csrf_token}
-
-    @app.get("/api/v1/auth/session")
-    def auth_session(request: Request):
-        restored = session_auth.rotate_csrf(request.cookies.get(session_auth.cookie_name))
-        if restored is None:
-            raise HTTPException(status_code=401, detail="请先登录")
-        identity, csrf_token, expires_at = restored
-        return {"authenticated": True, "username": identity.username,
-                "roles": sorted(identity.roles), "expires_at": expires_at,
-                "csrf_token": csrf_token}
-
-    @app.post("/api/v1/auth/logout")
-    def logout(request: Request, response: Response):
-        session_auth.revoke_session(request.cookies.get(session_auth.cookie_name))
-        response.delete_cookie(
-            key=session_auth.cookie_name, path="/", secure=True,
-            httponly=True, samesite="strict",
-        )
-        return {"authenticated": False}
+    def require_alert_operator():
+        raise HTTPException(status_code=503, detail="告警操作接口已停用：API Key认证已移除，尚无替代身份认证")
 
     def require_service():
         if service is None:
             raise HTTPException(status_code=503, detail="PaperTradingService未连接")
         return service
+
+    def require_named_admin_operator():
+        raise HTTPException(status_code=503, detail="研究审批接口已停用：API Key认证已移除，尚无替代身份认证")
 
     @app.get("/healthz")
     def healthz():
