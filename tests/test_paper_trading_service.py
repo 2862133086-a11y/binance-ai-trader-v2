@@ -1,4 +1,6 @@
 import math
+import os
+import tempfile
 import threading
 import pytest
 import time
@@ -84,6 +86,20 @@ def make_service(
         },
     )
 
+    # Every helper-created service gets an isolated SQLite database unless
+    # the test explicitly supplied PAPER_ORDER_DB_PATH.  Sharing the default
+    # persistent database leaks account versions, positions and pending orders
+    # across tests, making outcomes depend on test order and prior runs.
+    test_database_directory = None
+    if "PAPER_ORDER_DB_PATH" not in os.environ:
+        test_database_directory = tempfile.TemporaryDirectory(
+            prefix="paper-trading-service-test-",
+        )
+        monkeypatch.setenv(
+            "PAPER_ORDER_DB_PATH",
+            os.path.join(test_database_directory.name, "paper-orders.sqlite3"),
+        )
+
     trader = PaperTrader(
         initial_balance=200,
         fee_rate=0,
@@ -119,6 +135,8 @@ def make_service(
         account_key=account_key,
     )
 
+    # Keep the TemporaryDirectory alive for the lifetime of this service.
+    service._test_database_directory = test_database_directory
     return service, trader
 
 
