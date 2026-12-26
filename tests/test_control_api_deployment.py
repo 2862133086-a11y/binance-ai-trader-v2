@@ -117,6 +117,10 @@ def test_frontend_api_requests_reject_redirects_and_remain_same_origin():
     assert 'cache: "no-store"' in app
     assert "首次使用需由服务器管理员创建" in app
     assert 'setOperatorId("")' in app
+    assert "const optional = (promise)" in app
+    assert "if (runtimeResult.error) throw runtimeResult.error" in app
+    assert 'runtime?.status === "disconnected"' in app
+    assert "模拟交易运行时按安全要求保持关闭" in app
 
 
 def test_service_worker_never_caches_api_or_credentialed_requests():
