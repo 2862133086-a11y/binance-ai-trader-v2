@@ -104,6 +104,7 @@ class PaperTradingService:
         cross_source_price_guard=None,
         market_stress_guard=None,
         unified_portfolio_ledger=None,
+        require_unified_portfolio_ledger=False,
     ):
         if (
             market_event_filter is not None
@@ -169,6 +170,9 @@ class PaperTradingService:
         )
         if not isinstance(self.order_state_store, PaperOrderStateStore):
             raise ValueError("order_state_store 必须是 PaperOrderStateStore 实例")
+        if not isinstance(require_unified_portfolio_ledger, bool):
+            raise ValueError("require_unified_portfolio_ledger必须是布尔值")
+        self.require_unified_portfolio_ledger = require_unified_portfolio_ledger
         if unified_portfolio_ledger is not None and not all(
             callable(getattr(unified_portfolio_ledger, method, None))
             for method in ("audit_integrity", "audit_paper_references")
@@ -414,6 +418,13 @@ class PaperTradingService:
         lease_error = self._account_lease_guard()
         if lease_error is not None:
             return lease_error
+        if self.require_unified_portfolio_ledger and self.unified_portfolio_ledger is None:
+            return {
+                "status": "reconciliation_required",
+                "reason": "运行策略要求统一模拟账户账本，但该运行实例未连接账本；禁止新开仓",
+                "account_key": self.account_key,
+                "unified_ledger_audit": "not_configured",
+            }
         trader = self.trading_engine.paper_trader
         if trader.state_store is not self.order_state_store:
             # 纯内存研究实例可保持兼容；一旦配置统一账本，就必须具备
