@@ -1,0 +1,134 @@
+"""独立控制API入口的配置和启动安全测试。"""
+import pytest
+from fastapi.testclient import TestClient
+
+from backend.api import control_server
+
+
+READ_KEY = "r" * 32
+ADMIN_KEY = "a" * 32
+
+
+def valid_env(**overrides):
+    env = {
+        "PAPER_API_KEYS": READ_KEY,
+        "PAPER_ADMIN_KEYS": ADMIN_KEY,
+        "API_HOST": "127.0.0.1",
+        "API_PORT": "8000",
+        "API_LOG_LEVEL": "info",
+    }
+    env.update(overrides)
+    return env
+
+
+def test_control_app_is_disconnected_and_business_routes_fail_closed():
+    app, settings = control_server.create_control_app(valid_env())
+    client = TestClient(app)
+
+    status = client.get(
+        "/api/v1/runtime/status",
+        headers={"Authorization": f"Bearer {READ_KEY}"},
+    )
+    assert status.status_code == 200
+    assert status.json()["status"] == "disconnected"
+    assert status.json()["runtime_connected"] is False
+    assert status.json()["mode"] == "paper_only"
+
+    account = client.get(
+        "/api/v1/paper/account",
+        headers={"Authorization": f"Bearer {READ_KEY}"},
+    )
+    assert account.status_code == 503
+    assert settings == {"host": "127.0.0.1", "port": 8000, "log_level": "info"}
+
+
+def test_control_app_requires_read_and_admin_credentials():
+    with pytest.raises(ValueError, match="必须配置PAPER_API_KEYS"):
+        control_server.create_control_app({
+            "PAPER_ADMIN_KEYS": ADMIN_KEY,
+        })
+
+    with pytest.raises(ValueError, match="必须配置PAPER_ADMIN_KEYS"):
+        control_server.create_control_app({
+            "PAPER_API_KEYS": READ_KEY,
+        })
+
+
+def test_control_app_rejects_non_loopback_bind_and_invalid_port():
+    with pytest.raises(ValueError, match="固定为127.0.0.1"):
+        control_server.create_control_app(valid_env(API_HOST="0.0.0.0"))
+
+    with pytest.raises(ValueError, match="1到65535"):
+        control_server.create_control_app(valid_env(API_PORT="65536"))
+
+
+def test_individual_admin_mode_requires_named_keys_and_forbids_shared_admin():
+    with pytest.raises(ValueError, match="必须配置.*PAPER_ADMIN_OPERATOR_KEYS"):
+        control_server.create_control_app(valid_env(
+            PAPER_REQUIRE_INDIVIDUAL_ADMIN_KEYS="true",
+        ))
+
+    with pytest.raises(ValueError, match="禁止同时配置共享"):
+        control_server.create_control_app(valid_env(
+            PAPER_REQUIRE_INDIVIDUAL_ADMIN_KEYS="true",
+            PAPER_ADMIN_OPERATOR_KEYS='{"risk":"k-kkkkkkkkkkkkkkkkkkkkkkkk"}',
+        ))
+
+    app, _ = control_server.create_control_app(valid_env(
+        PAPER_ADMIN_KEYS="",
+        PAPER_REQUIRE_INDIVIDUAL_ADMIN_KEYS="true",
+        PAPER_ADMIN_OPERATOR_KEYS='{"risk":"k-kkkkkkkkkkkkkkkkkkkkkkkk"}',
+    ))
+    assert app is not None
+
+
+def test_control_app_rejects_ambiguous_boolean_and_invalid_log_level():
+    with pytest.raises(ValueError, match="显式设置为true或false"):
+        control_server.create_control_app(valid_env(
+            PAPER_REQUIRE_INDIVIDUAL_ADMIN_KEYS="yes",
+        ))
+
+    with pytest.raises(ValueError, match="日志级别"):
+        control_server.create_control_app(valid_env(API_LOG_LEVEL="verbose"))
+
+
+def test_main_starts_only_single_loopback_worker_without_reload(monkeypatch):
+    calls = []
+    redaction_calls = []
+    monkeypatch.setattr(
+        control_server, "install_secret_redaction",
+        lambda: redaction_calls.append(True),
+    )
+    monkeypatch.setattr(
+        control_server, "create_control_app",
+        lambda: ("app-instance", {
+            "host": "127.0.0.1", "port": 8123, "log_level": "warning",
+        }),
+    )
+    monkeypatch.setattr(
+        control_server.uvicorn, "run",
+        lambda app, **kwargs: calls.append((app, kwargs)),
+    )
+
+    control_server.main()
+
+    assert redaction_calls == [True]
+    assert calls == [("app-instance", {
+        "host": "127.0.0.1",
+        "port": 8123,
+        "workers": 1,
+        "reload": False,
+        "log_level": "warning",
+    })]
+
+
+def test_main_converts_invalid_configuration_to_system_exit(monkeypatch):
+    monkeypatch.setattr(
+        control_server, "install_secret_redaction", lambda: None,
+    )
+    monkeypatch.setattr(
+        control_server, "create_control_app",
+        lambda: (_ for _ in ()).throw(ValueError("API_HOST配置错误")),
+    )
+    with pytest.raises(SystemExit, match="控制API配置错误"):
+        control_server.main()
