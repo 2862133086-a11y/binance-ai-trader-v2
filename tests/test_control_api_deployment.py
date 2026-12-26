@@ -108,6 +108,10 @@ def test_release_staging_is_exact_commit_atomic_and_does_not_touch_live_services
     assert 'rm -rf -- "$STAGE_DIR/frontend/node_modules" "$BUILD_HOME"' in script
     assert 'build output contains symlinks outside the virtualenv' in script
     assert 'post-move virtualenv verification failed' in script
+    assert "RELEASE_PUBLISHED=1" in script
+    assert "RELEASE_PUBLISHED=0" in script
+    assert 'rm -rf -- "$TARGET"' in script
+    assert '$(cat "$TARGET/RELEASE_COMMIT")' in script
     assert 'updated = data.replace(old_prefix, new_prefix)' in script
     assert 'entry.write_bytes(updated)' in script
     assert 'npm ci --no-audit --no-fund' in script
