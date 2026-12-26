@@ -477,11 +477,10 @@ esac
     stub.chmod(0o755)
     install_stub = bindir / "install"
     install_stub.write_text(
-        "#!/usr/bin/env bash\\nset -eu\\n"
-        "while [[ \\$# -gt 2 ]]; do shift; done\\n"
-        "source=\\$((0))\\n"
-        "cp -- \\$1 \\$2\\n"
-        "chmod 0644 \\$2\\n",
+        "#!/usr/bin/env bash\nset -eu\n"
+        "while [[ \"$#\" -gt 2 ]]; do shift; done\n"
+        "cp -- \"$1\" \"$2\"\n"
+        "chmod 0644 \"$2\"\n",
         encoding="utf-8",
     )
     install_stub.chmod(0o755)
