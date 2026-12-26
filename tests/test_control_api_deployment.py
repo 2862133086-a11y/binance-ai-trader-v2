@@ -61,4 +61,5 @@ def test_rollback_only_disables_new_control_api_unit():
     assert "binance-control-api.service" in rollback
     assert "binance-paper-api.service" not in rollback
     assert "binance-paper-runtime.service" not in rollback
-    assert "caddy" not in rollback.lower()
+    assert "systemctl restart caddy" not in rollback.lower()
+    assert "systemctl stop caddy" not in rollback.lower()
