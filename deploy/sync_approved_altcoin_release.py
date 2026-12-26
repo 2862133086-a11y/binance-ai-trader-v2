@@ -34,11 +34,14 @@ FILES = (
 
 
 def git(*args: str) -> bytes:
+    env = os.environ.copy()
+    env.update({"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "safe.directory", "GIT_CONFIG_VALUE_0": str(REPO)})
     result = subprocess.run(
         ["git", "-C", str(REPO), *args],
         check=True,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
+        env=env,
     )
     return result.stdout
 
@@ -131,6 +134,6 @@ def main() -> int:
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
-    except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
+    except (OSError, RuntimeError, KeyError, subprocess.CalledProcessError) as error:
         print(f"拒绝执行：{error}", file=sys.stderr)
         raise SystemExit(1)
