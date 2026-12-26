@@ -38,7 +38,7 @@ def test_altcoin_install_script_requires_root_and_existing_deployed_code():
     assert 'if [[ "${EUID}" -ne 0 ]]' in script
     assert 'APP_DIR="/opt/binance-altcoin-research"' in script
     assert 'PYTHON="/usr/bin/python3"' in script
-    assert 'if [[ "${1:-}" == "--activate" ]]' in script
+    assert 'if [[ "${1:-}" == "--activate" && "$#" -eq 1 ]]' in script
     assert "systemd-analyze verify" in script
     assert 'cd -- "${APP_DIR}"' in script
     assert "--activate" in script
