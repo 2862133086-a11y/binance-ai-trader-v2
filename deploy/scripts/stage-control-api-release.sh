@@ -83,22 +83,21 @@ find "$STAGE_DIR" -type f -exec chmod go-w {} +
 
 # Same-filesystem rename publishes the fully built tree atomically.
 mv -T -- "$STAGE_DIR" "$TARGET"
-# Rewrite generated console-script shebangs after the atomic move; Python venvs
-# embed their creation path in pip/uvicorn entry points.
-python3 - "$TARGET/.venv/bin" "$STAGE_DIR/.venv/bin/python" "$TARGET/.venv/bin/python" <<'PY'
+# Rewrite venv scripts and activation files that embed the temporary path.
+python3 - "$TARGET/.venv/bin" "$STAGE_DIR/.venv" "$TARGET/.venv" <<'PY'
 from pathlib import Path
 import sys
 
-bin_dir, old_python, new_python = map(Path, sys.argv[1:])
-old_prefix = ("#!" + str(old_python)).encode()
-new_prefix = ("#!" + str(new_python)).encode()
+bin_dir, old_venv, new_venv = map(Path, sys.argv[1:])
+old_prefix = str(old_venv).encode()
+new_prefix = str(new_venv).encode()
 for entry in bin_dir.iterdir():
     if entry.is_symlink() or not entry.is_file():
         continue
     data = entry.read_bytes()
-    first, separator, remainder = data.partition(b"\n")
-    if first.startswith(old_prefix):
-        entry.write_bytes(new_prefix + first[len(old_prefix):] + separator + remainder)
+    updated = data.replace(old_prefix, new_prefix)
+    if updated != data:
+        entry.write_bytes(updated)
 PY
 if ! (cd "$TARGET" && "$TARGET/.venv/bin/python" -c 'import fastapi, uvicorn, backend.api.control_server, sys; assert sys.prefix == sys.argv[1]' "$TARGET/.venv"); then
     mv -T -- "$TARGET" "$STAGE_DIR"
