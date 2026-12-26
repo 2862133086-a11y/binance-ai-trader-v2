@@ -11,6 +11,18 @@
 
 这两个旧 unit 保留给后续经过单独验收的模拟阶段；本阶段不停止、不重启、不覆盖它们，也不修改现有 Caddy 配置。
 
+### 0. 从已审查提交构建独立发布目录（只构建，不安装/启动）
+
+服务器现有工作仓库可继续保留在 `/home/ubuntu/binance-ai-trader-v2`。不要把它移动到 `/opt`，不要复制旧的 `.venv`，也不要覆盖仓库中的未跟踪文件。先确认目标 `/opt/binance-ai-trader-v2` 尚不存在，再从仓库根目录执行：
+
+```bash
+sudo deploy/scripts/stage-control-api-release.sh <完整40位提交SHA>
+```
+
+脚本只从 `feat/isolated-control-api` 获取提交，并要求指定提交确实属于该分支；随后用 `git archive` 导出精确提交（不包含工作树未跟踪文件），在 `/opt` 下新建临时发布目录，重新创建独立 Python 虚拟环境、安装固定依赖、执行 `npm ci` 和前端构建，最后以同文件系统原子重命名发布到 `/opt/binance-ai-trader-v2`。发布目录由root拥有，服务账户只读。失败时只清理脚本自身创建的私有临时目录。
+
+该脚本拒绝覆盖已存在的目标目录；不会修改 `/home/ubuntu` 仓库或其现有 `.venv`，不会创建密钥、安装/启用systemd unit、启动服务、修改Caddy或防火墙，也不会启动Paper Runtime。运行前仍须人工确认指定SHA对应的PR提交和CI状态。发布目录构建成功不代表可以启动服务。
+
 ### 1. 创建专用服务用户和环境文件
 
 在服务器仓库目录（默认 `/opt/binance-ai-trader-v2`）执行。先创建专用非登录系统账户，再生成独立密钥：
