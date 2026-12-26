@@ -249,6 +249,10 @@ class PaperTradingRuntime:
                 require_unified_portfolio_ledger=True,
             )
         self.service = service
+        if isinstance(self.service, PaperTradingService):
+            # Every production runtime must fail closed unless the unified ledger
+            # is explicitly wired; injected service instances cannot bypass this.
+            self.service.require_unified_portfolio_ledger = True
         try:
             self.active_strategy = None
             if config.strategy_id is not None:
