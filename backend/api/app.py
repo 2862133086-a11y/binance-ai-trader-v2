@@ -87,7 +87,7 @@ def create_app(
             allow_origins=origins,
             allow_credentials=False,
             allow_methods=["GET", "POST"],
-            allow_headers=["Authorization", "Content-Type", "X-Operator-ID"],
+            allow_headers=["Content-Type"],
         )
 
     limiter = InMemoryTokenBucketRateLimiter(
