@@ -63,3 +63,6 @@ def test_isolated_sync_uses_pinned_public_remote_and_disables_git_hooks():
     assert '"https://github.com/2862133086-a11y/binance-ai-trader-v2.git"' in script
     assert 'git("fetch", "--no-tags", "origin", PR_REF)' not in script
     assert '"/opt/binance-altcoin-research"' in script
+    assert "if snapshot_missing:" in script
+    assert "snapshot_path.unlink(missing_ok=True)" in script
+    assert "fsync_directory(snapshot_path.parent)" in script
