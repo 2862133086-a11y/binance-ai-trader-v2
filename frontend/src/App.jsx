@@ -225,6 +225,21 @@ export default function App() {
   };
 
   useEffect(() => {
+    let active = true;
+    request("/api/v1/auth/session")
+      .then((session) => {
+        if (!active) return;
+        csrfToken = session.csrf_token;
+        setRoles(Array.isArray(session.roles) ? session.roles : []);
+        return loadDashboard();
+      })
+      .catch(() => {
+        // No valid session: leave the login form visible without exposing details.
+      });
+    return () => { active = false; };
+  }, [loadDashboard]);
+
+  useEffect(() => {
     if (!connected) return undefined;
     const controller = new AbortController();
     const timer = window.setInterval(() => {
