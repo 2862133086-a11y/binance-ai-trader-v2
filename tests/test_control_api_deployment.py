@@ -434,6 +434,10 @@ def _run_installer_with_systemctl_stubs(tmp_path, *, restart_fail=False, health_
         'UNIT_DST="/etc/systemd/system/binance-control-api.service"',
         f'UNIT_DST="{destination}"',
     )
+    installer = installer.replace(
+        'mktemp /etc/systemd/system/.binance-control-api.service.XXXXXXXX',
+        f'mktemp "{tmp_path / "systemd"}/.binance-control-api.service.XXXXXXXX"',
+    )
     # CI is unprivileged; bypass only the root precondition in this isolated harness.
     installer = installer.replace(
         'if [[ "$EUID" -ne 0 ]]; then', 'if false; then', 1,
