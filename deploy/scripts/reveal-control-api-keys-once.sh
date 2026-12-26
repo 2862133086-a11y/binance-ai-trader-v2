@@ -17,8 +17,8 @@ import shlex
 import stat
 import sys
 
-env_file = "/etc/binance-ai-trader/control-api.env"
-env_dir = "/etc/binance-ai-trader"
+env_file = "/etc/binance-ai-trader-control-api/control-api.env"
+env_dir = "/etc/binance-ai-trader-control-api"
 
 if not sys.stdin.isatty() or not sys.stdout.isatty():
     raise SystemExit("Refusing non-interactive output; run directly in a private terminal.")
