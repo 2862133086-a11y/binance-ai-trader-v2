@@ -197,3 +197,4 @@ def test_control_api_account_setup_is_noninteractive_and_refuses_identity_drift(
     assert "No application files, credentials, systemd units, or running services were changed." in script
     assert "systemctl" not in script
     assert "PAPER_API_KEYS" not in script
+    assert 'id -Gn "$USER")" == "$GROUP"' in script
