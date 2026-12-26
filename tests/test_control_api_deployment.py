@@ -194,6 +194,10 @@ def test_service_worker_never_caches_api_or_credentialed_requests():
 def test_credential_generator_is_atomic_private_and_never_prints_secrets():
     script = read("deploy/scripts/generate-control-api-keys.sh")
     assert 'ENV_FILE="/etc/binance-ai-trader-control-api/control-api.env"' in script
+    assert 'Existing credential directory must already be root:$SERVICE_GROUP mode 0750' in script
+    assert 'refusing to change its permissions' in script
+    assert 'Existing credential directory is not empty; refusing to adopt it.' in script
+    assert 'find "$ENV_DIR" -mindepth 1 -maxdepth 1 -print -quit' in script
     assert "secrets.token_hex(32)" in script
     assert "tempfile.mkstemp" in script
     assert "os.link(temporary_path, path, follow_symlinks=False)" in script
