@@ -493,7 +493,7 @@ export default function App() {
                           <td>{item.stage || "—"}</td>
                           <td>{formatNumber(item.anomaly_score, 2)}</td>
                           <td><StatusPill value={item.alert ? "alert" : item.status === "success" ? "observe_only" : "error"} /></td>
-                          <td>{item.price_change_percent == null ? "—" : `${formatNumber(item.market?.price_change_percent, 2)}%`}</td>
+                          <td>{item.market?.price_change_percent == null ? "—" : `${formatNumber(item.market.price_change_percent, 2)}%`}</td>
                           <td>{formatNumber(item.market?.last_price, 6)}</td>
                         </tr>
                       ))}
