@@ -107,6 +107,7 @@ def create_control_app(env=None):
                 parsed_origin.scheme == "https"
                 and bool(parsed_origin.netloc)
                 and parsed_origin.hostname is not None
+                and (parsed_origin.port is None or 1 <= parsed_origin.port <= 65535)
                 and parsed_origin.username is None
                 and parsed_origin.password is None
                 and parsed_origin.path == ""
