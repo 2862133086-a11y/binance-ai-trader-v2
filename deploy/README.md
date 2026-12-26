@@ -26,7 +26,9 @@ sudo bash deploy/scripts/generate-control-api-keys.sh
 
 首次交付密钥时，在确认当前终端为本人私密会话、没有启用终端录屏/会话日志后，执行一次：
 
-```bash\nsudo bash deploy/scripts/reveal-control-api-keys-once.sh\n```
+```bash
+sudo bash deploy/scripts/reveal-control-api-keys-once.sh
+```
 
 脚本要求交互式终端和明确输入 `DISPLAY ONCE`，仅允许 root 读取权限正确的凭据文件，并通过原子创建的 root-only 标记确保只显示一次；密钥只输出到当前终端，不接受重定向/管道。请直接复制到可信密码管理器，再分别粘贴到 HTTPS 控制台的只读密钥和管理员密钥输入框。不要截图、录屏、复制到聊天或保存到 shell 历史。若显示中断或密钥丢失，必须轮换，不得删除一次性标记来重放。管理员 JSON 结构示例：
 
