@@ -116,6 +116,8 @@ def test_frontend_api_requests_reject_redirects_and_remain_same_origin():
     assert 'redirect: "error"' in app
     assert 'cache: "no-store"' in app
     assert "首次使用需由服务器管理员创建" in app
+    assert "先用只读密钥登录" in app
+    assert "登录后如需人工风险控制" in app
     assert '<Panel title="控制台登录"' in app
     assert 'placeholder="粘贴只读 API 密钥"' in app
     assert '{busy ? "验证中…" : "登录"}' in app
