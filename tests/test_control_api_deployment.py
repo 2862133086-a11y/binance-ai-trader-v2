@@ -78,3 +78,18 @@ def test_rollback_only_disables_new_control_api_unit():
     assert "binance-paper-runtime.service" not in rollback
     assert "systemctl restart caddy" not in rollback.lower()
     assert "systemctl stop caddy" not in rollback.lower()
+
+
+def test_caddy_dashboard_template_serves_pwa_and_proxies_only_api():
+    caddy = read("deploy/caddy/dashboard.Caddyfile.example")
+    assert "CONTROL_API_DOMAIN" in caddy
+    assert "root * /opt/binance-ai-trader-v2/frontend/dist" in caddy
+    assert "try_files {path} /index.html" in caddy
+    assert "file_server" in caddy
+    assert "@api path /api /api/*" in caddy
+    assert "reverse_proxy 127.0.0.1:8000" in caddy
+    assert "header_up Host 127.0.0.1" in caddy
+    assert "Content-Security-Policy" in caddy
+    assert "frame-ancestors 'none'" in caddy
+    assert '@health path /healthz' in caddy
+    assert 'respond @health "Not Found" 404' in caddy
