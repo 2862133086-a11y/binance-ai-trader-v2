@@ -12,16 +12,22 @@ from datetime import datetime, timezone
 from types import MappingProxyType
 from typing import Callable
 
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from starlette.responses import JSONResponse
 
 from backend.api.rate_limit import InMemoryTokenBucketRateLimiter
+from backend.api.session_auth import SessionAuth
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.middleware.cors import CORSMiddleware
 from backend.trading.ai_review_report import generate_ai_review_report
 from backend.market_data.alert_audit_log import AlertAuditError
 from backend.market_data.cross_market_context import compare_synchronized_markets
+
+
+class LoginRequest(BaseModel):
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=1024)
 
 
 class PauseRequest(BaseModel):
@@ -56,176 +62,6 @@ class ResearchRejectRequest(BaseModel):
     reason: str = Field(min_length=1, max_length=1000)
 
 
-def normalize_key_ring(value, fallback=None, label="API_KEYS"):
-    """解析最多5把轮换密钥；新密钥与旧密钥可短期并行接受。"""
-    if value is None or (isinstance(value, str) and not value.strip()):
-        value = fallback
-    if value is None or (isinstance(value, str) and not value.strip()):
-        return ()
-    if isinstance(value, str):
-        parts = value.split(",")
-    elif isinstance(value, (list, tuple)):
-        parts = list(value)
-    else:
-        raise ValueError(f"{label}必须是逗号分隔字符串或字符串序列")
-    if not 1 <= len(parts) <= 5:
-        raise ValueError(f"{label}必须包含1到5把密钥")
-    keys = []
-    for part in parts:
-        if not isinstance(part, str):
-            raise ValueError(f"{label}中的密钥必须是字符串")
-        key = part.strip()
-        if len(key) < 24:
-            raise ValueError(f"{label}中的每把密钥必须至少24个字符")
-        keys.append(key)
-    if len(set(keys)) != len(keys):
-        raise ValueError(f"{label}不能包含重复密钥")
-    return tuple(keys)
-
-
-def _reject_duplicate_operator_json_keys(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("PAPER_ALERT_OPERATOR_KEYS不能包含重复操作员ID")
-        result[key] = value
-    return result
-
-
-def normalize_operator_keys(value):
-    """解析并验证告警操作员ID到独立Bearer密钥的映射。"""
-    if value is None or (isinstance(value, str) and not value.strip()):
-        return None
-    if isinstance(value, str):
-        try:
-            value = json.loads(value, object_pairs_hook=_reject_duplicate_operator_json_keys)
-        except json.JSONDecodeError:
-            raise ValueError("PAPER_ALERT_OPERATOR_KEYS必须是JSON对象") from None
-    if not isinstance(value, dict) or not 1 <= len(value) <= 100:
-        raise ValueError("操作员密钥映射必须包含1到100个条目")
-    normalized = {}
-    seen_secrets = set()
-    for operator_id, operator_secret in value.items():
-        if (
-            not isinstance(operator_id, str)
-            or not operator_id
-            or len(operator_id) > 64
-            or any(
-                not (char.isascii() and (char.isalnum() or char in "_.@-"))
-                for char in operator_id
-            )
-        ):
-            raise ValueError("操作员密钥映射包含无效操作员ID")
-        if not isinstance(operator_secret, str) or len(operator_secret) < 24:
-            raise ValueError("每个操作员密钥必须至少24个字符")
-        if operator_secret in seen_secrets:
-            raise ValueError("不同操作员必须使用不同密钥")
-        normalized[operator_id] = operator_secret
-        seen_secrets.add(operator_secret)
-    return normalized
-
-
-def _bearer_matches(authorization, expected):
-    if not isinstance(authorization, str) or not authorization.startswith("Bearer "):
-        return False
-    supplied = authorization[7:]
-    return bool(supplied) and hmac.compare_digest(supplied, expected)
-
-
-def _bearer_matches_any(authorization, expected_keys):
-    if not isinstance(authorization, str) or not authorization.startswith("Bearer "):
-        return False
-    supplied = authorization[7:]
-    if not supplied:
-        return False
-    matched = False
-    for expected in expected_keys:
-        matched = hmac.compare_digest(supplied, expected) | matched
-    return matched
-
-
-def create_app(
-    *,
-    service=None,
-    runtime_status_provider: Callable[[], dict] | None = None,
-    api_key=None,
-    admin_key=None,
-    api_keys=None,
-    admin_keys=None,
-    operator_keys=None,
-    admin_operator_keys=None,
-    funding_history_store=None,
-    unified_portfolio_ledger=None,
-    paper_order_state_store=None,
-    paper_account_key="paper-main",
-    alert_audit_log=None,
-    research_queue=None,
-    strategy_registry=None,
-    research_dataset_store=None,
-    equity_market_data_provider=None,
-    allowed_hosts=None,
-    cors_origins=None,
-    rate_limit_requests_per_window=120,
-    rate_limit_window_seconds=60.0,
-    rate_limit_max_clients=10_000,
-):
-    """创建注入式API；没有服务实例时，业务接口返回503而不是模拟成功。"""
-    if api_key is not None and api_keys is not None:
-        raise ValueError("api_key与api_keys不能同时设置")
-    if admin_key is not None and admin_keys is not None:
-        raise ValueError("admin_key与admin_keys不能同时设置")
-    if api_keys is not None:
-        expected_api_keys = normalize_key_ring(api_keys, label="PAPER_API_KEYS")
-    elif api_key is not None:
-        expected_api_keys = normalize_key_ring(api_key, label="PAPER_API_KEY")
-    else:
-        expected_api_keys = normalize_key_ring(
-            os.getenv("PAPER_API_KEYS"),
-            os.getenv("PAPER_API_KEY"),
-            "PAPER_API_KEYS",
-        )
-    if admin_keys is not None:
-        expected_admin_keys = normalize_key_ring(admin_keys, label="PAPER_ADMIN_KEYS")
-    elif admin_key is not None:
-        expected_admin_keys = normalize_key_ring(admin_key, label="PAPER_ADMIN_KEY")
-    else:
-        expected_admin_keys = normalize_key_ring(
-            os.getenv("PAPER_ADMIN_KEYS"),
-            os.getenv("PAPER_ADMIN_KEY"),
-            "PAPER_ADMIN_KEYS",
-        )
-    if any(
-        hmac.compare_digest(read_key, admin_secret)
-        for read_key in expected_api_keys
-        for admin_secret in expected_admin_keys
-    ):
-        raise ValueError("PAPER_API_KEYS与PAPER_ADMIN_KEYS必须使用不同密钥")
-
-    if operator_keys is not None:
-        operator_keys = normalize_operator_keys(operator_keys)
-        for operator_secret in operator_keys.values():
-            if any(hmac.compare_digest(operator_secret, key) for key in expected_api_keys):
-                raise ValueError("操作员密钥不能与PAPER_API_KEY相同（包括PAPER_API_KEYS密钥环）")
-            if any(hmac.compare_digest(operator_secret, key) for key in expected_admin_keys):
-                raise ValueError("操作员密钥不能与PAPER_ADMIN_KEY相同（包括PAPER_ADMIN_KEYS密钥环）")
-        # Snapshot credentials at app construction; caller mutation must not
-        # silently add, remove, or reassign audited operator identities.
-        operator_keys = MappingProxyType(dict(operator_keys))
-
-    if admin_operator_keys is not None:
-        admin_operator_keys = normalize_operator_keys(admin_operator_keys)
-        for operator_secret in admin_operator_keys.values():
-            if any(hmac.compare_digest(operator_secret, key) for key in expected_api_keys):
-                raise ValueError("管理员操作员密钥不能与只读API密钥复用")
-            if any(hmac.compare_digest(operator_secret, key) for key in expected_admin_keys):
-                raise ValueError("管理员操作员密钥不能与共享管理员密钥复用")
-            if operator_keys and any(
-                hmac.compare_digest(operator_secret, key)
-                for key in operator_keys.values()
-            ):
-                raise ValueError("管理员操作员密钥不能与告警操作员密钥复用")
-        admin_operator_keys = MappingProxyType(dict(admin_operator_keys))
-
     app = FastAPI(
         title="Binance AI Trader Paper API",
         version="1.0.0",
@@ -240,9 +76,9 @@ def create_app(
         app.add_middleware(
             CORSMiddleware,
             allow_origins=origins,
-            allow_credentials=False,
+            allow_credentials=True,
             allow_methods=["GET", "POST"],
-            allow_headers=["Authorization", "Content-Type", "X-Operator-ID"],
+            allow_headers=["Content-Type", "X-CSRF-Token"],
         )
 
     limiter = InMemoryTokenBucketRateLimiter(
@@ -255,35 +91,7 @@ def create_app(
     async def enforce_api_rate_limit(request, call_next):
         if request.url.path == "/healthz":
             return await call_next(request)
-        client_key = (
-            request.client.host
-            if request.client is not None and request.client.host
-            else "unknown"
-        )
-        # Reverse proxies may make every browser appear as 127.0.0.1.
-        # Give only a credential that is actually configured its own bucket;
-        # invalid/missing credentials remain grouped by peer address, so
-        # random Authorization values cannot allocate unbounded identities.
-        authorization = request.headers.get("authorization", "")
-        if authorization.startswith("Bearer "):
-            supplied = authorization[7:]
-            known_keys = (
-                *expected_api_keys,
-                *expected_admin_keys,
-                *(operator_keys or {}).values(),
-                *(admin_operator_keys or {}).values(),
-            )
-            # Compare every configured credential in constant time. This check
-            # only chooses a rate-limit bucket, but ordinary tuple membership
-            # would still expose which configured key matched by position.
-            credential_is_valid = False
-            for known_key in known_keys:
-                credential_is_valid = hmac.compare_digest(
-                    supplied, known_key,
-                ) | credential_is_valid
-            if credential_is_valid:
-                fingerprint = hashlib.sha256(supplied.encode("utf-8")).hexdigest()
-                client_key = f"credential:{fingerprint}"
+        client_key = request.client.host if request.client and request.client.host else "unknown"
         allowed, retry_after = limiter.allow(client_key)
         if not allowed:
             return JSONResponse(
@@ -291,49 +99,80 @@ def create_app(
                 content={"detail": "请求过于频繁，请稍后重试"},
                 headers={"Retry-After": str(max(1, int(retry_after + 0.999)))},
             )
+        if request.method not in {"GET", "HEAD", "OPTIONS"} and request.url.path not in {"/api/v1/auth/login"}:
+            origin = request.headers.get("origin")
+            expected_origin = f"{request.url.scheme}://{request.headers.get('host', '')}"
+            if origin and origin != expected_origin:
+                return JSONResponse(status_code=403, content={"detail": "跨站请求已拒绝"})
+            token = request.cookies.get(session_auth.cookie_name)
+            session = session_auth.get_session(token)
+            if not session or not session_auth.verify_csrf(session, request.headers.get("x-csrf-token")):
+                return JSONResponse(status_code=403, content={"detail": "CSRF校验失败"})
         return await call_next(request)
 
-    def require_read_access(
-        authorization: str | None = Header(default=None),
-    ):
-        if not expected_api_keys:
-            raise HTTPException(status_code=503, detail="PAPER_API_KEYS未配置")
-        if not _bearer_matches_any(authorization, expected_api_keys):
-            raise HTTPException(status_code=401, detail="API认证失败")
-        return True
+    def current_identity(request: Request):
+        session = session_auth.get_session(request.cookies.get(session_auth.cookie_name))
+        if session is None:
+            raise HTTPException(status_code=401, detail="请先登录")
+        return session[0]
 
-    def require_admin_access(
-        authorization: str | None = Header(default=None),
-    ):
-        if admin_operator_keys:
-            matched_operator = None
-            for operator_id, operator_secret in admin_operator_keys.items():
-                if _bearer_matches(authorization, operator_secret):
-                    matched_operator = operator_id
-            if matched_operator is None:
-                raise HTTPException(status_code=401, detail="管理员操作员认证失败")
-            return matched_operator
-        if not expected_admin_keys:
-            raise HTTPException(status_code=503, detail="PAPER_ADMIN_KEYS未配置")
-        if not _bearer_matches_any(authorization, expected_admin_keys):
-            raise HTTPException(status_code=401, detail="管理员认证失败")
-        # Legacy shared admin credentials cannot prove an individual identity.
-        # Never trust a caller-supplied X-Operator-ID for audit attribution.
-        return "admin"
+    def require_read_access(identity=Depends(current_identity)):
+        if "reader" not in identity.roles and not {"operator", "admin", "alert_operator", "research_admin"}.intersection(identity.roles):
+            raise HTTPException(status_code=403, detail="当前账户没有只读访问权限")
+        return identity
 
-    def require_alert_operator(
-        authorization: str | None = Header(default=None),
-    ):
-        if not operator_keys:
-            raise HTTPException(status_code=503, detail="告警操作员凭据未配置")
-        matched_operator = None
-        # 遍历完整映射，避免因匹配项位置不同而暴露操作员密钥顺序。
-        for operator_id, operator_secret in operator_keys.items():
-            if _bearer_matches(authorization, operator_secret):
-                matched_operator = operator_id
-        if matched_operator is not None:
-            return matched_operator
-        raise HTTPException(status_code=401, detail="操作员认证失败")
+    def require_admin_access(identity=Depends(current_identity)):
+        if "admin" not in identity.roles and "operator" not in identity.roles:
+            raise HTTPException(status_code=403, detail="需要模拟交易管理员权限")
+        return identity.operator_id
+
+    def require_alert_operator(identity=Depends(current_identity)):
+        if "alert_operator" not in identity.roles and "admin" not in identity.roles:
+            raise HTTPException(status_code=403, detail="需要告警操作员权限")
+        return identity.operator_id
+
+    def require_named_admin_operator(identity=Depends(current_identity)):
+        if "research_admin" not in identity.roles and "admin" not in identity.roles:
+            raise HTTPException(status_code=403, detail="需要具名研究审批管理员权限")
+        return identity.operator_id
+
+    @app.post("/api/v1/auth/login")
+    def login(payload: LoginRequest, response):
+        identity = session_auth.authenticate(payload.username, payload.password)
+        if identity is None:
+            raise HTTPException(status_code=401, detail="用户名或密码错误")
+        token, csrf_token = session_auth.create_session(identity)
+        response.set_cookie(
+            key=session_auth.cookie_name,
+            value=token,
+            max_age=session_auth.session_ttl_seconds,
+            httponly=True,
+            secure=True,
+            samesite="strict",
+            path="/",
+        )
+        return {"authenticated": True, "username": identity.username,
+                "roles": sorted(identity.roles), "csrf_token": csrf_token}
+
+    @app.get("/api/v1/auth/session")
+    def auth_session(request: Request):
+        session = session_auth.get_session(request.cookies.get(session_auth.cookie_name))
+        if session is None:
+            raise HTTPException(status_code=401, detail="请先登录")
+        identity, csrf_hash, expires_at = session
+        # CSRF token is intentionally not recoverable from its stored digest.
+        # The browser retains it in memory after login; page reload requires re-login.
+        return {"authenticated": True, "username": identity.username,
+                "roles": sorted(identity.roles), "expires_at": expires_at}
+
+    @app.post("/api/v1/auth/logout")
+    def logout(request: Request, response):
+        session_auth.revoke_session(request.cookies.get(session_auth.cookie_name))
+        response.delete_cookie(
+            key=session_auth.cookie_name, path="/", secure=True,
+            httponly=True, samesite="strict",
+        )
+        return {"authenticated": False}
 
     def require_service():
         if service is None:
