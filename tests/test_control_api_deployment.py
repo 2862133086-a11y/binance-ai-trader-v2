@@ -93,6 +93,8 @@ def test_release_staging_is_exact_commit_atomic_and_does_not_touch_live_services
     assert 'RELEASE_SHA="$1"' in script
     assert 'archive --format=tar "$RELEASE_SHA"' in script
     assert 'merge-base --is-ancestor "$RELEASE_SHA" FETCH_HEAD' in script
+    assert 'find "$STAGE_DIR" -type l -print -quit' in script
+    assert "source archive contains symlinks" in script
     assert 'mktemp -d /opt/.binance-ai-trader-v2.stage.' in script
     assert 'mv -T -- "$STAGE_DIR" "$TARGET"' in script
     assert 'python3 -m venv "$STAGE_DIR/.venv"' in script
