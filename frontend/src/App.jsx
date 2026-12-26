@@ -2,17 +2,19 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { translateStatus } from "./i18n/zh-CN.js";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || "";
+let csrfToken = "";
 
-async function request(path, token, options = {}) {
+async function request(path, options = {}) {
   const apiUrl = new URL(`${API_BASE}${path}`, window.location.origin);
   if (apiUrl.origin !== window.location.origin) {
     throw new Error("API 地址必须与控制台同源");
   }
   const response = await fetch(`${apiUrl.pathname}${apiUrl.search}`, {
     ...options,
+    credentials: "same-origin",
     headers: {
       ...(options.body ? { "Content-Type": "application/json" } : {}),
-      Authorization: `Bearer ${token}`,
+      ...(options.method && options.method !== "GET" ? { "X-CSRF-Token": csrfToken } : {}),
       ...(options.headers || {}),
     },
     cache: "no-store",
@@ -132,8 +134,9 @@ function Panel({ title, action, children, className = "" }) {
 }
 
 export default function App() {
-  const [readKey, setReadKey] = useState("");
-  const [adminKey, setAdminKey] = useState("");
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [roles, setRoles] = useState([]);
   const [connected, setConnected] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -156,7 +159,7 @@ export default function App() {
   const [researchLoading, setResearchLoading] = useState(false);
   const [researchBusyJob, setResearchBusyJob] = useState("");
 
-  const loadDashboard = useCallback(async (token, signal) => {
+  const loadDashboard = useCallback(async (signal) => {
     const headers = signal ? { signal } : {};
     const optional = (promise) => promise
       .then((data) => ({ data }))
@@ -171,14 +174,14 @@ export default function App() {
       equityResult,
       crossMarketResult,
     ] = await Promise.all([
-      optional(request("/api/v1/runtime/status", token, headers)),
-      optional(request("/api/v1/paper/account", token, headers)),
-      optional(request("/api/v1/market-data/health", token, headers)),
-      optional(request("/api/v1/paper/orders", token, headers)),
-      optional(request("/api/v1/paper/review", token, headers)),
-      optional(request("/api/v1/funding-arbitrage/opportunities?lookback_days=30&limit=50", token, headers)),
-      optional(request("/api/v1/equities/quotes", token, headers)),
-      optional(request("/api/v1/market-data/cross-market-context?crypto_symbol=BTCUSDT&equity_symbol=SPY&interval=5m&limit=60", token, headers)),
+      optional(request("/api/v1/runtime/status", headers)),
+      optional(request("/api/v1/paper/account", headers)),
+      optional(request("/api/v1/market-data/health", headers)),
+      optional(request("/api/v1/paper/orders", headers)),
+      optional(request("/api/v1/paper/review", headers)),
+      optional(request("/api/v1/funding-arbitrage/opportunities?lookback_days=30&limit=50", headers)),
+      optional(request("/api/v1/equities/quotes", headers)),
+      optional(request("/api/v1/market-data/cross-market-context?crypto_symbol=BTCUSDT&equity_symbol=SPY&interval=5m&limit=60", headers)),
     ]);
     // Runtime status is the authentication/control-plane check. Business data
     // may correctly return 503 while the paper runtime is intentionally offline.
@@ -201,11 +204,18 @@ export default function App() {
 
   const connect = async (event) => {
     event.preventDefault();
-    if (!readKey.trim()) return;
+    if (!username.trim() || !password) return;
     setBusy(true);
     setError("");
     try {
-      await loadDashboard(readKey.trim());
+      const login = await request("/api/v1/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ username: username.trim(), password }),
+      });
+      csrfToken = login.csrf_token;
+      setRoles(Array.isArray(login.roles) ? login.roles : []);
+      setPassword("");
+      await loadDashboard();
     } catch (cause) {
       setConnected(false);
       setError(cause.message || "连接失败");
@@ -215,10 +225,10 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (!connected || !readKey) return undefined;
+    if (!connected) return undefined;
     const controller = new AbortController();
     const timer = window.setInterval(() => {
-      loadDashboard(readKey, controller.signal).catch((cause) => {
+      loadDashboard(controller.signal).catch((cause) => {
         if (cause.name !== "AbortError") setError(cause.message || "刷新失败");
       });
     }, 15_000);
@@ -226,7 +236,7 @@ export default function App() {
       window.clearInterval(timer);
       controller.abort();
     };
-  }, [connected, readKey, loadDashboard]);
+  }, [connected, loadDashboard]);
 
   const accountPosition = account?.position;
   const scanResults = Array.isArray(runtime?.results) ? runtime.results : [];
@@ -262,7 +272,7 @@ export default function App() {
           ...(body ? { body: JSON.stringify(body) } : {}),
         },
       );
-      await loadDashboard(readKey);
+      await loadDashboard();
       if (action === "pause") {
         setNotice("已暂停新开仓");
       } else if (action === "resume") {
