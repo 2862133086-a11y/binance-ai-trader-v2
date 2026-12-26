@@ -878,3 +878,39 @@ def test_admin_api_fails_closed_when_reconciliation_dependencies_are_missing():
         "/api/v1/paper/ledger/reconciliation", headers=auth(ADMIN_KEY),
     )
     assert response.status_code == 503
+
+
+
+def test_runtime_status_is_available_without_a_trading_service():
+    client = TestClient(create_app(
+        service=None,
+        runtime_status_provider=lambda: {
+            "status": "disconnected",
+            "mode": "paper_only",
+            "runtime_connected": False,
+            "reason": "runtime_not_started",
+        },
+        api_keys=[READ_KEY],
+        admin_keys=[ADMIN_KEY],
+    ))
+
+    status = client.get("/api/v1/runtime/status", headers=auth(READ_KEY))
+    assert status.status_code == 200
+    assert status.json()["status"] == "disconnected"
+    assert status.json()["runtime_connected"] is False
+    assert client.get("/api/v1/runtime/status").status_code == 401
+    assert client.get(
+        "/api/v1/paper/account", headers=auth(READ_KEY),
+    ).status_code == 503
+
+
+def test_runtime_status_without_provider_reports_disconnected_when_service_missing():
+    client = TestClient(create_app(
+        service=None,
+        api_keys=[READ_KEY],
+        admin_keys=[ADMIN_KEY],
+    ))
+    response = client.get("/api/v1/runtime/status", headers=auth(READ_KEY))
+    assert response.status_code == 200
+    assert response.json()["status"] == "disconnected"
+    assert response.json()["runtime_connected"] is False
