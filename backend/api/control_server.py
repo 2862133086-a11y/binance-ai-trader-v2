@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import os
+from urllib.parse import urlsplit
 
 import uvicorn
 
@@ -99,6 +100,27 @@ def create_control_app(env=None):
         for origin in env.get("API_CORS_ORIGINS", "").split(",")
         if origin.strip()
     ]
+    for origin in cors_origins:
+        try:
+            parsed_origin = urlsplit(origin)
+            valid_origin = (
+                parsed_origin.scheme == "https"
+                and bool(parsed_origin.netloc)
+                and parsed_origin.hostname is not None
+                and parsed_origin.username is None
+                and parsed_origin.password is None
+                and parsed_origin.path == ""
+                and parsed_origin.query == ""
+                and parsed_origin.fragment == ""
+                and "*" not in origin
+                and origin == f"https://{parsed_origin.netloc}"
+            )
+        except ValueError:
+            valid_origin = False
+        if not valid_origin:
+            raise ValueError(
+                "API_CORS_ORIGINS只允许精确的HTTPS源，不允许通配符、路径或凭据"
+            )
 
     app = create_app(
         service=None,
