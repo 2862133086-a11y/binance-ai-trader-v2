@@ -88,7 +88,7 @@ def test_stream_plan_uses_separate_routed_market_and_public_endpoints():
     assert plan["trading_authorized"] is False
 
 
-def test_stream_plan_rejects_empty_or_non_usdt_symbols():
+def test_stream_plan_rejects_empty_or_unsupported_settlement_symbols():
     for symbols in ([], ["BTCUSD"], ["nvdausdt"], ["NVDAUSDT", ""]):
         with pytest.raises(ValueError):
             build_tradfi_stream_plan(symbols)
@@ -304,7 +304,6 @@ def test_runtime_records_event_to_receive_latency_for_accepted_events():
 def test_usdc_settled_equity_symbol_is_supported_by_read_only_stream_plan():
     plan = build_tradfi_stream_plan(["NVDAUSDC"])
     assert plan["symbols"] == ["NVDAUSDC"]
-    assert "nvd ausdc" not in plan["market"]["streams"]
     assert "nvdausdc@markPrice@1s" in plan["market"]["streams"]
     assert "nvdausdc@bookTicker" in plan["public"]["streams"]
     assert plan["authenticated"] is False
