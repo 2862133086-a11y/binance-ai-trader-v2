@@ -348,7 +348,8 @@ def test_equity_perpetuals_can_use_up_to_5x_only_with_all_gates_and_shared_limit
         max_equity_stop_risk_fraction=0.02,
     )
     assert limits.max_crypto_leverage == 3.0
-    assert limits.max_equity_leverage == 5.0
+    assert limits.max_equity_leverage == 3.0
+    assert limits.max_equity_perp_leverage == 5.0
     result = UnifiedPortfolioRiskManager(limits).evaluate(
         [position(
             "us_equity_perp", "NVDAUSDT", quote_currency="USDT",
@@ -364,8 +365,8 @@ def test_equity_perpetuals_can_use_up_to_5x_only_with_all_gates_and_shared_limit
 
 
 def test_equity_perpetuals_above_5x_hard_cap_are_rejected():
-    with pytest.raises(ValueError, match="max_equity_leverage"):
-        UnifiedPortfolioRiskLimits(max_equity_leverage=5.01)
+    with pytest.raises(ValueError, match="max_equity_perp_leverage"):
+        UnifiedPortfolioRiskLimits(max_equity_perp_leverage=5.01)
 
 
 def test_equity_4x_is_blocked_when_any_required_market_risk_gate_is_missing():
@@ -379,4 +380,19 @@ def test_equity_4x_is_blocked_when_any_required_market_risk_gate_is_missing():
         account_equity=100, available_buying_power_base=100,
     )
     assert "equity_leverage_gates_incomplete:us_equity_perp:NVDAUSDT" in result["breaches"]
+    assert result["allowed"] is False
+
+
+
+def test_non_perpetual_equity_leverage_remains_capped_at_3x():
+    result = UnifiedPortfolioRiskManager().evaluate(
+        [position(
+            "us_equity", "SPY", notional_base=80, margin_required_base=20,
+            stop_risk_base=0.5, gap_stress_loss_base=0.5,
+            margin_model_ready=True, gap_stress_tested=True,
+            liquidity_ok=True, margin_coverage_ok=True,
+        )],
+        account_equity=100, available_buying_power_base=100,
+    )
+    assert "equity_leverage_limit:us_equity:SPY" in result["breaches"]
     assert result["allowed"] is False
