@@ -229,3 +229,36 @@ sudo systemctl status binance-ai-research.timer
 - 任何故障恢复都先核对订单意图、成交事件、账户余额、持仓和费用；未知状态不自动补单、不推断成交。
  
 **上线阻断项**：当前仍未完成真实主机systemd验证、网络与磁盘故障注入、备份恢复演练、完整统一账本接入、全策略成交原子性和真实两年历史数据验证。以上任一关键项未通过时，只能保持行情观察或受限模拟，不得宣布生产安全验收完成。
+
+
+## 山寨币异动监控（只读研究服务）
+
+`binance-altcoin-research.service`每5分钟扫描最多20个流动性达标的USDT永续合约，使用已收盘的5分钟K线生成研究预警；默认24小时成交额门槛为5,000,000 USDT。它只访问公开行情，不读取账户、不使用API Key、不创建模拟订单或真实订单。每轮结果写入独立JSONL日志，单文件上限50 MiB并保留3份轮转备份。
+
+服务使用独立非登录账户`binance-altcoin-research`，仅可写入`/var/lib/binance-altcoin-research`。systemd限制CPU为35%、内存为384 MiB，并启用严格文件系统保护。安装脚本不会更新或覆盖`/opt/binance-ai-trader-v2`中的应用代码；部署目录必须先更新到包含监控模块的已审核版本。
+
+在正式部署目录代码已更新、虚拟环境可正常导入监控模块后，从仓库运行：
+
+```bash
+sudo bash deploy/install_altcoin_research_service.sh
+```
+
+检查日志：
+
+```bash
+sudo journalctl -u binance-altcoin-research.service -n 80 --no-pager
+```
+
+查看数据：
+
+```bash
+sudo ls -lh /var/lib/binance-altcoin-research/
+```
+
+停止服务：
+
+```bash
+sudo systemctl disable --now binance-altcoin-research.service
+```
+
+不要为该服务添加交易所密钥、AI密钥、模拟账户数据库访问权限或公网API入口。
