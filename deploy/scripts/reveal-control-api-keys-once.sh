@@ -9,6 +9,7 @@ fi
 python3 - <<'PY'
 import datetime
 import grp
+import hashlib
 import json
 import os
 import re
@@ -18,7 +19,6 @@ import sys
 
 env_file = "/etc/binance-ai-trader/control-api.env"
 env_dir = "/etc/binance-ai-trader"
-marker = "/etc/binance-ai-trader/control-api.keys-shown"
 
 if not sys.stdin.isatty() or not sys.stdout.isatty():
     raise SystemExit("Refusing non-interactive output; run directly in a private terminal.")
@@ -33,9 +33,6 @@ if os.path.islink(env_file) or not os.path.isfile(env_file):
 file_stat = os.stat(env_file, follow_symlinks=False)
 if (file_stat.st_uid, file_stat.st_gid, stat.S_IMODE(file_stat.st_mode)) != (0, gid, 0o640):
     raise SystemExit("Credential file must be root:binance-control-api mode 0640.")
-if os.path.lexists(marker):
-    raise SystemExit("Credentials have already been displayed once. Rotate them if they were lost.")
-
 values = {}
 with open(env_file, encoding="utf-8") as stream:
     for number, raw in enumerate(stream, 1):
@@ -65,6 +62,11 @@ if not isinstance(admin_key, str) or not re.fullmatch(r"[0-9a-f]{64}", admin_key
     raise SystemExit("Named administrator key is invalid.")
 if read_keys[0] == admin_key:
     raise SystemExit("Read-only and administrator keys must be different.")
+
+fingerprint = hashlib.sha256((read_keys[0] + "\\0" + admin_key).encode("utf-8")).hexdigest()
+marker = os.path.join(env_dir, f"control-api.keys-shown.{fingerprint}")
+if os.path.lexists(marker):
+    raise SystemExit("This credential pair has already been displayed once. Rotate it if it was lost.")
 
 confirmation = input("This displays both secrets once on this terminal. Type DISPLAY ONCE to continue: ")
 if confirmation != "DISPLAY ONCE":
