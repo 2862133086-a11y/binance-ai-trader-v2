@@ -4,6 +4,7 @@ set -euo pipefail
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 ENV_FILE="${CONTROL_API_ENV_FILE:-/etc/binance-ai-trader/control-api.env}"
 UNIT_FILE="$APP_DIR/deploy/systemd/binance-control-api.service"
+UNIT_DST="/etc/systemd/system/binance-control-api.service"
 PORT="8000"
 
 if [[ "$EUID" -ne 0 ]]; then
@@ -11,6 +12,15 @@ if [[ "$EUID" -ne 0 ]]; then
     exit 1
 fi
 [[ "$APP_DIR" == "/opt/binance-ai-trader-v2" ]] || { echo "Repository must be installed at /opt/binance-ai-trader-v2 to match the systemd unit." >&2; exit 1; }
+if [[ -e "$UNIT_DST" || -L "$UNIT_DST" ]]; then
+    echo "A systemd unit already exists at $UNIT_DST; refusing to overwrite or adopt it." >&2
+    exit 1
+fi
+UNIT_LOAD_STATE="$(systemctl show --property=LoadState --value binance-control-api.service 2>/dev/null || true)"
+if [[ -n "$UNIT_LOAD_STATE" && "$UNIT_LOAD_STATE" != "not-found" ]]; then
+    echo "A binance-control-api.service unit is already installed (LoadState=$UNIT_LOAD_STATE); refusing to replace it." >&2
+    exit 1
+fi
 id binance-control-api >/dev/null 2>&1 || { echo "Missing system user binance-control-api." >&2; exit 1; }
 [[ -x "$APP_DIR/.venv/bin/python" ]] || { echo "Missing project virtualenv Python." >&2; exit 1; }
 command -v runuser >/dev/null 2>&1 || { echo "Missing runuser for service-account preflight." >&2; exit 1; }
