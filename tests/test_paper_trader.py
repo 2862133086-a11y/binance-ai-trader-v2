@@ -818,13 +818,14 @@ def test_paper_trader_restores_open_position_and_balance(tmp_path):
     assert reloaded.balance == pytest.approx(restored.balance)
 
 
-def test_paper_trader_persists_account_risk_halt(tmp_path):
+def test_paper_trader_persists_diagnostics_without_loss_halt(tmp_path):
     state_file = tmp_path / "paper_account.json"
     trader = PaperTrader(
         initial_balance=200,
         fee_rate=0,
         slippage_rate=0,
         max_consecutive_losses=2,
+        cooldown_seconds=0,
         state_file=state_file,
     )
 
@@ -846,14 +847,16 @@ def test_paper_trader_persists_account_risk_halt(tmp_path):
         state_file=state_file,
     )
 
-    with pytest.raises(ValueError, match="连续亏损"):
-        restored.open_position(
-            symbol="BTCUSDT",
-            side="long",
-            quantity=0.1,
-            entry_price=100,
-            stop_loss=95,
-        )
+    position = restored.open_position(
+        symbol="BTCUSDT",
+        side="long",
+        quantity=0.1,
+        entry_price=100,
+        stop_loss=95,
+    )
+    assert position is not None
+    assert restored.account_risk_manager.consecutive_losses == 2
+    assert restored.account_risk_manager.daily_halted is False
 
 
 def test_paper_trader_rejects_corrupted_state_file(tmp_path):
@@ -1674,7 +1677,7 @@ def test_paper_trader_daily_risk_uses_liquidation_equity_not_only_closed_trades(
     assert closed["daily_net_pnl"] == pytest.approx(trader.balance - 200)
 
 
-def test_unrealized_daily_risk_halt_is_persisted_before_process_restart(tmp_path):
+def test_unrealized_daily_loss_is_tracked_without_paper_halt_after_restart(tmp_path):
     store = PaperOrderStateStore(str(tmp_path / "daily-risk.sqlite3"))
     trader = PaperTrader(
         initial_balance=200,
@@ -1696,7 +1699,7 @@ def test_unrealized_daily_risk_halt_is_persisted_before_process_restart(tmp_path
     saved = store.load_account_snapshot("paper-main")
     assert saved is not None
     risk = saved["state"]["account_risk"]
-    assert risk["daily_halted"] is True
+    assert risk["daily_halted"] is False
     assert risk["daily_net_pnl"] <= -0.2
     assert risk["equity_tracking_enabled"] is True
 
@@ -1708,10 +1711,10 @@ def test_unrealized_daily_risk_halt_is_persisted_before_process_restart(tmp_path
         state_store=store,
     )
     assert restored.position is not None
-    assert restored.account_risk_manager.daily_halted is True
+    assert restored.account_risk_manager.daily_halted is False
     assert restored.account_risk_manager.can_open(
         restored.balance,
-    )["allowed"] is False
+    )["allowed"] is True
 
 
 def test_trend_pyramid_requires_profit_confirmation_small_size_and_tighter_stop():
