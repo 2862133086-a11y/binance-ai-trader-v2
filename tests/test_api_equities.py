@@ -5,9 +5,6 @@ import time
 from backend.api.app import create_app
 
 
-READ_KEY = "read-only-test-key-that-is-long-enough"
-
-
 class FakeEquityProvider:
     def get_latest_quotes(self, symbols):
         return {
@@ -21,17 +18,10 @@ class FakeEquityProvider:
         }
 
 
-def test_equity_quotes_endpoint_requires_read_auth_and_returns_only_market_data():
-    app = create_app(
-        api_keys=[READ_KEY],
-        equity_market_data_provider=FakeEquityProvider(),
-    )
+def test_equity_quotes_endpoint_is_available_without_api_key_and_returns_only_market_data():
+    app = create_app(equity_market_data_provider=FakeEquityProvider())
     client = TestClient(app)
-    assert client.get("/api/v1/equities/quotes").status_code == 401
-    response = client.get(
-        "/api/v1/equities/quotes?symbols=SPY,QQQ",
-        headers={"Authorization": f"Bearer {READ_KEY}"},
-    )
+    response = client.get("/api/v1/equities/quotes?symbols=SPY,QQQ")
     assert response.status_code == 200
     payload = response.json()
     assert payload["asset_class"] == "us_equity"
@@ -40,24 +30,16 @@ def test_equity_quotes_endpoint_requires_read_auth_and_returns_only_market_data(
 
 
 def test_equity_quotes_endpoint_fails_closed_without_provider():
-    client = TestClient(create_app(api_keys=[READ_KEY]))
-    response = client.get(
-        "/api/v1/equities/quotes",
-        headers={"Authorization": f"Bearer {READ_KEY}"},
-    )
+    client = TestClient(create_app())
+    response = client.get("/api/v1/equities/quotes")
     assert response.status_code == 503
 
 
 def test_equity_quotes_endpoint_rejects_duplicate_or_too_many_symbols():
-    client = TestClient(create_app(
-        api_keys=[READ_KEY],
-        equity_market_data_provider=FakeEquityProvider(),
-    ))
-    headers = {"Authorization": f"Bearer {READ_KEY}"}
-    assert client.get("/api/v1/equities/quotes?symbols=SPY,SPY", headers=headers).status_code == 422
+    client = TestClient(create_app(equity_market_data_provider=FakeEquityProvider()))
+    assert client.get("/api/v1/equities/quotes?symbols=SPY,SPY").status_code == 422
     assert client.get(
         "/api/v1/equities/quotes?symbols=" + ",".join(["AAPL"] * 31),
-        headers=headers,
     ).status_code == 422
 
 
@@ -87,12 +69,11 @@ def test_cross_market_context_uses_only_exactly_aligned_closed_bars():
     ))
     provider = FakeCrossMarketEquityProvider(equity_rows)
     client = TestClient(create_app(
-        service=service, api_keys=[READ_KEY],
+        service=service,
         equity_market_data_provider=provider,
     ))
     response = client.get(
         "/api/v1/market-data/cross-market-context?crypto_symbol=BTCUSDT&equity_symbol=SPY&interval=5m&limit=60",
-        headers={"Authorization": f"Bearer {READ_KEY}"},
     )
     assert response.status_code == 200
     payload = response.json()
@@ -105,10 +86,8 @@ def test_cross_market_context_uses_only_exactly_aligned_closed_bars():
 def test_cross_market_context_fails_closed_without_equity_provider():
     client = TestClient(create_app(
         service=SimpleNamespace(kline_provider=SimpleNamespace()),
-        api_keys=[READ_KEY],
     ))
     response = client.get(
         "/api/v1/market-data/cross-market-context",
-        headers={"Authorization": f"Bearer {READ_KEY}"},
     )
     assert response.status_code == 503

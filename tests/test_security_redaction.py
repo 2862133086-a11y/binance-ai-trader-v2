@@ -95,3 +95,34 @@ def _secret_exception():
         raise RuntimeError("request failed with api_secret=exception-secret")
     except RuntimeError:
         return __import__("sys").exc_info()
+
+
+def test_redacts_additional_common_credential_variants():
+    from backend.security.redaction import redact_sensitive_data
+
+    payload = {
+        "client_secret": "client-secret-value",
+        "id_token": "identity-token-value",
+        "session_id": "session-value",
+        "access_key": "access-key-value",
+        "secret_key": "secret-key-value",
+        "passphrase": "passphrase-value",
+        "jwt": "jwt-value",
+        "x_api_key": "header-api-key-value",
+    }
+    redacted = redact_sensitive_data(payload)
+    assert all(value == "[REDACTED]" for value in redacted.values())
+
+    message = (
+        "client_secret=client-secret-value "
+        "id_token: identity-token-value "
+        "X-API-Key: header-api-key-value"
+    )
+    safe_message = redact_sensitive_data(message)
+    for secret in (
+        "client-secret-value",
+        "identity-token-value",
+        "header-api-key-value",
+    ):
+        assert secret not in safe_message
+    assert safe_message.count("[REDACTED]") == 3

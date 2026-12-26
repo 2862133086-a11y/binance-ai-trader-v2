@@ -3,15 +3,20 @@ import { translateStatus } from "./i18n/zh-CN.js";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || "";
 
-async function request(path, token, options = {}) {
-  const response = await fetch(`${API_BASE}${path}`, {
+async function request(path, options = {}) {
+  const apiUrl = new URL(`${API_BASE}${path}`, window.location.origin);
+  if (apiUrl.origin !== window.location.origin) {
+    throw new Error("API 地址必须与控制台同源");
+  }
+  const response = await fetch(`${apiUrl.pathname}${apiUrl.search}`, {
     ...options,
     headers: {
       ...(options.body ? { "Content-Type": "application/json" } : {}),
-      Authorization: `Bearer ${token}`,
+
       ...(options.headers || {}),
     },
     cache: "no-store",
+    redirect: "error",
   });
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
@@ -127,10 +132,8 @@ function Panel({ title, action, children, className = "" }) {
 }
 
 export default function App() {
-  const [readKey, setReadKey] = useState("");
-  const [adminKey, setAdminKey] = useState("");
-  const [operatorId, setOperatorId] = useState("");
-  const [connected, setConnected] = useState(false);
+
+  const [connected, setConnected] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -152,30 +155,37 @@ export default function App() {
   const [researchLoading, setResearchLoading] = useState(false);
   const [researchBusyJob, setResearchBusyJob] = useState("");
 
-  const loadDashboard = useCallback(async (token, signal) => {
+  const loadDashboard = useCallback(async (signal) => {
     const headers = signal ? { signal } : {};
-    const [runtimeData, accountData, healthData, orderData, reviewResult, fundingResult, equityResult, crossMarketResult] = await Promise.all([
-      request("/api/v1/runtime/status", token, headers),
-      request("/api/v1/paper/account", token, headers),
-      request("/api/v1/market-data/health", token, headers),
-      request("/api/v1/paper/orders", token, headers),
-      request("/api/v1/paper/review", token, headers)
-        .then((data) => ({ data }))
-        .catch((error) => ({ error })),
-      request("/api/v1/funding-arbitrage/opportunities?lookback_days=30&limit=50", token, headers)
-        .then((data) => ({ data }))
-        .catch((error) => ({ error })),
-      request("/api/v1/equities/quotes", token, headers)
-        .then((data) => ({ data }))
-        .catch((error) => ({ error })),
-      request("/api/v1/market-data/cross-market-context?crypto_symbol=BTCUSDT&equity_symbol=SPY&interval=5m&limit=60", token, headers)
-        .then((data) => ({ data }))
-        .catch((error) => ({ error })),
+    const optional = (promise) => promise
+      .then((data) => ({ data }))
+      .catch((error) => ({ error }));
+    const [
+      runtimeResult,
+      accountResult,
+      healthResult,
+      orderResult,
+      reviewResult,
+      fundingResult,
+      equityResult,
+      crossMarketResult,
+    ] = await Promise.all([
+      optional(request("/api/v1/runtime/status", headers)),
+      optional(request("/api/v1/paper/account", headers)),
+      optional(request("/api/v1/market-data/health", headers)),
+      optional(request("/api/v1/paper/orders", headers)),
+      optional(request("/api/v1/paper/review", headers)),
+      optional(request("/api/v1/funding-arbitrage/opportunities?lookback_days=30&limit=50", headers)),
+      optional(request("/api/v1/equities/quotes", headers)),
+      optional(request("/api/v1/market-data/cross-market-context?crypto_symbol=BTCUSDT&equity_symbol=SPY&interval=5m&limit=60", headers)),
     ]);
-    setRuntime(runtimeData);
-    setAccount(accountData);
-    setHealth(healthData);
-    setOrders(Array.isArray(orderData.orders) ? orderData.orders.slice(-50).reverse() : []);
+    // Runtime status is the authentication/control-plane check. Business data
+    // may correctly return 503 while the paper runtime is intentionally offline.
+    if (runtimeResult.error) throw runtimeResult.error;
+    setRuntime(runtimeResult.data);
+    setAccount(accountResult.data || null);
+    setHealth(healthResult.data || null);
+    setOrders(Array.isArray(orderResult.data?.orders) ? orderResult.data.orders.slice(-50).reverse() : []);
     setReview(reviewResult.data || null);
     setReviewError(reviewResult.error?.message || "");
     setFundingOpportunities(fundingResult.data?.opportunities || []);
@@ -188,34 +198,18 @@ export default function App() {
     setError("");
   }, []);
 
-  const connect = async (event) => {
-    event.preventDefault();
-    if (!readKey.trim()) return;
-    setBusy(true);
-    setError("");
-    try {
-      await loadDashboard(readKey.trim());
-    } catch (cause) {
-      setConnected(false);
-      setError(cause.message || "连接失败");
-    } finally {
-      setBusy(false);
-    }
-  };
-
   useEffect(() => {
-    if (!connected || !readKey) return undefined;
     const controller = new AbortController();
-    const timer = window.setInterval(() => {
-      loadDashboard(readKey, controller.signal).catch((cause) => {
-        if (cause.name !== "AbortError") setError(cause.message || "刷新失败");
-      });
-    }, 15_000);
+    const refresh = () => loadDashboard(controller.signal).catch((cause) => {
+      if (cause.name !== "AbortError") setError(cause.message || "刷新失败");
+    });
+    refresh();
+    const timer = window.setInterval(refresh, 15_000);
     return () => {
       window.clearInterval(timer);
       controller.abort();
     };
-  }, [connected, readKey, loadDashboard]);
+  }, [loadDashboard]);
 
   const accountPosition = account?.position;
   const scanResults = Array.isArray(runtime?.results) ? runtime.results : [];
@@ -225,63 +219,36 @@ export default function App() {
   );
 
   const adminAction = async (action) => {
-    if (action === "emergency-close" && !window.confirm(
-      "确认使用最新有效公开行情，对当前持仓执行模拟紧急平仓？此操作不可撤销。",
-    )) {
-      return;
-    }
-    if (!adminKey.trim() || !operatorId.trim()) {
-      setError("需要管理员密钥和操作员标识");
-      return;
-    }
+    const labels = { pause: "暂停新开仓", resume: "恢复新开仓", "emergency-close": "模拟紧急平仓" };
+    const confirmed = window.confirm(`确认执行：${labels[action]}？此操作仅作用于模拟账户。`);
+    if (!confirmed) return;
     setBusy(true);
     setError("");
     setNotice("");
     try {
-      const body = action === "pause"
-        ? { reason: "dashboard manual pause" }
-        : action === "emergency-close"
-          ? { reason: "dashboard emergency close" }
-          : null;
-      const result = await request(
-        `/api/v1/paper/${action}`,
-        adminKey.trim(),
-        {
-          method: "POST",
-          headers: { "X-Operator-ID": operatorId.trim() },
-          ...(body ? { body: JSON.stringify(body) } : {}),
-        },
-      );
-      await loadDashboard(readKey);
       if (action === "pause") {
-        setNotice("已暂停新开仓");
+        await request("/api/v1/paper/pause", { method: "POST", body: JSON.stringify({ reason: "owner console action" }) });
       } else if (action === "resume") {
-        setNotice("已恢复新开仓");
-      } else if (result.status === "closed") {
-        setNotice("模拟紧急平仓已完成");
-      } else {
-        setError(result.reason || "模拟紧急平仓未能安全完成，请人工核对");
+        await request("/api/v1/paper/resume", { method: "POST" });
+      } else if (action === "emergency-close") {
+        await request("/api/v1/paper/emergency-close", { method: "POST", body: JSON.stringify({ reason: "owner console action" }) });
       }
-      return result;
+      setNotice(`${labels[action]}已提交。`);
+      await loadDashboard();
     } catch (cause) {
-      setError(cause.message || "管理员操作失败");
+      setError(cause.message || "模拟控制操作失败");
     } finally {
       setBusy(false);
     }
   };
 
   const loadResearchJobs = async () => {
-    if (!adminKey.trim()) {
-      setResearchError("需要具名研究审批管理员密钥；共享管理员密钥不具备研究审批权限。");
-      return;
-    }
     setResearchLoading(true);
     setResearchError("");
     try {
       const result = await request(
         "/api/v1/research/jobs?status=proposed&limit=20",
-        adminKey.trim(),
-      );
+        );
       setResearchJobs(Array.isArray(result.jobs) ? result.jobs : []);
     } catch (cause) {
       setResearchError(cause.message || "研究审批队列读取失败");
@@ -319,7 +286,7 @@ export default function App() {
     setResearchError("");
     setNotice("");
     try {
-      await request("/api/v1/research/jobs/" + jobId + "/approve", adminKey.trim(), {
+      await request("/api/v1/research/jobs/" + jobId + "/approve", {
         method: "POST",
         body: JSON.stringify({
           strategy_id: form.strategy_id,
@@ -345,7 +312,7 @@ export default function App() {
     setResearchError("");
     setNotice("");
     try {
-      await request("/api/v1/research/jobs/" + jobId + "/reject", adminKey.trim(), {
+      await request("/api/v1/research/jobs/" + jobId + "/reject", {
         method: "POST",
         body: JSON.stringify({ reason: reason.trim() }),
       });
@@ -377,8 +344,7 @@ export default function App() {
     setResearchError("");
     setResearchLoading(false);
     setResearchBusyJob("");
-    setAdminKey("");
-    setReadKey("");
+    
     setNotice("");
     setError("");
   };
@@ -389,45 +355,29 @@ export default function App() {
         <div>
           <p className="eyebrow">AI量化交易平台 · 仅模拟</p>
           <h1>模拟交易控制台</h1>
-          <p className="subhead">只读监控与人工暂停控制，不提供真实交易入口。</p>
+          <p className="subhead">单人自用 Paper 模拟交易控制台；不接入实盘。</p>
         </div>
         <div className="mode-tag"><span /> 模拟模式</div>
       </header>
 
-      {!connected ? (
-        <Panel title="连接模拟交易服务" className="connect-panel">
-          <form onSubmit={connect} className="connect-form">
-            <label>
-              只读 API 密钥
-              <input
-                type="password"
-                value={readKey}
-                onChange={(event) => setReadKey(event.target.value)}
-                autoComplete="off"
-                placeholder="PAPER_API_KEY"
-              />
-            </label>
-            <button disabled={busy || !readKey.trim()}>{busy ? "连接中…" : "连接"}</button>
-          </form>
-          <p className="hint">密钥仅保存在当前页面内存中，刷新或断开后清除，不写入 localStorage。</p>
-        </Panel>
-      ) : (
-        <>
+      <>
           <div className="toolbar">
-            <div className="connection"><span className="live-dot" /> 已连接 · 每15秒刷新</div>
-            <button className="button-secondary" onClick={disconnect}>断开并清除密钥</button>
+            <div className="connection"><span className="live-dot" /> 控制 API 自动连接 · 每15秒刷新</div>
           </div>
+          {runtime?.status === "disconnected" && (
+            <p className="hint">控制 API 已连接；请确认模拟运行时状态。</p>
+          )}
 
           <div className="metric-grid">
             <div className="metric-card">
               <span>模拟账户余额</span>
-              <strong>{formatNumber(account?.balance)} <small>USDT</small></strong>
-              <em>初始资金 200 USDT</em>
+              <strong>{account ? formatNumber(account.balance) : "—"} <small>USDT</small></strong>
+              <em>{account ? "初始资金 200 USDT" : "模拟运行时未连接"}</em>
             </div>
             <div className="metric-card">
               <span>当前持仓</span>
-              <strong>{accountPosition ? accountPosition.symbol : "空仓"}</strong>
-              <em>{accountPosition ? `${accountPosition.side} · ${formatNumber(accountPosition.quantity, 6)}` : "单仓位模式"}</em>
+              <strong>{account ? (accountPosition ? accountPosition.symbol : "空仓") : "未连接"}</strong>
+              <em>{account ? (accountPosition ? `${accountPosition.side} · ${formatNumber(accountPosition.quantity, 6)}` : "单仓位模式") : "等待模拟运行时"}</em>
             </div>
             <div className="metric-card">
               <span>运行状态</span>
@@ -558,45 +508,26 @@ export default function App() {
 
           <Panel title="人工风险控制" className="admin-panel">
             <div className="admin-controls">
-              <label>
-                管理员 / 具名审批密钥
-                <input
-                  type="password"
-                  value={adminKey}
-                  onChange={(event) => setAdminKey(event.target.value)}
-                  autoComplete="off"
-                  placeholder="PAPER_ADMIN_OPERATOR_KEYS中的独立密钥"
-                />
-              </label>
-              <label>
-                操作员标识
-                <input
-                  value={operatorId}
-                  onChange={(event) => setOperatorId(event.target.value)}
-                  autoComplete="off"
-                  maxLength={128}
-                  placeholder="例如 risk-operator"
-                />
-              </label>
+              <p className="hint">人工操作已停用：尚未配置经批准的替代身份认证。</p>
               <div className="admin-buttons">
                 <button className="button-danger" disabled={busy} onClick={() => adminAction("pause")}>暂停新开仓</button>
                 <button className="button-secondary" disabled={busy} onClick={() => adminAction("resume")}>恢复新开仓</button>
                 <button
                   className="button-danger"
-                  disabled={busy || !accountPosition}
+                  disabled={busy}
                   onClick={() => adminAction("emergency-close")}
                 >
                   紧急平仓（仅模拟）
                 </button>
               </div>
             </div>
-            <p className="hint">暂停不会自动撤销已有订单或平仓。紧急平仓仅使用新鲜有效公开REST报价执行模拟平仓；行情无效、过期或不可用时拒绝操作。研究审批接口只接受具名管理员独立密钥，并以服务端密钥映射确定审批人，不采信手填操作员标识。</p>
+            <p className="hint">暂停不会自动撤销已有订单或平仓。紧急平仓仅使用新鲜有效公开REST报价执行模拟平仓；行情无效、过期或不可用时拒绝操作。为防止未认证操作，暂停、恢复、紧急平仓和研究审批均暂时关闭。</p>
           </Panel>
 
           <Panel title="AI研究作业人工审批（仅回测）" className="review-panel">
             <div className="research-toolbar">
-              <p className="hint">需要具名研究审批管理员密钥。批准只会将任务放入回测队列，不会修改风控参数、晋级策略、部署或下单。</p>
-              <button className="button-secondary" disabled={researchLoading || !adminKey.trim()} onClick={loadResearchJobs}>
+              <p className="hint">研究审批接口暂时关闭。批准只会将任务放入回测队列，不会修改风控参数、晋级策略、部署或下单。</p>
+              <button className="button-secondary" disabled={researchLoading} onClick={loadResearchJobs}>
                 {researchLoading ? "读取中…" : "刷新待审批任务"}
               </button>
             </div>
@@ -646,10 +577,10 @@ export default function App() {
                         </label>
                       </div>
                       <div className="admin-buttons">
-                        <button disabled={busy || Boolean(researchBusyJob) || !adminKey.trim()} onClick={() => approveResearchJob(job.job_id)}>
+                        <button disabled={busy || Boolean(researchBusyJob)} onClick={() => approveResearchJob(job.job_id)}>
                           {researchBusyJob === job.job_id ? "处理中…" : "批准进入回测"}
                         </button>
-                        <button className="button-danger" disabled={busy || Boolean(researchBusyJob) || !adminKey.trim()} onClick={() => rejectResearchJob(job.job_id)}>
+                        <button className="button-danger" disabled={busy || Boolean(researchBusyJob)} onClick={() => rejectResearchJob(job.job_id)}>
                           拒绝
                         </button>
                       </div>
@@ -734,12 +665,11 @@ export default function App() {
               </div>
             ) : <p className="empty">暂无订单记录。</p>}
           </Panel>
-        </>
-      )}
+      </>
 
       {error && <div className="toast error" role="alert">{error}</div>}
       {notice && <div className="toast success" role="status">{notice}</div>}
-      <footer>仅模拟交易 · 默认不执行真实资金操作 · API凭证不持久化</footer>
+      <footer>仅模拟交易 · 默认不执行真实资金操作 · 无需 API Key · 单人自用 Paper 模拟</footer>
     </main>
   );
 }

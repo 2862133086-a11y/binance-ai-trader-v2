@@ -4,7 +4,7 @@ import threading
 import pytest
 
 from backend.api import server
-from backend.api.server import _runtime_error_status, _safe_runtime_result, _individual_admin_policy
+from backend.api.server import _runtime_error_status, _safe_runtime_result
 
 
 def test_invalid_server_config_does_not_start_runtime_and_closes_store(tmp_path, monkeypatch):
@@ -60,17 +60,13 @@ def test_invalid_server_config_does_not_start_runtime_and_closes_store(tmp_path,
         server, "create_app",
         lambda **kwargs: state.update({"app_kwargs": kwargs}) or object(),
     )
-    monkeypatch.setenv("PAPER_API_KEYS", "r" * 32)
-    monkeypatch.setenv("PAPER_ADMIN_OPERATOR_KEYS", '{"risk-operator":"' + "o" * 32 + '"}')
-    monkeypatch.setenv("PAPER_ALERT_OPERATOR_KEYS", "")
-    monkeypatch.setenv("API_PORT", "not-a-port")
+    monkeypatch.setenv("API_PORT", "not-a-number")
     monkeypatch.setenv("FUNDING_RESEARCH_DB_PATH", str(tmp_path / "funding.sqlite3"))
-    monkeypatch.setenv("PAPER_STRATEGY_APPROVER_KEYS", '{"operator":"' + "s" * 40 + '"}')
     monkeypatch.setenv("PAPER_STRATEGY_REGISTRY_DB_PATH", str(tmp_path / "registry.sqlite3"))
     monkeypatch.setenv("PAPER_STRATEGY_RESEARCH_QUEUE_DB_PATH", str(tmp_path / "queue.sqlite3"))
     monkeypatch.setenv("PAPER_FUNDING_DATASET_DB_PATH", str(tmp_path / "datasets.sqlite3"))
 
-    with pytest.raises(ValueError):
+    with pytest.raises(SystemExit):
         server.main()
 
     assert state["runtime_started"] is False
@@ -115,8 +111,3 @@ def test_runtime_result_removes_internal_exception_strings_from_status():
     assert result["cycles"] == 4
 
 
-def test_individual_admin_policy_fails_closed_on_invalid_values():
-    assert _individual_admin_policy("true") is True
-    assert _individual_admin_policy("FALSE") is False
-    with pytest.raises(ValueError, match="明确设置"):
-        _individual_admin_policy("sometimes")
