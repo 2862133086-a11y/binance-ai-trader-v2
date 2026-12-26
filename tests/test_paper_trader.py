@@ -844,6 +844,7 @@ def test_paper_trader_persists_diagnostics_without_loss_halt(tmp_path):
         fee_rate=0,
         slippage_rate=0,
         max_consecutive_losses=2,
+        cooldown_seconds=0,
         state_file=state_file,
     )
 
