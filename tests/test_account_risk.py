@@ -169,7 +169,7 @@ def test_mark_to_market_unrealized_loss_is_tracked_without_paper_halt():
     assert result["daily_net_pnl"] == pytest.approx(-5)
 
 
-def test_cross_day_open_position_uses_last_pre_midnight_equity_as_baseline():
+def test_cross_day_open_position_tracks_loss_without_paper_halt():
     manager = AccountRiskManager(max_daily_loss_percent=0.02)
     before_midnight = datetime(2026, 12, 24, 23, 59, tzinfo=timezone.utc)
     after_midnight = datetime(2026, 12, 25, 0, 2, tzinfo=timezone.utc)
@@ -185,7 +185,7 @@ def test_cross_day_open_position_uses_last_pre_midnight_equity_as_baseline():
 
     assert state["daily_attribution_complete"] is True
     assert state["daily_net_pnl"] == pytest.approx(-5)
-    assert state["halted"] is True
+    assert state["halted"] is False
 
 
 def test_cross_day_mark_gap_over_five_minutes_fails_closed_until_next_day():
