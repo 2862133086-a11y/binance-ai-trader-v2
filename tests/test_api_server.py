@@ -15,7 +15,10 @@ def test_invalid_server_config_does_not_start_runtime_and_closes_store(tmp_path,
 
     class Runtime:
         def __init__(self, _config):
-            self.service = object()
+            self.service = type("Service", (), {
+                "account_key": "paper-test",
+                "order_state_store": object(),
+            })()
             self.stop_event = threading.Event()
             self.active_strategy = None
 
@@ -53,6 +56,8 @@ def test_invalid_server_config_does_not_start_runtime_and_closes_store(tmp_path,
             state["research_dependencies"]["dataset"] = path
 
     monkeypatch.setattr(server, "FundingArbitrageHistoryStore", Store)
+    monkeypatch.setattr(server, "UnifiedPaperPortfolioLedger", Store)
+    monkeypatch.setattr(server, "SQLiteAlertAuditLog", Store)
     monkeypatch.setattr(server, "StrategyRegistry", Registry)
     monkeypatch.setattr(server, "StrategyResearchQueue", Queue)
     monkeypatch.setattr(server, "SynchronizedFundingDatasetStore", DatasetStore)
