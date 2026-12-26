@@ -35,6 +35,13 @@ _KEY_VALUE_PATTERN = re.compile(
     """
 )
 _BEARER_PATTERN = re.compile(r"(?i)(\bBearer\s+)[A-Za-z0-9._~+/=-]+")
+_QUERY_PARAMETER_PATTERN = re.compile(
+    r"(?i)([?&](?:api[_-]?key|api[_-]?secret|secret|token|signature|authorization|"
+    r"access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|"
+    r"session[_-]?id|access[_-]?key|secret[_-]?key|passphrase|jwt|"
+    r"listen[_-]?key|x-mbx-apikey|x-api-key|password|private[_-]?key|"
+    r"cookie|set-cookie)=)[^&#\\s]+"
+)
 
 
 def _normalized_key(value):
@@ -60,6 +67,7 @@ def redact_sensitive_data(value):
             return match.group(1) + bearer_prefix + "[REDACTED]"
 
         text = _KEY_VALUE_PATTERN.sub(redact_key_value, value)
+        text = _QUERY_PARAMETER_PATTERN.sub(r"\1[REDACTED]", text)
         return _BEARER_PATTERN.sub(r"\1[REDACTED]", text)
     return value
 
