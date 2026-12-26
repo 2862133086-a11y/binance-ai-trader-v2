@@ -133,3 +133,48 @@ def test_main_converts_invalid_configuration_to_system_exit(monkeypatch):
     )
     with pytest.raises(SystemExit, match="控制API配置错误"):
         control_server.main()
+
+
+def test_named_admin_and_read_only_credentials_are_route_isolated():
+    read_key = "r" * 64
+    admin_key = "a" * 64
+    app, _ = control_server.create_control_app({
+        "PAPER_API_KEYS": read_key,
+        "PAPER_ADMIN_OPERATOR_KEYS": '{"risk-admin":"' + admin_key + '"}',
+        "PAPER_REQUIRE_INDIVIDUAL_ADMIN_KEYS": "true",
+        "API_HOST": "127.0.0.1",
+        "API_PORT": "8000",
+        "API_LOG_LEVEL": "info",
+    })
+    client = TestClient(app, base_url="http://127.0.0.1")
+
+    # A read-only key can inspect runtime status but cannot enter an admin route.
+    status = client.get(
+        "/api/v1/runtime/status",
+        headers={"Authorization": f"Bearer {read_key}"},
+    )
+    assert status.status_code == 200
+    assert status.json()["status"] == "disconnected"
+
+    read_key_admin_attempt = client.get(
+        "/api/v1/paper/ledger/reconciliation",
+        headers={"Authorization": f"Bearer {read_key}"},
+    )
+    assert read_key_admin_attempt.status_code == 401
+
+    # The named administrator key is not implicitly a read-only login key.
+    admin_read_attempt = client.get(
+        "/api/v1/runtime/status",
+        headers={"Authorization": f"Bearer {admin_key}"},
+    )
+    assert admin_read_attempt.status_code == 401
+
+    # The administrator credential authenticates, but disconnected dependencies
+    # still fail closed instead of fabricating ledger state or starting runtime.
+    admin_route = client.get(
+        "/api/v1/paper/ledger/reconciliation",
+        headers={"Authorization": f"Bearer {admin_key}"},
+    )
+    assert admin_route.status_code == 503
+    assert admin_route.json()["detail"] == "统一模拟账本或订单状态存储未连接"
+
