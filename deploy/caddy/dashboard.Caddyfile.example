@@ -13,17 +13,16 @@
         -Server
     }
 
-    @health path /healthz
-    respond @health "Not Found" 404
+    # Explicit route order ensures /healthz is rejected before SPA fallback.
+    route {
+        @health path /healthz
+        respond @health "Not Found" 404
 
-    @api path /api /api/*
-    handle @api {
-        reverse_proxy 127.0.0.1:8000 {
+        @api path /api /api/*
+        reverse_proxy @api 127.0.0.1:8000 {
             header_up Host 127.0.0.1
         }
-    }
 
-    handle {
         root * /opt/binance-ai-trader-v2/frontend/dist
         try_files {path} /index.html
         file_server
