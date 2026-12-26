@@ -142,9 +142,9 @@ def main():
         workers=1,
         reload=False,
         log_level=settings["log_level"],
-        # Only the local Caddy reverse proxy is trusted to supply X-Forwarded-For.
-        proxy_headers=True,
-        forwarded_allow_ips="127.0.0.1",
+        # Do not trust forwarded headers: any local process can connect to loopback
+        # and forge X-Forwarded-For. Proxied clients therefore share one rate-limit bucket.
+        proxy_headers=False,
     )
 
 
