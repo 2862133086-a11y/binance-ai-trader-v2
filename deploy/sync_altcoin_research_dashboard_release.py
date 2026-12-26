@@ -36,9 +36,13 @@ BACKUP_ROOT = Path("/var/backups/binance-altcoin-research-dashboard")
 def git(*args: str) -> bytes:
     env = os.environ.copy()
     env.update({
-        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_COUNT": "2",
         "GIT_CONFIG_KEY_0": "safe.directory",
         "GIT_CONFIG_VALUE_0": str(REPO),
+        "GIT_CONFIG_KEY_1": "core.hooksPath",
+        "GIT_CONFIG_VALUE_1": os.devnull,
     })
     result = subprocess.run(
         ["git", "-C", str(REPO), *args],
@@ -96,7 +100,7 @@ def main() -> int:
     gid = grp.getgrnam(GROUP).gr_gid
 
     # Fetch only the PR ref; never checkout, reset, or modify the work tree.
-    git("fetch", "--no-tags", "origin", PR_REF)
+    git("fetch", "--no-tags", "https://github.com/2862133086-a11y/binance-ai-trader-v2.git", PR_REF)
     git("merge-base", "--is-ancestor", RELEASE, "FETCH_HEAD")
 
     source_files = {name: git("show", f"{RELEASE}:{name}") for name in FILES}
