@@ -86,6 +86,14 @@ def test_public_snapshot_uses_strict_allowlist_and_safe_flags():
         assert forbidden not in encoded
 
 
+@pytest.mark.parametrize("symbol", ["USDT", "BTC", "btcusdt", "BTCUSDC", "../USDT"])
+def test_public_snapshot_rejects_invalid_usdt_symbols(symbol):
+    record = sample_record()
+    record["result"]["results"][0]["symbol"] = symbol
+    snapshot = build_public_snapshot(record)
+    assert snapshot["results"] == []
+
+
 def test_public_snapshot_rejects_invalid_timestamp():
     record = sample_record()
     record["scanned_at"] = "not-a-time"
