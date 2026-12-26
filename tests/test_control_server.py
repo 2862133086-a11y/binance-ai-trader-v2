@@ -23,7 +23,7 @@ def valid_env(**overrides):
 
 def test_control_app_is_disconnected_and_business_routes_fail_closed():
     app, settings = control_server.create_control_app(valid_env())
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     status = client.get(
         "/api/v1/runtime/status",
