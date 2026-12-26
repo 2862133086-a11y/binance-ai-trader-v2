@@ -4497,6 +4497,31 @@ def test_execution_readiness_blocks_when_unified_cash_flow_order_reference_is_mi
     assert readiness["paper_reference_audit"]["new_entries_allowed"] is False
 
 
+def test_execution_readiness_fails_closed_when_runtime_requires_missing_unified_ledger(tmp_path):
+    store = PaperOrderStateStore(tmp_path / "required-ledger.sqlite3")
+    trader = PaperTrader(
+        initial_balance=200, fee_rate=0, slippage_rate=0,
+        state_store=store, account_key="paper-main",
+    )
+    engine = TradingEngine(
+        paper_trader=trader,
+        min_risk_reward_ratio=0.1,
+        min_altcoin_risk_reward_ratio=0.1,
+    )
+    service = PaperTradingService(
+        trading_engine=engine,
+        order_state_store=store,
+        account_key="paper-main",
+        require_unified_portfolio_ledger=True,
+    )
+
+    readiness = service.get_execution_readiness()
+
+    assert readiness["status"] == "reconciliation_required"
+    assert readiness["unified_ledger_audit"] == "not_configured"
+    assert "禁止新开仓" in readiness["reason"]
+
+
 def test_execution_readiness_rejects_unified_ledger_without_persistent_shared_store(
     monkeypatch, tmp_path,
 ):
