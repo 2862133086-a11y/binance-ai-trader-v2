@@ -131,6 +131,22 @@ class SessionAuth:
         user = self.users[row["username"]]
         return WebIdentity(row["username"], user["roles"], user["operator_id"]), row["csrf_hash"], row["expires_at"]
 
+    def rotate_csrf(self, token: str | None):
+        session = self.get_session(token)
+        if session is None:
+            return None
+        csrf_token = secrets.token_urlsafe(32)
+        csrf_hash = hashlib.sha256(csrf_token.encode()).hexdigest()
+        token_hash = hashlib.sha256(token.encode()).hexdigest()
+        with self._connect() as db:
+            cursor = db.execute(
+                "UPDATE web_sessions SET csrf_hash=? WHERE token_hash=? AND revoked_at IS NULL",
+                (csrf_hash, token_hash),
+            )
+            if cursor.rowcount != 1:
+                return None
+        return session[0], csrf_token, session[2]
+
     def verify_csrf(self, session, supplied: str | None):
         if session is None or not isinstance(supplied, str) or not 20 <= len(supplied) <= 256:
             return False
