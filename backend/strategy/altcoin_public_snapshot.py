@@ -80,7 +80,7 @@ def build_public_snapshot(record):
             else "error",
             "stage": stage,
             "anomaly_score": _finite_number(item.get("anomaly_score")),
-            "alert": item.get("alert") is True,
+            "alert": item.get("status") == "success" and item.get("alert") is True,
             "early_move_detected": item.get("early_move_detected") is True,
             "pump_detected": item.get("pump_detected") is True,
             "exhaustion_signal": item.get("exhaustion_signal") is True,
