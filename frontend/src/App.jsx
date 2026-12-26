@@ -156,8 +156,6 @@ export default function App() {
   const [researchBusyJob, setResearchBusyJob] = useState("");
   const [altcoinSnapshot, setAltcoinSnapshot] = useState(null);
   const [altcoinSnapshotError, setAltcoinSnapshotError] = useState("");
-  const [altcoinSnapshot, setAltcoinSnapshot] = useState(null);
-  const [altcoinError, setAltcoinError] = useState("");
 
   const loadDashboard = useCallback(async (signal) => {
     const headers = signal ? { signal } : {};
@@ -214,43 +212,6 @@ export default function App() {
       controller.abort();
     };
   }, [loadDashboard]);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    const refresh = async () => {
-      try {
-        const response = await fetch("/research/altcoin-research.json", {
-          cache: "no-store",
-          redirect: "error",
-          signal: controller.signal,
-        });
-        if (!response.ok) throw new Error(`研究快照读取失败：HTTP ${response.status}`);
-        const contentLength = Number(response.headers.get("content-length") || 0);
-        if (contentLength > 262144) throw new Error("研究快照超过大小限制");
-        const payload = await response.json();
-        if (
-          payload?.schema_version !== 1
-          || !Array.isArray(payload.results)
-          || payload.results.length > 20
-          || payload.research_only !== true
-          || payload.trading_enabled !== false
-        ) {
-          throw new Error("研究快照格式或安全标记无效");
-        }
-        setAltcoinSnapshot(payload);
-        setAltcoinError("");
-      } catch (cause) {
-        if (cause.name !== "AbortError") setAltcoinError(cause.message || "研究快照读取失败");
-      }
-    };
-    refresh();
-    const timer = window.setInterval(refresh, 30_000);
-    return () => {
-      window.clearInterval(timer);
-      controller.abort();
-    };
-  }, []);
-
 
   useEffect(() => {
     const controller = new AbortController();
@@ -466,48 +427,6 @@ export default function App() {
               <em>{health?.accepted_count ?? 0} 条有效更新 · {health?.rejected_count ?? 0} 条拒绝</em>
             </div>
           </div>
-
-          <Panel title="山寨币异动研究（公开行情 · 只读）" className="review-panel">
-            {altcoinSnapshot ? (
-              <>
-                <div className="review-summary">
-                  <div><span>扫描状态</span><strong><StatusPill value={altcoinSnapshot.status} /></strong></div>
-                  <div><span>本轮扫描</span><strong>{altcoinSnapshot.scanned}</strong></div>
-                  <div><span>候选币种</span><strong>{altcoinSnapshot.candidate_count}</strong></div>
-                  <div><span>研究预警</span><strong>{altcoinSnapshot.alert_count}</strong></div>
-                </div>
-                <p className="hint">
-                  最近扫描：{new Date(altcoinSnapshot.scanned_at).toLocaleString("zh-CN", { hour12: false })}
-                  {" · "}第 {altcoinSnapshot.iteration} 轮
-                  {" · "}数据错误 {altcoinSnapshot.error_count}
-                  {" · "}杠杆背景数据错误 {altcoinSnapshot.leverage_context_error_count}
-                </p>
-                {altcoinError && <p className="empty" role="alert">刷新失败：{altcoinError}；当前显示上次成功快照。</p>}
-                {Array.isArray(altcoinSnapshot.results) && altcoinSnapshot.results.length ? (
-                  <div className="table-wrap">
-                    <table>
-                      <thead><tr><th>交易对</th><th>研究阶段</th><th>异动评分</th><th>价格变化</th><th>24小时成交额</th><th>预警</th></tr></thead>
-                      <tbody>
-                        {altcoinSnapshot.results.map((item) => (
-                          <tr key={item.symbol}>
-                            <td>{item.symbol}</td>
-                            <td><StatusPill value={item.stage} /></td>
-                            <td>{formatNumber(item.anomaly_score)}</td>
-                            <td>{item.market?.price_change_percent == null ? "—" : `${formatNumber(item.market.price_change_percent)}%`}</td>
-                            <td>{formatNumber(item.market?.quote_volume, 0)}</td>
-                            <td><StatusPill value={item.alert ? "alert" : item.status} /></td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                ) : <p className="empty">本轮没有可展示的币种结果。</p>}
-              </>
-            ) : (
-              <p className="empty">{altcoinError || "等待独立山寨币研究服务发布首份快照。"}</p>
-            )}
-            <p className="hint">仅使用公开市场行情进行研究观察，不构成交易建议，不生成可执行交易信号，不触发订单或改变模拟账户。</p>
-          </Panel>
 
           <Panel title="美股市场观察（只读行情）" className="review-panel">
             {equityQuotes.length ? (
