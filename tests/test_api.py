@@ -659,7 +659,12 @@ def test_alert_operator_auth_compares_every_configured_key(monkeypatch):
         json={"note": "timing test"},
     )
     assert response.status_code == 503
-    assert len(compared) == len(operator_keys)
+    # The middleware first compares the bearer against every configured
+    # credential to select a bounded rate-limit bucket. The endpoint then
+    # compares it against every alert-operator credential to bind identity.
+    assert [right for _, right in compared] == [
+        READ_KEY, ADMIN_KEY, *operator_keys.values(), *operator_keys.values(),
+    ]
 
 
 def test_alert_operator_key_mapping_has_a_hard_size_limit():
