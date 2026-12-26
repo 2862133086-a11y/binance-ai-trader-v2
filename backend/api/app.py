@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import hmac
 import json
 import time
@@ -259,6 +260,30 @@ def create_app(
             if request.client is not None and request.client.host
             else "unknown"
         )
+        # Reverse proxies may make every browser appear as 127.0.0.1.
+        # Give only a credential that is actually configured its own bucket;
+        # invalid/missing credentials remain grouped by peer address, so
+        # random Authorization values cannot allocate unbounded identities.
+        authorization = request.headers.get("authorization", "")
+        if authorization.startswith("Bearer "):
+            supplied = authorization[7:]
+            known_keys = (
+                *expected_api_keys,
+                *expected_admin_keys,
+                *(operator_keys or {}).values(),
+                *(admin_operator_keys or {}).values(),
+            )
+            # Compare every configured credential in constant time. This check
+            # only chooses a rate-limit bucket, but ordinary tuple membership
+            # would still expose which configured key matched by position.
+            credential_is_valid = False
+            for known_key in known_keys:
+                credential_is_valid = hmac.compare_digest(
+                    supplied, known_key,
+                ) | credential_is_valid
+            if credential_is_valid:
+                fingerprint = hashlib.sha256(supplied.encode("utf-8")).hexdigest()
+                client_key = f"credential:{fingerprint}"
         allowed, retry_after = limiter.allow(client_key)
         if not allowed:
             return JSONResponse(
@@ -382,8 +407,8 @@ def create_app(
             raise HTTPException(status_code=503, detail="研究作业队列未连接")
         try:
             jobs = research_queue.list_jobs(status=status, limit=limit)
-        except ValueError as error:
-            raise HTTPException(status_code=400, detail=str(error)) from None
+        except ValueError:
+            raise HTTPException(status_code=400, detail="研究作业查询参数无效") from None
         return {"count": len(jobs), "jobs": jobs}
 
     @app.post("/api/v1/research/jobs/{job_id}/approve")
@@ -408,10 +433,10 @@ def create_app(
                 dataset_store=research_dataset_store,
                 approval_note=request.approval_note,
             )
-        except RuntimeError as error:
-            raise HTTPException(status_code=409, detail=str(error)) from None
-        except ValueError as error:
-            raise HTTPException(status_code=400, detail=str(error)) from None
+        except RuntimeError:
+            raise HTTPException(status_code=409, detail="研究作业状态冲突或审批失败") from None
+        except ValueError:
+            raise HTTPException(status_code=400, detail="研究审批参数无效") from None
         return result
 
     @app.post("/api/v1/research/jobs/{job_id}/reject")
@@ -428,20 +453,29 @@ def create_app(
                 rejected_by=operator_id,
                 reason=request.reason,
             )
-        except RuntimeError as error:
-            raise HTTPException(status_code=409, detail=str(error)) from None
-        except ValueError as error:
-            raise HTTPException(status_code=400, detail=str(error)) from None
+        except RuntimeError:
+            raise HTTPException(status_code=409, detail="研究作业状态冲突或拒绝失败") from None
+        except ValueError:
+            raise HTTPException(status_code=400, detail="研究拒绝参数无效") from None
 
     @app.get("/api/v1/runtime/status")
     def runtime_status(
         _authenticated=Depends(require_read_access),
-        _service=Depends(require_service),
     ):
-        status = runtime_status_provider() if runtime_status_provider else {
-            "status": "service_attached",
-            "mode": "paper_only",
-        }
+        if runtime_status_provider is not None:
+            status = runtime_status_provider()
+        elif service is not None:
+            status = {
+                "status": "service_attached",
+                "mode": "paper_only",
+            }
+        else:
+            status = {
+                "status": "disconnected",
+                "mode": "paper_only",
+                "runtime_connected": False,
+                "reason": "runtime_not_started",
+            }
         if not isinstance(status, dict):
             raise HTTPException(status_code=503, detail="运行状态源返回格式无效")
         return status

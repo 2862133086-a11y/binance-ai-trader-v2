@@ -594,6 +594,33 @@ def test_api_rate_limit_returns_429_and_health_check_is_exempt():
     assert client.get("/healthz").status_code == 200
 
 
+def test_api_rate_limit_separates_valid_credentials_behind_same_proxy():
+    client = TestClient(create_app(
+        service=FakeService(),
+        api_keys=("r" * 32, "s" * 32),
+        admin_key=ADMIN_KEY,
+        rate_limit_requests_per_window=1,
+        rate_limit_window_seconds=60,
+    ))
+    path = "/api/v1/runtime/status"
+    assert client.get(path, headers=auth("r" * 32)).status_code == 200
+    assert client.get(path, headers=auth("s" * 32)).status_code == 200
+    assert client.get(path, headers=auth("r" * 32)).status_code == 429
+
+
+def test_invalid_credentials_share_peer_rate_limit_bucket():
+    client = TestClient(create_app(
+        service=FakeService(),
+        api_key=READ_KEY,
+        admin_key=ADMIN_KEY,
+        rate_limit_requests_per_window=1,
+        rate_limit_window_seconds=60,
+    ))
+    path = "/api/v1/runtime/status"
+    assert client.get(path, headers=auth("invalid-one")).status_code == 401
+    assert client.get(path, headers=auth("invalid-two")).status_code == 429
+
+
 def test_api_rate_limit_configuration_rejects_unsafe_values():
     with pytest.raises(ValueError, match="每窗口请求上限"):
         create_app(rate_limit_requests_per_window=0)
@@ -632,7 +659,12 @@ def test_alert_operator_auth_compares_every_configured_key(monkeypatch):
         json={"note": "timing test"},
     )
     assert response.status_code == 503
-    assert len(compared) == len(operator_keys)
+    # The middleware first compares the bearer against every configured
+    # credential to select a bounded rate-limit bucket. The endpoint then
+    # compares it against every alert-operator credential to bind identity.
+    assert [right for _, right in compared] == [
+        READ_KEY, ADMIN_KEY, *operator_keys.values(), *operator_keys.values(),
+    ]
 
 
 def test_alert_operator_key_mapping_has_a_hard_size_limit():
@@ -878,3 +910,39 @@ def test_admin_api_fails_closed_when_reconciliation_dependencies_are_missing():
         "/api/v1/paper/ledger/reconciliation", headers=auth(ADMIN_KEY),
     )
     assert response.status_code == 503
+
+
+
+def test_runtime_status_is_available_without_a_trading_service():
+    client = TestClient(create_app(
+        service=None,
+        runtime_status_provider=lambda: {
+            "status": "disconnected",
+            "mode": "paper_only",
+            "runtime_connected": False,
+            "reason": "runtime_not_started",
+        },
+        api_keys=[READ_KEY],
+        admin_keys=[ADMIN_KEY],
+    ))
+
+    status = client.get("/api/v1/runtime/status", headers=auth(READ_KEY))
+    assert status.status_code == 200
+    assert status.json()["status"] == "disconnected"
+    assert status.json()["runtime_connected"] is False
+    assert client.get("/api/v1/runtime/status").status_code == 401
+    assert client.get(
+        "/api/v1/paper/account", headers=auth(READ_KEY),
+    ).status_code == 503
+
+
+def test_runtime_status_without_provider_reports_disconnected_when_service_missing():
+    client = TestClient(create_app(
+        service=None,
+        api_keys=[READ_KEY],
+        admin_keys=[ADMIN_KEY],
+    ))
+    response = client.get("/api/v1/runtime/status", headers=auth(READ_KEY))
+    assert response.status_code == 200
+    assert response.json()["status"] == "disconnected"
+    assert response.json()["runtime_connected"] is False

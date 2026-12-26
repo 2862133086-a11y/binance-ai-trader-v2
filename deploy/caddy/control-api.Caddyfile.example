@@ -1,0 +1,24 @@
+# Template only. Do not load until CONTROL_API_DOMAIN is replaced with a real
+# domain whose DNS A/AAAA records point to this server.
+# Merge manually into the existing Caddyfile; never overwrite the live file.
+{$CONTROL_API_DOMAIN} {
+    encode zstd gzip
+
+    header {
+        Strict-Transport-Security "max-age=31536000"
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "no-referrer"
+        X-Frame-Options "DENY"
+        -Server
+    }
+
+    # Liveness is local-only; do not publish it through the public proxy.
+    @health path /healthz
+    respond @health "Not Found" 404
+
+    reverse_proxy 127.0.0.1:8000 {
+        # FastAPI TrustedHostMiddleware allows only this upstream Host.
+        header_up Host 127.0.0.1
+        # Forwarded headers are intentionally ignored by Uvicorn; see deploy/README.md.
+    }
+}

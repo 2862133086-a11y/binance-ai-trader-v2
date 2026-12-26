@@ -4,7 +4,11 @@ import { translateStatus } from "./i18n/zh-CN.js";
 const API_BASE = import.meta.env.VITE_API_BASE_URL || "";
 
 async function request(path, token, options = {}) {
-  const response = await fetch(`${API_BASE}${path}`, {
+  const apiUrl = new URL(`${API_BASE}${path}`, window.location.origin);
+  if (apiUrl.origin !== window.location.origin) {
+    throw new Error("API 地址必须与控制台同源");
+  }
+  const response = await fetch(`${apiUrl.pathname}${apiUrl.search}`, {
     ...options,
     headers: {
       ...(options.body ? { "Content-Type": "application/json" } : {}),
@@ -12,6 +16,7 @@ async function request(path, token, options = {}) {
       ...(options.headers || {}),
     },
     cache: "no-store",
+    redirect: "error",
   });
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
@@ -129,7 +134,6 @@ function Panel({ title, action, children, className = "" }) {
 export default function App() {
   const [readKey, setReadKey] = useState("");
   const [adminKey, setAdminKey] = useState("");
-  const [operatorId, setOperatorId] = useState("");
   const [connected, setConnected] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -154,28 +158,35 @@ export default function App() {
 
   const loadDashboard = useCallback(async (token, signal) => {
     const headers = signal ? { signal } : {};
-    const [runtimeData, accountData, healthData, orderData, reviewResult, fundingResult, equityResult, crossMarketResult] = await Promise.all([
-      request("/api/v1/runtime/status", token, headers),
-      request("/api/v1/paper/account", token, headers),
-      request("/api/v1/market-data/health", token, headers),
-      request("/api/v1/paper/orders", token, headers),
-      request("/api/v1/paper/review", token, headers)
-        .then((data) => ({ data }))
-        .catch((error) => ({ error })),
-      request("/api/v1/funding-arbitrage/opportunities?lookback_days=30&limit=50", token, headers)
-        .then((data) => ({ data }))
-        .catch((error) => ({ error })),
-      request("/api/v1/equities/quotes", token, headers)
-        .then((data) => ({ data }))
-        .catch((error) => ({ error })),
-      request("/api/v1/market-data/cross-market-context?crypto_symbol=BTCUSDT&equity_symbol=SPY&interval=5m&limit=60", token, headers)
-        .then((data) => ({ data }))
-        .catch((error) => ({ error })),
+    const optional = (promise) => promise
+      .then((data) => ({ data }))
+      .catch((error) => ({ error }));
+    const [
+      runtimeResult,
+      accountResult,
+      healthResult,
+      orderResult,
+      reviewResult,
+      fundingResult,
+      equityResult,
+      crossMarketResult,
+    ] = await Promise.all([
+      optional(request("/api/v1/runtime/status", token, headers)),
+      optional(request("/api/v1/paper/account", token, headers)),
+      optional(request("/api/v1/market-data/health", token, headers)),
+      optional(request("/api/v1/paper/orders", token, headers)),
+      optional(request("/api/v1/paper/review", token, headers)),
+      optional(request("/api/v1/funding-arbitrage/opportunities?lookback_days=30&limit=50", token, headers)),
+      optional(request("/api/v1/equities/quotes", token, headers)),
+      optional(request("/api/v1/market-data/cross-market-context?crypto_symbol=BTCUSDT&equity_symbol=SPY&interval=5m&limit=60", token, headers)),
     ]);
-    setRuntime(runtimeData);
-    setAccount(accountData);
-    setHealth(healthData);
-    setOrders(Array.isArray(orderData.orders) ? orderData.orders.slice(-50).reverse() : []);
+    // Runtime status is the authentication/control-plane check. Business data
+    // may correctly return 503 while the paper runtime is intentionally offline.
+    if (runtimeResult.error) throw runtimeResult.error;
+    setRuntime(runtimeResult.data);
+    setAccount(accountResult.data || null);
+    setHealth(healthResult.data || null);
+    setOrders(Array.isArray(orderResult.data?.orders) ? orderResult.data.orders.slice(-50).reverse() : []);
     setReview(reviewResult.data || null);
     setReviewError(reviewResult.error?.message || "");
     setFundingOpportunities(fundingResult.data?.opportunities || []);
@@ -230,8 +241,8 @@ export default function App() {
     )) {
       return;
     }
-    if (!adminKey.trim() || !operatorId.trim()) {
-      setError("需要管理员密钥和操作员标识");
+    if (!adminKey.trim()) {
+      setError("需要具名管理员密钥");
       return;
     }
     setBusy(true);
@@ -248,7 +259,6 @@ export default function App() {
         adminKey.trim(),
         {
           method: "POST",
-          headers: { "X-Operator-ID": operatorId.trim() },
           ...(body ? { body: JSON.stringify(body) } : {}),
         },
       );
@@ -395,7 +405,7 @@ export default function App() {
       </header>
 
       {!connected ? (
-        <Panel title="连接模拟交易服务" className="connect-panel">
+        <Panel title="控制台登录" className="connect-panel">
           <form onSubmit={connect} className="connect-form">
             <label>
               只读 API 密钥
@@ -404,30 +414,33 @@ export default function App() {
                 value={readKey}
                 onChange={(event) => setReadKey(event.target.value)}
                 autoComplete="off"
-                placeholder="PAPER_API_KEY"
+                placeholder="粘贴只读 API 密钥"
               />
             </label>
-            <button disabled={busy || !readKey.trim()}>{busy ? "连接中…" : "连接"}</button>
+            <button disabled={busy || !readKey.trim()}>{busy ? "验证中…" : "登录"}</button>
           </form>
-          <p className="hint">密钥仅保存在当前页面内存中，刷新或断开后清除，不写入 localStorage。</p>
+          <p className="hint">首次使用需由服务器管理员创建并安全交付只读 API 密钥；先用只读密钥登录，登录后如需人工风险控制，再在对应区域输入管理员密钥。此页面不会自行生成密钥；密钥仅保存在当前页面内存中，刷新或断开后清除，不写入 localStorage。</p>
         </Panel>
       ) : (
         <>
           <div className="toolbar">
-            <div className="connection"><span className="live-dot" /> 已连接 · 每15秒刷新</div>
+            <div className="connection"><span className="live-dot" /> 控制 API 已连接 · 每15秒刷新</div>
             <button className="button-secondary" onClick={disconnect}>断开并清除密钥</button>
           </div>
+          {runtime?.status === "disconnected" && (
+            <p className="hint">认证已通过，控制 API 在线；模拟交易运行时按安全要求保持关闭，因此账户、行情与订单业务数据暂不可用。</p>
+          )}
 
           <div className="metric-grid">
             <div className="metric-card">
               <span>模拟账户余额</span>
-              <strong>{formatNumber(account?.balance)} <small>USDT</small></strong>
-              <em>初始资金 200 USDT</em>
+              <strong>{account ? formatNumber(account.balance) : "—"} <small>USDT</small></strong>
+              <em>{account ? "初始资金 200 USDT" : "模拟运行时未连接"}</em>
             </div>
             <div className="metric-card">
               <span>当前持仓</span>
-              <strong>{accountPosition ? accountPosition.symbol : "空仓"}</strong>
-              <em>{accountPosition ? `${accountPosition.side} · ${formatNumber(accountPosition.quantity, 6)}` : "单仓位模式"}</em>
+              <strong>{account ? (accountPosition ? accountPosition.symbol : "空仓") : "未连接"}</strong>
+              <em>{account ? (accountPosition ? `${accountPosition.side} · ${formatNumber(accountPosition.quantity, 6)}` : "单仓位模式") : "等待模拟运行时"}</em>
             </div>
             <div className="metric-card">
               <span>运行状态</span>
@@ -568,16 +581,6 @@ export default function App() {
                   placeholder="PAPER_ADMIN_OPERATOR_KEYS中的独立密钥"
                 />
               </label>
-              <label>
-                操作员标识
-                <input
-                  value={operatorId}
-                  onChange={(event) => setOperatorId(event.target.value)}
-                  autoComplete="off"
-                  maxLength={128}
-                  placeholder="例如 risk-operator"
-                />
-              </label>
               <div className="admin-buttons">
                 <button className="button-danger" disabled={busy} onClick={() => adminAction("pause")}>暂停新开仓</button>
                 <button className="button-secondary" disabled={busy} onClick={() => adminAction("resume")}>恢复新开仓</button>
@@ -590,7 +593,7 @@ export default function App() {
                 </button>
               </div>
             </div>
-            <p className="hint">暂停不会自动撤销已有订单或平仓。紧急平仓仅使用新鲜有效公开REST报价执行模拟平仓；行情无效、过期或不可用时拒绝操作。研究审批接口只接受具名管理员独立密钥，并以服务端密钥映射确定审批人，不采信手填操作员标识。</p>
+            <p className="hint">暂停不会自动撤销已有订单或平仓。紧急平仓仅使用新鲜有效公开REST报价执行模拟平仓；行情无效、过期或不可用时拒绝操作。管理员身份由服务端验证密钥后从具名密钥映射中确定，网页不接受手填操作员身份。</p>
           </Panel>
 
           <Panel title="AI研究作业人工审批（仅回测）" className="review-panel">

@@ -98,6 +98,9 @@ class SQLiteAlertAuditLog:
     def __call__(self, event: dict) -> dict:
         if not isinstance(event, dict):
             raise AlertAuditError("event必须是对象")
+        # Alert payloads are persisted and exposed through the read-only audit API.
+        # Redact nested credential fields and bearer strings before storage or delivery.
+        event = redact_sensitive_data(event)
         fingerprint = event.get("fingerprint")
         if not isinstance(fingerprint, str) or re.fullmatch(r"[0-9a-f]{64}", fingerprint) is None:
             raise AlertAuditError("fingerprint必须是64位小写SHA-256")
@@ -181,6 +184,11 @@ class SQLiteAlertAuditLog:
         return result
 
     def retry_failed(self, event_id: int, *, actor: str | None = None) -> dict:
+        """Serialize manual retries within this single-worker audit service."""
+        with self._lock:
+            return self._retry_failed_locked(event_id, actor=actor)
+
+    def _retry_failed_locked(self, event_id: int, *, actor: str | None = None) -> dict:
         """显式重试一条失败告警；创建新的审计尝试，不覆盖原失败记录。"""
         if isinstance(event_id, bool) or not isinstance(event_id, int) or event_id < 1:
             raise AlertAuditError("event_id必须是正整数")
@@ -196,6 +204,12 @@ class SQLiteAlertAuditLog:
                 "SELECT payload_json, delivery_status FROM alert_audit_events WHERE id=?",
                 (event_id,),
             ).fetchone()
+            previous_retry = db.execute(
+                "SELECT status FROM alert_audit_retries WHERE event_id=? ORDER BY id DESC LIMIT 1",
+                (event_id,),
+            ).fetchone()
+        if previous_retry is not None and previous_retry["status"] == "delivered":
+            raise AlertAuditError("该告警已成功重试，拒绝重复投递")
         if row is None:
             raise AlertAuditError("审计事件不存在或已超出保留范围")
         if row["delivery_status"] != "failed":
@@ -211,23 +225,21 @@ class SQLiteAlertAuditLog:
                 raise AlertAuditError("重试未完成外部通知投递")
         except Exception as error:
             retry_event_id = getattr(error, "event_id", retry_event_id)
-            if actor is not None:
-                with self._connect() as db:
-                    db.execute(
-                        "INSERT INTO alert_audit_retries "
-                        "(event_id, retry_event_id, actor, status, created_at) "
-                        "VALUES (?, ?, ?, 'failed', ?)",
-                        (event_id, retry_event_id, actor, float(self._clock())),
-                    )
-            raise
-        if actor is not None:
             with self._connect() as db:
                 db.execute(
                     "INSERT INTO alert_audit_retries "
                     "(event_id, retry_event_id, actor, status, created_at) "
-                    "VALUES (?, ?, ?, 'delivered', ?)",
-                    (event_id, retry_event_id, actor, float(self._clock())),
+                    "VALUES (?, ?, ?, 'failed', ?)",
+                    (event_id, retry_event_id, actor or "system", float(self._clock())),
                 )
+            raise
+        with self._connect() as db:
+            db.execute(
+                "INSERT INTO alert_audit_retries "
+                "(event_id, retry_event_id, actor, status, created_at) "
+                "VALUES (?, ?, ?, 'delivered', ?)",
+                (event_id, retry_event_id, actor or "system", float(self._clock())),
+            )
         return {
             "status": "retried",
             "original_event_id": event_id,

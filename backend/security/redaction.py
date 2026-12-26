@@ -13,20 +13,25 @@ from collections.abc import Mapping
 
 _SENSITIVE_KEYS = {
     "apikey", "apisecret", "secret", "signature", "authorization",
-    "token", "accesstoken", "refreshtoken", "listenkey",
-    "xmbxapikey", "password", "privatekey", "cookie", "setcookie",
+    "token", "accesstoken", "refreshtoken", "idtoken", "clientsecret", "sessionid",
+    "accesskey", "secretkey", "passphrase", "jwt", "listenkey",
+    "xmbxapikey", "xapikey", "password", "privatekey", "cookie", "setcookie",
 }
 _KEY_VALUE_PATTERN = re.compile(
     r"""(?ix)
     (["']?(?:api[_-]?key|api[_-]?secret|secret|signature|authorization|
-        access[_-]?token|refresh[_-]?token|listen[_-]?key|x-mbx-apikey|
-        password|private[_-]?key|cookie|set-cookie)["']\s*:\s*["']?
+        access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|
+        session[_-]?id|access[_-]?key|secret[_-]?key|passphrase|jwt|
+        listen[_-]?key|x-mbx-apikey|x-api-key|password|private[_-]?key|
+        cookie|set-cookie)["']\s*:\s*["']?
       |
       (?:api[_-]?key|api[_-]?secret|secret|signature|authorization|
-        access[_-]?token|refresh[_-]?token|listen[_-]?key|x-mbx-apikey|
-        password|private[_-]?key|cookie|set-cookie)\s*[:=]\s*["']?
+        access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|
+        session[_-]?id|access[_-]?key|secret[_-]?key|passphrase|jwt|
+        listen[_-]?key|x-mbx-apikey|x-api-key|password|private[_-]?key|
+        cookie|set-cookie)\s*[:=]\s*["']?
     )
-    ([^&\s,;}\]"']+)
+    ((?:Bearer\s+)?[^&\s,;}\]"']+)
     """
 )
 _BEARER_PATTERN = re.compile(r"(?i)(\bBearer\s+)[A-Za-z0-9._~+/=-]+")
@@ -49,8 +54,13 @@ def redact_sensitive_data(value):
     if isinstance(value, tuple):
         return tuple(redact_sensitive_data(item) for item in value)
     if isinstance(value, str):
-        text = _BEARER_PATTERN.sub(r"\1[REDACTED]", value)
-        return _KEY_VALUE_PATTERN.sub(lambda match: match.group(1) + "[REDACTED]", text)
+        def redact_key_value(match):
+            secret = match.group(2)
+            bearer_prefix = "Bearer " if secret.lower().startswith("bearer ") else ""
+            return match.group(1) + bearer_prefix + "[REDACTED]"
+
+        text = _KEY_VALUE_PATTERN.sub(redact_key_value, value)
+        return _BEARER_PATTERN.sub(r"\1[REDACTED]", text)
     return value
 
 

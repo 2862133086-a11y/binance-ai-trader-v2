@@ -3,12 +3,13 @@ name: 自动化测试
 
 permissions:
   contents: read
+  pull-requests: read
 
 on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    branches: [main, feat/isolated-control-api]
   schedule:
     - cron: "17 5 * * 1"
 
@@ -54,6 +55,12 @@ jobs:
 
       - name: Python 基础静态检查
         run: ruff check backend tests --select E4,E7,E9,F821,F822,F823 --output-format concise
+
+      - name: 验证独立控制 API 部署脚本语法
+        run: |
+          for script in deploy/scripts/*control-api*.sh; do
+            bash -n "$script"
+          done
 
       - name: 运行自动化测试
         run: |
