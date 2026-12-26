@@ -87,7 +87,7 @@ fi
 install -d -o root -g root -m 0700 "${BACKUP_ROOT}"
 [[ -d "${BACKUP_ROOT}" && ! -L "${BACKUP_ROOT}" ]] || { echo "备份目录不安全。" >&2; exit 1; }
 [[ "$(stat -c '%U:%G:%a' "${BACKUP_ROOT}")" == "root:root:700" ]] || { echo "备份目录必须为 root:root 0700。" >&2; exit 1; }
-BACKUP="${BACKUP_ROOT}/binance-altcoin-research.service.$(date -u +%Y%m%dT%H%M%SZ).bak"
+BACKUP="$(mktemp "${BACKUP_ROOT}/binance-altcoin-research.service.XXXXXXXX.bak")"
 cp -a "${UNIT_TARGET}" "${BACKUP}"
 chmod 0600 "${BACKUP}"
 if systemctl is-active --quiet binance-altcoin-research.service; then
