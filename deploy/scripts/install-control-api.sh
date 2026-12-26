@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-APP_DIR="$(cd "$(dirname "\${BASH_SOURCE[0]}")/../.." && pwd)"
+APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 UNIT_SRC="$APP_DIR/deploy/systemd/binance-control-api.service"
 UNIT_DST="/etc/systemd/system/binance-control-api.service"
 UNIT_TMP=""
