@@ -356,7 +356,6 @@ def test_archive_activity_coordination_systemd_templates_share_database_and_grou
         "binance-funding-history-retention.service",
         "binance-borrow-history-retention.service",
         "binance-funding-research.service",
-        "binance-paper-api.service",
         "binance-paper-runtime.service",
         "binance-funding-history-archive.service",
         "binance-kline-archive.service",
@@ -371,6 +370,14 @@ def test_archive_activity_coordination_systemd_templates_share_database_and_grou
         assert "/var/lib/binance-archive-coordination" in next(
             line for line in content.splitlines() if line.startswith("ReadWritePaths=")
         )
+
+    # The standalone API only approves already-built immutable research
+    # datasets; it does not build or archive them and therefore does not need
+    # the archive coordination group or its writable database path.
+    api = Path("deploy/systemd/binance-paper-api.service").read_text(encoding="utf-8")
+    assert "ARCHIVE_ACTIVITY_LOCK_DATABASE=" not in api
+    assert "SupplementaryGroups=" not in api
+    assert "/var/lib/binance-archive-coordination" not in api
 
     setup = Path("deploy/setup_archive_coordination.sh").read_text(encoding="utf-8")
     assert "binance-market-archive" in setup
