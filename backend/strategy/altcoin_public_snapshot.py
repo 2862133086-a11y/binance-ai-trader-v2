@@ -49,7 +49,7 @@ def build_public_snapshot(record):
         raise ValueError("扫描记录缺少有效时间或结果")
 
     status = result.get("status")
-    if status not in _ALLOWED_STATUSES:
+    if not isinstance(status, str) or status not in _ALLOWED_STATUSES:
         status = "error"
 
     raw_results = result.get("results", [])
@@ -75,7 +75,8 @@ def build_public_snapshot(record):
         public_item = {
             "symbol": symbol,
             "status": item.get("status")
-            if item.get("status") in {"success", "error"}
+            if isinstance(item.get("status"), str)
+            and item.get("status") in {"success", "error"}
             else "error",
             "stage": stage,
             "anomaly_score": _finite_number(item.get("anomaly_score")),
