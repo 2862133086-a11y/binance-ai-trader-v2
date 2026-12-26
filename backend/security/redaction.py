@@ -19,13 +19,13 @@ _SENSITIVE_KEYS = {
 }
 _KEY_VALUE_PATTERN = re.compile(
     r"""(?ix)
-    (["']?(?:api[_-]?key|api[_-]?secret|secret|signature|authorization|
+    (["']?(?:api[_-]?key|api[_-]?secret|secret|token|signature|authorization|
         access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|
         session[_-]?id|access[_-]?key|secret[_-]?key|passphrase|jwt|
         listen[_-]?key|x-mbx-apikey|x-api-key|password|private[_-]?key|
         cookie|set-cookie)["']\s*:\s*["']?
       |
-      (?:api[_-]?key|api[_-]?secret|secret|signature|authorization|
+      (?:api[_-]?key|api[_-]?secret|secret|token|signature|authorization|
         access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|
         session[_-]?id|access[_-]?key|secret[_-]?key|passphrase|jwt|
         listen[_-]?key|x-mbx-apikey|x-api-key|password|private[_-]?key|
@@ -35,6 +35,13 @@ _KEY_VALUE_PATTERN = re.compile(
     """
 )
 _BEARER_PATTERN = re.compile(r"(?i)(\bBearer\s+)[A-Za-z0-9._~+/=-]+")
+_QUERY_PARAMETER_PATTERN = re.compile(
+    r"(?i)([?&](?:api[_-]?key|api[_-]?secret|secret|token|signature|authorization|"
+    r"access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|"
+    r"session[_-]?id|access[_-]?key|secret[_-]?key|passphrase|jwt|"
+    r"listen[_-]?key|x-mbx-apikey|x-api-key|password|private[_-]?key|"
+    r"cookie|set-cookie)=)[^&#\s]+"
+)
 
 
 def _normalized_key(value):
@@ -60,6 +67,7 @@ def redact_sensitive_data(value):
             return match.group(1) + bearer_prefix + "[REDACTED]"
 
         text = _KEY_VALUE_PATTERN.sub(redact_key_value, value)
+        text = _QUERY_PARAMETER_PATTERN.sub(r"\1[REDACTED]", text)
         return _BEARER_PATTERN.sub(r"\1[REDACTED]", text)
     return value
 
@@ -70,14 +78,24 @@ _STANDARD_RECORD_FIELDS = frozenset(
 
 
 def _redact_log_record(record):
-    """Redact rendered text, traceback text, stack text and structured extras."""
-    try:
-        record.msg = redact_sensitive_data(record.getMessage())
-        record.args = ()
-    except (TypeError, ValueError, KeyError):
+    """Redact log content without breaking Uvicorn's structured access logs."""
+    if (
+        record.name == "uvicorn.access"
+        and isinstance(record.args, tuple)
+        and len(record.args) == 5
+    ):
+        # Uvicorn's AccessFormatter requires these five positional values.
+        # Redact each value in place rather than rendering and clearing args.
         record.msg = redact_sensitive_data(record.msg)
-        if record.args:
-            record.args = redact_sensitive_data(record.args)
+        record.args = redact_sensitive_data(record.args)
+    else:
+        try:
+            record.msg = redact_sensitive_data(record.getMessage())
+            record.args = ()
+        except (TypeError, ValueError, KeyError):
+            record.msg = redact_sensitive_data(record.msg)
+            if record.args:
+                record.args = redact_sensitive_data(record.args)
     if record.exc_info:
         try:
             record.exc_text = redact_sensitive_data(
