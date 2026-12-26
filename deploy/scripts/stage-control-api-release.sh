@@ -36,6 +36,9 @@ OPT_MODE="$(stat -c '%a' /opt)"
 
 SOURCE_OWNER="$(stat -c '%U' "$SOURCE_DIR")"
 [[ "$SOURCE_OWNER" != "root" && "$SOURCE_OWNER" != "nobody" ]] || fail "source repository must be owned by a non-root deployment user."
+SOURCE_GROUP="$(id -gn "$SOURCE_OWNER")"
+SOURCE_HOME="$(getent passwd "$SOURCE_OWNER" | cut -d: -f6)"
+[[ -n "$SOURCE_HOME" && -d "$SOURCE_HOME" ]] || fail "deployment user home directory is unavailable."
 command -v runuser >/dev/null 2>&1 || fail "runuser is required."
 command -v git >/dev/null 2>&1 || fail "git is required."
 command -v tar >/dev/null 2>&1 || fail "tar is required."
@@ -61,14 +64,13 @@ printf '%s\n' "$RELEASE_SHA" > "$STAGE_DIR/RELEASE_COMMIT"
 [[ -f "$STAGE_DIR/frontend/package-lock.json" ]] || fail "frontend package-lock.json is missing from the selected commit."
 [[ -f "$STAGE_DIR/frontend/package.json" ]] || fail "frontend package.json is missing from the selected commit."
 
-python3 -m venv "$STAGE_DIR/.venv"
-"$STAGE_DIR/.venv/bin/python" -m pip install --disable-pip-version-check --no-input -r "$STAGE_DIR/requirements.txt"
-(
-    cd "$STAGE_DIR/frontend"
-    npm ci --no-audit --no-fund
-    npm run build
-)
+# Run package installation/build hooks as the unprivileged repository owner, never root.
+chown -R "$SOURCE_OWNER:$SOURCE_GROUP" "$STAGE_DIR"
+runuser -u "$SOURCE_OWNER" -- env HOME="$SOURCE_HOME" python3 -m venv "$STAGE_DIR/.venv"
+runuser -u "$SOURCE_OWNER" -- env HOME="$SOURCE_HOME" "$STAGE_DIR/.venv/bin/python" -m pip install --disable-pip-version-check --no-input -r "$STAGE_DIR/requirements.txt"
+runuser -u "$SOURCE_OWNER" -- env HOME="$SOURCE_HOME" bash -c 'cd "$1/frontend" && npm ci --no-audit --no-fund && npm run build' _ "$STAGE_DIR"
 [[ -s "$STAGE_DIR/frontend/dist/index.html" ]] || fail "frontend build did not produce dist/index.html."
+runuser -u "$SOURCE_OWNER" -- rm -rf -- "$STAGE_DIR/frontend/node_modules"
 
 # Service account is read-only; never copy the old /home virtualenv.
 chown -R root:root "$STAGE_DIR"
@@ -78,6 +80,10 @@ find "$STAGE_DIR" -type f -exec chmod go-w {} +
 
 # Same-filesystem rename publishes the fully built tree atomically.
 mv -T -- "$STAGE_DIR" "$TARGET"
+if ! "$TARGET/.venv/bin/python" -c 'import fastapi, uvicorn, backend.api.control_server, sys; assert sys.prefix == sys.argv[1]' "$TARGET/.venv"; then
+    mv -T -- "$TARGET" "$STAGE_DIR"
+    fail "post-move virtualenv verification failed; staged files will be cleaned."
+fi
 STAGE_DIR=""
 echo "Release staged at $TARGET for commit $RELEASE_SHA."
 echo "No systemd unit, credential, Caddy configuration, or service was changed."
