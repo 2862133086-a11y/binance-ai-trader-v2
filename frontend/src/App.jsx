@@ -417,7 +417,7 @@ export default function App() {
         <>
           <div className="toolbar">
             <div className="connection"><span className="live-dot" /> 控制 API 已连接 · 每15秒刷新</div>
-            <button className="button-secondary" onClick={disconnect}>退出登录</button>
+            <button className="button-secondary" onClick={async () => { try { await request("/api/v1/auth/logout", { method: "POST" }); } catch (cause) { setError(cause.message || "退出登录失败"); } finally { disconnect(); } }}>退出登录</button>
           </div>
           {runtime?.status === "disconnected" && (
             <p className="hint">认证已通过，控制 API 在线；模拟交易运行时按安全要求保持关闭，因此账户、行情与订单业务数据暂不可用。</p>
@@ -581,7 +581,7 @@ export default function App() {
 
           <Panel title="AI研究作业人工审批（仅回测）" className="review-panel">
             <div className="research-toolbar">
-              <p className="hint">需要具名研究审批管理员密钥。批准只会将任务放入回测队列，不会修改风控参数、晋级策略、部署或下单。</p>
+              <p className="hint">研究审批权限由网页登录账户角色控制。批准只会将任务放入回测队列，不会修改风控参数、晋级策略、部署或下单。</p>
               <button className="button-secondary" disabled={researchLoading || (!roles.includes("admin") && !roles.includes("research_admin"))} onClick={loadResearchJobs}>
                 {researchLoading ? "读取中…" : "刷新待审批任务"}
               </button>
