@@ -1,6 +1,7 @@
 """Secure server-side web sessions for the Paper console."""
 from __future__ import annotations
 import hashlib, hmac, json, os, re, secrets, sqlite3, time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping
@@ -78,12 +79,16 @@ class SessionAuth:
             raise ValueError("PAPER_WEB_USERS must be a JSON object of password hashes") from None
         return cls(os.getenv("PAPER_SESSION_DB", "var/paper-sessions.sqlite3"), users, session_ttl_seconds=int(os.getenv("PAPER_SESSION_TTL_SECONDS", "28800")))
 
+    @contextmanager
     def _connect(self):
         db = sqlite3.connect(self.database_path, timeout=10, isolation_level=None)
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA busy_timeout=10000")
         db.execute("PRAGMA journal_mode=WAL")
-        return db
+        try:
+            yield db
+        finally:
+            db.close()
 
     def _initialize(self):
         with self._connect() as db:
