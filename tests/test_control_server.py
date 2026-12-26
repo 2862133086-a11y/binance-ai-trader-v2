@@ -62,6 +62,29 @@ def test_control_app_rejects_non_loopback_bind_and_invalid_port():
         control_server.create_control_app(valid_env(API_PORT="65536"))
 
 
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "*",
+        "http://dashboard.example.com",
+        "https://dashboard.example.com/path",
+        "https://user:password@dashboard.example.com",
+        "https://dashboard.example.com:99999",
+        "https://dashboard.example.com?next=evil",
+    ],
+)
+def test_control_app_rejects_unsafe_cors_origins(origin):
+    with pytest.raises(ValueError, match="只允许精确的HTTPS源"):
+        control_server.create_control_app(valid_env(API_CORS_ORIGINS=origin))
+
+
+def test_control_app_accepts_exact_https_cors_origin():
+    app, _ = control_server.create_control_app(valid_env(
+        API_CORS_ORIGINS="https://dashboard.example.com",
+    ))
+    assert app is not None
+
+
 def test_individual_admin_mode_requires_named_keys_and_forbids_shared_admin():
     with pytest.raises(ValueError, match="必须配置.*PAPER_ADMIN_OPERATOR_KEYS"):
         control_server.create_control_app(valid_env(
