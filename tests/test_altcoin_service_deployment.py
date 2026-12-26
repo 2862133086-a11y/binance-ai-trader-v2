@@ -51,6 +51,7 @@ def test_altcoin_install_script_requires_root_and_existing_deployed_code():
     assert 'mktemp "${UNIT_TARGET}.rollback.XXXXXX"' in script
     assert "restore_tmp" in script
     assert "systemctl enable" not in script
+    assert 'mktemp "${BACKUP_ROOT}/binance-altcoin-research.service.XXXXXXXX.bak"' in script
     assert "BACKUP_ROOT" in script
     assert "systemctl enable --now" not in script
     assert '@altcoinResearch path /research/altcoin-research.json' in script
