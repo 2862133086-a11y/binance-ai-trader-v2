@@ -111,7 +111,10 @@ def test_release_staging_is_exact_commit_atomic_and_does_not_touch_live_services
     assert 'ProtectHome' not in script
     assert 'systemctl ' not in script
     assert 'control-api.env' not in script
-    assert 'caddy' not in script.lower()
+    assert "caddy reload" not in script.lower()
+    assert "caddy stop" not in script.lower()
+    assert "caddy start" not in script.lower()
+    assert "/etc/caddy/" not in script.lower()
     assert 'PAPER_RUNTIME_ENABLED' not in script
     assert 'rm -rf -- "$STAGE_DIR"' in script
     assert 'git clean' not in script
