@@ -3,6 +3,7 @@ name: 自动化测试
 
 permissions:
   contents: read
+  pull-requests: read
 
 on:
   push:
