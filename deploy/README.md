@@ -18,7 +18,7 @@
 ```bash
 getent group binance-control-api >/dev/null || sudo groupadd --system binance-control-api
 getent passwd binance-control-api >/dev/null || sudo useradd --system --gid binance-control-api --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin binance-control-api
- id -Gn binance-control-api | tr " " "\\n" | grep -Fxq binance-control-api || { echo "服务账户未加入专用组"; exit 1; }
+ id -Gn binance-control-api | tr " " "\n" | grep -Fxq binance-control-api || { echo "服务账户未加入专用组"; exit 1; }
 sudo bash deploy/scripts/generate-control-api-keys.sh
 ```
 
