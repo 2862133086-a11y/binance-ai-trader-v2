@@ -115,6 +115,8 @@ def test_frontend_api_requests_reject_redirects_and_remain_same_origin():
     assert "apiUrl.origin !== window.location.origin" in app
     assert 'redirect: "error"' in app
     assert 'cache: "no-store"' in app
+    assert "首次使用需由服务器管理员创建" in app
+    assert 'setOperatorId("")' in app
 
 
 def test_service_worker_never_caches_api_or_credentialed_requests():
