@@ -67,7 +67,7 @@ def test_invalid_server_config_does_not_start_runtime_and_closes_store(tmp_path,
     monkeypatch.setenv("PAPER_STRATEGY_RESEARCH_QUEUE_DB_PATH", str(tmp_path / "queue.sqlite3"))
     monkeypatch.setenv("PAPER_FUNDING_DATASET_DB_PATH", str(tmp_path / "datasets.sqlite3"))
 
-    with pytest.raises(ValueError):
+    with pytest.raises(SystemExit):
         server.main()
 
     assert state["runtime_started"] is False
