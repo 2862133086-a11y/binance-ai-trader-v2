@@ -1,26 +1,25 @@
 [Unit]
 Description=Binance AI Trader - Paper Runtime + FastAPI Control Plane (paper-only)
-Wants=network-online.target binance-funding-research.service
-After=network-online.target binance-funding-research.service
+Wants=network-online.target
+After=network-online.target
 
 [Service]
-Environment=ARCHIVE_ACTIVITY_LOCK_DATABASE=/var/lib/binance-archive-coordination/archive_activity.sqlite3
 Type=simple
 User=binance-trader
 Group=binance-trader
-SupplementaryGroups=binance-funding-research binance-archive-coordination
 WorkingDirectory=/opt/binance-ai-trader-v2
 EnvironmentFile=/etc/binance-ai-trader/paper-runtime.env
 UnsetEnvironment=PAPER_STRATEGY_APPROVER_KEYS
-Environment=PAPER_RUNTIME_DB_PATH=/var/lib/binance-ai-trader/paper_orders.sqlite3
+Environment=PAPER_ORDER_DB_PATH=/var/lib/binance-ai-trader/paper_orders.sqlite3
 Environment=PAPER_STRATEGY_REGISTRY_DB_PATH=/var/lib/binance-ai-trader/strategy_registry.sqlite3
 Environment=PAPER_STRATEGY_RESEARCH_QUEUE_DB_PATH=/var/lib/binance-ai-trader/strategy_research_queue.sqlite3
-Environment=PAPER_FUNDING_DATASET_DB_PATH=/var/lib/binance-funding-research/funding_datasets.sqlite3
-Environment=FUNDING_RESEARCH_DB_PATH=/var/lib/binance-funding-research/funding_arbitrage_history.sqlite3
-Environment=FUNDING_RESEARCH_SHARED_GROUP_ACCESS=true
+Environment=PAPER_FUNDING_DATASET_DB_PATH=/var/lib/binance-ai-trader/funding_datasets.sqlite3
+Environment=FUNDING_RESEARCH_DB_PATH=/var/lib/binance-ai-trader/funding_arbitrage_history.sqlite3
+Environment=PAPER_UNIFIED_PORTFOLIO_DB_PATH=/var/lib/binance-ai-trader/unified_portfolio.sqlite3
+Environment=PAPER_ALERT_AUDIT_DB_PATH=/var/lib/binance-ai-trader/alert_audit.sqlite3
+Environment=FUNDING_RESEARCH_SHARED_GROUP_ACCESS=false
 Environment=PAPER_REQUIRE_ACCOUNT_LEASE=true
 Environment=PAPER_REQUIRE_LOCAL_SQLITE_FILESYSTEM=true
-Environment=PAPER_REQUIRE_INDIVIDUAL_ADMIN_KEYS=true
 Environment=PYTHONUNBUFFERED=1
 Environment=PYTHONDONTWRITEBYTECODE=1
 StateDirectory=binance-ai-trader
@@ -41,7 +40,7 @@ ProtectControlGroups=true
 RestrictSUIDSGID=true
 LockPersonality=true
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
-ReadWritePaths=/var/lib/binance-ai-trader /var/lib/binance-funding-research /var/lib/binance-archive-coordination
+ReadWritePaths=/var/lib/binance-ai-trader
 
 [Install]
 WantedBy=multi-user.target
