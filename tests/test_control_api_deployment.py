@@ -67,6 +67,7 @@ def test_deployment_scripts_are_valid_bash():
     scripts = sorted((ROOT / "deploy/scripts").glob("*control-api*.sh"))
     assert {p.name for p in scripts} == {
         "control-api-healthcheck.sh",
+        "generate-control-api-keys.sh",
         "install-control-api.sh",
         "preflight-control-api.sh",
         "rollback-control-api.sh",
@@ -109,3 +110,20 @@ def test_service_worker_never_caches_api_or_credentialed_requests():
     assert 'request.headers.has("cookie")' in service_worker
     assert 'request.method !== "GET"' in service_worker
     assert 'url.origin !== self.location.origin' in service_worker
+
+ 
+def test_credential_generator_is_atomic_private_and_never_prints_secrets():
+    script = read("deploy/scripts/generate-control-api-keys.sh")
+    assert 'ENV_FILE="/etc/binance-ai-trader/control-api.env"' in script
+    assert "secrets.token_hex(32)" in script
+    assert "os.O_EXCL" in script
+    assert "os.O_NOFOLLOW" in script
+    assert "os.fchmod(fd, 0o640)" in script
+    assert 'install -d -o root -g "$SERVICE_GROUP" -m 0750' in script
+    assert "Refusing to overwrite existing credentials" in script
+    assert "PAPER_REQUIRE_INDIVIDUAL_ADMIN_KEYS=true" in script
+    assert "Secret values were not printed" in script
+    assert "print(read_key)" not in script
+    assert "print(admin_key)" not in script
+    assert "systemctl start" not in script
+    assert "binance-paper" not in script
