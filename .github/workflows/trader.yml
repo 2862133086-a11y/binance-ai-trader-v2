@@ -9,7 +9,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    branches: [main, feat/isolated-control-api]
   schedule:
     - cron: "17 5 * * 1"
 
