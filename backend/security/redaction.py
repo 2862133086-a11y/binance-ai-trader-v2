@@ -40,7 +40,7 @@ _QUERY_PARAMETER_PATTERN = re.compile(
     r"access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|"
     r"session[_-]?id|access[_-]?key|secret[_-]?key|passphrase|jwt|"
     r"listen[_-]?key|x-mbx-apikey|x-api-key|password|private[_-]?key|"
-    r"cookie|set-cookie)=)[^&#\\s]+"
+    r"cookie|set-cookie)=)[^&#\s]+"
 )
 
 
