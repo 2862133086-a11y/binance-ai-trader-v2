@@ -118,7 +118,7 @@ def test_mainstream_crypto_above_3x_is_blocked_and_requires_human_notification()
     )
     result = UnifiedPortfolioRiskManager().evaluate([leveraged], account_equity=100, available_buying_power_base=100)
     assert "crypto_leverage_limit:crypto:BTCUSDT" in result["breaches"]
-    assert "human_approval_required:crypto_leverage_exceeds_3x:crypto:BTCUSDT" in result["breaches"]
+    assert "human_approval_required:crypto_leverage_exceeds_configured_cap:crypto:BTCUSDT" in result["breaches"]
     assert result["human_notification_required"] is True
     assert result["human_approval_required"] is True
     assert result["allowed"] is False
@@ -379,7 +379,7 @@ def test_equity_4x_is_blocked_when_any_required_market_risk_gate_is_missing():
         )],
         account_equity=100, available_buying_power_base=100,
     )
-    assert "equity_leverage_gates_incomplete:us_equity_perp:NVDAUSDT" in result["breaches"]
+    assert "equity_perp_leverage_gates_incomplete:us_equity_perp:NVDAUSDT" in result["breaches"]
     assert result["allowed"] is False
 
 
