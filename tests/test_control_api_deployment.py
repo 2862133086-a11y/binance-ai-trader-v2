@@ -99,9 +99,14 @@ def test_release_staging_is_exact_commit_atomic_and_does_not_touch_live_services
     assert 'mv -T -- "$STAGE_DIR" "$TARGET"' in script
     assert 'python3 -m venv "$STAGE_DIR/.venv"' in script
     assert 'runuser -u "$SOURCE_OWNER" -- env HOME="$SOURCE_HOME"' in script
+    assert 'BUILD_USER="nobody"' in script
+    assert 'runuser -u "$BUILD_USER" -- env HOME="$BUILD_HOME"' in script
+    assert 'runuser -u "$SOURCE_OWNER" -- env HOME="$SOURCE_HOME" "$STAGE_DIR/.venv/bin/python"' not in script
+    assert 'runuser -u "$SOURCE_OWNER" -- env HOME="$SOURCE_HOME" bash -c' not in script
     assert 'SOURCE_HOME="$(getent passwd "$SOURCE_OWNER" | cut -d: -f6)"' in script
     assert 'npm ci --no-audit --no-fund' in script
-    assert 'rm -rf -- "$STAGE_DIR/frontend/node_modules"' in script
+    assert 'rm -rf -- "$STAGE_DIR/frontend/node_modules" "$BUILD_HOME"' in script
+    assert 'build output contains symlinks outside the virtualenv' in script
     assert 'post-move virtualenv verification failed' in script
     assert 'updated = data.replace(old_prefix, new_prefix)' in script
     assert 'entry.write_bytes(updated)' in script
