@@ -49,7 +49,7 @@ sudo systemctl status binance-control-api.service --no-pager
 
 只有在你已有域名、DNS A/AAAA 已指向服务器、且确认现有 Caddy 配置可安全合并后，才可将模板中的 `CONTROL_API_DOMAIN` 替换为真实域名并人工合并。Caddy 可为域名自动申请/续期 HTTPS 证书；目前没有已确认域名时，不要加载模板、不要伪造证书路径，也不要开放公网 8000 端口。模板会把公网 `/healthz` 隐藏；本机健康检查仍可访问。
 
-Caddy 默认设置 `X-Forwarded-For`。Uvicorn 只信任来自 `127.0.0.1` 的代理头（`forwarded_allow_ips=127.0.0.1`），以便限流按真实客户端 IP 分桶；绝不信任任意来源的转发头。控制 API 仍只监听 loopback。若 Caddy 与 API 不在同一主机，不能沿用此信任配置。
+Caddy 会设置 `X-Forwarded-For`，但控制 API 明确不信任任何转发头：同机其他本地进程也能连接 loopback 并伪造该头。为避免伪造客户端地址绕过限流，经 Caddy 代理的请求共用一个内存限流桶；这是第一阶段接受的保守限制。不要把 Uvicorn 的 `proxy_headers` 打开，也不要将 `forwarded_allow_ips` 设置为 `*`。控制 API 仍只监听 loopback。
 
 ### 4. 健康检查、回滚与边界
 
@@ -109,7 +109,7 @@ sudo systemctl restart binance-paper-api.service
 - 前端构建：`cd frontend && npm ci && npm run build`。
 - 当前服务器已有 Caddy，不安装或覆盖 Nginx，也不自动修改 Caddyfile。
 - 独立控制 API 的 Caddy 示例为 `deploy/caddy/control-api.Caddyfile.example`。只在域名和 DNS 已确认后人工合并；上游必须保持 `127.0.0.1:8000`，并设置 `header_up Host 127.0.0.1`。
-- Caddy 与 API 必须在同一台主机。Uvicorn 仅信任 loopback 代理的 `X-Forwarded-For`，用于按真实客户端地址限流；不能将 `forwarded_allow_ips` 改成 `*`。
+- Caddy 与 API 必须在同一台主机。Uvicorn 不信任 `X-Forwarded-For`，以防本机其他进程伪造客户端地址；因此所有经 Caddy 访问的用户共用一个内存限流桶。
 - 不要把 API/admin 密钥放入 `VITE_*`变量或静态文件；浏览器分别输入密钥，凭证只驻留页面内存。
 - 没有域名和证书时，保持 API 仅本机访问；不要对公网开放8000端口。
 
@@ -222,14 +222,14 @@ sudo systemctl status binance-ai-research.timer
 **网络边界**：
 - 防火墙只开放SSH（优先密钥登录、禁用密码登录和root远程登录）以及确有需要的HTTPS 443；不对公网开放8000、数据库端口、Redis或SSH以外管理端口。
 - SSH限制来源IP；如果无法固定来源，使用VPN/堡垒机，不要把FastAPI直接暴露公网。
-- Nginx只代理到127.0.0.1:8000；证书自动续期并监控到期。API Host白名单必须匹配实际域名。
+- 当前主机使用 Caddy；控制 API 的公网反代只有在域名和 HTTPS 条件满足后才人工配置。API Host 白名单保持 `127.0.0.1`，由 Caddy 改写上游 Host。
 - 服务器只使用公开行情接口；不要创建或配置Binance真实交易/提币API Key。
 
 **安装和启动顺序**：
 1. 建立独立非root系统用户、受限目录、虚拟环境；安装固定依赖并核对仓库提交SHA。
 2. 执行systemd模板静态检查（`systemd-analyze verify`），再执行文件权限、服务用户/组、目录和SQLite本地文件系统检查。
 3. 先只运行公开行情观察/归档，不启动模拟执行；确认时钟同步、磁盘空间、日志轮转、备份和恢复流程。
-4. API控制面只监听127.0.0.1；TLS反向代理、Host白名单、Nginx限流和管理员独立密钥配置完成后，才允许远程访问。
+4. API控制面只监听127.0.0.1；TLS反向代理、Host改写和管理员独立密钥配置完成后，才允许远程访问。公网反代请求共享一个保守的限流桶。
 5. 再以统一200 USDT模拟资金启动模拟运行；核对余额、持仓、费用、资金费率结算和审计流水一致性。
 6. AI研究worker单独使用`binance-ai-research`系统用户和`ai-research.env`，先手动运行一次；确认预算预留/结算和无凭证日志后，再人工启用timer。
 7. 连续观察稳定性和风险告警；未经人工批准不得将AI研究候选策略提升到正式模拟策略。
