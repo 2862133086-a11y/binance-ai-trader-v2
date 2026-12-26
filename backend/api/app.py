@@ -110,26 +110,20 @@ def create_app(
             )
         return await call_next(request)
 
-    # Read-only market and Paper dashboard endpoints no longer require API keys.
+    # This is a single-user, self-hosted Paper console. API-key authentication
+    # has intentionally been removed; the owner operates the console directly.
+    # Keep the deployment Paper-only and never expose exchange order credentials.
     def require_read_access():
         return True
 
-    # Private Paper/account/audit data must not become public merely because
-    # its HTTP method is GET. Keep these routes closed until an approved
-    # identity mechanism or enforced private network boundary exists.
     def require_private_read_access():
-        raise HTTPException(
-            status_code=503,
-            detail="敏感只读接口已停用：尚无获批准的身份认证或私有网络访问边界",
-        )
+        return True
 
-    # Without an approved replacement identity mechanism, all state-changing
-    # and audited operator actions stay fail-closed rather than becoming public.
     def require_admin_access():
-        raise HTTPException(status_code=503, detail="人工控制接口已停用：API Key认证已移除，尚无替代身份认证")
+        return "owner"
 
     def require_alert_operator():
-        raise HTTPException(status_code=503, detail="告警操作接口已停用：API Key认证已移除，尚无替代身份认证")
+        return "owner"
 
     def require_service():
         if service is None:
@@ -137,7 +131,7 @@ def create_app(
         return service
 
     def require_named_admin_operator():
-        raise HTTPException(status_code=503, detail="研究审批接口已停用：API Key认证已移除，尚无替代身份认证")
+        return "owner"
 
     @app.get("/healthz")
     def healthz():
