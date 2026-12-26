@@ -42,7 +42,7 @@ admin_key = secrets.token_hex(32)
 content = (
     "# Generated locally. Do not copy secrets into chat, Git, screenshots, or the frontend.\n"
     f"PAPER_API_KEYS={read_key}\n"
-    f"PAPER_ADMIN_OPERATOR_KEYS={{\"risk-admin\":\"{admin_key}\"}}\n"
+    f"PAPER_ADMIN_OPERATOR_KEYS='{{\"risk-admin\":\"{admin_key}\"}}'\n"
     "PAPER_REQUIRE_INDIVIDUAL_ADMIN_KEYS=true\n"
     "API_HOST=127.0.0.1\n"
     "API_PORT=8000\n"
