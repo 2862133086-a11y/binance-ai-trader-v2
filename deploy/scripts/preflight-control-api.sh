@@ -2,7 +2,7 @@
 set -euo pipefail
 
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-ENV_FILE="/etc/binance-ai-trader/control-api.env"
+ENV_FILE="/etc/binance-ai-trader-control-api/control-api.env"
 UNIT_FILE="$APP_DIR/deploy/systemd/binance-control-api.service"
 UNIT_DST="/etc/systemd/system/binance-control-api.service"
 PORT="8000"
