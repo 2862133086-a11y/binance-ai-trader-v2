@@ -103,6 +103,8 @@ def test_release_staging_is_exact_commit_atomic_and_does_not_touch_live_services
     assert 'npm ci --no-audit --no-fund' in script
     assert 'rm -rf -- "$STAGE_DIR/frontend/node_modules"' in script
     assert 'post-move virtualenv verification failed' in script
+    assert 'data.partition(b"\\n")' in script
+    assert 'new_prefix + first[len(old_prefix):]' in script
     assert 'npm ci --no-audit --no-fund' in script
     assert 'npm run build' in script
     assert 'chown -R root:root "$STAGE_DIR"' in script
