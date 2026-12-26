@@ -412,3 +412,134 @@ def test_one_time_credential_reveal_subprocess_requires_tty_confirmation_and_con
     assert repeat_status != 0
     assert "already been displayed once" in repeat_output
     assert read_key not in repeat_output and admin_key not in repeat_output
+
+
+
+def _run_installer_with_systemctl_stubs(tmp_path, *, restart_fail=False, health_fail=False,
+                                       stop_fail=False, active_state="inactive",
+                                       disable_fail=False, mutate_unit=False,
+                                       existing_unit=False):
+    """Execute the real installer against a temporary filesystem and fake systemctl."""
+    repo = tmp_path / "repo"
+    scripts = repo / "deploy" / "scripts"
+    systemd = repo / "deploy" / "systemd"
+    scripts.mkdir(parents=True)
+    systemd.mkdir(parents=True)
+    source = systemd / "binance-control-api.service"
+    source.write_text("[Service]\nExecStart=/bin/true\n", encoding="utf-8")
+
+    installer = read("deploy/scripts/install-control-api.sh")
+    destination = tmp_path / "systemd" / "binance-control-api.service"
+    installer = installer.replace(
+        'UNIT_DST="/etc/systemd/system/binance-control-api.service"',
+        f'UNIT_DST="{destination}"',
+    )
+    # CI is unprivileged; bypass only the root precondition in this isolated harness.
+    installer = installer.replace(
+        'if [[ "$EUID" -ne 0 ]]; then', 'if false; then', 1,
+    )
+    (scripts / "install-control-api.sh").write_text(installer, encoding="utf-8")
+    (scripts / "preflight-control-api.sh").write_text("#!/usr/bin/env bash\nexit 0\n")
+    health = scripts / "control-api-healthcheck.sh"
+    health.write_text("#!/usr/bin/env bash\n" + ("exit 1\n" if health_fail else "exit 0\n"))
+    for path in scripts.iterdir():
+        path.chmod(0o755)
+
+    destination.parent.mkdir()
+    if existing_unit:
+        destination.write_text("pre-existing unit\n", encoding="utf-8")
+
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    log = tmp_path / "systemctl.log"
+    stub = bindir / "systemctl"
+    stub.write_text(
+        """#!/usr/bin/env bash
+set -eu
+if [[ "$1" == stop && -n "\${UNIT_DST_FOR_TEST:-}" ]]; then
+  printf 'foreign replacement\\n' > "$UNIT_DST_FOR_TEST"
+fi
+printf '%s\\n' "$*" >> "$SYSTEMCTL_LOG"
+case "$1" in
+  restart) [[ "\${RESTART_FAIL:-0}" != 1 ]] ;;
+  stop) [[ "\${STOP_FAIL:-0}" != 1 ]] ;;
+  show) printf '%s\\n' "\${ACTIVE_STATE:-inactive}" ;;
+  disable) [[ "\${DISABLE_FAIL:-0}" != 1 ]] ;;
+  *) exit 0 ;;
+esac
+""",
+        encoding="utf-8",
+    )
+    stub.chmod(0o755)
+    env = os.environ.copy()
+    env.update({
+        "PATH": f"{bindir}:{env['PATH']}",
+        "SYSTEMCTL_LOG": str(log),
+        "RESTART_FAIL": "1" if restart_fail else "0",
+        "STOP_FAIL": "1" if stop_fail else "0",
+        "ACTIVE_STATE": active_state,
+        "DISABLE_FAIL": "1" if disable_fail else "0",
+    })
+    if mutate_unit:
+        env["UNIT_DST_FOR_TEST"] = str(destination)
+
+    result = subprocess.run(
+        ["bash", str(scripts / "install-control-api.sh")],
+        capture_output=True, text=True, env=env, check=False,
+    )
+    return result, destination, log
+
+
+def test_control_api_installer_refuses_existing_unit_without_overwrite(tmp_path):
+    result, destination, log = _run_installer_with_systemctl_stubs(tmp_path, existing_unit=True)
+    assert result.returncode != 0
+    assert destination.read_text() == "pre-existing unit\n"
+    assert not log.exists()
+
+
+def test_control_api_installer_restart_failure_rolls_back_stopped_disabled_unit(tmp_path):
+    result, destination, log = _run_installer_with_systemctl_stubs(tmp_path, restart_fail=True)
+    assert result.returncode != 0
+    assert not destination.exists()
+    commands = log.read_text().splitlines()
+    assert "stop binance-control-api.service" in commands
+    assert "disable binance-control-api.service" in commands
+
+
+def test_control_api_installer_healthcheck_failure_rolls_back(tmp_path):
+    result, destination, log = _run_installer_with_systemctl_stubs(tmp_path, health_fail=True)
+    assert result.returncode != 0
+    assert not destination.exists()
+    assert "stop binance-control-api.service" in log.read_text()
+
+
+def test_control_api_installer_retains_unit_when_stop_fails_or_state_is_not_stopped(tmp_path):
+    for index, options in enumerate((
+        {"stop_fail": True}, {"active_state": "unknown"}, {"active_state": "active"},
+    )):
+        case = tmp_path / str(index)
+        case.mkdir()
+        result, destination, log = _run_installer_with_systemctl_stubs(
+            case, restart_fail=True, **options,
+        )
+        assert result.returncode != 0
+        assert destination.exists()
+        assert "disable binance-control-api.service" not in (log.read_text() if log.exists() else "")
+
+
+def test_control_api_installer_retains_unit_when_disable_fails(tmp_path):
+    result, destination, log = _run_installer_with_systemctl_stubs(
+        tmp_path, restart_fail=True, disable_fail=True,
+    )
+    assert result.returncode != 0
+    assert destination.exists()
+    assert "disable binance-control-api.service" in log.read_text()
+
+
+def test_control_api_installer_does_not_remove_replaced_unit_during_cleanup(tmp_path):
+    result, destination, log = _run_installer_with_systemctl_stubs(
+        tmp_path, restart_fail=True, mutate_unit=True,
+    )
+    assert result.returncode != 0
+    assert destination.exists()
+    assert destination.read_text() == "foreign replacement\n"
