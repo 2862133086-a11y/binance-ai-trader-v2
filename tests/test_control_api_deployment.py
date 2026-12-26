@@ -255,3 +255,23 @@ def test_control_api_account_setup_is_noninteractive_and_refuses_identity_drift(
     assert "systemctl" not in script
     assert "PAPER_API_KEYS" not in script
     assert 'id -Gn "$USER")" == "$GROUP"' in script
+
+
+def test_control_api_installer_publishes_unit_without_overwrite_and_removes_it_on_failure():
+    script = read("deploy/scripts/install-control-api.sh")
+    assert "trap cleanup EXIT" in script
+    assert 'mktemp /etc/systemd/system/.binance-control-api.service.' in script
+    assert 'ln -T -- "$UNIT_TMP" "$UNIT_DST"' in script
+    assert "install -o root -g root -m 0644 \"$UNIT_SRC\" \"$UNIT_DST\"" not in script
+    assert 'if cmp -s "$UNIT_SRC" "$UNIT_DST"; then' in script
+    assert 'if systemctl stop binance-control-api.service; then' in script
+    assert 'systemctl show --property=ActiveState --value binance-control-api.service' in script
+    assert '"$active_state" == "inactive" || "$active_state" == "failed"' in script
+    assert 'systemctl disable binance-control-api.service' in script
+    assert 'systemctl stop binance-control-api.service || true' not in script
+    assert 'systemd could not confirm the service stopped. Unit file was retained' in script
+    assert 'Unit file was retained for manual recovery' in script
+    assert 'rm -f -- "$UNIT_DST"' in script
+    assert 'systemctl daemon-reload || true' in script
+    assert 'UNIT_CREATED=0' in script
+    assert "binance-paper-runtime.service" not in script
