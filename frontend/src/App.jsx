@@ -227,6 +227,17 @@ export default function App() {
         if (
           payload?.schema_version !== 1
           || !Array.isArray(payload.results)
+          || payload.results.length > 20
+          || !payload.results.every((item) => (
+            item !== null
+            && typeof item === "object"
+            && !Array.isArray(item)
+            && typeof item.symbol === "string"
+            && /^[A-Z0-9]{1,26}USDT$/.test(item.symbol)
+            && item.market !== null
+            && typeof item.market === "object"
+            && !Array.isArray(item.market)
+          ))
           || payload.trading_enabled !== false
           || payload.research_only !== true
         ) {
