@@ -81,12 +81,11 @@ def test_new_utc_day_resets_daily_pause():
     day_two = day_one + timedelta(minutes=2)
 
     manager.can_open(200, now=day_one)
-    manager.record_trade(-0.5, now=day_one)
-    manager.record_trade(-0.5, now=day_one)
-    manager.record_trade(-0.5, now=day_one)
+    manager.record_trade(-2.0, now=day_one)
+    manager.record_trade(-2.0, now=day_one)
 
-    assert manager.can_open(198.5, now=day_one)["allowed"] is False
-    assert manager.can_open(198.5, now=day_two)["allowed"] is True
+    assert manager.can_open(196.0, now=day_one)["allowed"] is False
+    assert manager.can_open(196.0, now=day_two)["allowed"] is True
     assert manager.consecutive_losses == 0
     assert manager.daily_net_pnl == 0
 
