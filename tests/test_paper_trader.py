@@ -715,6 +715,7 @@ def test_paper_trader_allows_new_position_after_three_losses_at_same_risk():
         fee_rate=0,
         slippage_rate=0,
         max_consecutive_losses=3,
+        cooldown_seconds=0,
     )
 
     for _ in range(3):
