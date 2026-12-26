@@ -246,6 +246,7 @@ class PaperTradingRuntime:
                 require_account_lease=True,
                 depth_websocket=self.depth_websocket,
                 confirmation_intervals=config.confirmation_intervals,
+                require_unified_portfolio_ledger=True,
             )
         self.service = service
         try:
