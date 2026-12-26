@@ -12,6 +12,10 @@ if ! id binance-control-api >/dev/null 2>&1 || ! getent group "$SERVICE_GROUP" >
     echo "Missing dedicated service account or group; install the isolated control API account first." >&2
     exit 1
 fi
+if ! id -Gn binance-control-api | tr ' ' '\\n' | grep -Fxq "$SERVICE_GROUP"; then
+    echo "The control API service account is not a member of $SERVICE_GROUP." >&2
+    exit 1
+fi
 ENV_DIR="$(dirname "$ENV_FILE")"
 if [[ -L "$ENV_DIR" ]]; then
     echo "Refusing to use a symlink as the credential directory." >&2
