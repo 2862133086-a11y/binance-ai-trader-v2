@@ -34,7 +34,7 @@ sudo bash deploy/scripts/generate-control-api-keys.sh
 
 账户脚本只创建专用系统组和不可登录用户；若同名账户已存在但身份配置不符合要求，会拒绝修改。它不会安装软件、创建密钥、安装 systemd unit 或启动服务。
 
-环境文件只放控制 API 的认证密钥和监听/限流设置。生成脚本使用 Python `secrets` 生成两把互不相同的256位密钥：一把只读密钥写入 `PAPER_API_KEYS`，另一把以 `risk-admin` 身份写入 `PAPER_ADMIN_OPERATOR_KEYS`。脚本以独占创建方式写入文件（拒绝覆盖已有文件），权限为 `root:binance-control-api 0640`，并确保服务组可以遍历配置目录；密钥值不会打印到终端。若目标文件已存在，脚本会停止，不能为了重新生成而覆盖旧密钥。丢失密钥时应按轮换流程更换，而不是尝试恢复原值。
+控制 API 凭据使用独立目录 `/etc/binance-ai-trader-control-api/`，不与其他服务共用 `/etc/binance-ai-trader/`，避免为了控制 API 的组读取权限而改变其他服务密钥目录的权限。环境文件只放控制 API 的认证密钥和监听/限流设置。生成脚本使用 Python `secrets` 生成两把互不相同的256位密钥：一把只读密钥写入 `PAPER_API_KEYS`，另一把以 `risk-admin` 身份写入 `PAPER_ADMIN_OPERATOR_KEYS`。脚本以独占创建方式写入文件（拒绝覆盖已有文件），权限为 `root:binance-control-api 0640`，并确保服务组可以遍历配置目录；密钥值不会打印到终端。若目标文件已存在，脚本会停止，不能为了重新生成而覆盖旧密钥。丢失密钥时应按轮换流程更换，而不是尝试恢复原值。
 
 首次交付密钥时，在确认当前终端为本人私密会话、没有启用终端录屏/会话日志后，执行一次：
 
@@ -48,7 +48,7 @@ sudo bash deploy/scripts/reveal-control-api-keys-once.sh
 PAPER_ADMIN_OPERATOR_KEYS='{"risk-admin":"<独立随机密钥>"}'
 ```
 
-必须保留 `PAPER_REQUIRE_INDIVIDUAL_ADMIN_KEYS=true`，并确保 `PAPER_ADMIN_KEYS` 为空。不要把真实密钥粘贴到聊天、Git、终端截图或前端变量中。环境文件最终权限必须为 `root:binance-control-api 0640`。生成脚本只创建凭据文件，不安装/启动控制 API，也不启用 Paper Runtime。后续轮换时采用短暂双密钥重叠：先在服务端配置新密钥并重启控制 API，再更新网页使用的新密钥，确认后移除旧密钥并再次重启；管理员密钥应按独立操作员ID分别配置。当前网页尚不支持密钥自助管理，不能在网页中直接创建或撤销密钥。不要在该文件配置 `BINANCE_API_KEY`、交易所密钥、AI供应商密钥、`PAPER_RUNTIME_ENABLED` 或 `PAPER_RUNTIME_EXECUTE`。
+必须保留 `PAPER_REQUIRE_INDIVIDUAL_ADMIN_KEYS=true`，并确保 `PAPER_ADMIN_KEYS` 为空。不要把真实密钥粘贴到聊天、Git、终端截图或前端变量中。环境目录权限必须为 `root:binance-control-api 0750`，环境文件最终权限必须为 `root:binance-control-api 0640`。生成脚本只创建凭据文件，不安装/启动控制 API，也不启用 Paper Runtime。后续轮换时采用短暂双密钥重叠：先在服务端配置新密钥并重启控制 API，再更新网页使用的新密钥，确认后移除旧密钥并再次重启；管理员密钥应按独立操作员ID分别配置。当前网页尚不支持密钥自助管理，不能在网页中直接创建或撤销密钥。不要在该文件配置 `BINANCE_API_KEY`、交易所密钥、AI供应商密钥、`PAPER_RUNTIME_ENABLED` 或 `PAPER_RUNTIME_EXECUTE`。
 
 ### 2. 预检并安装独立 systemd unit
 
