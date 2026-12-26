@@ -111,7 +111,7 @@ def test_service_worker_never_caches_api_or_credentialed_requests():
     assert 'request.method !== "GET"' in service_worker
     assert 'url.origin !== self.location.origin' in service_worker
 
- 
+
 def test_credential_generator_is_atomic_private_and_never_prints_secrets():
     script = read("deploy/scripts/generate-control-api-keys.sh")
     assert 'ENV_FILE="/etc/binance-ai-trader/control-api.env"' in script
