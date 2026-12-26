@@ -258,3 +258,34 @@ def test_trading_session_websocket_rejects_empty_or_reversed_session_window():
     event["T"] = event["t"] - 1
     with pytest.raises(ValueError, match="end must be after"):
         normalize_trading_session_ws(event)
+
+
+def test_missing_contract_status_fails_closed():
+    now, mark, book, session = _inputs()
+    result = evaluate_tradfi_market_snapshot(
+        symbol="NVDAUSDT", mark=mark, book=book, session=session,
+        now_ms=now, max_mark_age_ms=5000, max_book_age_ms=5000,
+        max_session_age_ms=5000, max_mark_index_deviation_fraction="0.02",
+        max_spread_fraction="0.01",
+        index_mode="REGULAR_MEDIAN_MARK",
+        index_mode_source="binance_official_tradfi_pricing_faq",
+    )
+    assert result["allowed"] is False
+    assert result["entry_allowed"] is False
+    assert result["valuation_allowed"] is False
+
+
+@pytest.mark.parametrize("status", [None, "", "UNKNOWN", "PAUSED", "PENDING_TRADING"])
+def test_only_explicit_trading_contract_status_is_accepted(status):
+    now, mark, book, session = _inputs()
+    result = evaluate_tradfi_market_snapshot(
+        symbol="NVDAUSDT", mark=mark, book=book, session=session,
+        now_ms=now, max_mark_age_ms=5000, max_book_age_ms=5000,
+        max_session_age_ms=5000, max_mark_index_deviation_fraction="0.02",
+        max_spread_fraction="0.01", contract_status=status,
+        index_mode="REGULAR_MEDIAN_MARK",
+        index_mode_source="binance_official_tradfi_pricing_faq",
+    )
+    assert result["allowed"] is False
+    assert result["entry_allowed"] is False
+    assert result["valuation_allowed"] is False
