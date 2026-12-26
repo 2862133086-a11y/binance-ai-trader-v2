@@ -239,7 +239,7 @@ export default function App() {
 
   const loadResearchJobs = async () => {
     if (true) {
-      setResearchError("研究审批已停用：当前没有经过批准的替代身份认证。");
+      setResearchError("人工风险控制和研究审批已停用，等待单独批准安全身份认证方案。");
       return;
     }
     setResearchLoading(true);
@@ -354,7 +354,7 @@ export default function App() {
         <div>
           <p className="eyebrow">AI量化交易平台 · 仅模拟</p>
           <h1>模拟交易控制台</h1>
-          <p className="subhead">只读监控，不提供未经认证的人工控制或真实交易入口。</p>
+          <p className="subhead">只读监控；人工控制已关闭，不提供真实交易入口。</p>
         </div>
         <div className="mode-tag"><span /> 模拟模式</div>
       </header>
@@ -519,11 +519,11 @@ export default function App() {
             <div className="admin-controls">
               <p className="hint">人工操作已停用：尚未配置经批准的替代身份认证。</p>
               <div className="admin-buttons">
-                <button className="button-danger" disabled={busy} onClick={() => adminAction("pause")}>暂停新开仓</button>
-                <button className="button-secondary" disabled={busy} onClick={() => adminAction("resume")}>恢复新开仓</button>
+                <button className="button-danger" disabled={true} onClick={() => adminAction("pause")}>暂停新开仓</button>
+                <button className="button-secondary" disabled={true} onClick={() => adminAction("resume")}>恢复新开仓</button>
                 <button
                   className="button-danger"
-                  disabled={busy || !accountPosition}
+                  disabled={true}
                   onClick={() => adminAction("emergency-close")}
                 >
                   紧急平仓（仅模拟）
