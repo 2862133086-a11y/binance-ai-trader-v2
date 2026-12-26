@@ -120,6 +120,9 @@ def test_credential_generator_is_atomic_private_and_never_prints_secrets():
     assert "os.link(temporary_path, path, follow_symlinks=False)" in script
     assert "os.fchmod(fd, 0o640)" in script
     assert 'install -d -o root -g "$SERVICE_GROUP" -m 0750' in script
+    assert "id binance-control-api" in script
+    assert '[[ -L "$ENV_DIR" ]]' in script
+    assert 'stat -c \'%U:%G:%a\' "$ENV_DIR"' in script
     assert "Refusing to overwrite existing credentials" in script
     assert "PAPER_REQUIRE_INDIVIDUAL_ADMIN_KEYS=true" in script
     assert "Secret values were not printed" in script
