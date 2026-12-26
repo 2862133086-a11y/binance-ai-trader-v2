@@ -16,7 +16,9 @@
 在服务器仓库目录（默认 `/opt/binance-ai-trader-v2`）执行。若专用用户不存在，创建它：
 
 ```bash
-getent passwd binance-control-api >/dev/null || sudo useradd --system --user-group --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin binance-control-api
+getent group binance-control-api >/dev/null || sudo groupadd --system binance-control-api
+getent passwd binance-control-api >/dev/null || sudo useradd --system --gid binance-control-api --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin binance-control-api
+ id -Gn binance-control-api | tr " " "\\n" | grep -Fxq binance-control-api || { echo "服务账户未加入专用组"; exit 1; }
 sudo bash deploy/scripts/generate-control-api-keys.sh
 ```
 
