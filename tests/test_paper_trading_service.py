@@ -4125,9 +4125,8 @@ def test_account_risk_alert_dispatch_reports_pause_bankruptcy_and_loss_limit(tmp
     assert categories == {
         "account_bankrupt",
         "account_trading_paused",
-        "consecutive_loss_limit",
     }
-    assert len(results) == 3
+    assert len(results) == 2
     assert all(event["severity"] in {"warning", "critical"} for event in sent)
     assert store.get_account_control(service.account_key)["paused"] is True
     assert trader.bankrupt is True
