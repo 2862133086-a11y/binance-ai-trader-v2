@@ -26,10 +26,21 @@ if [[ -e "$ENV_FILE" || -L "$ENV_FILE" ]]; then
     exit 1
 fi
 
-install -d -o root -g "$SERVICE_GROUP" -m 0750 "$ENV_DIR"
-if [[ "$(stat -c '%U:%G:%a' "$ENV_DIR")" != "root:$SERVICE_GROUP:750" ]]; then
-    echo "Credential directory ownership or permissions are incorrect." >&2
-    exit 1
+if [[ -e "$ENV_DIR" ]]; then
+    [[ -d "$ENV_DIR" && ! -L "$ENV_DIR" ]] || {
+        echo "Credential directory must be a real directory; refusing to modify it." >&2
+        exit 1
+    }
+    [[ "$(stat -c '%U:%G:%a' "$ENV_DIR")" == "root:$SERVICE_GROUP:750" ]] || {
+        echo "Existing credential directory must already be root:$SERVICE_GROUP mode 0750; refusing to change its permissions." >&2
+        exit 1
+    }
+    [[ -z "$(find "$ENV_DIR" -mindepth 1 -maxdepth 1 -print -quit)" ]] || {
+        echo "Existing credential directory is not empty; refusing to adopt it." >&2
+        exit 1
+    }
+else
+    install -d -o root -g "$SERVICE_GROUP" -m 0750 "$ENV_DIR"
 fi
 
 python3 - "$ENV_FILE" "$SERVICE_GROUP" <<'PY'
