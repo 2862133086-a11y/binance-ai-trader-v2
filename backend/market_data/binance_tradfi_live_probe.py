@@ -107,6 +107,7 @@ def capture_live_probe_report(*, opener=urlopen, clock_ms=None) -> dict:
             "non_coin_symbol_count": 0,
             "equity_candidate_count": 0,
             "underlying_subtype_counts": {},
+            "settlement_asset_counts": {},
             "equity_candidates": [],
             "candidate_report_sha256": hashlib.sha256(
                 empty_candidates.encode("utf-8")
