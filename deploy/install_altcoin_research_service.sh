@@ -32,7 +32,11 @@ rollback_activation() {
   trap - EXIT
   if [[ "${ACTIVATION_STARTED}" == true && "${exit_code}" -ne 0 && -n "${BACKUP}" && -f "${BACKUP}" ]]; then
     echo "部署步骤失败，正在恢复原 systemd unit..." >&2
-    local restore_tmp="${UNIT_TARGET}.rollback.$"
+    local restore_tmp=""
+    if ! restore_tmp="$(mktemp "${UNIT_TARGET}.rollback.XXXXXX")"; then
+      echo "严重警告：无法创建唯一的回滚临时文件；原备份保留在：${BACKUP}" >&2
+      exit "${exit_code}"
+    fi
     if install -o root -g root -m 0644 "${BACKUP}" "${restore_tmp}" && mv -f -- "${restore_tmp}" "${UNIT_TARGET}"; then
       if systemctl daemon-reload; then
         if [[ "${WAS_ACTIVE}" == true ]]; then
