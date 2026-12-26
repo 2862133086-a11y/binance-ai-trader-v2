@@ -70,14 +70,18 @@ _STANDARD_RECORD_FIELDS = frozenset(
 
 
 def _redact_log_record(record):
-    """Redact rendered text, traceback text, stack text and structured extras."""
-    try:
+    """Redact log content while preserving structured formatter arguments.
+
+    Uvicorn access formatters consume a five-item record.args tuple. Rendering
+    every record and clearing its arguments breaks that formatter, so preserve
+    and redact the original arguments when present.
+    """
+    record.msg = redact_sensitive_data(record.msg)
+    if record.args:
+        record.args = redact_sensitive_data(record.args)
+    else:
         record.msg = redact_sensitive_data(record.getMessage())
         record.args = ()
-    except (TypeError, ValueError, KeyError):
-        record.msg = redact_sensitive_data(record.msg)
-        if record.args:
-            record.args = redact_sensitive_data(record.args)
     if record.exc_info:
         try:
             record.exc_text = redact_sensitive_data(
