@@ -14,7 +14,7 @@ def test_systemd_unit_runs_only_isolated_loopback_control_api():
     unit = read("deploy/systemd/binance-control-api.service")
     assert "User=binance-control-api" in unit
     assert "Group=binance-control-api" in unit
-    assert "EnvironmentFile=/etc/binance-ai-trader/control-api.env" in unit
+    assert "EnvironmentFile=/etc/binance-ai-trader-control-api/control-api.env" in unit
     assert "ExecStart=/opt/binance-ai-trader-v2/.venv/bin/python -m backend.api.control_server" in unit
     assert "backend.api.server" not in unit
     assert "backend.trading.paper_runtime" not in unit
@@ -48,7 +48,7 @@ def test_preflight_uses_strict_control_plane_environment_allowlist():
     script = read("deploy/scripts/preflight-control-api.sh")
     assert 'Repository must be installed at /opt/binance-ai-trader-v2' in script
     assert 'UNIT_DST="/etc/systemd/system/binance-control-api.service"' in script
-    assert 'ENV_FILE="/etc/binance-ai-trader/control-api.env"' in script
+    assert 'ENV_FILE="/etc/binance-ai-trader-control-api/control-api.env"' in script
     assert "CONTROL_API_ENV_FILE" not in script
     assert '[[ ! -L "$ENV_DIR" && -d "$ENV_DIR" ]]' in script
     assert '[[ ! -L "$ENV_FILE" && -f "$ENV_FILE" ]]' in script
@@ -193,7 +193,7 @@ def test_service_worker_never_caches_api_or_credentialed_requests():
 
 def test_credential_generator_is_atomic_private_and_never_prints_secrets():
     script = read("deploy/scripts/generate-control-api-keys.sh")
-    assert 'ENV_FILE="/etc/binance-ai-trader/control-api.env"' in script
+    assert 'ENV_FILE="/etc/binance-ai-trader-control-api/control-api.env"' in script
     assert "secrets.token_hex(32)" in script
     assert "tempfile.mkstemp" in script
     assert "os.link(temporary_path, path, follow_symlinks=False)" in script
