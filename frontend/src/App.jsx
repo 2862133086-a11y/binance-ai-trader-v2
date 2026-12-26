@@ -133,7 +133,7 @@ function Panel({ title, action, children, className = "" }) {
 
 export default function App() {
 
-  const [connected, setConnected] = useState(false);
+  const [connected, setConnected] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -198,33 +198,18 @@ export default function App() {
     setError("");
   }, []);
 
-  const connect = async (event) => {
-    event.preventDefault();
-    setBusy(true);
-    setError("");
-    try {
-      await loadDashboard();
-    } catch (cause) {
-      setConnected(false);
-      setError(cause.message || "连接失败");
-    } finally {
-      setBusy(false);
-    }
-  };
-
   useEffect(() => {
-    if (!connected) return undefined;
     const controller = new AbortController();
-    const timer = window.setInterval(() => {
-      loadDashboard(controller.signal).catch((cause) => {
-        if (cause.name !== "AbortError") setError(cause.message || "刷新失败");
-      });
-    }, 15_000);
+    const refresh = () => loadDashboard(controller.signal).catch((cause) => {
+      if (cause.name !== "AbortError") setError(cause.message || "刷新失败");
+    });
+    refresh();
+    const timer = window.setInterval(refresh, 15_000);
     return () => {
       window.clearInterval(timer);
       controller.abort();
     };
-  }, [connected, loadDashboard]);
+  }, [loadDashboard]);
 
   const accountPosition = account?.position;
   const scanResults = Array.isArray(runtime?.results) ? runtime.results : [];
@@ -375,19 +360,9 @@ export default function App() {
         <div className="mode-tag"><span /> 模拟模式</div>
       </header>
 
-      {!connected ? (
-        <Panel title="控制台登录" className="connect-panel">
-          <form onSubmit={connect} className="connect-form">
-            <p className="hint">API Key 功能已彻底移除。无需登录或输入密钥，直接连接你的模拟交易控制台。</p>
-            <button disabled={busy}>{busy ? "连接中…" : "进入模拟交易控制台"}</button>
-          </form>
-          
-        </Panel>
-      ) : (
-        <>
+      <>
           <div className="toolbar">
-            <div className="connection"><span className="live-dot" /> 控制 API 已连接 · 每15秒刷新</div>
-            <button className="button-secondary" onClick={disconnect}>断开控制台</button>
+            <div className="connection"><span className="live-dot" /> 控制 API 自动连接 · 每15秒刷新</div>
           </div>
           {runtime?.status === "disconnected" && (
             <p className="hint">控制 API 已连接；请确认模拟运行时状态。</p>
@@ -690,8 +665,7 @@ export default function App() {
               </div>
             ) : <p className="empty">暂无订单记录。</p>}
           </Panel>
-        </>
-      )}
+      </>
 
       {error && <div className="toast error" role="alert">{error}</div>}
       {notice && <div className="toast success" role="status">{notice}</div>}
