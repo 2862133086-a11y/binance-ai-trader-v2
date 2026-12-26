@@ -67,13 +67,21 @@ if find "$STAGE_DIR" -type l -print -quit | grep -q .; then
     fail "source archive contains symlinks; refusing an ambiguous release tree."
 fi
 
-# Run package installation/build hooks as the unprivileged repository owner, never root.
-chown -R "$SOURCE_OWNER:$SOURCE_GROUP" "$STAGE_DIR"
-runuser -u "$SOURCE_OWNER" -- env HOME="$SOURCE_HOME" python3 -m venv "$STAGE_DIR/.venv"
-runuser -u "$SOURCE_OWNER" -- env HOME="$SOURCE_HOME" "$STAGE_DIR/.venv/bin/python" -m pip install --disable-pip-version-check --no-input -r "$STAGE_DIR/requirements.txt"
-runuser -u "$SOURCE_OWNER" -- env HOME="$SOURCE_HOME" bash -c 'cd "$1/frontend" && npm ci --no-audit --no-fund && npm run build' _ "$STAGE_DIR"
+# Run dependency installation and build hooks as the locked-down nobody account,
+# never as root or the repository owner (which may have access to SSH credentials).
+BUILD_USER="nobody"
+BUILD_GROUP="$(id -gn "$BUILD_USER")"
+BUILD_HOME="$STAGE_DIR/.build-home"
+install -d -o "$BUILD_USER" -g "$BUILD_GROUP" -m 0700 "$BUILD_HOME"
+chown -R "$BUILD_USER:$BUILD_GROUP" "$STAGE_DIR"
+runuser -u "$BUILD_USER" -- env HOME="$BUILD_HOME" python3 -m venv "$STAGE_DIR/.venv"
+runuser -u "$BUILD_USER" -- env HOME="$BUILD_HOME" "$STAGE_DIR/.venv/bin/python" -m pip install --disable-pip-version-check --no-input -r "$STAGE_DIR/requirements.txt"
+runuser -u "$BUILD_USER" -- env HOME="$BUILD_HOME" bash -c 'cd "$1/frontend" && npm ci --no-audit --no-fund && npm run build' _ "$STAGE_DIR"
 [[ -s "$STAGE_DIR/frontend/dist/index.html" ]] || fail "frontend build did not produce dist/index.html."
-runuser -u "$SOURCE_OWNER" -- rm -rf -- "$STAGE_DIR/frontend/node_modules"
+runuser -u "$BUILD_USER" -- rm -rf -- "$STAGE_DIR/frontend/node_modules" "$BUILD_HOME"
+if find "$STAGE_DIR" -path "$STAGE_DIR/.venv" -prune -o -type l -print -quit | grep -q .; then
+    fail "build output contains symlinks outside the virtualenv; refusing an ambiguous release tree."
+fi
 
 # Service account is read-only; never copy the old /home virtualenv.
 chown -R root:root "$STAGE_DIR"
