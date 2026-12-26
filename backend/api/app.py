@@ -8,6 +8,7 @@ import json
 import time
 from dataclasses import asdict, is_dataclass
 import os
+from urllib.parse import urlsplit
 from datetime import datetime, timezone
 from types import MappingProxyType
 from typing import Callable
@@ -124,9 +125,12 @@ def create_app(
             )
         if request.method not in {"GET", "HEAD", "OPTIONS"} and request.url.path not in {"/api/v1/auth/login"}:
             origin = request.headers.get("origin")
-            expected_origin = f"{request.url.scheme}://{request.headers.get('host', '')}"
-            if origin and origin != expected_origin:
-                return JSONResponse(status_code=403, content={"detail": "跨站请求已拒绝"})
+            if origin:
+                parsed_origin = urlsplit(origin)
+                request_host = request.headers.get("host", "").lower()
+                local_http = request_host.split(":")[0] in {"localhost", "127.0.0.1", "testserver"}
+                if parsed_origin.netloc.lower() != request_host or not (parsed_origin.scheme == "https" or (parsed_origin.scheme == "http" and local_http)):
+                    return JSONResponse(status_code=403, content={"detail": "跨站请求已拒绝"})
             token = request.cookies.get(session_auth.cookie_name)
             session = session_auth.get_session(token)
             if not session or not session_auth.verify_csrf(session, request.headers.get("x-csrf-token")):
