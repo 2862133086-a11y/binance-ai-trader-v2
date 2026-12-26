@@ -228,6 +228,10 @@ def test_discovers_and_collects_usdc_stock_perpetuals_without_fx_or_order_author
     metadata = {item["symbol"]: item for item in result["contract_metadata"]}
     assert metadata["NVDAUSDC"]["margin_asset"] == "USDC"
     assert metadata["NVDAUSDC"]["settlement_asset"] == "USDC"
+    snapshots = {item["symbol"]: item for item in result["snapshots"]}
+    assert snapshots["NVDAUSDC"]["settlement_asset"] == "USDC"
+    assert snapshots["NVDAUSDT"]["settlement_asset"] == "USDT"
     assert result["fx_conversion_performed"] is False
+    assert result["trading_authorized"] is False
     assert result["automatic_trading_allowed"] is False
     assert result["paper_only"] is True
