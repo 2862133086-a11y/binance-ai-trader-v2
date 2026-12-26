@@ -709,7 +709,7 @@ def test_failed_close_keeps_account_position_and_history_unchanged():
     assert trader.history == history_before
 
 
-def test_paper_trader_allows_new_position_after_three_losses_at_same_risk():
+def test_paper_trader_allows_new_position_after_three_actual_stop_losses_at_same_risk():
     trader = PaperTrader(
         initial_balance=200,
         fee_rate=0,
@@ -726,7 +726,8 @@ def test_paper_trader_allows_new_position_after_three_losses_at_same_risk():
             entry_price=100,
             stop_loss=95,
         )
-        trader.close_position(exit_price=90)
+        result = trader.update_price("BTCUSDT", 94)
+        assert result["reason"] == "stop_loss"
 
     assert trader.account_risk_manager.consecutive_losses == 3
 
