@@ -197,10 +197,14 @@ def main():
     try:
         # Validate the complete HTTP server configuration before starting the
         # paper runtime. Any failure still follows the resource cleanup path.
+        try:
+            api_port = int(os.getenv("API_PORT", "8000"))
+        except (TypeError, ValueError):
+            raise SystemExit("API端口配置无效") from None
         server = uvicorn.Server(uvicorn.Config(
             application,
             host=os.getenv("API_HOST", "127.0.0.1"),
-            port=int(os.getenv("API_PORT", "8000")),
+            port=api_port,
             workers=1,
             reload=False,
             log_level=os.getenv("API_LOG_LEVEL", "info"),
