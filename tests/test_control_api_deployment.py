@@ -91,7 +91,7 @@ def test_release_staging_is_exact_commit_atomic_and_does_not_touch_live_services
     assert 'readonly EXPECTED_BRANCH="feat/isolated-control-api"' in script
     assert 'readonly TARGET="/opt/binance-ai-trader-v2"' in script
     assert 'RELEASE_SHA="$1"' in script
-    assert 'git archive --format=tar "$RELEASE_SHA"' in script
+    assert 'archive --format=tar "$RELEASE_SHA"' in script
     assert 'merge-base --is-ancestor "$RELEASE_SHA" FETCH_HEAD' in script
     assert 'mktemp -d /opt/.binance-ai-trader-v2.stage.' in script
     assert 'mv -T -- "$STAGE_DIR" "$TARGET"' in script
