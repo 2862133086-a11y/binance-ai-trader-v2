@@ -128,6 +128,7 @@ def test_credential_generator_is_atomic_private_and_never_prints_secrets():
     assert "os.fchmod(fd, 0o640)" in script
     assert 'install -d -o root -g "$SERVICE_GROUP" -m 0750' in script
     assert "id binance-control-api" in script
+    assert 'id -Gn binance-control-api' in script
     assert '[[ -L "$ENV_DIR" ]]' in script
     assert 'stat -c \'%U:%G:%a\' "$ENV_DIR"' in script
     assert "Refusing to overwrite existing credentials" in script
