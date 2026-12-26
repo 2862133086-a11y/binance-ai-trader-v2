@@ -83,6 +83,7 @@ def test_rollback_only_disables_new_control_api_unit():
 def test_caddy_dashboard_template_serves_pwa_and_proxies_only_api():
     caddy = read("deploy/caddy/dashboard.Caddyfile.example")
     assert "CONTROL_API_DOMAIN" in caddy
+    assert "    route {" in caddy
     assert "root * /opt/binance-ai-trader-v2/frontend/dist" in caddy
     assert "try_files {path} /index.html" in caddy
     assert "file_server" in caddy
