@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 022
+
+readonly EXPECTED_BRANCH="feat/isolated-control-api"
+readonly TARGET="/opt/binance-ai-trader-v2"
+readonly SOURCE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
+
+STAGE_DIR=""
+cleanup() {
+    local status=$?
+    if [[ -n "$STAGE_DIR" && -d "$STAGE_DIR" && ! -L "$STAGE_DIR" ]]; then
+        case "$STAGE_DIR" in
+            /opt/.binance-ai-trader-v2.stage.*) rm -rf -- "$STAGE_DIR" ;;
+            *) echo "Refusing cleanup outside the private staging prefix." >&2 ;;
+        esac
+    fi
+    exit "$status"
+}
+trap cleanup EXIT
+
+fail() { echo "release staging: $*" >&2; exit 1; }
+
+[[ "$EUID" -eq 0 ]] || fail "run with sudo/root."
+[[ "$#" -eq 1 ]] || fail "usage: sudo deploy/scripts/stage-control-api-release.sh <full-commit-sha>"
+readonly RELEASE_SHA="$1"
+[[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "commit SHA must be exactly 40 lowercase hexadecimal characters."
+[[ -d /opt && ! -L /opt ]] || fail "/opt must be an existing real directory."
+[[ ! -e "$TARGET" && ! -L "$TARGET" ]] || fail "$TARGET already exists; refusing to overwrite or adopt it."
+[[ -d "$SOURCE_DIR/.git" && ! -L "$SOURCE_DIR/.git" ]] || fail "source must be a normal Git working tree."
+[[ "$(git -C "$SOURCE_DIR" rev-parse --show-toplevel)" == "$SOURCE_DIR" ]] || fail "source Git root mismatch."
+[[ "$SOURCE_DIR" != "$TARGET" ]] || fail "source and release target must be different."
+
+SOURCE_OWNER="$(stat -c '%U' "$SOURCE_DIR")"
+[[ "$SOURCE_OWNER" != "root" && "$SOURCE_OWNER" != "nobody" ]] || fail "source repository must be owned by a non-root deployment user."
+command -v runuser >/dev/null 2>&1 || fail "runuser is required."
+command -v git >/dev/null 2>&1 || fail "git is required."
+command -v tar >/dev/null 2>&1 || fail "tar is required."
+command -v python3 >/dev/null 2>&1 || fail "python3 is required."
+command -v npm >/dev/null 2>&1 || fail "npm is required."
+python3 -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 12) else 1)' || fail "Python 3.12 or newer is required."
+node --version >/dev/null 2>&1 || fail "Node.js is required."
+
+# Fetch only the named feature branch as the unprivileged repository owner.
+runuser -u "$SOURCE_OWNER" -- git -C "$SOURCE_DIR" fetch --no-tags origin "refs/heads/$EXPECTED_BRANCH"
+git -C "$SOURCE_DIR" cat-file -e "$RELEASE_SHA^{commit}" 2>/dev/null || fail "requested commit is not present after fetch."
+git -C "$SOURCE_DIR" merge-base --is-ancestor "$RELEASE_SHA" FETCH_HEAD || fail "requested commit is not contained in the fetched feature branch."
+
+STAGE_DIR="$(mktemp -d /opt/.binance-ai-trader-v2.stage.XXXXXXXX)"
+[[ -d "$STAGE_DIR" && ! -L "$STAGE_DIR" ]] || fail "could not create a private staging directory."
+chmod 0700 "$STAGE_DIR"
+
+# Export exactly the reviewed commit; untracked files in the source checkout are excluded.
+git -C "$SOURCE_DIR" archive --format=tar "$RELEASE_SHA" | tar --extract --no-same-owner --no-same-permissions --directory "$STAGE_DIR"
+printf '%s\n' "$RELEASE_SHA" > "$STAGE_DIR/RELEASE_COMMIT"
+
+[[ -f "$STAGE_DIR/requirements.txt" ]] || fail "requirements.txt is missing from the selected commit."
+[[ -f "$STAGE_DIR/frontend/package-lock.json" ]] || fail "frontend package-lock.json is missing from the selected commit."
+[[ -f "$STAGE_DIR/frontend/package.json" ]] || fail "frontend package.json is missing from the selected commit."
+
+python3 -m venv "$STAGE_DIR/.venv"
+"$STAGE_DIR/.venv/bin/python" -m pip install --disable-pip-version-check --no-input -r "$STAGE_DIR/requirements.txt"
+(
+    cd "$STAGE_DIR/frontend"
+    npm ci --no-audit --no-fund
+    npm run build
+)
+[[ -s "$STAGE_DIR/frontend/dist/index.html" ]] || fail "frontend build did not produce dist/index.html."
+
+# Service account is read-only; never copy the old /home virtualenv.
+chown -R root:root "$STAGE_DIR"
+find "$STAGE_DIR" -type d -exec chmod 0755 {} +
+find "$STAGE_DIR" -type f -exec chmod go-w {} +
+chmod 0755 "$STAGE_DIR/.venv/bin/python" "$STAGE_DIR/.venv/bin/python3" 2>/dev/null || true
+[[ ! -e "$TARGET" && ! -L "$TARGET" ]] || fail "release target appeared during build; refusing to replace it."
+
+# Same-filesystem rename publishes the fully built tree atomically.
+mv -T -- "$STAGE_DIR" "$TARGET"
+STAGE_DIR=""
+echo "Release staged at $TARGET for commit $RELEASE_SHA."
+echo "No systemd unit, credential, Caddy configuration, or service was changed."
