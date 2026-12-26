@@ -251,10 +251,7 @@ export default function App() {
     )) {
       return;
     }
-    if (!adminKey.trim()) {
-      setError("需要具名管理员密钥");
-      return;
-    }
+    if (!roles.includes("admin") && !roles.includes("operator")) { setError("当前账户没有模拟交易管理员权限"); return; }
     setBusy(true);
     setError("");
     setNotice("");
@@ -266,7 +263,6 @@ export default function App() {
           : null;
       const result = await request(
         `/api/v1/paper/${action}`,
-        adminKey.trim(),
         {
           method: "POST",
           ...(body ? { body: JSON.stringify(body) } : {}),
@@ -291,17 +287,13 @@ export default function App() {
   };
 
   const loadResearchJobs = async () => {
-    if (!adminKey.trim()) {
-      setResearchError("需要具名研究审批管理员密钥；共享管理员密钥不具备研究审批权限。");
-      return;
-    }
+    if (!roles.includes("admin") && !roles.includes("research_admin")) { setResearchError("当前账户没有研究审批权限。"); return; }
     setResearchLoading(true);
     setResearchError("");
     try {
       const result = await request(
         "/api/v1/research/jobs?status=proposed&limit=20",
-        adminKey.trim(),
-      );
+        );
       setResearchJobs(Array.isArray(result.jobs) ? result.jobs : []);
     } catch (cause) {
       setResearchError(cause.message || "研究审批队列读取失败");
@@ -339,7 +331,7 @@ export default function App() {
     setResearchError("");
     setNotice("");
     try {
-      await request("/api/v1/research/jobs/" + jobId + "/approve", adminKey.trim(), {
+      await request("/api/v1/research/jobs/" + jobId + "/approve", {
         method: "POST",
         body: JSON.stringify({
           strategy_id: form.strategy_id,
@@ -365,7 +357,7 @@ export default function App() {
     setResearchError("");
     setNotice("");
     try {
-      await request("/api/v1/research/jobs/" + jobId + "/reject", adminKey.trim(), {
+      await request("/api/v1/research/jobs/" + jobId + "/reject", {
         method: "POST",
         body: JSON.stringify({ reason: reason.trim() }),
       });
@@ -397,8 +389,7 @@ export default function App() {
     setResearchError("");
     setResearchLoading(false);
     setResearchBusyJob("");
-    setAdminKey("");
-    setReadKey("");
+    csrfToken = ""; setRoles([]); setUsername(""); setPassword("");
     setNotice("");
     setError("");
   };
@@ -417,25 +408,16 @@ export default function App() {
       {!connected ? (
         <Panel title="控制台登录" className="connect-panel">
           <form onSubmit={connect} className="connect-form">
-            <label>
-              只读 API 密钥
-              <input
-                type="password"
-                value={readKey}
-                onChange={(event) => setReadKey(event.target.value)}
-                autoComplete="off"
-                placeholder="粘贴只读 API 密钥"
-              />
-            </label>
-            <button disabled={busy || !readKey.trim()}>{busy ? "验证中…" : "登录"}</button>
+            <label>用户名<input type="text" value={username} onChange={(event) => setUsername(event.target.value)} autoComplete="username" /></label><label>密码<input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" /></label>
+            <button disabled={busy || !username.trim() || !password}>{busy ? "验证中…" : "登录"}</button>
           </form>
-          <p className="hint">首次使用需由服务器管理员创建并安全交付只读 API 密钥；先用只读密钥登录，登录后如需人工风险控制，再在对应区域输入管理员密钥。此页面不会自行生成密钥；密钥仅保存在当前页面内存中，刷新或断开后清除，不写入 localStorage。</p>
+          <p className="hint">使用服务器管理员分配的网页登录账户。权限由服务器端配置，不需要输入 API Key。</p>
         </Panel>
       ) : (
         <>
           <div className="toolbar">
             <div className="connection"><span className="live-dot" /> 控制 API 已连接 · 每15秒刷新</div>
-            <button className="button-secondary" onClick={disconnect}>断开并清除密钥</button>
+            <button className="button-secondary" onClick={disconnect}>退出登录</button>
           </div>
           {runtime?.status === "disconnected" && (
             <p className="hint">认证已通过，控制 API 在线；模拟交易运行时按安全要求保持关闭，因此账户、行情与订单业务数据暂不可用。</p>
@@ -581,16 +563,7 @@ export default function App() {
 
           <Panel title="人工风险控制" className="admin-panel">
             <div className="admin-controls">
-              <label>
-                管理员 / 具名审批密钥
-                <input
-                  type="password"
-                  value={adminKey}
-                  onChange={(event) => setAdminKey(event.target.value)}
-                  autoComplete="off"
-                  placeholder="PAPER_ADMIN_OPERATOR_KEYS中的独立密钥"
-                />
-              </label>
+              <label>管理员权限<span>由当前网页登录账户的服务端角色控制</span></label>
               <div className="admin-buttons">
                 <button className="button-danger" disabled={busy} onClick={() => adminAction("pause")}>暂停新开仓</button>
                 <button className="button-secondary" disabled={busy} onClick={() => adminAction("resume")}>恢复新开仓</button>
@@ -603,13 +576,13 @@ export default function App() {
                 </button>
               </div>
             </div>
-            <p className="hint">暂停不会自动撤销已有订单或平仓。紧急平仓仅使用新鲜有效公开REST报价执行模拟平仓；行情无效、过期或不可用时拒绝操作。管理员身份由服务端验证密钥后从具名密钥映射中确定，网页不接受手填操作员身份。</p>
+            <p className="hint">暂停不会自动撤销已有订单或平仓。紧急平仓仅使用新鲜有效公开REST报价执行模拟平仓；行情无效、过期或不可用时拒绝操作。操作员身份由网页登录账户的服务端角色确定，网页不接受手填操作员身份。</p>
           </Panel>
 
           <Panel title="AI研究作业人工审批（仅回测）" className="review-panel">
             <div className="research-toolbar">
               <p className="hint">需要具名研究审批管理员密钥。批准只会将任务放入回测队列，不会修改风控参数、晋级策略、部署或下单。</p>
-              <button className="button-secondary" disabled={researchLoading || !adminKey.trim()} onClick={loadResearchJobs}>
+              <button className="button-secondary" disabled={researchLoading || (!roles.includes("admin") && !roles.includes("research_admin"))} onClick={loadResearchJobs}>
                 {researchLoading ? "读取中…" : "刷新待审批任务"}
               </button>
             </div>
@@ -659,10 +632,10 @@ export default function App() {
                         </label>
                       </div>
                       <div className="admin-buttons">
-                        <button disabled={busy || Boolean(researchBusyJob) || !adminKey.trim()} onClick={() => approveResearchJob(job.job_id)}>
+                        <button disabled={busy || Boolean(researchBusyJob) || (!roles.includes("admin") && !roles.includes("research_admin"))} onClick={() => approveResearchJob(job.job_id)}>
                           {researchBusyJob === job.job_id ? "处理中…" : "批准进入回测"}
                         </button>
-                        <button className="button-danger" disabled={busy || Boolean(researchBusyJob) || !adminKey.trim()} onClick={() => rejectResearchJob(job.job_id)}>
+                        <button className="button-danger" disabled={busy || Boolean(researchBusyJob) || (!roles.includes("admin") && !roles.includes("research_admin"))} onClick={() => rejectResearchJob(job.job_id)}>
                           拒绝
                         </button>
                       </div>
@@ -752,7 +725,7 @@ export default function App() {
 
       {error && <div className="toast error" role="alert">{error}</div>}
       {notice && <div className="toast success" role="status">{notice}</div>}
-      <footer>仅模拟交易 · 默认不执行真实资金操作 · API凭证不持久化</footer>
+      <footer>仅模拟交易 · 默认不执行真实资金操作 · 网页登录会话保护</footer>
     </main>
   );
 }
