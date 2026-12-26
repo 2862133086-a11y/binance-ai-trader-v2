@@ -165,6 +165,12 @@ def main() -> int:
             atomic_write(snapshot_path, source_files[FILES[1]], gid)
             print("已新增 altcoin_public_snapshot.py（root:研究组 0640）")
     except Exception:
+        if snapshot_missing:
+            try:
+                snapshot_path.unlink(missing_ok=True)
+                fsync_directory(snapshot_path.parent)
+            except OSError as rollback_error:
+                print(f"回滚公开快照模块失败：{rollback_error}", file=sys.stderr)
         if monitor_changed and backup_dir is not None:
             atomic_write(monitor_path, old_monitor, gid)
             print("更新失败：已回滚 altcoin_monitor.py", file=sys.stderr)
