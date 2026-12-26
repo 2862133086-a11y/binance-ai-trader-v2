@@ -26,7 +26,7 @@ _KEY_VALUE_PATTERN = re.compile(
         access[_-]?token|refresh[_-]?token|listen[_-]?key|x-mbx-apikey|
         password|private[_-]?key|cookie|set-cookie)\s*[:=]\s*["']?
     )
-    ([^&\s,;}\]"']+)
+    ((?:Bearer\s+)?[^&\s,;}\]"']+)
     """
 )
 _BEARER_PATTERN = re.compile(r"(?i)(\bBearer\s+)[A-Za-z0-9._~+/=-]+")
@@ -49,8 +49,13 @@ def redact_sensitive_data(value):
     if isinstance(value, tuple):
         return tuple(redact_sensitive_data(item) for item in value)
     if isinstance(value, str):
-        text = _BEARER_PATTERN.sub(r"\1[REDACTED]", value)
-        return _KEY_VALUE_PATTERN.sub(lambda match: match.group(1) + "[REDACTED]", text)
+        def redact_key_value(match):
+            secret = match.group(2)
+            bearer_prefix = "Bearer " if secret.lower().startswith("bearer ") else ""
+            return match.group(1) + bearer_prefix + "[REDACTED]"
+
+        text = _KEY_VALUE_PATTERN.sub(redact_key_value, value)
+        return _BEARER_PATTERN.sub(r"\1[REDACTED]", text)
     return value
 
 
