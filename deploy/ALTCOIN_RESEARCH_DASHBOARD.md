@@ -15,6 +15,7 @@ The dashboard consumes a deliberately small public JSON snapshot. It does not re
 Create only the dedicated export directory. Do not change permissions on the private research state directory or the website root:
 
 ```sh
+sudo setfacl -m u:binance-altcoin-research:--x /var/www/paperharbor
 sudo install -d -o root -g caddy -m 0750 /var/www/paperharbor/research
 sudo setfacl -m u:binance-altcoin-research:rwx,u:caddy:rx /var/www/paperharbor/research
 ```
@@ -26,7 +27,7 @@ The research systemd unit must include the public output argument and writable p
 ReadWritePaths=/var/lib/binance-altcoin-research /var/www/paperharbor/research
 ```
 
-The writer atomically replaces the snapshot and sets the file mode to 0644. The snapshot is public by design; never place private fields in its allowlist.
+The writer atomically replaces the snapshot and sets the file mode to 0644. The parent website directory receives only an execute ACL for the research identity, allowing traversal but not directory listing. The snapshot is public by design; never place private fields in its allowlist.
 
 ## Caddy route
 
