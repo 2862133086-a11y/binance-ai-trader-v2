@@ -80,7 +80,7 @@ except FileExistsError:
 try:
     os.fchown(fd, 0, 0)
     os.fchmod(fd, 0o600)
-    os.write(fd, (datetime.datetime.now(datetime.timezone.utc).isoformat() + "\\n").encode())
+    os.write(fd, (datetime.datetime.now(datetime.timezone.utc).isoformat() + "\n").encode())
     os.fsync(fd)
 finally:
     os.close(fd)
@@ -90,10 +90,10 @@ try:
 finally:
     os.close(directory_fd)
 
-print("\\nREAD-ONLY API KEY (paste only into the read-only login field):")
+print("\nREAD-ONLY API KEY (paste only into the read-only login field):")
 print(read_keys[0])
-print("\\nADMINISTRATOR KEY (paste only into the administrator field):")
+print("\nADMINISTRATOR KEY (paste only into the administrator field):")
 print(admin_key)
-print("\\nCopy these directly into the HTTPS dashboard. Do not screenshot, log, email, or paste them into chat.")
+print("\nCopy these directly into the HTTPS dashboard. Do not screenshot, log, email, or paste them into chat.")
 print("This one-time display is now consumed. If either key is lost, rotate credentials; this script will not display them again.")
 PY
