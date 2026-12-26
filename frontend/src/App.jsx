@@ -4,7 +4,11 @@ import { translateStatus } from "./i18n/zh-CN.js";
 const API_BASE = import.meta.env.VITE_API_BASE_URL || "";
 
 async function request(path, token, options = {}) {
-  const response = await fetch(`${API_BASE}${path}`, {
+  const apiUrl = new URL(`${API_BASE}${path}`, window.location.origin);
+  if (apiUrl.origin !== window.location.origin) {
+    throw new Error("API 地址必须与控制台同源");
+  }
+  const response = await fetch(`${apiUrl.pathname}${apiUrl.search}`, {
     ...options,
     headers: {
       ...(options.body ? { "Content-Type": "application/json" } : {}),
