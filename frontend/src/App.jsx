@@ -134,7 +134,6 @@ function Panel({ title, action, children, className = "" }) {
 export default function App() {
   const [readKey, setReadKey] = useState("");
   const [adminKey, setAdminKey] = useState("");
-  const [operatorId, setOperatorId] = useState("");
   const [connected, setConnected] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -242,8 +241,8 @@ export default function App() {
     )) {
       return;
     }
-    if (!adminKey.trim() || !operatorId.trim()) {
-      setError("需要管理员密钥和操作员标识");
+    if (!adminKey.trim()) {
+      setError("需要具名管理员密钥");
       return;
     }
     setBusy(true);
@@ -260,7 +259,6 @@ export default function App() {
         adminKey.trim(),
         {
           method: "POST",
-          headers: { "X-Operator-ID": operatorId.trim() },
           ...(body ? { body: JSON.stringify(body) } : {}),
         },
       );
@@ -391,7 +389,6 @@ export default function App() {
     setResearchBusyJob("");
     setAdminKey("");
     setReadKey("");
-    setOperatorId("");
     setNotice("");
     setError("");
   };
@@ -584,16 +581,6 @@ export default function App() {
                   placeholder="PAPER_ADMIN_OPERATOR_KEYS中的独立密钥"
                 />
               </label>
-              <label>
-                操作员标识
-                <input
-                  value={operatorId}
-                  onChange={(event) => setOperatorId(event.target.value)}
-                  autoComplete="off"
-                  maxLength={128}
-                  placeholder="例如 risk-operator"
-                />
-              </label>
               <div className="admin-buttons">
                 <button className="button-danger" disabled={busy} onClick={() => adminAction("pause")}>暂停新开仓</button>
                 <button className="button-secondary" disabled={busy} onClick={() => adminAction("resume")}>恢复新开仓</button>
@@ -606,7 +593,7 @@ export default function App() {
                 </button>
               </div>
             </div>
-            <p className="hint">暂停不会自动撤销已有订单或平仓。紧急平仓仅使用新鲜有效公开REST报价执行模拟平仓；行情无效、过期或不可用时拒绝操作。研究审批接口只接受具名管理员独立密钥，并以服务端密钥映射确定审批人，不采信手填操作员标识。</p>
+            <p className="hint">暂停不会自动撤销已有订单或平仓。紧急平仓仅使用新鲜有效公开REST报价执行模拟平仓；行情无效、过期或不可用时拒绝操作。管理员身份由服务端验证密钥后从具名密钥映射中确定，网页不接受手填操作员身份。</p>
           </Panel>
 
           <Panel title="AI研究作业人工审批（仅回测）" className="review-panel">
