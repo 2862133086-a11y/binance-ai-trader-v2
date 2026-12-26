@@ -277,9 +277,21 @@ def _run_tty_python(code, response):
     output = bytearray()
     prompt = b"Type DISPLAY ONCE to continue: "
     try:
+        # Linux PTY masters report EIO when the child exits and closes the
+        # slave before the expected prompt is observed. Treat it as EOF so
+        # the caller can assert the child's actual status and captured output.
         while prompt not in output:
-            output.extend(os.read(master_fd, 4096))
-        os.write(master_fd, response.encode() + b"\n")
+            try:
+                chunk = os.read(master_fd, 4096)
+            except OSError as error:
+                if error.errno == errno.EIO:
+                    break
+                raise
+            if not chunk:
+                break
+            output.extend(chunk)
+        if prompt in output:
+            os.write(master_fd, response.encode() + b"\\n")
         while True:
             try:
                 chunk = os.read(master_fd, 4096)
