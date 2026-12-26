@@ -11,8 +11,6 @@ import argparse
 import grp
 import os
 from pathlib import Path
-import shutil
-import stat
 import subprocess
 import sys
 import tempfile
@@ -139,6 +137,8 @@ def main() -> int:
 
     backup_dir = None
     if monitor_changed:
+        if BACKUP_ROOT.exists() and (BACKUP_ROOT.is_symlink() or not BACKUP_ROOT.is_dir() or BACKUP_ROOT.stat().st_uid != 0):
+            raise RuntimeError("备份根目录不是安全的 root 目录")
         BACKUP_ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
         os.chmod(BACKUP_ROOT, 0o700)
         backup_dir = Path(tempfile.mkdtemp(prefix="release-", dir=BACKUP_ROOT))
