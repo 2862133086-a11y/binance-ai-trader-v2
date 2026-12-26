@@ -59,6 +59,7 @@ def test_preflight_uses_strict_control_plane_environment_allowlist():
     assert 'runuser -u binance-control-api -- test -x' in script
     assert 'runuser -u binance-control-api -- test -r' in script
     assert 'id -Gn binance-control-api' in script
+    assert "tr ' ' '\\n'" in script
     assert 'runuser -u binance-control-api -- test -r "$ENV_FILE"' in script
     assert 'import backend.api.control_server' in script
     assert "allowlist-only" in script
@@ -135,6 +136,7 @@ def test_credential_generator_is_atomic_private_and_never_prints_secrets():
     assert "os.fchmod(fd, 0o640)" in script
     assert 'install -d -o root -g "$SERVICE_GROUP" -m 0750' in script
     assert "id binance-control-api" in script
+    assert "tr ' ' '\\n'" in script
     assert 'id -Gn binance-control-api' in script
     assert '[[ -L "$ENV_DIR" ]]' in script
     assert 'stat -c \'%U:%G:%a\' "$ENV_DIR"' in script
