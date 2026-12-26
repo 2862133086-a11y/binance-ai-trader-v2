@@ -2,18 +2,13 @@
 
 from __future__ import annotations
 
-import hashlib
-import hmac
-import json
 import time
 from dataclasses import asdict, is_dataclass
-import os
 from urllib.parse import urlsplit
 from datetime import datetime, timezone
-from types import MappingProxyType
 from typing import Callable
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from starlette.responses import JSONResponse, Response
 
 from backend.api.rate_limit import InMemoryTokenBucketRateLimiter
