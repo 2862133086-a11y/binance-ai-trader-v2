@@ -1,5 +1,6 @@
 """API启动失败时的运行线程和数据库资源清理测试。"""
 import threading
+from types import SimpleNamespace
 
 import pytest
 
@@ -15,7 +16,10 @@ def test_invalid_server_config_does_not_start_runtime_and_closes_store(tmp_path,
 
     class Runtime:
         def __init__(self, _config):
-            self.service = object()
+            self.service = type("Service", (), {
+                "account_key": "paper-test",
+                "order_state_store": object(),
+            })()
             self.stop_event = threading.Event()
             self.active_strategy = None
 
@@ -38,7 +42,7 @@ def test_invalid_server_config_does_not_start_runtime_and_closes_store(tmp_path,
             state["store_closed"] = True
 
     monkeypatch.setattr(server, "install_secret_redaction", lambda: None)
-    monkeypatch.setattr(server.PaperRuntimeConfig, "from_env", staticmethod(lambda: object()))
+    monkeypatch.setattr(server.PaperRuntimeConfig, "from_env", staticmethod(lambda: SimpleNamespace(account_key="paper-test")))
     monkeypatch.setattr(server, "PaperTradingRuntime", Runtime)
     class Registry:
         def __init__(self, path, *, approver_keys):
@@ -53,6 +57,8 @@ def test_invalid_server_config_does_not_start_runtime_and_closes_store(tmp_path,
             state["research_dependencies"]["dataset"] = path
 
     monkeypatch.setattr(server, "FundingArbitrageHistoryStore", Store)
+    monkeypatch.setattr(server, "UnifiedPaperPortfolioLedger", Store)
+    monkeypatch.setattr(server, "SQLiteAlertAuditLog", Store)
     monkeypatch.setattr(server, "StrategyRegistry", Registry)
     monkeypatch.setattr(server, "StrategyResearchQueue", Queue)
     monkeypatch.setattr(server, "SynchronizedFundingDatasetStore", DatasetStore)
