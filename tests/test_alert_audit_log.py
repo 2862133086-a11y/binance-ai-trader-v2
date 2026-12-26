@@ -139,6 +139,29 @@ def test_explicit_retry_rejects_duplicate_after_success(tmp_path):
     assert len(calls) == 2
 
 
+def test_explicit_retry_without_actor_is_still_audited_and_deduplicated(tmp_path):
+    calls = []
+
+    def notifier(payload):
+        calls.append(payload)
+        if len(calls) == 1:
+            raise RuntimeError("temporary outage")
+
+    log = SQLiteAlertAuditLog(tmp_path / "alerts.sqlite3", notifier=notifier)
+    with pytest.raises(RuntimeError, match="temporary outage"):
+        log(event())
+    original = log.list_events(delivery_status="failed")[0]
+
+    log.retry_failed(original["id"])
+    with pytest.raises(AlertAuditError, match="已成功重试"):
+        log.retry_failed(original["id"])
+    operations = log.list_retry_operations(original["id"])
+    assert len(operations) == 1
+    assert operations[0]["actor"] == "system"
+    assert operations[0]["status"] == "delivered"
+    assert len(calls) == 2
+
+
 def test_explicit_retry_rejects_unknown_nonfailed_and_missing_notifier(tmp_path):
     no_notifier = SQLiteAlertAuditLog(tmp_path / "no-notifier.sqlite3")
     recorded = no_notifier(event())
