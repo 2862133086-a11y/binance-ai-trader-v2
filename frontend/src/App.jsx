@@ -159,28 +159,35 @@ export default function App() {
 
   const loadDashboard = useCallback(async (token, signal) => {
     const headers = signal ? { signal } : {};
-    const [runtimeData, accountData, healthData, orderData, reviewResult, fundingResult, equityResult, crossMarketResult] = await Promise.all([
-      request("/api/v1/runtime/status", token, headers),
-      request("/api/v1/paper/account", token, headers),
-      request("/api/v1/market-data/health", token, headers),
-      request("/api/v1/paper/orders", token, headers),
-      request("/api/v1/paper/review", token, headers)
-        .then((data) => ({ data }))
-        .catch((error) => ({ error })),
-      request("/api/v1/funding-arbitrage/opportunities?lookback_days=30&limit=50", token, headers)
-        .then((data) => ({ data }))
-        .catch((error) => ({ error })),
-      request("/api/v1/equities/quotes", token, headers)
-        .then((data) => ({ data }))
-        .catch((error) => ({ error })),
-      request("/api/v1/market-data/cross-market-context?crypto_symbol=BTCUSDT&equity_symbol=SPY&interval=5m&limit=60", token, headers)
-        .then((data) => ({ data }))
-        .catch((error) => ({ error })),
+    const optional = (promise) => promise
+      .then((data) => ({ data }))
+      .catch((error) => ({ error }));
+    const [
+      runtimeResult,
+      accountResult,
+      healthResult,
+      orderResult,
+      reviewResult,
+      fundingResult,
+      equityResult,
+      crossMarketResult,
+    ] = await Promise.all([
+      optional(request("/api/v1/runtime/status", token, headers)),
+      optional(request("/api/v1/paper/account", token, headers)),
+      optional(request("/api/v1/market-data/health", token, headers)),
+      optional(request("/api/v1/paper/orders", token, headers)),
+      optional(request("/api/v1/paper/review", token, headers)),
+      optional(request("/api/v1/funding-arbitrage/opportunities?lookback_days=30&limit=50", token, headers)),
+      optional(request("/api/v1/equities/quotes", token, headers)),
+      optional(request("/api/v1/market-data/cross-market-context?crypto_symbol=BTCUSDT&equity_symbol=SPY&interval=5m&limit=60", token, headers)),
     ]);
-    setRuntime(runtimeData);
-    setAccount(accountData);
-    setHealth(healthData);
-    setOrders(Array.isArray(orderData.orders) ? orderData.orders.slice(-50).reverse() : []);
+    // Runtime status is the authentication/control-plane check. Business data
+    // may correctly return 503 while the paper runtime is intentionally offline.
+    if (runtimeResult.error) throw runtimeResult.error;
+    setRuntime(runtimeResult.data);
+    setAccount(accountResult.data || null);
+    setHealth(healthResult.data || null);
+    setOrders(Array.isArray(orderResult.data?.orders) ? orderResult.data.orders.slice(-50).reverse() : []);
     setReview(reviewResult.data || null);
     setReviewError(reviewResult.error?.message || "");
     setFundingOpportunities(fundingResult.data?.opportunities || []);
@@ -420,20 +427,23 @@ export default function App() {
       ) : (
         <>
           <div className="toolbar">
-            <div className="connection"><span className="live-dot" /> 已连接 · 每15秒刷新</div>
+            <div className="connection"><span className="live-dot" /> 控制 API 已连接 · 每15秒刷新</div>
             <button className="button-secondary" onClick={disconnect}>断开并清除密钥</button>
           </div>
+          {runtime?.status === "disconnected" && (
+            <p className="hint">认证已通过，控制 API 在线；模拟交易运行时按安全要求保持关闭，因此账户、行情与订单业务数据暂不可用。</p>
+          )}
 
           <div className="metric-grid">
             <div className="metric-card">
               <span>模拟账户余额</span>
-              <strong>{formatNumber(account?.balance)} <small>USDT</small></strong>
-              <em>初始资金 200 USDT</em>
+              <strong>{account ? formatNumber(account.balance) : "—"} <small>USDT</small></strong>
+              <em>{account ? "初始资金 200 USDT" : "模拟运行时未连接"}</em>
             </div>
             <div className="metric-card">
               <span>当前持仓</span>
-              <strong>{accountPosition ? accountPosition.symbol : "空仓"}</strong>
-              <em>{accountPosition ? `${accountPosition.side} · ${formatNumber(accountPosition.quantity, 6)}` : "单仓位模式"}</em>
+              <strong>{account ? (accountPosition ? accountPosition.symbol : "空仓") : "未连接"}</strong>
+              <em>{account ? (accountPosition ? `${accountPosition.side} · ${formatNumber(accountPosition.quantity, 6)}` : "单仓位模式") : "等待模拟运行时"}</em>
             </div>
             <div className="metric-card">
               <span>运行状态</span>
