@@ -78,6 +78,7 @@ def test_deployment_scripts_are_valid_bash():
         "generate-control-api-keys.sh",
         "install-control-api.sh",
         "preflight-control-api.sh",
+        "reveal-control-api-keys-once.sh",
         "rollback-control-api.sh",
     }
     for script in scripts:
@@ -148,3 +149,24 @@ def test_credential_generator_is_atomic_private_and_never_prints_secrets():
     assert "print(admin_key)" not in script
     assert "systemctl start" not in script
     assert "binance-paper" not in script
+
+
+
+def test_one_time_credential_reveal_is_interactive_root_only_and_single_use():
+    script = read("deploy/scripts/reveal-control-api-keys-once.sh")
+    assert 'if [[ "$EUID" -ne 0 ]]' in script
+    assert 'sys.stdin.isatty()' in script
+    assert 'sys.stdout.isatty()' in script
+    assert 'os.O_EXCL' in script
+    assert 'os.O_NOFOLLOW' in script
+    assert 'os.fchmod(fd, 0o600)' in script
+    assert 'control-api.keys-shown' in script
+    assert 'DISPLAY ONCE' in script
+    assert 'PAPER_API_KEYS' in script
+    assert 'PAPER_ADMIN_OPERATOR_KEYS' in script
+    assert 're.fullmatch(r"[0-9a-f]{64}"' in script
+    assert 'print(read_keys[0])' in script
+    assert 'print(admin_key)' in script
+    assert 'sys.stdout.isatty()' in script
+    assert 'tee ' not in script
+    assert 'systemctl' not in script
