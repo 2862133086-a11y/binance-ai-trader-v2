@@ -22,6 +22,11 @@ if [[ -n "$UNIT_LOAD_STATE" && "$UNIT_LOAD_STATE" != "not-found" ]]; then
     exit 1
 fi
 id binance-control-api >/dev/null 2>&1 || { echo "Missing system user binance-control-api." >&2; exit 1; }
+getent group binance-control-api >/dev/null || { echo "Missing system group binance-control-api." >&2; exit 1; }
+id -Gn binance-control-api | tr ' ' '\\n' | grep -Fxq binance-control-api || {
+    echo "Control API service account is not a member of its dedicated group." >&2
+    exit 1
+}
 [[ -x "$APP_DIR/.venv/bin/python" ]] || { echo "Missing project virtualenv Python." >&2; exit 1; }
 command -v runuser >/dev/null 2>&1 || { echo "Missing runuser for service-account preflight." >&2; exit 1; }
 runuser -u binance-control-api -- test -x "$APP_DIR/.venv/bin/python" || { echo "Service account cannot execute the project virtualenv Python." >&2; exit 1; }
@@ -43,6 +48,10 @@ ENV_DIR="$(dirname "$ENV_FILE")"
 }
 [[ "$(stat -c '%U:%G:%a' "$ENV_FILE")" == "root:binance-control-api:640" ]] || {
     echo "Environment file must be root:binance-control-api mode 0640." >&2
+    exit 1
+}
+runuser -u binance-control-api -- test -r "$ENV_FILE" || {
+    echo "Control API service account cannot read the credential file." >&2
     exit 1
 }
 
