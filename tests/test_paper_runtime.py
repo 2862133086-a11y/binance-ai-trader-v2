@@ -43,6 +43,16 @@ def test_runtime_config_is_paper_only_and_execution_is_opt_in():
     assert config.scan_interval_seconds == 300
     assert config.position_guard_seconds == 5
 
+    with pytest.raises(RuntimeError, match="禁止启用LIVE"):
+        PaperRuntimeConfig.from_env(
+            valid_environment(LIVE_TRADING_ENABLED="true")
+        )
+    with pytest.raises(RuntimeError, match="只允许TRADING_MODE=paper"):
+        PaperRuntimeConfig.from_env(
+            valid_environment(TRADING_MODE="live")
+        )
+
+
 def test_runtime_config_uses_deployed_database_path_with_legacy_fallback(tmp_path):
     deployed_path = tmp_path / "deployed-paper.sqlite3"
     legacy_path = tmp_path / "legacy-paper.sqlite3"
@@ -57,16 +67,6 @@ def test_runtime_config_uses_deployed_database_path_with_legacy_fallback(tmp_pat
         PAPER_ORDER_DB_PATH=str(legacy_path),
     ))
     assert legacy.database_path == str(legacy_path)
-
-
-    with pytest.raises(RuntimeError, match="禁止启用LIVE"):
-        PaperRuntimeConfig.from_env(
-            valid_environment(LIVE_TRADING_ENABLED="true")
-        )
-    with pytest.raises(RuntimeError, match="只允许TRADING_MODE=paper"):
-        PaperRuntimeConfig.from_env(
-            valid_environment(TRADING_MODE="live")
-        )
 
 
 def test_runtime_config_rejects_invalid_intervals_and_scan_periods():
