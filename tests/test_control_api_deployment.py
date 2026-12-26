@@ -116,6 +116,9 @@ def test_frontend_api_requests_reject_redirects_and_remain_same_origin():
     assert 'redirect: "error"' in app
     assert 'cache: "no-store"' in app
     assert "首次使用需由服务器管理员创建" in app
+    assert '<Panel title="控制台登录"' in app
+    assert 'placeholder="粘贴只读 API 密钥"' in app
+    assert '{busy ? "验证中…" : "登录"}' in app
     assert "setOperatorId" not in app
     assert "X-Operator-ID" not in app
     assert "操作员标识" not in app
