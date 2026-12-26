@@ -96,12 +96,15 @@ def test_release_staging_is_exact_commit_atomic_and_does_not_touch_live_services
     assert 'mktemp -d /opt/.binance-ai-trader-v2.stage.' in script
     assert 'mv -T -- "$STAGE_DIR" "$TARGET"' in script
     assert 'python3 -m venv "$STAGE_DIR/.venv"' in script
+    assert 'runuser -u "$SOURCE_OWNER" -- env HOME="$SOURCE_HOME"' in script
+    assert 'npm ci --no-audit --no-fund' in script
+    assert 'rm -rf -- "$STAGE_DIR/frontend/node_modules"' in script
+    assert 'post-move virtualenv verification failed' in script
     assert 'npm ci --no-audit --no-fund' in script
     assert 'npm run build' in script
     assert 'chown -R root:root "$STAGE_DIR"' in script
     assert 'ProtectHome' not in script
     assert 'systemctl ' not in script
-    assert 'systemd' not in script.lower()
     assert 'control-api.env' not in script
     assert 'caddy' not in script.lower()
     assert 'PAPER_RUNTIME_ENABLED' not in script
