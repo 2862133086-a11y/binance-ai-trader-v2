@@ -44,6 +44,17 @@ def test_caddy_template_preserves_loopback_host_and_hides_health_endpoint():
     assert "CONTROL_API_DOMAIN" in caddy
 
 
+def test_preflight_uses_strict_control_plane_environment_allowlist():
+    script = read("deploy/scripts/preflight-control-api.sh")
+    assert "allowlist-only" in script
+    assert '"PAPER_API_KEYS"' in script
+    assert '"PAPER_ADMIN_OPERATOR_KEYS"' in script
+    assert "PAPER_REQUIRE_INDIVIDUAL_ADMIN_KEYS must be true" in script
+    assert "Shared PAPER_ADMIN_KEYS is forbidden" in script
+    assert "BINANCE_API_KEY" not in script
+    assert "OPENAI_API_KEY" not in script
+
+
 def test_deployment_scripts_are_valid_bash():
     scripts = sorted((ROOT / "deploy/scripts").glob("*control-api*.sh"))
     assert {p.name for p in scripts} == {
