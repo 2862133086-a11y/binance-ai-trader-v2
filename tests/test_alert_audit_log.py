@@ -17,6 +17,29 @@ def test_persists_and_reads_after_reopen(tmp_path):
     assert log.status()["total_events"]==1
 
 
+def test_alert_payload_redacts_nested_credentials_before_storage_and_delivery(tmp_path):
+    delivered = []
+    log = SQLiteAlertAuditLog(
+        tmp_path / "alerts.sqlite3",
+        notifier=delivered.append,
+    )
+    payload = event("authorization: Bearer abcdefghijklmnopqrstuvwxyz012345")
+    payload["details"] = {
+        "api_key": "private-api-key-value",
+        "nested": {"refresh_token": "private-refresh-token-value"},
+    }
+
+    log(payload)
+    stored = log.list_events()[0]
+
+    assert stored["message"] == "authorization: Bearer [REDACTED]"
+    assert stored["payload"]["details"]["api_key"] == "[REDACTED]"
+    assert stored["payload"]["details"]["nested"]["refresh_token"] == "[REDACTED]"
+    assert delivered[0]["details"]["api_key"] == "[REDACTED]"
+    assert "private-api-key-value" not in repr(stored)
+    assert "private-refresh-token-value" not in repr(delivered)
+
+
 def test_successful_notification_is_recorded(tmp_path):
     sent=[]
     log=SQLiteAlertAuditLog(tmp_path/"alerts.sqlite3",notifier=sent.append,clock=lambda:100.0)
