@@ -154,7 +154,7 @@ def main():
                 "PAPER_UNIFIED_PORTFOLIO_DB_PATH",
                 "data/unified_portfolio.sqlite3",
             ),
-            account_id=runtime.service.account_key,
+            account_id=config.account_key,
             initial_usdt="200",
         )
         alert_audit_log = SQLiteAlertAuditLog(
