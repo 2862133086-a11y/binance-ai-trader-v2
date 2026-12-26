@@ -15,7 +15,7 @@ Environment=PYTHONDONTWRITEBYTECODE=1
 StateDirectory=binance-altcoin-research
 StateDirectoryMode=0700
 UMask=0077
-ExecStart=/opt/binance-ai-trader-v2/.venv/bin/python -m backend.strategy.altcoin_monitor --interval 5m --limit 100 --max-symbols 20 --min-quote-volume 5000000 --interval-seconds 300 --output /var/lib/binance-altcoin-research/altcoin_scan_history.jsonl --public-snapshot /var/www/paperharbor/research-data/research-data.json --public-output /var/www/paperharbor/research/altcoin-research.json
+ExecStart=/opt/binance-ai-trader-v2/.venv/bin/python -m backend.strategy.altcoin_monitor --interval 5m --limit 100 --max-symbols 20 --min-quote-volume 5000000 --interval-seconds 300 --output /var/lib/binance-altcoin-research/altcoin_scan_history.jsonl --public-output /var/www/paperharbor/research/altcoin-research.json --public-output /var/www/paperharbor/research/altcoin-research.json
 Restart=on-failure
 RestartSec=60
 TimeoutStopSec=30
@@ -39,7 +39,7 @@ LockPersonality=true
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 CapabilityBoundingSet=
 AmbientCapabilities=
-ReadWritePaths=/var/lib/binance-altcoin-research /var/www/paperharbor/research-data /var/www/paperharbor/research
+ReadWritePaths=/var/lib/binance-altcoin-research /var/www/paperharbor/research /var/www/paperharbor/research
 StandardOutput=journal
 StandardError=journal
 
