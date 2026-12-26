@@ -11,7 +11,7 @@ import tempfile
 
 _MAX_RESULTS = 20
 _MAX_SNAPSHOT_BYTES = 256 * 1024
-_SYMBOL_RE = re.compile(r"^[A-Z0-9]{1,30}$")
+_SYMBOL_RE = re.compile(r"^[A-Z0-9]{1,26}USDT$")
 _STAGE_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 _ALLOWED_STATUSES = {"success", "partial", "error"}
 
