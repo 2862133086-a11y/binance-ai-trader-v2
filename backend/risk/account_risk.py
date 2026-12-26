@@ -1,7 +1,8 @@
 """账户级风险保护模块。
 
-控制每日盯市净值回撤和连续亏损次数。模块状态保存在进程内存；PaperTrader启用
-本地状态存储时会将风险快照与余额、持仓、订单状态一起原子持久化。
+控制每日盯市净值回撤。连续亏损次数仅保留为诊断指标，不再作为当日停开仓条件。
+模块状态保存在进程内存；PaperTrader启用本地状态存储时会将风险快照与余额、
+持仓、订单状态一起原子持久化。
 """
 
 import math
@@ -24,8 +25,8 @@ def _valid_number(value):
 class AccountRiskManager:
     """账户级风险熔断器。
 
-    默认每日最大盯市亏损为当日开始账户权益的 2%，
-    连续亏损达到 3 笔后暂停当日新开仓。
+    默认每日最大盯市亏损为当日开始账户权益的 2%。
+    连续亏损次数只用于风险诊断，不因达到固定笔数而暂停开仓。
     """
 
     def __init__(
@@ -124,14 +125,6 @@ class AccountRiskManager:
                 "跨日持仓盯市间隔超过5分钟，日内盈亏归属不完整，暂停新开仓"
             )
             return
-        if self.consecutive_losses >= self.max_consecutive_losses:
-            self.daily_halted = True
-            self.halt_reason = (
-                f"连续亏损达到{self.max_consecutive_losses}笔，"
-                "暂停当日新开仓"
-            )
-            return
-
         if self.day_start_balance is not None:
             loss_limit = (
                 self.day_start_balance
