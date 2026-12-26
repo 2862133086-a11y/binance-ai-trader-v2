@@ -101,6 +101,13 @@ def test_caddy_dashboard_template_serves_pwa_and_proxies_only_api():
     assert 'respond @health "Not Found" 404' in caddy
 
 
+def test_frontend_api_requests_reject_redirects_and_remain_same_origin():
+    app = read("frontend/src/App.jsx")
+    assert "apiUrl.origin !== window.location.origin" in app
+    assert 'redirect: "error"' in app
+    assert 'cache: "no-store"' in app
+
+
 def test_service_worker_never_caches_api_or_credentialed_requests():
     service_worker = read("frontend/public/sw.js")
     assert 'url.pathname === "/api"' in service_worker
