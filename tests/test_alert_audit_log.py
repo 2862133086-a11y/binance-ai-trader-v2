@@ -119,39 +119,24 @@ def test_explicit_retry_creates_new_attempt_and_preserves_original_failure(tmp_p
 
 def test_explicit_retry_rejects_duplicate_after_success(tmp_path):
     calls = []
+
     def notifier(payload):
         calls.append(payload)
+        if len(calls) == 1:
+            raise RuntimeError("temporary outage")
 
     log = SQLiteAlertAuditLog(
         tmp_path / "alerts.sqlite3",
         notifier=notifier,
     )
-    with pytest.raises(RuntimeError, match="temporary"):
-        failing = SQLiteAlertAuditLog(
-            tmp_path / "initial.sqlite3",
-            notifier=lambda payload: (_ for _ in ()).throw(RuntimeError("temporary")),
-        )
-        failing(event())
-    original = failing.list_events(delivery_status="failed")[0]
-    # Recreate the original failed event in the retry store without sending it.
-    retry_log = SQLiteAlertAuditLog(
-        tmp_path / "retry.sqlite3",
-        notifier=notifier,
-    )
-    with retry_log._connect() as db:
-        db.execute(
-            """INSERT INTO alert_audit_events
-            (fingerprint, category, severity, symbol, message, payload_json,
-             delivery_status, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, 'failed', 1, 1)""",
-            (original["fingerprint"], original["category"], original["severity"],
-             original["symbol"], original["message"],
-             __import__("json").dumps(original["payload"])),
-        )
-    retry_log.retry_failed(1, actor="risk-operator")
+    with pytest.raises(RuntimeError, match="temporary outage"):
+        log(event())
+    original = log.list_events(delivery_status="failed")[0]
+
+    log.retry_failed(original["id"], actor="risk-operator")
     with pytest.raises(AlertAuditError, match="已成功重试"):
-        retry_log.retry_failed(1, actor="risk-operator")
-    assert len(calls) == 1
+        log.retry_failed(original["id"], actor="risk-operator")
+    assert len(calls) == 2
 
 
 def test_explicit_retry_rejects_unknown_nonfailed_and_missing_notifier(tmp_path):
