@@ -14,6 +14,7 @@ from backend.api.rate_limit import InMemoryTokenBucketRateLimiter
 from backend.market_data.funding_arbitrage_history_store import (
     FundingArbitrageHistoryStore,
 )
+from backend.market_data.alert_audit_log import SQLiteAlertAuditLog
 from backend.market_data.synchronized_funding_dataset import (
     SynchronizedFundingDatasetStore,
 )
@@ -23,6 +24,7 @@ from backend.market_data.alpaca_stocks import AlpacaStockDataProvider
 from backend.trading.paper_runtime import (
     PaperRuntimeConfig, PaperTradingRuntime, runtime_exit_code,
 )
+from backend.trading.unified_portfolio_ledger import UnifiedPaperPortfolioLedger
 
 LOGGER = logging.getLogger("backend.api.server")
 
@@ -143,6 +145,24 @@ def main():
                 "data/funding_datasets.sqlite3",
             )
         )
+        # Expose the independent cash ledger strictly as a read-only audit
+        # surface. It is not yet atomically integrated with ordinary strategy
+        # fills, so it must never be injected into PaperTradingService as an
+        # execution-readiness gate or presented as a unified live balance.
+        unified_portfolio_ledger = UnifiedPaperPortfolioLedger(
+            os.getenv(
+                "PAPER_UNIFIED_PORTFOLIO_DB_PATH",
+                "data/unified_portfolio.sqlite3",
+            ),
+            account_id=runtime.service.account_key,
+            initial_usdt="200",
+        )
+        alert_audit_log = SQLiteAlertAuditLog(
+            os.getenv(
+                "PAPER_ALERT_AUDIT_DB_PATH",
+                "data/alert_audit.sqlite3",
+            )
+        )
         alpaca_key = os.getenv("ALPACA_API_KEY", "").strip()
         alpaca_secret = os.getenv("ALPACA_SECRET_KEY", "").strip()
         equity_provider = None
@@ -158,6 +178,10 @@ def main():
             service=runtime.service,
             runtime_status_provider=status_provider,
             funding_history_store=funding_history_store,
+            unified_portfolio_ledger=unified_portfolio_ledger,
+            paper_order_state_store=runtime.service.order_state_store,
+            paper_account_key=runtime.service.account_key,
+            alert_audit_log=alert_audit_log,
             research_queue=research_queue,
             strategy_registry=strategy_registry,
             research_dataset_store=research_dataset_store,
