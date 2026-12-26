@@ -47,6 +47,9 @@ def test_caddy_template_preserves_loopback_host_and_hides_health_endpoint():
 def test_preflight_uses_strict_control_plane_environment_allowlist():
     script = read("deploy/scripts/preflight-control-api.sh")
     assert 'Repository must be installed at /opt/binance-ai-trader-v2' in script
+    assert 'runuser -u binance-control-api -- test -x' in script
+    assert 'runuser -u binance-control-api -- test -r' in script
+    assert 'import backend.api.control_server' in script
     assert "allowlist-only" in script
     assert '"PAPER_API_KEYS"' in script
     assert '"PAPER_ADMIN_OPERATOR_KEYS"' in script
