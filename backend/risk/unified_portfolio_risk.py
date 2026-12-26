@@ -41,7 +41,8 @@ class UnifiedPortfolioRiskLimits:
     # 5x only after every margin, gap-stress, liquidity and coverage gate passes.
     # The shared portfolio gross-exposure ceiling remains independently enforced.
     max_crypto_leverage: float = 3.0
-    max_equity_leverage: float = 5.0
+    max_equity_leverage: float = 3.0
+    max_equity_perp_leverage: float = 5.0
 
     def __post_init__(self):
         if isinstance(self.max_positions, bool) or not isinstance(self.max_positions, int) or not 1 <= self.max_positions <= 100:
@@ -68,8 +69,14 @@ class UnifiedPortfolioRiskLimits:
         if crypto_cap < 1 or crypto_cap > 3:
             raise ValueError("max_crypto_leverage must be between 1x and 3x")
         equity_cap = _number(self.max_equity_leverage, "max_equity_leverage", positive=True)
-        if equity_cap < 1 or equity_cap > 5:
-            raise ValueError("max_equity_leverage must be between 1x and 5x")
+        if equity_cap < 1 or equity_cap > 3:
+            raise ValueError("max_equity_leverage must be between 1x and 3x")
+        equity_perp_cap = _number(
+            self.max_equity_perp_leverage, "max_equity_perp_leverage", positive=True
+        )
+        if equity_perp_cap < 1 or equity_perp_cap > 5:
+            raise ValueError("max_equity_perp_leverage must be between 1x and 5x")
+
 
 
 class UnifiedPortfolioRiskManager:
@@ -194,8 +201,15 @@ class UnifiedPortfolioRiskManager:
                 if item["asset_class"] == "crypto" and item["is_altcoin"]:
                     breaches.append(f"altcoin_leverage_disabled:{label}")
                 else:
-                    cap = limits.max_crypto_leverage if item["asset_class"] == "crypto" else limits.max_equity_leverage
-                    asset_label = "crypto" if item["asset_class"] == "crypto" else "equity"
+                    if item["asset_class"] == "crypto":
+                        cap = limits.max_crypto_leverage
+                        asset_label = "crypto"
+                    elif item["asset_class"] == "us_equity_perp":
+                        cap = limits.max_equity_perp_leverage
+                        asset_label = "equity_perp"
+                    else:
+                        cap = limits.max_equity_leverage
+                        asset_label = "equity"
                     if item["leverage"] > cap:
                         breaches.append(
                             f"human_approval_required:{asset_label}_leverage_exceeds_configured_cap:{label}"
@@ -242,6 +256,7 @@ class UnifiedPortfolioRiskManager:
                 "max_equity_stop_risk_fraction": limits.max_equity_stop_risk_fraction,
                 "max_crypto_leverage": limits.max_crypto_leverage,
                 "max_equity_leverage": limits.max_equity_leverage,
+                "max_equity_perp_leverage": limits.max_equity_perp_leverage,
             },
             "order_submitted": False,
             "paper_only": True,
