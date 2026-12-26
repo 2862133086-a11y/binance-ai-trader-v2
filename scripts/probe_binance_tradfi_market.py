@@ -1,4 +1,4 @@
-"""Probe all currently listed Binance USDT-settled individual-equity perpetuals.
+"""Probe all currently listed Binance USDT/USDC-settled individual-equity perpetuals.
 
 Read-only public REST requests only. No API key, account endpoint or order call.
 """
@@ -9,7 +9,7 @@ import json
 from pathlib import Path
 
 from backend.market_data.binance_tradfi_market_runtime import (
-    collect_all_listed_usdt_equity_perpetual_snapshots,
+    collect_all_listed_equity_perpetual_snapshots,
 )
 
 
@@ -17,7 +17,7 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", help="Optional JSON output file")
     args = parser.parse_args(argv)
-    result = collect_all_listed_usdt_equity_perpetual_snapshots()
+    result = collect_all_listed_equity_perpetual_snapshots()
     rendered = json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
     if args.output:
         path = Path(args.output)
