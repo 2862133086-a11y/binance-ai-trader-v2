@@ -98,6 +98,9 @@ class SQLiteAlertAuditLog:
     def __call__(self, event: dict) -> dict:
         if not isinstance(event, dict):
             raise AlertAuditError("event必须是对象")
+        # Alert payloads are persisted and exposed through the read-only audit API.
+        # Redact nested credential fields and bearer strings before storage or delivery.
+        event = redact_sensitive_data(event)
         fingerprint = event.get("fingerprint")
         if not isinstance(fingerprint, str) or re.fullmatch(r"[0-9a-f]{64}", fingerprint) is None:
             raise AlertAuditError("fingerprint必须是64位小写SHA-256")
