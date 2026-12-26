@@ -23,7 +23,7 @@ if [[ -n "$UNIT_LOAD_STATE" && "$UNIT_LOAD_STATE" != "not-found" ]]; then
 fi
 id binance-control-api >/dev/null 2>&1 || { echo "Missing system user binance-control-api." >&2; exit 1; }
 getent group binance-control-api >/dev/null || { echo "Missing system group binance-control-api." >&2; exit 1; }
-id -Gn binance-control-api | tr ' ' '\\n' | grep -Fxq binance-control-api || {
+id -Gn binance-control-api | tr ' ' '\n' | grep -Fxq binance-control-api || {
     echo "Control API service account is not a member of its dedicated group." >&2
     exit 1
 }
