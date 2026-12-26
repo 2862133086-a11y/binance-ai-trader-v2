@@ -10,7 +10,7 @@ Type=simple
 User=binance-control-api
 Group=binance-control-api
 WorkingDirectory=/opt/binance-ai-trader-v2
-EnvironmentFile=/etc/binance-ai-trader/control-api.env
+EnvironmentFile=/etc/binance-ai-trader-control-api/control-api.env
 Environment=PYTHONUNBUFFERED=1
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=PYTHONFAULTHANDLER=1
