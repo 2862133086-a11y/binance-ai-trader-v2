@@ -273,7 +273,14 @@ def create_app(
                 *(operator_keys or {}).values(),
                 *(admin_operator_keys or {}).values(),
             )
-            credential_is_valid = supplied in known_keys
+            # Compare every configured credential in constant time. This check
+            # only chooses a rate-limit bucket, but ordinary tuple membership
+            # would still expose which configured key matched by position.
+            credential_is_valid = False
+            for known_key in known_keys:
+                credential_is_valid = hmac.compare_digest(
+                    supplied, known_key,
+                ) | credential_is_valid
             if credential_is_valid:
                 fingerprint = hashlib.sha256(supplied.encode("utf-8")).hexdigest()
                 client_key = f"credential:{fingerprint}"
