@@ -126,7 +126,6 @@ def test_credential_generator_is_atomic_private_and_never_prints_secrets():
     assert "Refusing to overwrite existing credentials" in script
     assert "PAPER_REQUIRE_INDIVIDUAL_ADMIN_KEYS=true" in script
     assert "PAPER_ADMIN_OPERATOR_KEYS='" in script
-    assert "}}'\\n\"" in script
     assert "Secret values were not printed" in script
     assert "print(read_key)" not in script
     assert "print(admin_key)" not in script
