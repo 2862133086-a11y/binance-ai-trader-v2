@@ -1590,6 +1590,33 @@ def test_reconciliation_report_marks_corrupt_intent_without_mutating_ledger(tmp_
     assert trader.position is None
 
 
+def test_account_lease_acquisition_retries_only_within_configured_startup_window(
+    tmp_path, monkeypatch,
+):
+    import backend.trading.paper_trading_service as service_module
+
+    store = PaperOrderStateStore(tmp_path / "lease-retry.sqlite3")
+    attempts = []
+
+    def acquire_with_one_transient_conflict(*args, **kwargs):
+        attempts.append((args, kwargs))
+        return len(attempts) >= 2
+
+    monkeypatch.setattr(store, "acquire_account_lease", acquire_with_one_transient_conflict)
+    monkeypatch.setattr(service_module.time, "sleep", lambda _seconds: None)
+
+    service = PaperTradingService(
+        order_state_store=store,
+        account_key="lease-retry",
+        require_account_lease=True,
+        account_lease_acquire_timeout_seconds=5,
+    )
+
+    assert service._account_lease_acquired is True
+    assert len(attempts) == 2
+    assert service.close() is True
+
+
 def test_service_account_lease_blocks_second_writer_until_owner_releases(tmp_path):
     store = PaperOrderStateStore(tmp_path / "lease-service.sqlite3")
     first = PaperTradingService(
@@ -1602,6 +1629,13 @@ def test_service_account_lease_blocks_second_writer_until_owner_releases(tmp_pat
     )
     assert first._account_lease_acquired is True
     assert second._account_lease_acquired is False
+    market_update = second.update_price(
+        "BTCUSDT", 100, int(time.time() * 1000),
+    )
+    assert market_update["status"] == "reconciliation_required"
+    market_health = second.get_market_data_health()
+    assert market_health["received_count"] == 1
+    assert market_health["accepted_count"] == 1
     blocked = second.register_partial_open_order(
         "BTCUSDT", "long", 0.01, stop_loss=95,
     )
