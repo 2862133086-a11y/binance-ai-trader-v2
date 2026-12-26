@@ -7,8 +7,12 @@ readonly TARGET="/opt/binance-ai-trader-v2"
 readonly SOURCE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 
 STAGE_DIR=""
+RELEASE_PUBLISHED=0
 cleanup() {
     local status=$?
+    if [[ "$RELEASE_PUBLISHED" -eq 1 && -d "$TARGET" && ! -L "$TARGET" && -f "$TARGET/RELEASE_COMMIT" && "$(cat "$TARGET/RELEASE_COMMIT")" == "$RELEASE_SHA" ]]; then
+        rm -rf -- "$TARGET"
+    fi
     if [[ -n "$STAGE_DIR" && -d "$STAGE_DIR" && ! -L "$STAGE_DIR" ]]; then
         case "$STAGE_DIR" in
             /opt/.binance-ai-trader-v2.stage.*) rm -rf -- "$STAGE_DIR" ;;
@@ -91,6 +95,7 @@ find "$STAGE_DIR" -type f -exec chmod go-w {} +
 
 # Same-filesystem rename publishes the fully built tree atomically.
 mv -T -- "$STAGE_DIR" "$TARGET"
+RELEASE_PUBLISHED=1
 # Rewrite venv scripts and activation files that embed the temporary path.
 python3 - "$TARGET/.venv/bin" "$STAGE_DIR/.venv" "$TARGET/.venv" <<'PY'
 from pathlib import Path
@@ -109,8 +114,10 @@ for entry in bin_dir.iterdir():
 PY
 if ! (cd "$TARGET" && "$TARGET/.venv/bin/python" -c 'import fastapi, uvicorn, backend.api.control_server, sys; assert sys.prefix == sys.argv[1]' "$TARGET/.venv"); then
     mv -T -- "$TARGET" "$STAGE_DIR"
+    RELEASE_PUBLISHED=0
     fail "post-move virtualenv verification failed; staged files will be cleaned."
 fi
+RELEASE_PUBLISHED=0
 STAGE_DIR=""
 echo "Release staged at $TARGET for commit $RELEASE_SHA."
 echo "No systemd unit, credential, Caddy configuration, or service was changed."
