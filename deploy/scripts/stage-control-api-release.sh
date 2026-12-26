@@ -39,7 +39,7 @@ SOURCE_GROUP="$(id -gn "$SOURCE_OWNER")"
 SOURCE_HOME="$(getent passwd "$SOURCE_OWNER" | cut -d: -f6)"
 [[ -n "$SOURCE_HOME" && -d "$SOURCE_HOME" ]] || fail "deployment user home directory is unavailable."
 command -v runuser >/dev/null 2>&1 || fail "runuser is required."
-[[ "$(runuser -u "$SOURCE_OWNER" -- git -C "$SOURCE_DIR" rev-parse --show-toplevel)" == "$SOURCE_DIR" ]] || fail "source Git root mismatch."
+[[ "$(runuser -u "$SOURCE_OWNER" -- env HOME="$SOURCE_HOME" git -C "$SOURCE_DIR" rev-parse --show-toplevel)" == "$SOURCE_DIR" ]] || fail "source Git root mismatch."
 command -v git >/dev/null 2>&1 || fail "git is required."
 command -v tar >/dev/null 2>&1 || fail "tar is required."
 command -v python3 >/dev/null 2>&1 || fail "python3 is required."
@@ -48,16 +48,16 @@ python3 -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 12) else 1
 node --version >/dev/null 2>&1 || fail "Node.js is required."
 
 # Fetch only the named feature branch as the unprivileged repository owner.
-runuser -u "$SOURCE_OWNER" -- git -C "$SOURCE_DIR" fetch --no-tags origin "refs/heads/$EXPECTED_BRANCH"
-runuser -u "$SOURCE_OWNER" -- git -C "$SOURCE_DIR" cat-file -e "$RELEASE_SHA^{commit}" 2>/dev/null || fail "requested commit is not present after fetch."
-runuser -u "$SOURCE_OWNER" -- git -C "$SOURCE_DIR" merge-base --is-ancestor "$RELEASE_SHA" FETCH_HEAD || fail "requested commit is not contained in the fetched feature branch."
+runuser -u "$SOURCE_OWNER" -- env HOME="$SOURCE_HOME" git -C "$SOURCE_DIR" fetch --no-tags origin "refs/heads/$EXPECTED_BRANCH"
+runuser -u "$SOURCE_OWNER" -- env HOME="$SOURCE_HOME" git -C "$SOURCE_DIR" cat-file -e "$RELEASE_SHA^{commit}" 2>/dev/null || fail "requested commit is not present after fetch."
+runuser -u "$SOURCE_OWNER" -- env HOME="$SOURCE_HOME" git -C "$SOURCE_DIR" merge-base --is-ancestor "$RELEASE_SHA" FETCH_HEAD || fail "requested commit is not contained in the fetched feature branch."
 
 STAGE_DIR="$(mktemp -d /opt/.binance-ai-trader-v2.stage.XXXXXXXX)"
 [[ -d "$STAGE_DIR" && ! -L "$STAGE_DIR" ]] || fail "could not create a private staging directory."
 chmod 0700 "$STAGE_DIR"
 
 # Export exactly the reviewed commit; untracked files in the source checkout are excluded.
-runuser -u "$SOURCE_OWNER" -- git -C "$SOURCE_DIR" archive --format=tar "$RELEASE_SHA" | tar --extract --no-same-owner --no-same-permissions --directory "$STAGE_DIR"
+runuser -u "$SOURCE_OWNER" -- env HOME="$SOURCE_HOME" git -C "$SOURCE_DIR" archive --format=tar "$RELEASE_SHA" | tar --extract --no-same-owner --no-same-permissions --directory "$STAGE_DIR"
 printf '%s\n' "$RELEASE_SHA" > "$STAGE_DIR/RELEASE_COMMIT"
 
 [[ -f "$STAGE_DIR/requirements.txt" ]] || fail "requirements.txt is missing from the selected commit."
