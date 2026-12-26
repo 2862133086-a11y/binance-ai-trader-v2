@@ -709,7 +709,7 @@ def test_failed_close_keeps_account_position_and_history_unchanged():
     assert trader.history == history_before
 
 
-def test_paper_trader_blocks_new_positions_after_consecutive_losses():
+def test_paper_trader_allows_new_position_after_three_losses_at_same_risk():
     trader = PaperTrader(
         initial_balance=200,
         fee_rate=0,
@@ -729,14 +729,15 @@ def test_paper_trader_blocks_new_positions_after_consecutive_losses():
 
     assert trader.account_risk_manager.consecutive_losses == 3
 
-    with pytest.raises(ValueError, match="连续亏损"):
-        trader.open_position(
-            symbol="BTCUSDT",
-            side="long",
-            quantity=0.1,
-            entry_price=100,
-            stop_loss=95,
-        )
+    position = trader.open_position(
+        symbol="BTCUSDT",
+        side="long",
+        quantity=0.1,
+        entry_price=100,
+        stop_loss=95,
+    )
+    assert position is not None
+    assert trader.account_risk_manager.consecutive_losses == 3
 
 
 def test_paper_trader_blocks_new_positions_at_daily_loss_limit():
