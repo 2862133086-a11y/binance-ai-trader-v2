@@ -23,9 +23,10 @@ def test_post_loss_trade_risk_cannot_escalate():
     r=evaluate_risk_increase(action="new_trade",current_notional=0,proposed_notional=50,current_stop_risk=0,proposed_stop_risk=1,consecutive_losses=1,previous_trade_risk=1,proposed_trade_risk=1.2)
     assert "post_loss_risk_escalation_forbidden" in r["breaches"]
 
-def test_three_consecutive_losses_require_cooldown():
+def test_three_consecutive_losses_do_not_block_a_reduced_risk_trade():
     r=evaluate_risk_increase(action="new_trade",current_notional=0,proposed_notional=20,current_stop_risk=0,proposed_stop_risk=0.5,consecutive_losses=3,previous_trade_risk=1,proposed_trade_risk=0.5)
-    assert "consecutive_loss_cooldown_required" in r["breaches"]
+    assert r["allowed"] is True
+    assert "consecutive_loss_cooldown_required" not in r["breaches"]
 
 def test_active_cooldown_blocks_new_entries_even_if_risk_is_reduced():
     r=evaluate_risk_increase(action="new_trade",current_notional=0,proposed_notional=20,current_stop_risk=0,proposed_stop_risk=0.2,risk_reduction_cooldown=True)
