@@ -34,7 +34,7 @@ sudo bash deploy/scripts/generate-control-api-keys.sh
 
 账户脚本只创建专用系统组和不可登录用户；若同名账户已存在但身份配置不符合要求，会拒绝修改。它不会安装软件、创建密钥、安装 systemd unit 或启动服务。
 
-控制 API 凭据使用独立目录 `/etc/binance-ai-trader-control-api/`，不与其他服务共用 `/etc/binance-ai-trader/`，避免为了控制 API 的组读取权限而改变其他服务密钥目录的权限。环境文件只放控制 API 的认证密钥和监听/限流设置。生成脚本使用 Python `secrets` 生成两把互不相同的256位密钥：一把只读密钥写入 `PAPER_API_KEYS`，另一把以 `risk-admin` 身份写入 `PAPER_ADMIN_OPERATOR_KEYS`。脚本以独占创建方式写入文件（拒绝覆盖已有文件），权限为 `root:binance-control-api 0640`，并确保服务组可以遍历配置目录；密钥值不会打印到终端。若目标文件已存在，脚本会停止，不能为了重新生成而覆盖旧密钥。丢失密钥时应按轮换流程更换，而不是尝试恢复原值。
+控制 API 凭据使用独立目录 `/etc/binance-ai-trader-control-api/`，不与其他服务共用 `/etc/binance-ai-trader/`，避免为了控制 API 的组读取权限而改变其他服务密钥目录的权限。实际环境文件路径为 `/etc/binance-ai-trader-control-api/control-api.env`。生成脚本只在目录不存在时创建目录；若目录已存在，则必须已是空目录且属主/权限完全正确，否则拒绝接管或修改。环境文件只放控制 API 的认证密钥和监听/限流设置。生成脚本使用 Python `secrets` 生成两把互不相同的256位密钥：一把只读密钥写入 `PAPER_API_KEYS`，另一把以 `risk-admin` 身份写入 `PAPER_ADMIN_OPERATOR_KEYS`。脚本以独占创建方式写入文件（拒绝覆盖已有文件），权限为 `root:binance-control-api 0640`，并确保服务组可以遍历配置目录；密钥值不会打印到终端。若目标文件已存在，脚本会停止，不能为了重新生成而覆盖旧密钥。丢失密钥时应按轮换流程更换，而不是尝试恢复原值。
 
 首次交付密钥时，在确认当前终端为本人私密会话、没有启用终端录屏/会话日志后，执行一次：
 
