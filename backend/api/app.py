@@ -436,12 +436,21 @@ def create_app(
     @app.get("/api/v1/runtime/status")
     def runtime_status(
         _authenticated=Depends(require_read_access),
-        _service=Depends(require_service),
     ):
-        status = runtime_status_provider() if runtime_status_provider else {
-            "status": "service_attached",
-            "mode": "paper_only",
-        }
+        if runtime_status_provider is not None:
+            status = runtime_status_provider()
+        elif service is not None:
+            status = {
+                "status": "service_attached",
+                "mode": "paper_only",
+            }
+        else:
+            status = {
+                "status": "disconnected",
+                "mode": "paper_only",
+                "runtime_connected": False,
+                "reason": "runtime_not_started",
+            }
         if not isinstance(status, dict):
             raise HTTPException(status_code=503, detail="运行状态源返回格式无效")
         return status
