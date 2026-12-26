@@ -6,6 +6,8 @@ import pytest
 from backend.market_data.binance_tradfi_equity_catalog import (
     build_catalog_snapshot,
     discover_listed_equity_perpetuals,
+    discover_usdm_individual_stock_perpetuals,
+    discover_usdc_individual_stock_perpetuals,
 )
 
 
@@ -134,3 +136,34 @@ def test_standard_perpetual_contract_type_can_be_a_noncoin_equity_candidate():
     assert len(found) == 1
     assert found[0].contract_type == "PERPETUAL"
     assert found[0].classification_evidence == "candidate_only_live_value_unverified"
+
+
+def test_discovers_usdt_and_usdc_stock_contracts_without_cross_currency_mixing():
+    usdt = _record()
+    usdc = _record(
+        symbol="NVDAUSDC", pair="NVDAUSDC",
+        quoteAsset="USDC", marginAsset="USDC",
+    )
+    mismatched = _record(
+        symbol="BADUSDC", pair="BADUSDC",
+        quoteAsset="USDC", marginAsset="USDT",
+    )
+    payload = {"symbols": [usdt, usdc, mismatched]}
+
+    all_supported = discover_usdm_individual_stock_perpetuals(payload)
+    assert [item.symbol for item in all_supported] == ["NVDAUSDC", "NVDAUSDT"]
+    assert [item.settlement_asset for item in all_supported] == ["USDC", "USDT"]
+    assert [item.symbol for item in discover_usdc_individual_stock_perpetuals(payload)] == [
+        "NVDAUSDC",
+    ]
+
+
+def test_supported_settlement_asset_allowlist_rejects_unknown_or_ambiguous_currency():
+    with pytest.raises(ValueError, match="USDT and/or USDC"):
+        discover_usdm_individual_stock_perpetuals(
+            {"symbols": [_record()]}, settlement_assets=("USD",),
+        )
+    with pytest.raises(ValueError, match="USDT and/or USDC"):
+        discover_usdm_individual_stock_perpetuals(
+            {"symbols": [_record()]}, settlement_assets=("USDT", "USDT "),
+        )
