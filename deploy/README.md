@@ -114,6 +114,20 @@ sudo systemctl restart binance-paper-api.service
 - 没有域名和证书时，保持 API 仅本机访问；不要对公网开放8000端口。
 
 
+
+## Caddy托管网页版（现有服务器优先使用此模板）
+
+deploy/caddy/dashboard.Caddyfile.example 是静态前端 + 独立控制 API 的完整示例。它不会自动修改现有 Caddy 配置，必须先确认域名 DNS 指向本机、HTTPS证书可正常签发，再人工合并到现有 Caddyfile：
+
+1. 在 /opt/binance-ai-trader-v2/frontend 执行 npm ci && npm run build，确认 frontend/dist/index.html、manifest.webmanifest、图标和 Service Worker 均存在。
+2. 将模板中的 CONTROL_API_DOMAIN 替换为实际域名，并将配置块人工合并到现有 Caddyfile；不要覆盖现有站点或其他Agent的配置。
+3. 模板只把 /api 和 /api/* 转发到 127.0.0.1:8000，其余路径由 Caddy 托管 frontend/dist，并回退到 index.html 支持前端路由。/healthz 对公网返回404。
+4. API上游Host固定改写为127.0.0.1；控制API继续只监听loopback，公网不得开放8000端口。
+5. 检查 caddy validate 后再平滑 reload；随后用HTTPS验证首页、PWA manifest、静态资源、API认证和未授权响应。任何失败都恢复原Caddyfile并reload。
+6. CSP限制脚本、连接和资源来源；上线验收仍需在真实iPhone Safari检查添加到主屏幕、图标、刷新和凭证清除行为。
+
+不要把任何密钥写入前端环境变量、静态构建产物或URL。网页可先展示登录界面和断开状态；控制API仍保持runtime disconnected，不启动模拟交易执行服务。
+
 ## 资金费率研究扫描器
 
 `binance-funding-research.service`只扫描公开行情、读取历史资金费结算数据、生成EWMA下一期预测和机会快照，不执行模拟订单，也不连接交易账户。启用前在环境文件中设置`FUNDING_RESEARCH_ENABLED=true`及`FUNDING_RESEARCH_SYMBOLS`；数据库路径由unit配置为`/var/lib/binance-funding-research/funding_arbitrage_history.sqlite3`。该研究服务可与普通模拟runtime并行运行，因为它不持有模拟账户租约、不创建仓位；但它会消耗公开API请求预算。
