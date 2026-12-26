@@ -126,6 +126,38 @@ class FakeWebSocket:
         return {"status": "stopping"}
 
 
+def test_runtime_requests_bounded_account_lease_recovery(monkeypatch, tmp_path):
+    depth = FakeWebSocket()
+    ticker = FakeWebSocket()
+    service = FakeService(depth)
+    captured = {}
+
+    class FakeStore:
+        def __init__(self, path):
+            captured["database_path"] = path
+
+    def build_service(**kwargs):
+        captured.update(kwargs)
+        return service
+
+    monkeypatch.setattr(runtime_module, "PaperOrderStateStore", FakeStore)
+    monkeypatch.setattr(runtime_module, "PaperTradingService", build_service)
+
+    runtime = PaperTradingRuntime(
+        PaperRuntimeConfig(
+            symbols=("BTCUSDT",),
+            database_path=str(tmp_path / "paper.sqlite3"),
+        ),
+        depth_websocket=depth,
+        ticker_websocket=ticker,
+    )
+
+    assert captured["database_path"].endswith("paper.sqlite3")
+    assert captured["require_account_lease"] is True
+    assert captured["account_lease_acquire_timeout_seconds"] == 65.0
+    assert runtime.service is service
+
+
 def test_runtime_shares_market_latency_metrics_with_ticker_and_depth_and_exposes_snapshot():
     depth = FakeWebSocket()
     ticker = FakeWebSocket()
