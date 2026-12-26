@@ -223,6 +223,7 @@ def collect_all_listed_equity_perpetual_snapshots(
         payload, settlement_assets=settlement_assets,
     )
     symbols = [item.symbol for item in contracts]
+    contract_by_symbol = {item.symbol: item for item in contracts}
     settlement_counts = dict(sorted(Counter(
         item.settlement_asset for item in contracts
     ).items()))
@@ -240,20 +241,32 @@ def collect_all_listed_equity_perpetual_snapshots(
             "settlement_asset_counts": {},
             "classification_evidence": "candidate_only_live_value_unverified",
             "fx_conversion_performed": False,
+            "trading_authorized": False,
             "automatic_trading_allowed": False,
             "paper_only": True,
         }
     result = collect_many_symbol_snapshots(
         symbols, opener=market_opener, clock_ms=lambda: now,
     )
+    snapshots = [
+        {
+            **snapshot,
+            "quote_asset": contract_by_symbol[snapshot["symbol"]].quote_asset,
+            "margin_asset": contract_by_symbol[snapshot["symbol"]].margin_asset,
+            "settlement_asset": contract_by_symbol[snapshot["symbol"]].settlement_asset,
+        }
+        for snapshot in result["snapshots"]
+    ]
     return {
         **result,
+        "snapshots": snapshots,
         "captured_at_ms": now,
         "discovery_source": "exchangeInfo",
         "candidate_count": len(contracts),
         "settlement_asset_counts": settlement_counts,
         "classification_evidence": "candidate_only_live_value_unverified",
         "fx_conversion_performed": False,
+        "trading_authorized": False,
         "contract_metadata": [
             {
                 "symbol": item.symbol,
