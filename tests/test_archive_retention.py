@@ -176,17 +176,21 @@ def test_public_archive_and_funding_research_services_are_isolated_from_paper_ac
     assert "StateDirectoryMode=2770" in research
     assert "UMask=0007" in research
     assert "FUNDING_RESEARCH_SHARED_GROUP_ACCESS=true" in research
-    assert "FUNDING_RESEARCH_SHARED_GROUP_ACCESS=true" in api
     assert "ReadWritePaths=/var/lib/binance-funding-research" in research
-    assert "SupplementaryGroups=binance-funding-research" in api
-    assert "UMask=0007" in api
-    assert "FUNDING_RESEARCH_DB_PATH=/var/lib/binance-funding-research/funding_arbitrage_history.sqlite3" in api
-    assert "ReadWritePaths=/var/lib/binance-ai-trader /var/lib/binance-funding-research" in api
-    assert "Wants=network-online.target binance-funding-research.service" in api
-    assert "After=network-online.target binance-funding-research.service" in api
+
+    # The standalone Paper API deliberately does not depend on the optional
+    # funding-research service or cross-service shared groups.
+    assert "FUNDING_RESEARCH_SHARED_GROUP_ACCESS=false" in api
+    assert "FUNDING_RESEARCH_SHARED_GROUP_ACCESS=true" not in api
+    assert "SupplementaryGroups=" not in api
+    assert "Wants=network-online.target binance-funding-research.service" not in api
+    assert "After=network-online.target binance-funding-research.service" not in api
+    assert "FUNDING_RESEARCH_DB_PATH=/var/lib/binance-ai-trader/funding_arbitrage_history.sqlite3" in api
+    assert "PAPER_FUNDING_DATASET_DB_PATH=/var/lib/binance-ai-trader/funding_datasets.sqlite3" in api
     assert "PAPER_STRATEGY_REGISTRY_DB_PATH=/var/lib/binance-ai-trader/strategy_registry.sqlite3" in api
     assert "PAPER_STRATEGY_RESEARCH_QUEUE_DB_PATH=/var/lib/binance-ai-trader/strategy_research_queue.sqlite3" in api
-    assert "PAPER_FUNDING_DATASET_DB_PATH=/var/lib/binance-funding-research/funding_datasets.sqlite3" in api
+    assert "PAPER_UNIFIED_PORTFOLIO_DB_PATH=/var/lib/binance-ai-trader/unified_portfolio.sqlite3" in api
+    assert "PAPER_ALERT_AUDIT_DB_PATH=/var/lib/binance-ai-trader/alert_audit.sqlite3" in api
     assert "UnsetEnvironment=PAPER_STRATEGY_APPROVER_KEYS" in api
 
     archive_env = Path("deploy/data-archive.env.example").read_text()
