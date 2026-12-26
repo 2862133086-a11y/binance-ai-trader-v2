@@ -22,6 +22,7 @@ function isSensitiveRequest(request, url) {
   return request.method !== "GET"
     || url.origin !== self.location.origin
     || url.pathname === "/healthz"
+    || url.pathname === "/api"
     || url.pathname.startsWith("/api/")
     || request.headers.has("authorization")
     || request.headers.has("cookie");
