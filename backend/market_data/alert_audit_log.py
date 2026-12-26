@@ -225,23 +225,21 @@ class SQLiteAlertAuditLog:
                 raise AlertAuditError("重试未完成外部通知投递")
         except Exception as error:
             retry_event_id = getattr(error, "event_id", retry_event_id)
-            if actor is not None:
-                with self._connect() as db:
-                    db.execute(
-                        "INSERT INTO alert_audit_retries "
-                        "(event_id, retry_event_id, actor, status, created_at) "
-                        "VALUES (?, ?, ?, 'failed', ?)",
-                        (event_id, retry_event_id, actor, float(self._clock())),
-                    )
-            raise
-        if actor is not None:
             with self._connect() as db:
                 db.execute(
                     "INSERT INTO alert_audit_retries "
                     "(event_id, retry_event_id, actor, status, created_at) "
-                    "VALUES (?, ?, ?, 'delivered', ?)",
-                    (event_id, retry_event_id, actor, float(self._clock())),
+                    "VALUES (?, ?, ?, 'failed', ?)",
+                    (event_id, retry_event_id, actor or "system", float(self._clock())),
                 )
+            raise
+        with self._connect() as db:
+            db.execute(
+                "INSERT INTO alert_audit_retries "
+                "(event_id, retry_event_id, actor, status, created_at) "
+                "VALUES (?, ?, ?, 'delivered', ?)",
+                (event_id, retry_event_id, actor or "system", float(self._clock())),
+            )
         return {
             "status": "retried",
             "original_event_id": event_id,
