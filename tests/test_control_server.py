@@ -178,3 +178,21 @@ def test_named_admin_and_read_only_credentials_are_route_isolated():
     assert admin_route.status_code == 503
     assert admin_route.json()["detail"] == "统一模拟账本或订单状态存储未连接"
 
+def test_control_api_rate_limit_blocks_excess_requests_but_keeps_liveness():
+    app, _ = control_server.create_control_app(valid_env(
+        PAPER_API_RATE_LIMIT_REQUESTS="1",
+        PAPER_API_RATE_LIMIT_WINDOW_SECONDS="60",
+    ))
+    client = TestClient(app, base_url="http://127.0.0.1")
+    headers = {"Authorization": f"Bearer {READ_KEY}"}
+
+    first = client.get("/api/v1/runtime/status", headers=headers)
+    second = client.get("/api/v1/runtime/status", headers=headers)
+    health = client.get("/healthz")
+
+    assert first.status_code == 200
+    assert second.status_code == 429
+    assert int(second.headers["Retry-After"]) >= 1
+    assert health.status_code == 200
+    assert health.json() == {"status": "ok", "mode": "paper_only"}
+
