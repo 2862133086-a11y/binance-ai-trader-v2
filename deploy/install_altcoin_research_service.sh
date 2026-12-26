@@ -20,6 +20,7 @@ APP_DIR="/opt/binance-altcoin-research"
 PYTHON="/usr/bin/python3"
 UNIT_TARGET="/etc/systemd/system/binance-altcoin-research.service"
 PUBLIC_DIR="/var/www/paperharbor/research"
+CADDYFILE="/etc/caddy/Caddyfile"
 BACKUP_ROOT="/var/backups/binance-altcoin-research-unit"
 
 [[ -f "${UNIT_SOURCE}" && ! -L "${UNIT_SOURCE}" ]] || { echo "systemd unit 缺失或不是普通文件。" >&2; exit 1; }
@@ -29,6 +30,12 @@ getent group binance-altcoin-research >/dev/null || { echo "研究服务组不�
 [[ -d "${PUBLIC_DIR}" && ! -L "${PUBLIC_DIR}" ]] || { echo "公开快照目录尚未安全创建。" >&2; exit 1; }
 runuser -u binance-altcoin-research -- test -w "${PUBLIC_DIR}" || { echo "研究服务用户没有公开目录写权限。" >&2; exit 1; }
 runuser -u caddy -- test -r "${PUBLIC_DIR}" && runuser -u caddy -- test -x "${PUBLIC_DIR}" || { echo "Caddy 无权读取公开目录。" >&2; exit 1; }
+[[ -f "${CADDYFILE}" && ! -L "${CADDYFILE}" ]] || { echo "Caddyfile 缺失或不是普通文件。" >&2; exit 1; }
+grep -Fq "@altcoinResearch path /research/altcoin-research.json" "${CADDYFILE}" || { echo "Caddy 缺少精确公开快照路径匹配器。" >&2; exit 1; }
+grep -Fq "handle @altcoinResearch {" "${CADDYFILE}" || { echo "Caddy 缺少公开快照专用 handle。" >&2; exit 1; }
+grep -Fq 'header Cache-Control "no-store"' "${CADDYFILE}" || { echo "Caddy 公开快照路由缺少 no-store 缓存策略。" >&2; exit 1; }
+caddy validate --config "${CADDYFILE}" >/dev/null || { echo "Caddy 配置验证失败。" >&2; exit 1; }
+systemctl is-active --quiet caddy || { echo "Caddy 服务未处于 active 状态。" >&2; exit 1; }
 
 cd -- "${APP_DIR}"
 runuser -u binance-altcoin-research -- "${PYTHON}" -m backend.strategy.altcoin_monitor --help >/dev/null
