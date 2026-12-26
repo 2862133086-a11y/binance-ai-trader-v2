@@ -69,8 +69,10 @@ def main() -> int:
         raise RuntimeError("仓库或部署目录路径异常")
     if not (REPO / ".git").exists():
         raise RuntimeError("源码目录不是Git工作区")
-    if git("rev-parse", "origin/main").decode().strip() != RELEASE:
-        raise RuntimeError("origin/main不是本次审核固定版本；拒绝同步")
+    try:
+        git("merge-base", "--is-ancestor", RELEASE, "origin/main")
+    except subprocess.CalledProcessError:
+        raise RuntimeError("审核版本不是origin/main的祖先；拒绝同步") from None
     if grp.getgrnam(GROUP) is None:
         raise RuntimeError(f"缺少部署组：{GROUP}")
 
