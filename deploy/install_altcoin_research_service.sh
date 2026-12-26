@@ -23,6 +23,34 @@ PUBLIC_DIR="/var/www/paperharbor/research"
 CADDYFILE="/etc/caddy/Caddyfile"
 BACKUP_ROOT="/var/backups/binance-altcoin-research-unit"
 
+BACKUP=""
+ACTIVATION_STARTED=false
+WAS_ACTIVE=false
+
+rollback_activation() {
+  local exit_code=$?
+  trap - EXIT
+  if [[ "${ACTIVATION_STARTED}" == true && "${exit_code}" -ne 0 && -n "${BACKUP}" && -f "${BACKUP}" ]]; then
+    echo "部署步骤失败，正在恢复原 systemd unit..." >&2
+    local restore_tmp="${UNIT_TARGET}.rollback.$"
+    if install -o root -g root -m 0644 "${BACKUP}" "${restore_tmp}" && mv -f -- "${restore_tmp}" "${UNIT_TARGET}"; then
+      if systemctl daemon-reload; then
+        if [[ "${WAS_ACTIVE}" == true ]]; then
+          systemctl restart binance-altcoin-research.service || echo "警告：旧 unit 已恢复，但旧服务未能重新启动。" >&2
+        else
+          systemctl stop binance-altcoin-research.service || true
+        fi
+      else
+        echo "严重警告：旧 unit 文件已恢复，但 systemd daemon-reload 失败。" >&2
+      fi
+    else
+      rm -f -- "${restore_tmp}"
+      echo "严重警告：无法恢复旧 unit 文件，请使用备份手动恢复：${BACKUP}" >&2
+    fi
+  fi
+  exit "${exit_code}"
+}
+
 [[ -f "${UNIT_SOURCE}" && ! -L "${UNIT_SOURCE}" ]] || { echo "systemd unit 缺失或不是普通文件。" >&2; exit 1; }
 [[ -x "${PYTHON}" && -f "${APP_DIR}/backend/strategy/altcoin_monitor.py" && -f "${APP_DIR}/backend/strategy/altcoin_public_snapshot.py" ]] || { echo "独立研究副本缺少已审核模块或系统Python。" >&2; exit 1; }
 getent passwd binance-altcoin-research >/dev/null || { echo "研究服务用户不存在；拒绝自动创建或更改账户。" >&2; exit 1; }
@@ -51,20 +79,22 @@ if [[ -L "${UNIT_TARGET}" ]]; then
   exit 1
 fi
 [[ -f "${UNIT_TARGET}" ]] || { echo "现有 systemd unit 不存在；拒绝创建或启用新服务。" >&2; exit 1; }
+[[ ! -L "${BACKUP_ROOT}" ]] || { echo "备份目录是符号链接，拒绝继续。" >&2; exit 1; }
 install -d -o root -g root -m 0700 "${BACKUP_ROOT}"
+[[ -d "${BACKUP_ROOT}" && ! -L "${BACKUP_ROOT}" ]] || { echo "备份目录不安全。" >&2; exit 1; }
+[[ "$(stat -c '%U:%G:%a' "${BACKUP_ROOT}")" == "root:root:700" ]] || { echo "备份目录必须为 root:root 0700。" >&2; exit 1; }
 BACKUP="${BACKUP_ROOT}/binance-altcoin-research.service.$(date -u +%Y%m%dT%H%M%SZ).bak"
 cp -a "${UNIT_TARGET}" "${BACKUP}"
 chmod 0600 "${BACKUP}"
-if ! install -o root -g root -m 0644 "${UNIT_SOURCE}" "${UNIT_TARGET}" || ! systemd-analyze verify "${UNIT_TARGET}"; then
-  cp -a "${BACKUP}" "${UNIT_TARGET}"
-  exit 1
+if systemctl is-active --quiet binance-altcoin-research.service; then
+  WAS_ACTIVE=true
 fi
+trap rollback_activation EXIT
+ACTIVATION_STARTED=true
+install -o root -g root -m 0644 "${UNIT_SOURCE}" "${UNIT_TARGET}"
+systemd-analyze verify "${UNIT_TARGET}"
 systemctl daemon-reload
-if ! systemctl restart binance-altcoin-research.service; then
-  cp -a "${BACKUP}" "${UNIT_TARGET}"
-  systemctl daemon-reload
-  systemctl restart binance-altcoin-research.service || true
-  echo "新unit启动失败，已恢复旧unit；请检查服务日志。" >&2
-  exit 1
-fi
+systemctl restart binance-altcoin-research.service
+ACTIVATION_STARTED=false
+trap - EXIT
 systemctl --no-pager --full status binance-altcoin-research.service
