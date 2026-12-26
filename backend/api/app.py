@@ -13,7 +13,7 @@ from types import MappingProxyType
 from typing import Callable
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, Response
 
 from backend.api.rate_limit import InMemoryTokenBucketRateLimiter
 from backend.api.session_auth import SessionAuth
@@ -137,7 +137,7 @@ class ResearchRejectRequest(BaseModel):
         return identity.operator_id
 
     @app.post("/api/v1/auth/login")
-    def login(payload: LoginRequest, response):
+    def login(payload: LoginRequest, response: Response):
         identity = session_auth.authenticate(payload.username, payload.password)
         if identity is None:
             raise HTTPException(status_code=401, detail="用户名或密码错误")
@@ -166,7 +166,7 @@ class ResearchRejectRequest(BaseModel):
                 "roles": sorted(identity.roles), "expires_at": expires_at}
 
     @app.post("/api/v1/auth/logout")
-    def logout(request: Request, response):
+    def logout(request: Request, response: Response):
         session_auth.revoke_session(request.cookies.get(session_auth.cookie_name))
         response.delete_cookie(
             key=session_auth.cookie_name, path="/", secure=True,
