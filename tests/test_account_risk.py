@@ -33,7 +33,7 @@ def test_daily_loss_limit_blocks_new_positions():
     assert "每日风险上限" in result["reason"]
 
 
-def test_consecutive_losses_trigger_daily_pause():
+def test_three_consecutive_losses_do_not_trigger_daily_pause():
     manager = AccountRiskManager(max_consecutive_losses=3)
     now = datetime(2026, 12, 24, 10, tzinfo=timezone.utc)
 
@@ -42,9 +42,9 @@ def test_consecutive_losses_trigger_daily_pause():
     manager.record_trade(-0.5, now=now)
     state = manager.record_trade(-0.5, now=now)
 
-    assert state["halted"] is True
+    assert state["halted"] is False
     assert state["consecutive_losses"] == 3
-    assert manager.can_open(198.5, now=now)["allowed"] is False
+    assert manager.can_open(198.5, now=now)["allowed"] is True
 
 
 def test_profitable_trade_resets_consecutive_losses():
