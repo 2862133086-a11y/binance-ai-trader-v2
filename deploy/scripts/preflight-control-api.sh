@@ -10,6 +10,7 @@ if [[ "$EUID" -ne 0 ]]; then
     echo "Run with sudo/root." >&2
     exit 1
 fi
+[[ "$APP_DIR" == "/opt/binance-ai-trader-v2" ]] || { echo "Repository must be installed at /opt/binance-ai-trader-v2 to match the systemd unit." >&2; exit 1; }
 id binance-control-api >/dev/null 2>&1 || { echo "Missing system user binance-control-api." >&2; exit 1; }
 [[ -x "$APP_DIR/.venv/bin/python" ]] || { echo "Missing project virtualenv Python." >&2; exit 1; }
 [[ -f "$ENV_FILE" ]] || { echo "Missing $ENV_FILE." >&2; exit 1; }
