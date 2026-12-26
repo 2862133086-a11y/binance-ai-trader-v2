@@ -80,9 +80,34 @@ def test_deployment_scripts_are_valid_bash():
         "reveal-control-api-keys-once.sh",
         "rollback-control-api.sh",
         "setup-control-api-account.sh",
+        "stage-control-api-release.sh",
     }
     for script in scripts:
         subprocess.run(["bash", "-n", str(script)], check=True)
+
+
+def test_release_staging_is_exact_commit_atomic_and_does_not_touch_live_services():
+    script = read("deploy/scripts/stage-control-api-release.sh")
+    assert 'readonly EXPECTED_BRANCH="feat/isolated-control-api"' in script
+    assert 'readonly TARGET="/opt/binance-ai-trader-v2"' in script
+    assert 'RELEASE_SHA="$1"' in script
+    assert 'git archive --format=tar "$RELEASE_SHA"' in script
+    assert 'merge-base --is-ancestor "$RELEASE_SHA" FETCH_HEAD' in script
+    assert 'mktemp -d /opt/.binance-ai-trader-v2.stage.' in script
+    assert 'mv -T -- "$STAGE_DIR" "$TARGET"' in script
+    assert 'python3 -m venv "$STAGE_DIR/.venv"' in script
+    assert 'npm ci --no-audit --no-fund' in script
+    assert 'npm run build' in script
+    assert 'chown -R root:root "$STAGE_DIR"' in script
+    assert 'ProtectHome' not in script
+    assert 'systemctl ' not in script
+    assert 'systemd' not in script.lower()
+    assert 'control-api.env' not in script
+    assert 'caddy' not in script.lower()
+    assert 'PAPER_RUNTIME_ENABLED' not in script
+    assert 'rm -rf -- "$STAGE_DIR"' in script
+    assert 'git clean' not in script
+    assert 'git reset --hard' not in script
 
 
 def test_rollback_only_disables_new_control_api_unit():
