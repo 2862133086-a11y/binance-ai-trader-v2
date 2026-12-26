@@ -400,8 +400,8 @@ def create_app(
             raise HTTPException(status_code=503, detail="研究作业队列未连接")
         try:
             jobs = research_queue.list_jobs(status=status, limit=limit)
-        except ValueError as error:
-            raise HTTPException(status_code=400, detail=str(error)) from None
+        except ValueError:
+            raise HTTPException(status_code=400, detail="研究作业查询参数无效") from None
         return {"count": len(jobs), "jobs": jobs}
 
     @app.post("/api/v1/research/jobs/{job_id}/approve")
@@ -426,10 +426,10 @@ def create_app(
                 dataset_store=research_dataset_store,
                 approval_note=request.approval_note,
             )
-        except RuntimeError as error:
-            raise HTTPException(status_code=409, detail=str(error)) from None
-        except ValueError as error:
-            raise HTTPException(status_code=400, detail=str(error)) from None
+        except RuntimeError:
+            raise HTTPException(status_code=409, detail="研究作业状态冲突或审批失败") from None
+        except ValueError:
+            raise HTTPException(status_code=400, detail="研究审批参数无效") from None
         return result
 
     @app.post("/api/v1/research/jobs/{job_id}/reject")
@@ -446,10 +446,10 @@ def create_app(
                 rejected_by=operator_id,
                 reason=request.reason,
             )
-        except RuntimeError as error:
-            raise HTTPException(status_code=409, detail=str(error)) from None
-        except ValueError as error:
-            raise HTTPException(status_code=400, detail=str(error)) from None
+        except RuntimeError:
+            raise HTTPException(status_code=409, detail="研究作业状态冲突或拒绝失败") from None
+        except ValueError:
+            raise HTTPException(status_code=400, detail="研究拒绝参数无效") from None
 
     @app.get("/api/v1/runtime/status")
     def runtime_status(
