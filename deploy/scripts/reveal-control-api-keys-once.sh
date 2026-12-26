@@ -84,6 +84,11 @@ try:
     os.fsync(fd)
 finally:
     os.close(fd)
+directory_fd = os.open(env_dir, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+try:
+    os.fsync(directory_fd)
+finally:
+    os.close(directory_fd)
 
 print("\\nREAD-ONLY API KEY (paste only into the read-only login field):")
 print(read_keys[0])
