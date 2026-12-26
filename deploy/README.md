@@ -47,7 +47,7 @@ sudo systemctl status binance-control-api.service --no-pager
 
 应用的 TrustedHost 白名单固定为 `127.0.0.1`，因此 Caddy 必须将上游 Host 改写为 `127.0.0.1`。仓库提供 `deploy/caddy/control-api.Caddyfile.example` 模板，但**不会自动安装或覆盖服务器现有 Caddyfile**。
 
-只有在你已有域名、DNS A/AAAA 已指向服务器、且确认现有 Caddy 配置可安全合并后，才可将模板中的 `CONTROL_API_DOMAIN` 替换为真实域名并人工合并。Caddy 可为域名自动申请/续期 HTTPS 证书；目前没有已确认域名时，不要加载模板、不要伪造证书路径，也不要开放公网 8000 端口。模板会把公网 `/healthz` 隐藏；本机健康检查仍可访问。
+域名 `paperharbor.duckdns.org` 的DNS A记录已指向服务器，HTTPS证书已验证。将模板合并到现有Caddy配置前，仍须核对线上Caddyfile、备份并保留其他站点；不要直接覆盖配置。Caddy 可为域名自动申请/续期 HTTPS 证书；当前生产域名为 `paperharbor.duckdns.org`，DNS A记录与Caddy自动HTTPS已验证；但现有站点仍将 `/api` 返回503占位响应。接入前必须先备份并精确合并反向代理规则，保留其他Caddy站点与Agent，不得直接覆盖Caddyfile，也不得开放公网8000端口。模板会把公网 `/healthz` 隐藏；本机健康检查仍可访问。
 
 Caddy 会设置 `X-Forwarded-For`，但控制 API 明确不信任任何转发头：同机其他本地进程也能连接 loopback 并伪造该头。为避免伪造客户端地址绕过限流，经 Caddy 代理的请求共用一个内存限流桶；这是第一阶段接受的保守限制。不要把 Uvicorn 的 `proxy_headers` 打开，也不要将 `forwarded_allow_ips` 设置为 `*`。控制 API 仍只监听 loopback。
 
