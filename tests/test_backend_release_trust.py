@@ -4,7 +4,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import tempfile
 
 import pytest
 from cryptography.hazmat.primitives import serialization
@@ -63,7 +62,7 @@ def _state_dir(path: Path):
 
 
 def test_loads_root_owned_style_keyring_and_supports_rotation(tmp_path: Path):
-    old_private, old_public, old_id = _key(1)
+    _, old_public, old_id = _key(1)
     new_private, new_public, new_id = _key(2)
     path = tmp_path / "trusted-keys.json"
     _keyring(path, {old_id: old_public, new_id: new_public})
