@@ -259,6 +259,11 @@ def install() -> str:
     deploy_uid = deploy_account.pw_uid
     deploy_gid = deploy_account.pw_gid
     caddy_gid = __import__("grp").getgrnam("caddy").gr_gid
+    _check_real_directory(Path("/var/www"), 0, 0, 0o755)
+    _check_real_directory(Path("/var/lib"), 0, 0, 0o755)
+    _check_real_directory(Path("/etc"), 0, 0, 0o755)
+    _check_real_directory(Path("/usr/local/libexec"), 0, 0, 0o755)
+    _check_real_directory(SIGNING_DIR, 0, 0, 0o755)
     _check_real_directory(ROOT, 0, caddy_gid, 0o750)
     _check_real_directory(RELEASES, 0, caddy_gid, 0o750)
     _check_real_directory(STATE_ROOT, 0, 0, 0o711)
