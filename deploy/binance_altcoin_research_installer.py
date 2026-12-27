@@ -183,6 +183,8 @@ def valid_snapshot(snapshot: Path, activated_at: float) -> bool:
         return False
     if data.get("research_only") is not True or data.get("trading_enabled") is not False:
         return False
+    if data.get("status") not in {"success", "partial"} or isinstance(data.get("scanned"), bool) or not isinstance(data.get("scanned"), int) or data.get("scanned") <= 0:
+        return False
     results = data.get("results")
     if not isinstance(results, list) or len(results) > 20:
         return False
@@ -292,10 +294,11 @@ def main() -> int:
         print("ALTCOIN_RESEARCH_DEPLOY_OK")
         return 0
     except Exception:
+        needs_restart = stopped or swapped
         if swapped and stage_backend is not None:
             exchange_directories(BACKEND, stage_backend)
             swapped = False
-        if stopped or stage_backend is not None:
+        if needs_restart:
             subprocess.run(["/usr/bin/systemctl", "restart", SERVICE], stdin=subprocess.DEVNULL,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45)
         raise
