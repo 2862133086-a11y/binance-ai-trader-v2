@@ -90,7 +90,8 @@ python3 -I -S -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); compile(p.rea
 mapfile -t key_lines < "$DEPLOY_PUBLIC_KEY"
 [[ ${#key_lines[@]} -eq 1 ]] || { echo "Deploy public-key file must contain exactly one line." >&2; exit 1; }
 read -r key_type key_data key_comment <<< "${key_lines[0]}"
-[[ "$key_type" == "ssh-ed25519" && -n "$key_data" && "${key_lines[0]}" != *
+[[ "$key_type" == "ssh-ed25519" && "$key_data" =~ ^[A-Za-z0-9+/]+=*$ ]] || { echo "Only a valid ssh-ed25519 deploy key is accepted." >&2; exit 1; }
+ssh-keygen -lf "$DEPLOY_PUBLIC_KEY" >/dev/null
 openssl pkey -pubin -in "$SIGNING_PUBLIC_KEY" -text -noout 2>/dev/null | grep -q "ED25519" || { echo "Release signing key must be an Ed25519 PEM public key." >&2; exit 1; }
 
 useradd --create-home --home-dir "$HOME_DIR" --shell /bin/sh --user-group "$ACCOUNT"
