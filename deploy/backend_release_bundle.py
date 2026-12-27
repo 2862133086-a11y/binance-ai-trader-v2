@@ -1,7 +1,7 @@
 """Fail-closed verifier for isolated backend release bundles.
 
 This module validates bytes only. It never extracts files, writes to disk, or
-performs deployment actions. Signature verification is injected by the caller.
+performs deployment actions. Signatures are verified directly with a trusted Ed25519 public key.
 """
 from __future__ import annotations
 
