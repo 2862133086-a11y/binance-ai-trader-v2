@@ -31,7 +31,7 @@ class TrustError(ValueError):
 
 
 def _read_root_file(path: Path, *, expected_uid: int, mode: int, max_bytes: int) -> bytes:
-    flags = os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW
+    flags = os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK
     fd = os.open(path, flags)
     try:
         info = os.fstat(fd)
@@ -163,7 +163,7 @@ def claim_release_once(
         fcntl.flock(lock_fd, fcntl.LOCK_EX)
 
         try:
-            state_fd = os.open("accepted.json", os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW, dir_fd=directory_fd)
+            state_fd = os.open("accepted.json", os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory_fd)
         except FileNotFoundError:
             state = {"schema": REPLAY_SCHEMA, "accepted": []}
         else:
