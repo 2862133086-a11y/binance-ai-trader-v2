@@ -43,13 +43,17 @@ Fixed host paths:
 - `/var/lib/binance-console/incoming/bundle.tar`
 - `/var/lib/binance-console/state/`
 
+## Receiver implementation
+
+`scripts/binance_console_receiver.py` is the unprivileged forced-command receiver. It accepts only the exact SSH original command `deploy-console`, checks the dedicated account and private incoming directory, bounds stdin to 64 MiB, writes a fixed filename without following links or replacing an existing bundle, and invokes only `/usr/bin/sudo -n /usr/local/sbin/binance-console-install`. It removes only the bundle it created and logs operation/result metadata without logging artifact contents.
+
+The installer expects `/var/lib/binance-console` to be `root:root` 0711 so the deploy account can traverse to its own 0700 incoming directory without listing or writing the parent; `state` remains `root:root` 0700.
+
 ## Not yet implemented
 
 The following are deliberately separate remaining steps:
 
-1. A bounded unprivileged SSH receiver that accepts only a fixed stdin bundle and writes only `incoming/bundle.tar`.
-2. A root-owned forced-command wrapper and a sudoers entry allowing only the no-argument installer.
-3. A one-time bootstrap script that creates `vps-deploy`, directories, receiver, installer, public key, and exact permissions without touching existing accounts, SSH daemon settings, sudo policy for other users, Caddy, systemd, or application data.
+1. A one-time bootstrap script that creates `vps-deploy`, directories, receiver, installer, public key, and exact permissions without touching existing accounts, SSH daemon settings, sudo policy for other users, Caddy, systemd, or application data.
 4. A protected GitHub Environment, signing-key setup, separate deploy SSH key, pinned host key, actor/issue-gated workflow, and deployment audit/reporting.
 5. End-to-end tests against a disposable host, including malicious bundle tests, replay, lock contention, interrupted activation, and rollback.
 
