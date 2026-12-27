@@ -648,3 +648,27 @@ def test_rolling_volume_change_ratio_fails_closed_without_48_closed_hours():
     scanner = AltcoinAnomalyScanner(kline_provider=provider)
 
     assert scanner._rolling_volume_change_ratio("TESTUSDT") is None
+
+
+def test_scan_market_passes_rolling_volume_ratio_into_anomaly_score():
+    provider = BinanceKlineProvider()
+    scanner = AltcoinAnomalyScanner(kline_provider=provider)
+    captured = {}
+    scanner._rolling_volume_change_ratio = lambda symbol: 2.0
+    scanner.scan_symbols = lambda symbols, **kwargs: (
+        captured.update(kwargs) or {
+            "status": "success", "scanned": 1, "error_count": 0,
+            "results": [{"symbol": symbols[0], "status": "success"}],
+            "alerts": [], "short_executable": False,
+        }
+    )
+    scanner.ticker_source = lambda: {
+        "status": "success",
+        "data": [{
+            "symbol": "TESTUSDT", "quote_volume": 10_000_000,
+            "price_change_percent": 5.0, "last_price": 1.0,
+        }],
+    }
+    result = scanner.scan_market(max_symbols=1, min_quote_volume=0)
+    assert captured["rolling_volume_change_ratios"] == {"TESTUSDT": 2.0}
+    assert result["results"][0]["market_context"]["volume_change_ratio"] == 2.0
