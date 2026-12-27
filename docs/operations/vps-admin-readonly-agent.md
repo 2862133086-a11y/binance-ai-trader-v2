@@ -11,7 +11,6 @@ The first-stage account is intended to be unprivileged. It receives no sudoers e
 - `health-summary`: active-state summary for four hard-coded systemd units.
 - `disk-check`: filesystem capacity for hard-coded paths only.
 - `service-status`: selected systemd unit metadata only; it does not dump service logs or environment files.
-- `journal-tail:<unit>`: last 50 lines for three hard-coded units only, with output truncation and common credential redaction.
 
 Unknown commands, shell syntax, extra arguments, and unlisted units fail closed. The dispatcher uses fixed executable paths and argument arrays, never a shell. Every subprocess has a timeout and a minimal environment. Audit events record operation and result only, never command output or credentials.
 
@@ -22,7 +21,7 @@ A future, separately reviewed bootstrap will:
 1. Create a dedicated non-root account with a non-interactive password state and no sudo membership.
 2. Install the dispatcher under a root-owned, non-writable path such as `/usr/local/libexec/vps_admin_dispatcher.py`.
 3. Put the public key in a root-owned authorized-keys file with a forced command invoking the dispatcher and with PTY, agent forwarding, TCP forwarding, and X11 forwarding disabled.
-4. Grant only the read access required for the listed status and journal queries. No application files, environment files, databases, or private keys are readable by this account.
+4. Grant only the read access required for the listed status queries. Do not add the account to `systemd-journal` or any group that grants broad log access. No application files, environment files, databases, logs, or private keys are readable by this account.
 5. Validate ownership, permissions, forced-command behavior, and rejection of shell commands before enabling GitHub access.
 
 The bootstrap must not edit sshd configuration, existing accounts, existing authorized keys, sudoers, Caddy, systemd units, production application files, or trading environment files.
