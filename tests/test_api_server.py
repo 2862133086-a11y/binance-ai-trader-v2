@@ -1,4 +1,7 @@
 """API启动安全门禁与运行状态脱敏测试。"""
+import threading
+from types import SimpleNamespace
+
 import pytest
 
 from backend.api import server
@@ -41,6 +44,65 @@ def test_missing_auth_configuration_fails_before_runtime_construction(monkeypatc
     )
     with pytest.raises(SystemExit, match="认证或监听配置无效"):
         server.main()
+
+
+
+def test_api_construction_failure_closes_runtime_and_injects_auth_manager(tmp_path, monkeypatch):
+    state = {"runtime_closed": False, "funding_store_closed": False, "app_kwargs": None}
+    auth_manager = object()
+
+    class Runtime:
+        def __init__(self, _config):
+            self.service = SimpleNamespace(
+                account_key="paper-test",
+                order_state_store=object(),
+            )
+            self.stop_event = threading.Event()
+            self.active_strategy = None
+
+        def shutdown_before_start(self):
+            state["runtime_closed"] = True
+            return True
+
+    class Store:
+        def __init__(self, _path, **_kwargs):
+            pass
+
+        def close(self):
+            state["funding_store_closed"] = True
+
+    monkeypatch.setattr(server, "install_secret_redaction", lambda: None)
+    monkeypatch.setattr(server.OwnerAuthManager, "from_env", staticmethod(lambda: auth_manager))
+    monkeypatch.setattr(
+        server.PaperRuntimeConfig, "from_env",
+        staticmethod(lambda: SimpleNamespace(account_key="paper-test")),
+    )
+    monkeypatch.setattr(server, "PaperTradingRuntime", Runtime)
+    monkeypatch.setattr(server, "FundingArbitrageHistoryStore", Store)
+    monkeypatch.setattr(server, "UnifiedPaperPortfolioLedger", Store)
+    monkeypatch.setattr(server, "SQLiteAlertAuditLog", Store)
+    monkeypatch.setattr(server, "StrategyRegistry", Store)
+    monkeypatch.setattr(server, "StrategyResearchQueue", Store)
+    monkeypatch.setattr(server, "SynchronizedFundingDatasetStore", Store)
+
+    def fail_create_app(**kwargs):
+        state["app_kwargs"] = kwargs
+        raise RuntimeError("intentional API construction failure")
+
+    monkeypatch.setattr(server, "create_app", fail_create_app)
+    monkeypatch.setenv("API_PORT", "8000")
+    monkeypatch.setenv("FUNDING_RESEARCH_DB_PATH", str(tmp_path / "funding.sqlite3"))
+    monkeypatch.setenv("PAPER_STRATEGY_REGISTRY_DB_PATH", str(tmp_path / "registry.sqlite3"))
+    monkeypatch.setenv("PAPER_STRATEGY_RESEARCH_QUEUE_DB_PATH", str(tmp_path / "queue.sqlite3"))
+    monkeypatch.setenv("PAPER_FUNDING_DATASET_DB_PATH", str(tmp_path / "datasets.sqlite3"))
+
+    with pytest.raises(RuntimeError, match="intentional API construction failure"):
+        server.main()
+
+    assert state["runtime_closed"] is True
+    assert state["funding_store_closed"] is True
+    assert state["app_kwargs"]["auth_manager"] is auth_manager
+
 
 
 def test_runtime_status_never_exposes_exception_message_or_embedded_credentials():
