@@ -26,6 +26,15 @@ runuser -u binance-altcoin-research -- test -x "$TARGET" || { echo "研究服务
 (( ( 8#$(stat -c %a "$TARGET/backend") & 0022 ) == 0 )) || { echo "backend目录权限不安全。" >&2; exit 1; }
 runuser -u binance-altcoin-research -- test -x "$TARGET/backend" && runuser -u binance-altcoin-research -- test -r "$TARGET/backend/strategy/altcoin_monitor.py" || { echo "研究服务账户无法读取当前入口文件。" >&2; exit 1; }
 getent group binance-altcoin-research >/dev/null || { echo "现有研究服务组不存在。" >&2; exit 1; }
+SERVICE="binance-altcoin-research.service"
+systemctl is-active --quiet "$SERVICE" || { echo "现有研究服务必须处于active状态；拒绝初始化。" >&2; exit 1; }
+[[ "$(systemctl show -p User --value "$SERVICE")" == "binance-altcoin-research" ]] || { echo "研究服务User不匹配。" >&2; exit 1; }
+[[ "$(systemctl show -p Group --value "$SERVICE")" == "binance-altcoin-research" ]] || { echo "研究服务Group不匹配。" >&2; exit 1; }
+[[ "$(systemctl show -p WorkingDirectory --value "$SERVICE")" == "/opt/binance-altcoin-research" ]] || { echo "研究服务WorkingDirectory不匹配。" >&2; exit 1; }
+[[ -z "$(systemctl show -p DropInPaths --value "$SERVICE")" ]] || { echo "研究服务存在未审查的systemd drop-in；拒绝初始化。" >&2; exit 1; }
+EXEC_START="$(systemctl show -p ExecStart --value "$SERVICE")"
+[[ "$EXEC_START" == *"argv[]=/usr/bin/python3 -m backend.strategy.altcoin_monitor --interval 5m --limit 100 --max-symbols 20 --min-quote-volume 5000000 --interval-seconds 300 --output /var/lib/binance-altcoin-research/altcoin_scan_history.jsonl --public-output /var/www/paperharbor/research/altcoin-research.json"* ]] || { echo "研究服务ExecStart不匹配；拒绝初始化。" >&2; exit 1; }
+[[ "$(systemctl show -p ProtectSystem --value "$SERVICE")" == "strict" && "$(systemctl show -p NoNewPrivileges --value "$SERVICE")" == "yes" && "$(systemctl show -p PrivateTmp --value "$SERVICE")" == "yes" ]] || { echo "研究服务安全加固属性不匹配。" >&2; exit 1; }
 [[ -d /var/www/paperharbor/research && ! -L /var/www/paperharbor/research ]] || { echo "公开快照目录不存在。" >&2; exit 1; }
 runuser -u binance-altcoin-research -- test -w /var/www/paperharbor/research || { echo "研究服务账户无法写入公开快照目录。" >&2; exit 1; }
 runuser -u caddy -- test -r /var/www/paperharbor/research || { echo "Caddy账户无法读取公开快照目录。" >&2; exit 1; }

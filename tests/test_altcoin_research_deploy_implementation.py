@@ -294,3 +294,14 @@ def test_receiver_rejects_unexpected_or_traversal_entries_before_installer(tmp_p
 def test_replay_state_is_read_only_after_deployment_lock_is_acquired():
     text = source("deploy/binance_altcoin_research_installer.py")
     assert text.index("fcntl.flock") < text.index("previous_run = int(LAST_RUN.read_text")
+
+
+def test_bootstrap_verifies_the_existing_research_unit_before_installing():
+    text = source("scripts/bootstrap-vps-altcoin-research-deploy.sh")
+    assert 'systemctl is-active --quiet "$SERVICE"' in text
+    assert 'systemctl show -p User --value "$SERVICE"' in text
+    assert 'systemctl show -p Group --value "$SERVICE"' in text
+    assert 'systemctl show -p WorkingDirectory --value "$SERVICE"' in text
+    assert 'systemctl show -p DropInPaths --value "$SERVICE"' in text
+    assert 'systemctl show -p ExecStart --value "$SERVICE"' in text
+    assert 'systemctl show -p ProtectSystem --value "$SERVICE"' in text
