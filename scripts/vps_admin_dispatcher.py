@@ -26,6 +26,8 @@ PATH_METADATA_TARGETS = (
     "/opt/binance-ai-trader-v2/frontend/dist",
     "/var/www",
     "/var/www/binance-trader",
+    "/var/www/binance-console",
+    "/var/lib/binance-console",
     "/srv",
     "/etc/caddy",
     "/etc/caddy/Caddyfile",
