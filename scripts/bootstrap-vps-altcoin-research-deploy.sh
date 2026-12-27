@@ -53,7 +53,7 @@ BOOTSTRAP_COMPLETE=0
 cleanup_bootstrap() {
   local result=$?
   if [[ "$BOOTSTRAP_COMPLETE" != "1" ]]; then
-    rm -f /etc/sudoers.d/altcoin-research-deploy /usr/local/libexec/binance_altcoin_research_receiver.py /usr/local/sbin/binance-altcoin-research-install /etc/binance-altcoin-deploy/release-ed25519.pub /var/lib/binance-altcoin-deploy/state/last-run-id
+    rm -f /etc/sudoers.d/altcoin-research-deploy /usr/local/libexec/binance_altcoin_research_receiver.py /usr/local/sbin/binance-altcoin-research-install /etc/binance-altcoin-deploy/release-ed25519.pub /var/lib/binance-altcoin-deploy/state/last-run-id || true
     rmdir /var/lib/binance-altcoin-deploy/state /var/lib/binance-altcoin-deploy/incoming /var/lib/binance-altcoin-deploy /etc/binance-altcoin-deploy 2>/dev/null || true
     if [[ "$USER_CREATED" == "1" ]]; then userdel --remove altcoin-deploy >/dev/null 2>&1 || true; fi
     if [[ "$GROUP_CREATED" == "1" ]]; then groupdel altcoin-deploy >/dev/null 2>&1 || true; fi
@@ -82,8 +82,8 @@ install -d -o altcoin-deploy -g altcoin-deploy -m 0700 /var/lib/altcoin-deploy/.
   cat "$SSH_KEY"
 } > /var/lib/altcoin-deploy/.ssh/authorized_keys
 chown altcoin-deploy:altcoin-deploy /var/lib/altcoin-deploy/.ssh/authorized_keys; chmod 0600 /var/lib/altcoin-deploy/.ssh/authorized_keys
-printf '%s\n' 'altcoin-deploy ALL=(root) NOPASSWD: /usr/local/sbin/binance-altcoin-research-install ""' > /etc/sudoers.d/altcoin-research-deploy
-chown root:root /etc/sudoers.d/altcoin-research-deploy; chmod 0440 /etc/sudoers.d/altcoin-research-deploy
+install -o root -g root -m 0440 "$SUDOERS_TMP" /etc/sudoers.d/altcoin-research-deploy
 visudo -cf /etc/sudoers.d/altcoin-research-deploy >/dev/null
+BOOTSTRAP_COMPLETE=1
 echo "ALTCOIN_RESEARCH_BOOTSTRAP_OK"
 echo "未修改sshd_config、全局sudoers、Caddy、systemd、应用数据或交易配置。"
