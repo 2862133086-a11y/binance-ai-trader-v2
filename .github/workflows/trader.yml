@@ -59,6 +59,12 @@ jobs:
 
       - name: 验证只读管理引导脚本语法
         run: bash -n scripts/bootstrap-vps-admin-readonly.sh
+      - name: 验证 OpenSSL 随机密码哈希功能
+        run: |
+          password_hash="$(printf '%s' "$(python -c 'import secrets; print(secrets.token_urlsafe(48))')" | openssl passwd -6 -stdin)"
+          [[ "$password_hash" =~ ^\$6\$ ]]
+          unset password_hash
+
       - name: 验证引导脚本固定的调度器 SHA-256
         run: |
           python - <<'PY'
