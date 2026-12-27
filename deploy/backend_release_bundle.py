@@ -15,7 +15,8 @@ import zlib
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import PurePosixPath
-from typing import Callable
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 MAX_BUNDLE = 64 * 1024 * 1024
 MAX_ARTIFACT = 48 * 1024 * 1024
@@ -127,8 +128,8 @@ def _read_tar_members(
                     raise BundleError("file/directory path collision")
         return files
 
-def verify_bundle(bundle: bytes, verify_signature: Callable[[bytes, bytes], bool]) -> VerifiedBundle:
-    """Verify a bounded outer tar and inner gzip tar; callback verifies Ed25519."""
+def verify_bundle(bundle: bytes, public_key: bytes) -> VerifiedBundle:
+    """Verify a bounded bundle using a raw 32-byte Ed25519 public key."""
     if not isinstance(bundle, bytes) or not bundle or len(bundle) > MAX_BUNDLE:
         raise BundleError("bundle size invalid")
     envelope = _read_tar_members(bundle, compressed=False, allowed_count=3, allow_directories=False)
@@ -139,12 +140,12 @@ def verify_bundle(bundle: bytes, verify_signature: Callable[[bytes, bytes], bool
     artifact = envelope["backend.tar.gz"]
     if len(manifest_bytes) > 128 * 1024 or len(signature) != 64 or len(artifact) > MAX_ARTIFACT:
         raise BundleError("envelope member size invalid")
+    if not isinstance(public_key, bytes) or len(public_key) != 32:
+        raise BundleError("Ed25519 public key must be exactly 32 bytes")
     try:
-        signature_ok = verify_signature(manifest_bytes, signature)
-    except Exception as exc:
+        Ed25519PublicKey.from_public_bytes(public_key).verify(signature, manifest_bytes)
+    except (InvalidSignature, ValueError, TypeError) as exc:
         raise BundleError("signature verification failed") from exc
-    if signature_ok is not True:
-        raise BundleError("signature verification failed")
     try:
         manifest = json.loads(manifest_bytes.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
