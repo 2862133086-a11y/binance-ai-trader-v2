@@ -38,7 +38,12 @@ if [[ -e "$CHECK_SCRIPT" || -L "$CHECK_SCRIPT" || -e "$AUTH_KEYS" || -L "$AUTH_K
   exit 1
 fi
 
-CHECK_SOURCE="$(dirname -- "$0")/vps_ssh_connectivity_command.sh"\nif [[ ! -f "$CHECK_SOURCE" || -L "$CHECK_SOURCE" ]]; then\n  echo "固定连接检查脚本缺失或不是普通文件。" >&2\n  exit 1\nfi\ninstall -o root -g root -m 0755 "$CHECK_SOURCE" "$CHECK_SCRIPT"
+CHECK_SOURCE="$(dirname -- "$0")/vps_ssh_connectivity_command.sh"
+if [[ ! -f "$CHECK_SOURCE" || -L "$CHECK_SOURCE" ]]; then
+  echo "固定连接检查脚本缺失或不是普通文件。" >&2
+  exit 1
+fi
+install -o root -g root -m 0755 "$CHECK_SOURCE" "$CHECK_SCRIPT"
 useradd --system --no-create-home --home-dir "$DEPLOY_HOME" --shell /bin/sh "$DEPLOY_USER"
 install -d -o root -g root -m 0700 "$DEPLOY_HOME" "$SSH_DIR"
 printf 'restrict,command="%s" %s %s %s\n' "$CHECK_SCRIPT" "$KEY_TYPE" "$KEY_DATA" "${KEY_COMMENT:-github-actions-vps-connectivity}" > "$AUTH_KEYS"
