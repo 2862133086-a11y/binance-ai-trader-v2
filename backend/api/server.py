@@ -10,6 +10,7 @@ import uvicorn
 from backend.security.redaction import install_secret_redaction
 
 from backend.api.app import create_app
+from backend.api.auth import OwnerAuthManager, AuthenticationConfigurationError
 from backend.api.rate_limit import InMemoryTokenBucketRateLimiter
 from backend.market_data.funding_arbitrage_history_store import (
     FundingArbitrageHistoryStore,
@@ -73,6 +74,16 @@ def main():
         )
     except (TypeError, ValueError) as error:
         raise SystemExit(f"API限流配置无效：{error}") from None
+
+    try:
+        # Authentication and listener settings are validated before any runtime
+        # or trading worker is constructed or started.
+        auth_manager = OwnerAuthManager.from_env()
+        api_port = int(os.getenv("API_PORT", "8000"))
+        if not 1 <= api_port <= 65535:
+            raise ValueError("API_PORT超出有效范围")
+    except (AuthenticationConfigurationError, TypeError, ValueError):
+        raise SystemExit("API认证或监听配置无效；服务保持关闭") from None
 
     config = PaperRuntimeConfig.from_env()
     runtime = PaperTradingRuntime(config)
@@ -186,6 +197,7 @@ def main():
             strategy_registry=strategy_registry,
             research_dataset_store=research_dataset_store,
             equity_market_data_provider=equity_provider,
+            auth_manager=auth_manager,
             allowed_hosts=hosts,
             cors_origins=origins,
             rate_limit_requests_per_window=rate_limit_requests,
@@ -221,10 +233,6 @@ def main():
     try:
         # Validate the complete HTTP server configuration before starting the
         # paper runtime. Any failure still follows the resource cleanup path.
-        try:
-            api_port = int(os.getenv("API_PORT", "8000"))
-        except (TypeError, ValueError):
-            raise SystemExit("API端口配置无效") from None
         server = uvicorn.Server(uvicorn.Config(
             application,
             host=os.getenv("API_HOST", "127.0.0.1"),
