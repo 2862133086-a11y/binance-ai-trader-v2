@@ -91,6 +91,7 @@ def build_public_snapshot(record):
                     market.get("price_change_percent")
                 ),
                 "quote_volume": _finite_number(market.get("quote_volume")),
+                "volume_change_ratio": _finite_number(market.get("volume_change_ratio")),
             },
         }
         public_results.append(public_item)
