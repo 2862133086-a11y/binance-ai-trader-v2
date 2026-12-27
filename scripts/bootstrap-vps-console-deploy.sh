@@ -22,7 +22,7 @@ readonly SIGNING_PUB="${SIGNING_DIR}/release-signing.pub"
 
 # Replace these only when reviewing a new exact helper revision.
 readonly EXPECTED_RECEIVER_SHA256="f5886131775d6f9113e7376cf92205af4a542a34841329e6d0800682f63d01cb"
-readonly EXPECTED_INSTALLER_SHA256="37e6908eaac64beaac32846a331e262fee73d6a5fb72df35645be1bfc643cd59"
+readonly EXPECTED_INSTALLER_SHA256="cfdce040e7b2d0a6c2e8d5fdbb368388c7010def0d02e373192046c774644fac"
 
 created_account=0
 created_root=0
