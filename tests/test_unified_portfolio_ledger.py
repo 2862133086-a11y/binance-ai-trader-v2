@@ -651,3 +651,34 @@ def test_partial_schema_metadata_fails_closed(tmp_path):
 
     with pytest.raises(RuntimeError, match="schema version is missing"):
         UnifiedPaperPortfolioLedger(path)
+
+
+
+def test_versioned_but_incomplete_ledger_schema_fails_closed(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "incomplete.sqlite3"
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "CREATE TABLE portfolio_schema_meta "
+            "(singleton INTEGER PRIMARY KEY CHECK(singleton=1), "
+            "schema_version INTEGER NOT NULL CHECK(schema_version=1))"
+        )
+        db.execute(
+            "INSERT INTO portfolio_schema_meta(singleton,schema_version) VALUES(1,1)"
+        )
+        db.execute(
+            "CREATE TABLE portfolio_identity "
+            "(singleton INTEGER PRIMARY KEY, account_id TEXT NOT NULL)"
+        )
+
+    with pytest.raises(RuntimeError, match="versioned portfolio database is incomplete"):
+        UnifiedPaperPortfolioLedger(path)
+
+    with sqlite3.connect(path) as db:
+        names = {
+            row[0] for row in db.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            )
+        }
+        assert "portfolio_cash" not in names
