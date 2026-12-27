@@ -44,7 +44,9 @@ install -d -o root -g root -m 0700 "$DEPLOY_HOME" "$SSH_DIR"
 printf 'restrict,command="%s" %s %s %s\n' "$CHECK_SCRIPT" "$KEY_TYPE" "$KEY_DATA" "${KEY_COMMENT:-github-actions-vps-connectivity}" > "$AUTH_KEYS"
 chown root:root "$AUTH_KEYS"
 chmod 0600 "$AUTH_KEYS"
-passwd --lock "$DEPLOY_USER" >/dev/null
+PASSWORD_HASH="$(openssl rand -base64 48 | openssl passwd -6 -stdin)"
+printf '%s:%s\n' "$DEPLOY_USER" "$PASSWORD_HASH" | chpasswd --encrypted
+unset PASSWORD_HASH
 
 if ! sshd -t; then
   echo "sshd 配置检查失败；请检查系统 SSH 服务配置。" >&2
