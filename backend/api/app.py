@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import time
+import secrets
 from dataclasses import asdict, is_dataclass
 from datetime import datetime, timezone
 from typing import Callable
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from starlette.responses import JSONResponse
 
 from backend.api.rate_limit import InMemoryTokenBucketRateLimiter
+from backend.api.auth import OwnerAuthManager
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.middleware.cors import CORSMiddleware
@@ -69,6 +71,7 @@ def create_app(
     rate_limit_requests_per_window=120,
     rate_limit_window_seconds=60.0,
     rate_limit_max_clients=10_000,
+    auth_manager: OwnerAuthManager | None = None,
 ):
     """创建注入式API；没有服务实例时，业务接口返回503而不是模拟成功。"""
     app = FastAPI(
@@ -110,28 +113,99 @@ def create_app(
             )
         return await call_next(request)
 
-    # This is a single-user, self-hosted Paper console. API-key authentication
-    # has intentionally been removed; the owner operates the console directly.
-    # Keep the deployment Paper-only and never expose exchange order credentials.
-    def require_read_access():
-        return True
+    def require_read_access(request: Request):
+        session = getattr(request.state, "auth_session", None)
+        if session is None:
+            raise HTTPException(status_code=401, detail="需要登录")
+        return session.subject
 
-    def require_private_read_access():
-        return True
+    def require_private_read_access(request: Request):
+        return require_read_access(request)
 
-    def require_admin_access():
-        return "owner"
+    def require_admin_access(request: Request):
+        return require_read_access(request)
 
-    def require_alert_operator():
-        return "owner"
+    def require_alert_operator(request: Request):
+        return require_read_access(request)
 
     def require_service():
         if service is None:
             raise HTTPException(status_code=503, detail="PaperTradingService未连接")
         return service
 
-    def require_named_admin_operator():
-        return "owner"
+    def require_named_admin_operator(request: Request):
+        return require_read_access(request)
+
+    @app.middleware("http")
+    async def enforce_session_authentication(request, call_next):
+        path = request.url.path
+        if not path.startswith("/api/v1/"):
+            return await call_next(request)
+        if auth_manager is None:
+            return JSONResponse(status_code=503, content={"detail": "认证服务未配置"})
+        origin = request.headers.get("origin", "")
+        host = request.headers.get("host", "")
+        origin_is_same_https = origin == f"https://{host}"
+        if path == "/api/v1/auth/login":
+            if request.method != "POST":
+                return JSONResponse(status_code=405, content={"detail": "方法不允许"})
+            if not origin_is_same_https:
+                return JSONResponse(status_code=403, content={"detail": "来源校验失败"})
+            request.state.auth_session = None
+            return await call_next(request)
+        token = request.cookies.get("paper_owner_session")
+        session = auth_manager.authenticate(token)
+        request.state.auth_session = session
+        if path == "/api/v1/auth/session" and request.method == "GET":
+            return await call_next(request)
+        if session is None:
+            return JSONResponse(status_code=401, content={"detail": "需要登录"})
+        if request.method not in {"GET", "HEAD", "OPTIONS"}:
+            if not origin_is_same_https:
+                return JSONResponse(status_code=403, content={"detail": "来源校验失败"})
+            supplied_csrf = request.headers.get("x-csrf-token", "")
+            if not supplied_csrf or not secrets.compare_digest(
+                supplied_csrf, session.csrf_token,
+            ):
+                return JSONResponse(status_code=403, content={"detail": "CSRF校验失败"})
+        return await call_next(request)
+
+    @app.post("/api/v1/auth/login")
+    async def auth_login(request: Request, response: Response):
+        if auth_manager is None:
+            raise HTTPException(status_code=503, detail="认证服务未配置")
+        try:
+            payload = await request.json()
+        except Exception:
+            raise HTTPException(status_code=400, detail="登录请求格式无效") from None
+        if not isinstance(payload, dict) or set(payload) != {"password"}:
+            raise HTTPException(status_code=400, detail="登录请求格式无效")
+        client_key = request.client.host if request.client else "unknown"
+        result = auth_manager.login(payload.get("password"), client_key)
+        if result is None:
+            raise HTTPException(status_code=401, detail="用户名或密码错误，或登录暂时受限")
+        token, csrf_token, expires_at = result
+        response.set_cookie(
+            "paper_owner_session", token, max_age=max(1, int(expires_at - time.time())),
+            httponly=True, secure=True, samesite="lax", path="/",
+        )
+        return {"authenticated": True, "csrf_token": csrf_token}
+
+    @app.get("/api/v1/auth/session")
+    def auth_session(request: Request):
+        session = getattr(request.state, "auth_session", None)
+        if session is None:
+            return {"authenticated": False}
+        return {"authenticated": True, "csrf_token": session.csrf_token}
+
+    @app.post("/api/v1/auth/logout")
+    def auth_logout(request: Request, response: Response):
+        auth_manager.logout(request.cookies.get("paper_owner_session"))
+        response.delete_cookie(
+            "paper_owner_session", path="/", secure=True, httponly=True,
+            samesite="lax",
+        )
+        return {"authenticated": False}
 
     @app.get("/healthz")
     def healthz():
