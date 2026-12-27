@@ -308,10 +308,10 @@ export default function App() {
       await request("/api/v1/auth/logout", { method: "POST" });
     } catch (cause) {
       setAuthError(cause.message || "退出登录失败");
+      return;
     }
     activeCsrfToken = "";
     setAuthStatus("anonymous");
-    window.location.reload();
   };
 
   if (authStatus === "checking") {
