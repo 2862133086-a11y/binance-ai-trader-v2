@@ -146,7 +146,27 @@ def activate_release(
         if previous == release_name:
             raise ActivationError("release is already active")
 
-        _set_current(root_fd, release_name)
+        try:
+            _set_current(root_fd, release_name)
+        except OSError as switch_error:
+            # os.replace may have succeeded even when the following directory
+            # fsync failed. Inspect the pointer and restore it before returning.
+            try:
+                current_after_error = _read_current(root_fd)
+                if current_after_error == release_name:
+                    try:
+                        _set_current(root_fd, previous)
+                    except OSError:
+                        # A failed fsync can still follow a successful replace.
+                        if _read_current(root_fd) != previous:
+                            raise
+                    if restart_and_check(previous) is not True:
+                        raise ActivationError("switch durability failed and prior release is unhealthy")
+                elif current_after_error != previous:
+                    raise ActivationError("current pointer changed unexpectedly during activation")
+            except Exception as rollback_error:
+                raise ActivationError("activation pointer update failed and recovery was not verified") from rollback_error
+            raise ActivationError("activation pointer durability failed; prior target restored") from switch_error
         try:
             healthy = restart_and_check(release_name) is True
         except Exception:
