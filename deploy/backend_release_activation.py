@@ -109,6 +109,28 @@ def _set_current(root_fd: int, release_name: str | None) -> None:
             pass
 
 
+def _restore_current_verified(root_fd: int, release_name: str | None) -> None:
+    """Restore and durably verify a prior pointer, recovering from post-replace fsync errors."""
+    try:
+        _set_current(root_fd, release_name)
+    except OSError as first_error:
+        try:
+            if _read_current(root_fd) != release_name:
+                _set_current(root_fd, release_name)
+            if _read_current(root_fd) != release_name:
+                raise ActivationError("restored current pointer does not match prior release")
+            # A replace/unlink may have succeeded before its directory fsync failed.
+            os.fsync(root_fd)
+        except Exception as recovery_error:
+            raise ActivationError("prior current pointer could not be durably restored") from recovery_error
+    if _read_current(root_fd) != release_name:
+        raise ActivationError("restored current pointer does not match prior release")
+    try:
+        os.fsync(root_fd)
+    except OSError as exc:
+        raise ActivationError("prior current pointer durability could not be verified") from exc
+
+
 def activate_release(
     release_root: Path,
     release_name: str,
@@ -154,12 +176,7 @@ def activate_release(
             try:
                 current_after_error = _read_current(root_fd)
                 if current_after_error == release_name:
-                    try:
-                        _set_current(root_fd, previous)
-                    except OSError:
-                        # A failed fsync can still follow a successful replace.
-                        if _read_current(root_fd) != previous:
-                            raise
+                    _restore_current_verified(root_fd, previous)
                     if restart_and_check(previous) is not True:
                         raise ActivationError("switch durability failed and prior release is unhealthy")
                 elif current_after_error != previous:
@@ -174,8 +191,8 @@ def activate_release(
         if healthy:
             return ActivationResult(previous, release_name, False, True)
 
-        # Restore the previous pointer before asking the caller to restart/check it.
-        _set_current(root_fd, previous)
+        # Restore and durably verify the prior pointer before checking its service.
+        _restore_current_verified(root_fd, previous)
         try:
             rollback_healthy = restart_and_check(previous) is True
         except Exception:
