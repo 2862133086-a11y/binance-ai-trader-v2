@@ -28,6 +28,7 @@ INCOMING = STATE_ROOT / "incoming"
 STATE = STATE_ROOT / "state"
 BUNDLE = INCOMING / "bundle.tar"
 PUBLIC_KEY = Path("/etc/binance-console/release-signing.pub")
+SIGNING_DIR = PUBLIC_KEY.parent
 MAX_BUNDLE = 64 * 1024 * 1024
 MAX_ARTIFACT = 256 * 1024 * 1024
 MAX_FILES = 10_000
