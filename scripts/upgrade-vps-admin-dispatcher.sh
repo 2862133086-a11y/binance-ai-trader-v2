@@ -24,7 +24,7 @@ readonly SOURCE="$1"
 
 actual_sha="$(sha256sum "$SOURCE" | awk '{print $1}')"
 [[ "$actual_sha" == "$SOURCE_EXPECTED_SHA256" ]] || { echo "Dispatcher checksum mismatch." >&2; exit 1; }
- /usr/bin/python3 -I -S -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); compile(p.read_text(encoding="utf-8"), str(p), "exec")' "$SOURCE"
+/usr/bin/python3 -I -S -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); compile(p.read_text(encoding="utf-8"), str(p), "exec")' "$SOURCE"
 
 backup_dir="$(mktemp -d "$BACKUP_ROOT/vps-admin-dispatcher.XXXXXXXX")"
 chmod 0700 "$backup_dir"
@@ -48,8 +48,8 @@ trap rollback EXIT
 
 install -o root -g root -m 0755 "$SOURCE" "$tmp_target"
 [[ "$(sha256sum "$tmp_target" | awk '{print $1}')" == "$SOURCE_EXPECTED_SHA256" ]]
-mv -fT -- "$tmp_target" "$TARGET"
 replaced=1
+mv -fT -- "$tmp_target" "$TARGET"
 [[ "$(stat -c '%u:%g:%a' "$TARGET")" == "0:0:755" ]]
 [[ "$(sha256sum "$TARGET" | awk '{print $1}')" == "$SOURCE_EXPECTED_SHA256" ]]
 /usr/bin/python3 -I -S -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); compile(p.read_text(encoding="utf-8"), str(p), "exec")' "$TARGET"
