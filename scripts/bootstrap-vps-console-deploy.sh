@@ -165,7 +165,6 @@ grep -F "$WRAPPER" <<< "$sudo_listing" >/dev/null || { echo "Exact installer sud
 trap - EXIT
 echo "BINANCE_CONSOLE_DEPLOY_BOOTSTRAP_INSTALLED"
 echo "Next: verify forced-command rejection and run a signed harmless test bundle before any Caddy route is approved."
-\\r'* ]] || { echo "Only a plain ssh-ed25519 deploy key is accepted." >&2; exit 1; }
 ssh-keygen -lf "$DEPLOY_PUBLIC_KEY" >/dev/null
 openssl pkey -pubin -in "$SIGNING_PUBLIC_KEY" -text -noout 2>/dev/null | grep -q "ED25519" || { echo "Release signing key must be an Ed25519 PEM public key." >&2; exit 1; }
 
@@ -179,7 +178,7 @@ unset password_hash
 chown root:root "$HOME_DIR"
 chmod 0755 "$HOME_DIR"
 install -d -o root -g root -m 0755 "$HOME_DIR/.ssh"
-printf 'command="/usr/bin/python3 -I -S %s",no-agent-forwarding,no-port-forwarding,no-pty,no-user-rc,no-X11-forwarding %s\n' "$RECEIVER_DEST" "${key_lines[0]}" > "$AUTH_KEYS"
+printf 'command="/usr/bin/python3 -I -S %s",no-agent-forwarding,no-port-forwarding,no-pty,no-user-rc,no-X11-forwarding %s\n' "$RECEIVER_DEST" "$key_type $key_data" > "$AUTH_KEYS"
 chown root:root "$AUTH_KEYS"
 chmod 0644 "$AUTH_KEYS"
 created_authorized_keys=1
