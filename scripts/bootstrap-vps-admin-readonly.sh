@@ -35,7 +35,7 @@ fi
 readonly DISPATCHER_SOURCE="$1"
 readonly PUBLIC_KEY_FILE="$2"
 
-for cmd in useradd userdel usermod install install sha256sum ssh-keygen python3; do
+for cmd in useradd userdel usermod install sha256sum ssh-keygen python3 sudo; do
   command -v "$cmd" >/dev/null 2>&1 || { echo "Missing required command: $cmd" >&2; exit 1; }
 done
 [[ -f "$DISPATCHER_SOURCE" && -f "$PUBLIC_KEY_FILE" ]] || { echo "Input file missing." >&2; exit 1; }
@@ -47,7 +47,7 @@ fi
 
 actual_sha="$(sha256sum "$DISPATCHER_SOURCE" | awk '{print $1}')"
 [[ "$actual_sha" == "$EXPECTED_DISPATCHER_SHA256" ]] || { echo "Dispatcher checksum mismatch." >&2; exit 1; }
-python3 -m py_compile "$DISPATCHER_SOURCE"
+python3 -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); compile(p.read_text(encoding="utf-8"), str(p), "exec")' "$DISPATCHER_SOURCE"
 
 mapfile -t key_lines < "$PUBLIC_KEY_FILE"
 [[ ${#key_lines[@]} -eq 1 ]] || { echo "Public-key file must contain exactly one line." >&2; exit 1; }
