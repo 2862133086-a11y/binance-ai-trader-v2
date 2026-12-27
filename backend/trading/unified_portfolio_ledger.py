@@ -59,6 +59,10 @@ def _optional_reference(value: Any, field: str) -> str | None:
     return value.strip()
 
 
+class LegacyPortfolioSchemaError(RuntimeError):
+    """An unversioned or unsupported on-disk ledger schema needs explicit migration."""
+
+
 class UnifiedPaperPortfolioLedger:
     """One account identity, currency cash sub-ledgers and atomic reservations."""
 
@@ -109,6 +113,35 @@ class UnifiedPaperPortfolioLedger:
 
     def _initialize(self):
         with self._connect() as db:
+            existing_tables = {
+                row["name"]
+                for row in db.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+                ).fetchall()
+            }
+            has_schema_meta = "portfolio_schema_meta" in existing_tables
+            if not has_schema_meta and existing_tables:
+                names = ", ".join(sorted(existing_tables))
+                raise LegacyPortfolioSchemaError(
+                    "unversioned portfolio database detected; explicit migration required "
+                    f"before initialization (existing tables: {names})"
+                )
+            if has_schema_meta:
+                meta_columns = {
+                    row["name"]
+                    for row in db.execute("PRAGMA table_info(portfolio_schema_meta)").fetchall()
+                }
+                if not {"singleton", "schema_version"}.issubset(meta_columns):
+                    raise LegacyPortfolioSchemaError(
+                        "portfolio schema metadata table is incompatible"
+                    )
+                meta = db.execute(
+                    "SELECT schema_version FROM portfolio_schema_meta WHERE singleton=1"
+                ).fetchone()
+                if meta is None or meta["schema_version"] != 1:
+                    raise LegacyPortfolioSchemaError(
+                        "portfolio schema version is missing or unsupported"
+                    )
             if self.database_path != ":memory:":
                 for attempt in range(20):
                     try:
@@ -119,6 +152,10 @@ class UnifiedPaperPortfolioLedger:
                             raise
                         time.sleep(min(0.025 * (attempt + 1), 0.25))
             db.executescript("""
+                CREATE TABLE IF NOT EXISTS portfolio_schema_meta (
+                    singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+                    schema_version INTEGER NOT NULL CHECK(schema_version=1)
+                );
                 CREATE TABLE IF NOT EXISTS portfolio_identity (
                     singleton INTEGER PRIMARY KEY CHECK(singleton=1),
                     account_id TEXT NOT NULL UNIQUE,
@@ -236,6 +273,16 @@ class UnifiedPaperPortfolioLedger:
                 )
             elif identity["account_id"] != self.account_id:
                 raise ValueError("database already belongs to a different unified account")
+            db.execute(
+                "INSERT OR IGNORE INTO portfolio_schema_meta(singleton,schema_version) VALUES(1,1)"
+            )
+            schema = db.execute(
+                "SELECT schema_version FROM portfolio_schema_meta WHERE singleton=1"
+            ).fetchone()
+            if schema is None or schema["schema_version"] != 1:
+                raise LegacyPortfolioSchemaError(
+                    "portfolio schema version is missing or unsupported"
+                )
 
     def _now(self) -> int:
         value = self._clock_ms()
