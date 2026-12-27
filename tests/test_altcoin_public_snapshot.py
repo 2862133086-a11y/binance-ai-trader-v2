@@ -160,3 +160,63 @@ def test_public_snapshot_handles_malformed_status_values(malformed):
     snapshot = build_public_snapshot(record)
     assert snapshot["status"] == "error"
     assert snapshot["results"][0]["status"] == "error"
+
+
+def test_public_snapshot_ranks_all_valid_results_before_twenty_item_cap():
+    record = sample_record()
+    invalid_prefix = [
+        {"symbol": "../invalid", "status": "success", "anomaly_score": 1000}
+        for _ in range(5)
+    ]
+    valid_results = [
+        {
+            "symbol": f"COIN{index:02d}USDT",
+            "status": "success",
+            "stage": "normal",
+            "anomaly_score": float(index),
+            "market_context": {},
+        }
+        for index in range(25)
+    ]
+    record["result"]["results"] = invalid_prefix + valid_results
+
+    snapshot = build_public_snapshot(record)
+
+    assert len(snapshot["results"]) == 20
+    assert [item["anomaly_score"] for item in snapshot["results"]] == [
+        float(index) for index in range(24, 4, -1)
+    ]
+    assert snapshot["results"][0]["symbol"] == "COIN24USDT"
+    assert snapshot["results"][-1]["symbol"] == "COIN05USDT"
+
+
+def test_public_snapshot_places_missing_scores_after_scored_results():
+    record = sample_record()
+    record["result"]["results"] = [
+        {
+            "symbol": "ZZZUSDT",
+            "status": "success",
+            "anomaly_score": None,
+            "market_context": {},
+        },
+        {
+            "symbol": "BBB USDT".replace(" ", ""),
+            "status": "success",
+            "anomaly_score": 8,
+            "market_context": {},
+        },
+        {
+            "symbol": "AAAUSDT",
+            "status": "success",
+            "anomaly_score": 8,
+            "market_context": {},
+        },
+    ]
+
+    snapshot = build_public_snapshot(record)
+
+    assert [item["symbol"] for item in snapshot["results"]] == [
+        "AAAUSDT",
+        "BBB USDT".replace(" ", ""),
+        "ZZZUSDT",
+    ]
