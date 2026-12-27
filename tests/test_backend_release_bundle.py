@@ -1,0 +1,144 @@
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import tarfile
+
+import pytest
+
+from deploy.backend_release_bundle import (
+    BundleError,
+    CONTRACT,
+    canonical_json,
+    verify_bundle,
+)
+
+
+def make_tar(entries, mode="w"):
+    output = io.BytesIO()
+    with tarfile.open(fileobj=output, mode=mode, format=tarfile.USTAR_FORMAT) as archive:
+        for name, content, kind in entries:
+            info = tarfile.TarInfo(name)
+            if kind == "file":
+                info.size = len(content)
+                archive.addfile(info, io.BytesIO(content))
+            elif kind == "dir":
+                info.type = tarfile.DIRTYPE
+                archive.addfile(info)
+            elif kind == "symlink":
+                info.type = tarfile.SYMTYPE
+                info.linkname = content.decode()
+                archive.addfile(info)
+    return output.getvalue()
+
+
+def make_bundle(*, files=None, signature=b"S" * 64, manifest_override=None):
+    files = files or {"backend/__init__.py": b"# safe\n"}
+    artifact = make_tar([(name, data, "file") for name, data in files.items()], "w:gz")
+    inventory = [
+        {"path": name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+        for name, data in sorted(files.items())
+    ]
+    manifest = {
+        "schema": CONTRACT,
+        "commit": "a" * 40,
+        "workflow_run_id": 123,
+        "built_at": "2026-12-28T00:00:00Z",
+        "artifact_sha256": hashlib.sha256(artifact).hexdigest(),
+        "file_count": len(inventory),
+        "total_bytes": sum(len(data) for data in files.values()),
+        "files": inventory,
+    }
+    if manifest_override:
+        manifest.update(manifest_override)
+    manifest_bytes = canonical_json(manifest)
+    return make_tar([
+        ("manifest.json", manifest_bytes, "file"),
+        ("manifest.sig", signature, "file"),
+        ("backend.tar.gz", artifact, "file"),
+    ])
+
+
+def accept_signature(_message, signature):
+    return signature == b"S" * 64
+
+
+def test_accepts_valid_signed_bundle_and_returns_inventory():
+    result = verify_bundle(make_bundle(), accept_signature)
+    assert result.manifest["commit"] == "a" * 40
+    assert result.files[0].path == "backend/__init__.py"
+
+
+def test_rejects_invalid_signature_before_parsing_manifest():
+    with pytest.raises(BundleError, match="signature"):
+        verify_bundle(make_bundle(signature=b"X" * 64), accept_signature)
+
+
+def test_rejects_artifact_digest_mismatch():
+    bundle = make_bundle(manifest_override={"artifact_sha256": "0" * 64})
+    with pytest.raises(BundleError, match="digest mismatch"):
+        verify_bundle(bundle, accept_signature)
+
+
+def test_rejects_noncanonical_manifest():
+    valid = make_bundle()
+    outer = {}
+    with tarfile.open(fileobj=io.BytesIO(valid), mode="r:") as archive:
+        outer = {m.name: archive.extractfile(m).read() for m in archive.getmembers() if m.isfile()}
+    manifest = json.loads(outer["manifest.json"])
+    outer["manifest.json"] = json.dumps(manifest, indent=2).encode()
+    rebuilt = make_tar([(name, value, "file") for name, value in outer.items()])
+    with pytest.raises(BundleError, match="canonical"):
+        verify_bundle(rebuilt, accept_signature)
+
+
+@pytest.mark.parametrize("bad_name", ["../escape.py", "/absolute.py", "a\\b.py", "C:/drive.py"])
+def test_rejects_unsafe_archive_paths(bad_name):
+    artifact = make_tar([(bad_name, b"x", "file")], "w:gz")
+    files = {bad_name: b"x"}
+    manifest = {
+        "schema": CONTRACT, "commit": "a" * 40, "workflow_run_id": 1,
+        "built_at": "2026-12-28T00:00:00Z",
+        "artifact_sha256": hashlib.sha256(artifact).hexdigest(),
+        "file_count": 1, "total_bytes": 1,
+        "files": [{"path": bad_name, "size": 1, "sha256": hashlib.sha256(b"x").hexdigest()}],
+    }
+    bundle = make_tar([
+        ("manifest.json", canonical_json(manifest), "file"),
+        ("manifest.sig", b"S" * 64, "file"),
+        ("backend.tar.gz", artifact, "file"),
+    ])
+    with pytest.raises(BundleError):
+        verify_bundle(bundle, accept_signature)
+
+
+def test_rejects_symlink_inside_artifact():
+    artifact = make_tar([("backend/link", b"/etc/passwd", "symlink")], "w:gz")
+    manifest = {
+        "schema": CONTRACT, "commit": "a" * 40, "workflow_run_id": 1,
+        "built_at": "2026-12-28T00:00:00Z",
+        "artifact_sha256": hashlib.sha256(artifact).hexdigest(),
+        "file_count": 0, "total_bytes": 0, "files": [],
+    }
+    bundle = make_tar([
+        ("manifest.json", canonical_json(manifest), "file"),
+        ("manifest.sig", b"S" * 64, "file"),
+        ("backend.tar.gz", artifact, "file"),
+    ])
+    with pytest.raises(BundleError, match="non-regular"):
+        verify_bundle(bundle, accept_signature)
+
+
+def test_rejects_bool_as_workflow_run_id():
+    with pytest.raises(BundleError, match="workflow run"):
+        verify_bundle(make_bundle(manifest_override={"workflow_run_id": True}), accept_signature)
+
+
+def test_rejects_duplicate_manifest_inventory_path():
+    bundle = make_bundle(manifest_override={"files": [
+        {"path": "backend/__init__.py", "size": 7, "sha256": hashlib.sha256(b"# safe\n").hexdigest()},
+        {"path": "backend/__init__.py", "size": 7, "sha256": hashlib.sha256(b"# safe\n").hexdigest()},
+    ], "file_count": 2})
+    with pytest.raises(BundleError):
+        verify_bundle(bundle, accept_signature)
