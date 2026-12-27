@@ -46,7 +46,7 @@ async function cacheStaticResponse(request) {
   if (
     response.ok
     && response.type === "basic"
-    && /(?:^|,)\\s*public\\b/i.test(cacheControl)
+    && /(?:^|,)\s*public\b/i.test(cacheControl)
     && /\\bimmutable\\b/i.test(cacheControl)
     && !/no-store|no-cache|private/i.test(cacheControl)
   ) {
