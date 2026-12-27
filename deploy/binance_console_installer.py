@@ -48,11 +48,11 @@ def _check_real_directory(path: Path, uid: int, gid: int, mode: int) -> None:
         raise InstallError(f"unexpected directory ownership or mode: {path}")
 
 
-def _read_regular_nofollow(path: Path, owner_uid: int, max_bytes: int) -> bytes:
+def _read_regular_nofollow(path: Path, owner_uid: int, owner_gid: int, max_bytes: int) -> bytes:
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
     try:
         info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != owner_uid or info.st_gid != owner_uid or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600:
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != owner_uid or info.st_gid != owner_gid or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600:
             raise InstallError("incoming object ownership, mode, or type is unsafe")
         if info.st_size < 1 or info.st_size > max_bytes:
             raise InstallError("incoming object size is outside limits")
@@ -255,16 +255,18 @@ def _activate_release(root: Path, releases: Path, current: Path, target: Path, r
 def install() -> str:
     if os.geteuid() != 0:
         raise InstallError("installer must run as root")
-    deploy_uid = pwd.getpwnam("vps-deploy").pw_uid
+    deploy_account = pwd.getpwnam("vps-deploy")
+    deploy_uid = deploy_account.pw_uid
+    deploy_gid = deploy_account.pw_gid
     caddy_gid = __import__("grp").getgrnam("caddy").gr_gid
     _check_real_directory(ROOT, 0, caddy_gid, 0o750)
     _check_real_directory(RELEASES, 0, caddy_gid, 0o750)
     _check_real_directory(STATE_ROOT, 0, 0, 0o711)
-    _check_real_directory(INCOMING, deploy_uid, deploy_uid, 0o700)
+    _check_real_directory(INCOMING, deploy_uid, deploy_gid, 0o700)
     _check_real_directory(STATE, 0, 0, 0o700)
     if PUBLIC_KEY.is_symlink() or not PUBLIC_KEY.is_file():
         raise InstallError("trusted signing key path is unsafe")
-    bundle = _read_regular_nofollow(BUNDLE, deploy_uid, MAX_BUNDLE)
+    bundle = _read_regular_nofollow(BUNDLE, deploy_uid, deploy_gid, MAX_BUNDLE)
     manifest_bytes, signature, artifact = _bundle_parts(bundle)
     _verify_signature(manifest_bytes, signature)
     manifest = _validate_manifest(manifest_bytes, artifact)
