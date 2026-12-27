@@ -79,7 +79,7 @@ def receive(stream, incoming: Path | None = None) -> int:
         result = subprocess.run(
             ["/usr/bin/sudo", "-n", INSTALLER],
             stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             timeout=180,
             check=False,
@@ -87,8 +87,7 @@ def receive(stream, incoming: Path | None = None) -> int:
         )
         if result.returncode != 0:
             raise RuntimeError("signed backend installer rejected the bundle")
-        sys.stdout.buffer.write(result.stdout[:4096])
-        sys.stdout.buffer.flush()
+        print("BACKEND_INSTALL_SUCCESS", flush=True)
         return 0
     finally:
         if partial_fd >= 0:
