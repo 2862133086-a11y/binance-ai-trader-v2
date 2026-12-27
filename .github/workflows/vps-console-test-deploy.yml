@@ -1,0 +1,145 @@
+name: Deploy isolated Binance console test page
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vps-binance-console-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy-console-test:
+    if: ${{ github.ref == 'refs/heads/main' && github.event.issue.number == 189 && github.event.issue.pull_request == null && github.event.comment.user.id == 372262450 && github.event.comment.body == '/deploy-console-test' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: vps-console-deploy
+    steps:
+      - name: Validate exact test deployment request
+        shell: bash
+        run: |
+          set -euo pipefail
+          jq -e --argjson owner_id 372262450 '
+            .issue.number == 189 and
+            (.issue.pull_request == null) and
+            .comment.user.id == $owner_id and
+            .comment.body == "/deploy-console-test"
+          ' "$GITHUB_EVENT_PATH" >/dev/null
+          test "$GITHUB_REF" = "refs/heads/main"
+
+      - name: Checkout protected main
+        uses: actions/checkout@v6
+        with:
+          ref: main
+
+      - name: Create harmless isolated test page
+        shell: bash
+        run: |
+          set -euo pipefail
+          dist="$RUNNER_TEMP/console-test-dist"
+          mkdir -m 700 "$dist"
+          commit_sha="$(git rev-parse HEAD)"
+          cat > "$dist/index.html" <<EOF
+          <!doctype html>
+          <html lang="en">
+          <head>
+            <meta charset="utf-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <title>Binance Console - Isolated Deployment Test</title>
+            <style>
+              body { font: 16px system-ui, sans-serif; margin: 3rem auto; max-width: 48rem; padding: 0 1rem; color: #18212f; }
+              main { border: 1px solid #cbd5e1; border-radius: 1rem; padding: 2rem; }
+              code { overflow-wrap: anywhere; }
+              .status { color: #166534; font-weight: 700; }
+            </style>
+          </head>
+          <body>
+            <main>
+              <h1>Isolated console deployment test</h1>
+              <p class="status">Static test page only — no trading functionality.</p>
+              <p>This page verifies the signed release packaging, restricted SSH receiver, signature validation, and atomic release activation.</p>
+              <p>Workflow run: <code>$GITHUB_RUN_ID</code></p>
+              <p>Source commit: <code>$commit_sha</code></p>
+              <p>Scope: <code>/var/www/binance-console</code></p>
+              <p>Existing website and trading services are not modified.</p>
+            </main>
+          </body>
+          </html>
+          EOF
+          test -s "$dist/index.html"
+
+      - name: Create signed test release bundle
+        shell: bash
+        env:
+          CONSOLE_RELEASE_SIGNING_PRIVATE_KEY: ${{ secrets.CONSOLE_RELEASE_SIGNING_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$CONSOLE_RELEASE_SIGNING_PRIVATE_KEY"
+          key_file="$RUNNER_TEMP/console-test-signing.pem"
+          public_key_file="$RUNNER_TEMP/console-test-signing-public.pem"
+          bundle_file="$RUNNER_TEMP/console-test-release.tar"
+          trap 'rm -f "$key_file" "$public_key_file"' EXIT
+          printf '%s\n' "$CONSOLE_RELEASE_SIGNING_PRIVATE_KEY" > "$key_file"
+          chmod 600 "$key_file"
+          unset CONSOLE_RELEASE_SIGNING_PRIVATE_KEY
+          openssl pkey -in "$key_file" -pubout -out "$public_key_file"
+          openssl pkey -pubin -in "$public_key_file" -text -noout 2>/dev/null | grep -q "ED25519"
+          actual_key_sha256="$(openssl pkey -pubin -in "$public_key_file" -outform DER | sha256sum | awk '{print $1}')"
+          test "$actual_key_sha256" = "baa18c5f7e9a482162e734f5916779956629bf39c81da87fb1b27413333b2cc2"
+          python deploy/package_console_release.py \
+            --dist "$RUNNER_TEMP/console-test-dist" \
+            --output "$bundle_file" \
+            --commit "$(git rev-parse HEAD)" \
+            --run-id "$GITHUB_RUN_ID" \
+            --signing-key "$key_file"
+          test -s "$bundle_file"
+          rm -f "$key_file" "$public_key_file"
+
+      - name: Transfer signed test bundle through restricted SSH receiver
+        shell: bash
+        env:
+          VPS_CONSOLE_HOST: ${{ secrets.VPS_CONSOLE_HOST }}
+          VPS_CONSOLE_USER: ${{ secrets.VPS_CONSOLE_USER }}
+          VPS_CONSOLE_SSH_KEY: ${{ secrets.VPS_CONSOLE_SSH_KEY }}
+          VPS_CONSOLE_KNOWN_HOSTS: ${{ secrets.VPS_CONSOLE_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test -n "$VPS_CONSOLE_HOST"
+          test "$VPS_CONSOLE_USER" = "vps-deploy"
+          test -n "$VPS_CONSOLE_SSH_KEY"
+          test -n "$VPS_CONSOLE_KNOWN_HOSTS"
+          [[ "$VPS_CONSOLE_HOST" =~ ^[A-Za-z0-9.-]+$ ]]
+          ssh_dir="$RUNNER_TEMP/console-test-ssh"
+          bundle_file="$RUNNER_TEMP/console-test-release.tar"
+          probe_output="$RUNNER_TEMP/console-test-command-probe.log"
+          trap 'rm -rf "$ssh_dir"; rm -f "$bundle_file" "$probe_output"' EXIT
+          install -m 700 -d "$ssh_dir"
+          printf '%s\n' "$VPS_CONSOLE_SSH_KEY" > "$ssh_dir/id_ed25519"
+          printf '%s\n' "$VPS_CONSOLE_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          chmod 600 "$ssh_dir/id_ed25519" "$ssh_dir/known_hosts"
+          unset VPS_CONSOLE_SSH_KEY
+          ssh_args=(
+            -T -i "$ssh_dir/id_ed25519"
+            -o BatchMode=yes
+            -o IdentitiesOnly=yes
+            -o ForwardAgent=no
+            -o ClearAllForwardings=yes
+            -o StrictHostKeyChecking=yes
+            -o UserKnownHostsFile="$ssh_dir/known_hosts"
+            -o GlobalKnownHostsFile=/dev/null
+            -o ConnectTimeout=10
+            -o ServerAliveInterval=5
+            -o ServerAliveCountMax=2
+          )
+          if ssh "${ssh_args[@]}" "$VPS_CONSOLE_USER@$VPS_CONSOLE_HOST" id > "$probe_output" 2>&1; then
+            echo "Forced-command restriction is not active." >&2
+            exit 1
+          fi
+          grep -Fxq "CONSOLE_DEPLOY_REJECTED" "$probe_output" || {
+            echo "SSH rejection probe did not reach the forced-command receiver." >&2
+            exit 1
+          }
+          ssh "${ssh_args[@]}" "$VPS_CONSOLE_USER@$VPS_CONSOLE_HOST" deploy-console < "$bundle_file"
