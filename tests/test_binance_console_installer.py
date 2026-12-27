@@ -5,6 +5,11 @@ import tarfile
 import tempfile
 import unittest
 from pathlib import Path
+import subprocess
+from unittest.mock import patch
+
+from deploy.package_console_release import package
+import deploy.binance_console_installer as installer
 
 from deploy.binance_console_installer import (
     InstallError,
@@ -105,6 +110,38 @@ class ConsoleInstallerTests(unittest.TestCase):
             destination.mkdir()
             with self.assertRaises(InstallError):
                 _extract_artifact(artifact, destination, {"file_count": 1, "total_bytes": 5})
+
+
+    def test_package_sign_and_verify_round_trip(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            dist = root / "dist"
+            dist.mkdir()
+            (dist / "index.html").write_text("<html>ok</html>", encoding="utf-8")
+            (dist / "assets").mkdir()
+            (dist / "assets" / "app.js").write_text("console.log('ok')", encoding="utf-8")
+            private_key = root / "private.pem"
+            public_key = root / "public.pem"
+            subprocess.run(["openssl", "genpkey", "-algorithm", "ED25519", "-out", str(private_key)], check=True)
+            subprocess.run(["openssl", "pkey", "-in", str(private_key), "-pubout", "-out", str(public_key)], check=True)
+            public_key.chmod(0o644)
+            bundle_path = root / "bundle.tar"
+            package(dist, bundle_path, "b" * 40, 456, private_key)
+            manifest_bytes, signature, artifact = _bundle_parts(bundle_path.read_bytes())
+            manifest = _validate_manifest(manifest_bytes, artifact)
+            self.assertEqual(manifest["run_id"], 456)
+            with patch.object(installer, "PUBLIC_KEY", public_key):
+                installer._verify_signature(manifest_bytes, signature)
+
+    def test_package_rejects_symlink_input(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            dist = root / "dist"
+            dist.mkdir()
+            (dist / "index.html").write_text("ok", encoding="utf-8")
+            (dist / "escape").symlink_to(root / "outside")
+            with self.assertRaises(ValueError):
+                package(dist, root / "bundle.tar", "c" * 40, 1, root / "missing.pem")
 
 
 if __name__ == "__main__":
