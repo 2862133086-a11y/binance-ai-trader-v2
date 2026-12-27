@@ -3,24 +3,38 @@ import { translateStatus } from "./i18n/zh-CN.js";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || "";
 
+let activeCsrfToken = "";
+
 async function request(path, options = {}) {
   const apiUrl = new URL(`${API_BASE}${path}`, window.location.origin);
   if (apiUrl.origin !== window.location.origin) {
     throw new Error("API 地址必须与控制台同源");
   }
+  const method = String(options.method || "GET").toUpperCase();
+  const headers = {
+    ...(options.body ? { "Content-Type": "application/json" } : {}),
+    ...(options.headers || {}),
+  };
+  if (["POST", "PUT", "PATCH", "DELETE"].includes(method) && path !== "/api/v1/auth/login" && activeCsrfToken) {
+    headers["X-CSRF-Token"] = activeCsrfToken;
+  }
   const response = await fetch(`${apiUrl.pathname}${apiUrl.search}`, {
     ...options,
-    headers: {
-      ...(options.body ? { "Content-Type": "application/json" } : {}),
-
-      ...(options.headers || {}),
-    },
+    method,
+    credentials: "same-origin",
+    headers,
     cache: "no-store",
     redirect: "error",
   });
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw new Error(payload.detail || `HTTP ${response.status}`);
+    const error = new Error(payload.detail || `HTTP ${response.status}`);
+    error.status = response.status;
+    if (response.status === 401 && !path.startsWith("/api/v1/auth/")) {
+      activeCsrfToken = "";
+      window.dispatchEvent(new Event("paper-auth-expired"));
+    }
+    throw error;
   }
   return payload;
 }
@@ -113,9 +127,11 @@ function StatusPill({ value }) {
   const normalized = raw.toLowerCase();
   const kind = ["healthy", "running", "success", "active", "filled"].includes(normalized)
     ? "good"
-    : ["degraded", "stale", "error", "paused", "background_error", "rejected"].includes(normalized)
-      ? "warn"
-      : "neutral";
+    : normalized === "critical"
+      ? "critical"
+      : ["warning", "degraded", "stale", "error", "paused", "background_error", "rejected"].includes(normalized)
+        ? "warn"
+        : "neutral";
   return <span className={`pill ${kind}`} title={raw}>{translateStatus(raw)}</span>;
 }
 
@@ -131,7 +147,7 @@ function Panel({ title, action, children, className = "" }) {
   );
 }
 
-export default function App() {
+function Dashboard({ onLogout }) {
 
   const [connected, setConnected] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -156,6 +172,8 @@ export default function App() {
   const [researchBusyJob, setResearchBusyJob] = useState("");
   const [altcoinSnapshot, setAltcoinSnapshot] = useState(null);
   const [altcoinSnapshotError, setAltcoinSnapshotError] = useState("");
+  const [systemHealth, setSystemHealth] = useState(null);
+  const [systemHealthError, setSystemHealthError] = useState("");
 
   const loadDashboard = useCallback(async (signal) => {
     const headers = signal ? { signal } : {};
@@ -247,17 +265,49 @@ export default function App() {
         setAltcoinSnapshotError("");
       } catch (cause) {
         if (cause.name !== "AbortError") {
+          setAltcoinSnapshot(null);
           setAltcoinSnapshotError(cause.message || "研究快照读取失败");
         }
       }
     };
     refreshAltcoinSnapshot();
-    const timer = window.setInterval(refreshAltcoinSnapshot, 30_000);
+    const timer = window.setInterval(refreshAltcoinSnapshot, 10_000);
     return () => {
       window.clearInterval(timer);
       controller.abort();
     };
   }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const refreshSystemHealth = async () => {
+      try {
+        const response = await fetch("/status/system-health.json", { cache: "no-store", redirect: "error", signal: controller.signal });
+        if (!response.ok) throw new Error("健康快照暂不可用");
+        const data = await response.json();
+        const levels = ["healthy", "warning", "critical"];
+        const timestamp = Date.parse(data?.checked_at ?? "");
+        const age = Date.now() - timestamp;
+        if (data?.schema_version !== 1 || !Number.isFinite(timestamp) || age < -60000 || age > 180000 || !levels.includes(data.overall) || ![data.services?.api, data.services?.research, data.services?.website, data.research_data, data.resources?.disk, data.resources?.memory, data.resources?.load].every((value) => levels.includes(value)) || Object.keys(data).sort().join(",") !== "checked_at,overall,research_data,resources,schema_version,services" || Object.keys(data.services).sort().join(",") !== "api,research,website" || Object.keys(data.resources).sort().join(",") !== "disk,load,memory") throw new Error("健康快照格式或新鲜度校验失败");
+        setSystemHealth(data);
+        setSystemHealthError("");
+      } catch (cause) {
+        if (cause.name !== "AbortError") {
+          setSystemHealth(null);
+          setSystemHealthError("健康状态暂不可用，请稍后刷新");
+        }
+      }
+    };
+    refreshSystemHealth();
+    const timer = window.setInterval(refreshSystemHealth, 15000);
+    return () => { window.clearInterval(timer); controller.abort(); };
+  }, []);
+
+  const altcoinScannedAtMs = Date.parse(altcoinSnapshot?.scanned_at ?? "");
+  const altcoinNowMs = Date.now();
+  const altcoinSnapshotFresh = Number.isFinite(altcoinScannedAtMs)
+    && altcoinScannedAtMs <= altcoinNowMs
+    && altcoinNowMs - altcoinScannedAtMs <= 600_000;
 
   const accountPosition = account?.position;
   const scanResults = Array.isArray(runtime?.results) ? runtime.results : [];
@@ -405,8 +455,29 @@ export default function App() {
           <h1>模拟交易控制台</h1>
           <p className="subhead">单人自用 Paper 模拟交易控制台；不接入实盘。</p>
         </div>
-        <div className="mode-tag"><span /> 模拟模式</div>
+        <div className="topbar-actions">
+          <button type="button" className="logout-button" onClick={onLogout}>退出登录</button>
+          <div className="mode-tag"><span /> 模拟模式</div>
+        </div>
       </header>
+
+      <section className="panel system-health-panel">
+        <div className="panel-heading"><h2>服务器健康监控</h2><span className="mono">只读 · 每15秒刷新</span></div>
+        {systemHealth ? <>
+          <div className="system-health-grid">
+            <div><span>整体状态</span><strong><StatusPill value={systemHealth.overall} /></strong></div>
+            <div><span>交易控制 API</span><strong><StatusPill value={systemHealth.services.api} /></strong></div>
+            <div><span>研究服务</span><strong><StatusPill value={systemHealth.services.research} /></strong></div>
+            <div><span>网站服务</span><strong><StatusPill value={systemHealth.services.website} /></strong></div>
+            <div><span>研究行情数据</span><strong><StatusPill value={systemHealth.research_data} /></strong></div>
+            <div><span>磁盘空间</span><strong><StatusPill value={systemHealth.resources.disk} /></strong></div>
+            <div><span>可用内存</span><strong><StatusPill value={systemHealth.resources.memory} /></strong></div>
+            <div><span>系统负载</span><strong><StatusPill value={systemHealth.resources.load} /></strong></div>
+          </div>
+          <p className="hint">最近检查：{new Date(systemHealth.checked_at).toLocaleString("zh-CN", { hour12: false })}</p>
+        </> : <p className="empty">{systemHealthError || "正在读取服务器健康状态…"}</p>}
+        <p className="hint">此面板仅展示只读状态，不公开账户、订单、持仓或密钥，也不具备交易执行权限。</p>
+      </section>
 
       <>
           <div className="toolbar">
@@ -485,15 +556,16 @@ export default function App() {
 
 
           <Panel title="山寨币异动研究（公开行情只读）" className="review-panel">
-            {altcoinSnapshot ? (
+            {altcoinSnapshot && altcoinSnapshotFresh ? (
               <>
                 <div className="review-summary">
                   <div><span>扫描状态</span><strong><StatusPill value={altcoinSnapshot.status} /></strong></div>
-                  <div><span>本轮扫描</span><strong>{altcoinSnapshot.scanned ?? 0}</strong></div>
-                  <div><span>候选币数量</span><strong>{altcoinSnapshot.candidate_count ?? 0}</strong></div>
+                  <div><span>扫描数量</span><strong>{altcoinSnapshot.scanned ?? 0}</strong></div>
+                  <div><span>筛选候选总数</span><strong>{altcoinSnapshot.candidate_count ?? 0}</strong></div>
+                  <div><span>实际分析结果数</span><strong>{altcoinSnapshot.results.length}</strong></div>
                   <div><span>研究预警</span><strong>{altcoinSnapshot.alert_count ?? 0}</strong></div>
                 </div>
-                <p className="hint">最近扫描：{altcoinSnapshot.scanned_at || "—"} · 错误数量：{altcoinSnapshot.error_count ?? 0} · 数据状态：{Number.isFinite(Date.parse(altcoinSnapshot.scanned_at)) && Date.now() - Date.parse(altcoinSnapshot.scanned_at) > 600_000 ? "过期（超过10分钟）" : "时间有效"} · 自动刷新间隔30秒</p>
+                <p className="hint">最近扫描：{altcoinSnapshot.scanned_at || "—"} · 错误数量：{altcoinSnapshot.error_count ?? 0} · 数据状态：有效 · 自动刷新间隔10秒</p>
                 <div className="table-wrap">
                   <table>
                     <thead><tr><th>交易对</th><th>阶段</th><th>异动评分</th><th>预警</th><th>涨跌幅</th><th>最新价格</th></tr></thead>
@@ -514,9 +586,8 @@ export default function App() {
                 {!altcoinSnapshot.results.length && <p className="empty">本轮没有可展示的有效币种结果。</p>}
               </>
             ) : (
-              <p className="empty">{altcoinSnapshotError || "等待独立山寨币研究服务发布首份快照。"}</p>
+              <p className="empty">{altcoinSnapshotError || (altcoinSnapshot ? "研究快照已过期或时间戳无效，数据不可用。" : "等待独立山寨币研究服务发布首份快照。") }</p>
             )}
-            {altcoinSnapshotError && altcoinSnapshot && <p className="empty" role="alert">{altcoinSnapshotError}；当前保留上一份快照。</p>}
             <p className="hint">仅公开行情研究观察，不构成交易建议，不提供可执行开仓/做空信号，不触发模拟订单或实盘订单。快照过期时应以数据不可用处理。</p>
           </Panel>
 
@@ -755,6 +826,105 @@ export default function App() {
       {error && <div className="toast error" role="alert">{error}</div>}
       {notice && <div className="toast success" role="status">{notice}</div>}
       <footer>仅模拟交易 · 默认不执行真实资金操作 · 无需 API Key · 单人自用 Paper 模拟</footer>
+    </main>
+  );
+}
+
+
+export default function App() {
+  const [authStatus, setAuthStatus] = useState("checking");
+  const [password, setPassword] = useState("");
+  const [authError, setAuthError] = useState("");
+  const [loginBusy, setLoginBusy] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    request("/api/v1/auth/session").then((data) => {
+      if (!active) return;
+      if (data.authenticated === true && typeof data.csrf_token === "string" && data.csrf_token.length > 0) {
+        activeCsrfToken = data.csrf_token;
+        setAuthStatus("authenticated");
+      } else {
+        activeCsrfToken = "";
+        setAuthStatus("unauthenticated");
+      }
+    }).catch((error) => {
+      if (!active) return;
+      activeCsrfToken = "";
+      setAuthError(error.message || "无法验证登录状态，请检查服务连接。");
+      setAuthStatus("unauthenticated");
+    });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    const expire = () => {
+      activeCsrfToken = "";
+      setPassword("");
+      setAuthError("登录状态已失效，请重新登录。");
+      setAuthStatus("unauthenticated");
+    };
+    window.addEventListener("paper-auth-expired", expire);
+    return () => window.removeEventListener("paper-auth-expired", expire);
+  }, []);
+
+  const handleLogin = async (event) => {
+    event.preventDefault();
+    if (!password || loginBusy) return;
+    setLoginBusy(true);
+    setAuthError("");
+    try {
+      const data = await request("/api/v1/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ password }),
+      });
+      if (data.authenticated !== true || typeof data.csrf_token !== "string" || !data.csrf_token) {
+        throw new Error("登录响应无效");
+      }
+      activeCsrfToken = data.csrf_token;
+      setPassword("");
+      setAuthStatus("authenticated");
+    } catch (error) {
+      activeCsrfToken = "";
+      setAuthError(error.message || "登录失败，请检查密码或服务状态。");
+    } finally {
+      setLoginBusy(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    setAuthError("");
+    try {
+      await request("/api/v1/auth/logout", { method: "POST" });
+      activeCsrfToken = "";
+      setPassword("");
+      setAuthStatus("unauthenticated");
+    } catch (error) {
+      if (error.status === 401) {
+        activeCsrfToken = "";
+        setAuthStatus("unauthenticated");
+      }
+      setAuthError(error.message || "退出登录失败。");
+    }
+  };
+
+  if (authStatus === "checking") {
+    return <main className="auth-shell"><section className="auth-panel"><h1>正在验证登录状态</h1><p>请稍候…</p></section></main>;
+  }
+  if (authStatus === "authenticated") return <Dashboard onLogout={handleLogout} />;
+
+  return (
+    <main className="auth-shell">
+      <form className="auth-panel" onSubmit={handleLogin}>
+        <p className="auth-eyebrow">AI TRADING CONSOLE</p>
+        <h1>模拟交易控制台</h1>
+        <p className="auth-subhead">请登录后访问受保护的模拟交易面板。</p>
+        <label htmlFor="paper-password">登录密码</label>
+        <input id="paper-password" type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} required />
+        {authError && <p className="auth-error" role="alert">{authError}</p>}
+        <button type="submit" disabled={loginBusy || !password}>{loginBusy ? "正在验证…" : "登录"}</button>
+        <p className="auth-footnote">仅模拟交易 · 不执行真实资金操作</p>
+      </form>
     </main>
   );
 }

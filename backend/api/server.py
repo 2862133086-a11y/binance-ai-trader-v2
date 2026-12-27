@@ -10,6 +10,7 @@ import uvicorn
 from backend.security.redaction import install_secret_redaction
 
 from backend.api.app import create_app
+from backend.api.auth import AuthManager
 from backend.api.rate_limit import InMemoryTokenBucketRateLimiter
 from backend.market_data.funding_arbitrage_history_store import (
     FundingArbitrageHistoryStore,
@@ -56,6 +57,10 @@ def _runtime_error_status(error_code, active_strategy):
 
 def main():
     install_secret_redaction()
+    try:
+        auth_manager = AuthManager(os.getenv("AUTH_PASSWORD_HASH"), os.getenv("AUTH_SESSION_SECRET"))
+    except (TypeError, ValueError):
+        raise SystemExit("API认证配置无效或缺失，拒绝启动") from None
     try:
         rate_limit_requests = int(
             os.getenv("PAPER_API_RATE_LIMIT_REQUESTS", "120")
@@ -191,6 +196,7 @@ def main():
             rate_limit_requests_per_window=rate_limit_requests,
             rate_limit_window_seconds=rate_limit_window,
             rate_limit_max_clients=rate_limit_max_clients,
+            auth_manager=auth_manager,
         )
     except Exception:
         try:
