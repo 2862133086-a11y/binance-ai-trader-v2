@@ -61,6 +61,7 @@ jobs:
         run: |
           bash -n scripts/bootstrap-vps-admin-readonly.sh
           bash -n scripts/bootstrap-vps-console-deploy.sh
+          ruby -e 'require "yaml"; YAML.parse_file(".github/workflows/vps-console-deploy.yml")'
           python -m compileall -q deploy/binance_console_installer.py deploy/package_console_release.py scripts/binance_console_receiver.py
       - name: 计算控制台引导所需的固定 helper SHA-256
         run: sha256sum scripts/binance_console_receiver.py deploy/binance_console_installer.py
