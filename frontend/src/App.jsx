@@ -311,6 +311,20 @@ export default function App() {
       return;
     }
     activeCsrfToken = "";
+    setConnected(false);
+    setRuntime(null);
+    setAccount(null);
+    setHealth(null);
+    setEquityQuotes([]);
+    setCrossMarketContext(null);
+    setOrders([]);
+    setReview(null);
+    setFundingOpportunities([]);
+    setResearchJobs([]);
+    setResearchForms({});
+    setError("");
+    setNotice("");
+    setAuthError("");
     setAuthStatus("anonymous");
   };
 
