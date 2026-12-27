@@ -193,7 +193,7 @@ def test_rejects_file_directory_collision():
     }
     bundle = make_tar([
         ("manifest.json", canonical_json(manifest), "file"),
-        ("manifest.sig", b"S" * 64, "file"),
+        ("manifest.sig", PRIVATE_KEY.sign(canonical_json(manifest)), "file"),
         ("backend.tar.gz", artifact, "file"),
     ])
     with pytest.raises(BundleError, match="collision"):
