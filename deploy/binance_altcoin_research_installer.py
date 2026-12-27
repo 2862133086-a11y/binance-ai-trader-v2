@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import fcntl
 import gzip
 import hashlib
 import io
@@ -245,7 +246,16 @@ def main() -> int:
     except (OSError, ValueError):
         fail("deployment replay state is invalid")
     os.umask(0o077)
-    lock_fd = os.open(LOCK, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+    lock_fd = os.open(LOCK, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    lock_info = os.fstat(lock_fd)
+    if not stat.S_ISREG(lock_info.st_mode) or lock_info.st_uid != 0 or lock_info.st_nlink != 1 or stat.S_IMODE(lock_info.st_mode) != 0o600:
+        os.close(lock_fd)
+        fail("deployment lock file is unsafe")
+    try:
+        fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(lock_fd)
+        fail("another altcoin research deployment is already running")
     swapped = False
     stopped = False
     stage_context = None
@@ -305,11 +315,14 @@ def main() -> int:
             time.sleep(3)
         else:
             fail("public research snapshot did not refresh with valid sorted paper-only data")
-        state_tmp = LAST_RUN.with_name("last-run-id.new")
-        state_fd = os.open(state_tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        state_fd, state_tmp_name = tempfile.mkstemp(prefix="last-run-id.", dir=STATE_DIR)
+        state_tmp = Path(state_tmp_name)
         try:
+            os.fchmod(state_fd, 0o600)
             state_data = (str(manifest["workflow_run_id"]) + "\n").encode("ascii")
-            os.write(state_fd, state_data)
+            written = os.write(state_fd, state_data)
+            if written != len(state_data):
+                fail("could not persist deployment replay state")
             os.fsync(state_fd)
         finally:
             os.close(state_fd)
@@ -335,7 +348,6 @@ def main() -> int:
         if stage_context is not None:
             stage_context.cleanup()
         os.close(lock_fd)
-        LOCK.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

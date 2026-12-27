@@ -46,6 +46,8 @@ def test_installer_has_one_fixed_service_and_no_general_command_execution():
     assert "renameat2" in text
     assert "os.chmod(stage_backend, 0o750)" in text
     assert "len(signature) != 64" in text
+    assert "fcntl.flock" in text
+    assert "tempfile.mkstemp(prefix=\"last-run-id.\"" in text
     assert "daemon-reload" not in text
     assert "/etc/systemd/system" not in text
     assert "Caddyfile" not in text
