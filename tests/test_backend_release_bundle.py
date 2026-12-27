@@ -96,7 +96,7 @@ def test_rejects_noncanonical_manifest():
     outer["manifest.sig"] = PRIVATE_KEY.sign(outer["manifest.json"])
     rebuilt = make_tar([(name, value, "file") for name, value in outer.items()])
     with pytest.raises(BundleError, match="canonical"):
-        verify_bundle(rebuilt, accept_signature)
+        verify_bundle(rebuilt, PUBLIC_KEY)
 
 
 @pytest.mark.parametrize("bad_name", ["../escape.py", "/absolute.py", "a\\b.py", "C:/drive.py"])
@@ -116,7 +116,7 @@ def test_rejects_unsafe_archive_paths(bad_name):
         ("backend.tar.gz", artifact, "file"),
     ])
     with pytest.raises(BundleError):
-        verify_bundle(bundle, accept_signature)
+        verify_bundle(bundle, PUBLIC_KEY)
 
 
 def test_rejects_symlink_inside_artifact():
@@ -129,16 +129,16 @@ def test_rejects_symlink_inside_artifact():
     }
     bundle = make_tar([
         ("manifest.json", canonical_json(manifest), "file"),
-        ("manifest.sig", b"S" * 64, "file"),
+        ("manifest.sig", PRIVATE_KEY.sign(canonical_json(manifest)), "file"),
         ("backend.tar.gz", artifact, "file"),
     ])
     with pytest.raises(BundleError, match="non-regular"):
-        verify_bundle(bundle, accept_signature)
+        verify_bundle(bundle, PUBLIC_KEY)
 
 
 def test_rejects_bool_as_workflow_run_id():
     with pytest.raises(BundleError, match="workflow run"):
-        verify_bundle(make_bundle(manifest_override={"workflow_run_id": True}), accept_signature)
+        verify_bundle(make_bundle(manifest_override={"workflow_run_id": True}), PUBLIC_KEY)
 
 
 def test_rejects_duplicate_manifest_inventory_path():
@@ -147,7 +147,7 @@ def test_rejects_duplicate_manifest_inventory_path():
         {"path": "backend/__init__.py", "size": 7, "sha256": hashlib.sha256(b"# safe\n").hexdigest()},
     ], "file_count": 2})
     with pytest.raises(BundleError):
-        verify_bundle(bundle, accept_signature)
+        verify_bundle(bundle, PUBLIC_KEY)
 
 
 def test_rejects_gzip_expansion_before_unbounded_read(monkeypatch):
@@ -168,12 +168,12 @@ def test_rejects_directory_entry_in_outer_envelope():
     entries = [(name, value, "file") for name, value in outer.items()]
     entries.append(("unexpected/", b"", "dir"))
     with pytest.raises(BundleError, match="directory"):
-        verify_bundle(make_tar(entries), accept_signature)
+        verify_bundle(make_tar(entries), PUBLIC_KEY)
 
 
 def test_rejects_file_count_float():
     with pytest.raises(BundleError, match="file count"):
-        verify_bundle(make_bundle(manifest_override={"file_count": 1.0}), accept_signature)
+        verify_bundle(make_bundle(manifest_override={"file_count": 1.0}), PUBLIC_KEY)
 
 
 def test_rejects_file_directory_collision():
@@ -197,4 +197,4 @@ def test_rejects_file_directory_collision():
         ("backend.tar.gz", artifact, "file"),
     ])
     with pytest.raises(BundleError, match="collision"):
-        verify_bundle(bundle, accept_signature)
+        verify_bundle(bundle, PUBLIC_KEY)
