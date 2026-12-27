@@ -1,0 +1,63 @@
+name: Generate and verify frontend lockfile
+
+on:
+  push:
+    branches:
+      - ops/generate-frontend-lockfile
+    paths:
+      - ".github/workflows/generate-frontend-lockfile.yml"
+      - "frontend/package.json"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: frontend-lockfile-generation
+  cancel-in-progress: false
+
+jobs:
+  lockfile:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout dedicated branch
+        uses: actions/checkout@v4
+        with:
+          ref: ops/generate-frontend-lockfile
+          persist-credentials: true
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Record toolchain versions
+        run: |
+          node --version
+          npm --version
+      - name: Generate lockfile from package manifest
+        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+      - name: Verify clean npm ci installation
+        run: npm ci --no-audit --no-fund
+      - name: Audit dependency tree
+        run: npm audit --audit-level=high
+      - name: Build frontend
+        run: npm run build
+      - name: Repeat clean installation and build
+        run: |
+          rm -rf node_modules
+          npm ci --no-audit --no-fund
+          npm run build
+      - name: Commit generated lockfile
+        run: |
+          git add frontend/package-lock.json
+          if git diff --cached --quiet; then
+            echo "No lockfile changes to commit."
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "build(frontend): add verified npm lockfile"
+            git push origin HEAD:ops/generate-frontend-lockfile
+          fi
