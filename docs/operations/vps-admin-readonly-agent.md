@@ -48,3 +48,13 @@ Environment branch restrictions and reviewer settings should be configured befor
 5. Keep all production trading safeguards unchanged: paper-only mode, live trading disabled, paper runtime execution disabled, and the unified 200 USDT simulation account.
 
 Mutating operations (deploy, restart, rollback) are intentionally excluded from this stage and require a separate design, explicit approval, protected GitHub Environment, and their own narrowly scoped server-side wrappers.
+
+## Reviewed bootstrap script
+
+The proposed one-time bootstrap is `scripts/bootstrap-vps-admin-readonly.sh`. It accepts only a local dispatcher file and one Ed25519 public-key file. It verifies the dispatcher SHA-256 against the reviewed commit, validates the public key, refuses to overwrite an existing account or dispatcher, creates only the dedicated `vps-admin-ro` account, locks its password, installs the dispatcher root-owned, and installs a root-owned forced-command authorized-keys file.
+
+It does not edit `sshd_config`, reload/restart SSH, touch existing accounts or keys, create sudoers entries, change systemd units, or modify application/configuration/data files. It has a failure trap that attempts to remove only the newly created account and dispatcher. Review the script itself before execution; a successful script message is not a substitute for SSH acceptance tests.
+
+The bootstrap deliberately does not create GitHub secrets. First verify, from a separate SSH session, that the dedicated public key can invoke each of the three fixed operations and that attempts to request a shell, PTY, forwarding, or an unlisted command are rejected. If the locked account is rejected by the host's SSH/PAM policy, stop; do not change global SSH settings to make it work. Reassess account authentication in a separate approved change.
+
+After local acceptance, create the protected GitHub Environment and add the dedicated private key and independently verified host key. Keep the private key off the repository and out of ChatGPT.
