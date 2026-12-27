@@ -98,6 +98,7 @@ class AltcoinAnomalyScanner:
         symbol,
         interval="5m",
         limit=100,
+        rolling_volume_change_ratio=None,
         **analyzer_options,
     ):
         """扫描单个交易对；异常、缺失或过期行情均不会生成预警。"""
@@ -140,6 +141,7 @@ class AltcoinAnomalyScanner:
         try:
             analysis = analyze_altcoin_anomaly(
                 result["data"],
+                rolling_volume_change_ratio=rolling_volume_change_ratio,
                 **analyzer_options,
             )
         except (ArithmeticError, TypeError, ValueError) as error:
@@ -437,10 +439,15 @@ class AltcoinAnomalyScanner:
                 "short_executable": False,
             }
 
+        rolling_volume_ratios = {
+            item["symbol"]: self._rolling_volume_change_ratio(item["symbol"])
+            for item in selected
+        }
         result = self.scan_symbols(
             [item["symbol"] for item in selected],
             interval=interval,
             limit=limit,
+            rolling_volume_change_ratios=rolling_volume_ratios,
             **analyzer_options,
         )
         context_by_symbol = {
@@ -448,7 +455,7 @@ class AltcoinAnomalyScanner:
             for item in selected
         }
         for item in selected:
-            item["volume_change_ratio"] = self._rolling_volume_change_ratio(item["symbol"])
+            item["volume_change_ratio"] = rolling_volume_ratios.get(item["symbol"])
         leverage_context_errors = 0
         leverage_period = (
             interval
@@ -545,6 +552,7 @@ class AltcoinAnomalyScanner:
         symbols,
         interval="5m",
         limit=100,
+        rolling_volume_change_ratios=None,
         **analyzer_options,
     ):
         """顺序扫描最多50个观察名单交易对，按评分排序输出预警。"""
@@ -588,6 +596,10 @@ class AltcoinAnomalyScanner:
                 symbol,
                 interval=interval,
                 limit=limit,
+                rolling_volume_change_ratio=(
+                    rolling_volume_change_ratios.get(symbol)
+                    if isinstance(rolling_volume_change_ratios, dict) else None
+                ),
                 **analyzer_options,
             )
             for symbol in normalized_symbols
