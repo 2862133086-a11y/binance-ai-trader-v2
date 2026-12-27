@@ -99,18 +99,30 @@ jobs:
           printf '%s\n' "$VPS_CONSOLE_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
           chmod 600 "$ssh_dir/id_ed25519" "$ssh_dir/known_hosts"
           unset VPS_CONSOLE_SSH_KEY
-          ssh -T -i "$ssh_dir/id_ed25519" \
-            -o BatchMode=yes \
-            -o IdentitiesOnly=yes \
-            -o ForwardAgent=no \
-            -o ClearAllForwardings=yes \
-            -o StrictHostKeyChecking=yes \
-            -o UserKnownHostsFile="$ssh_dir/known_hosts" \
-            -o GlobalKnownHostsFile=/dev/null \
-            -o ConnectTimeout=10 \
-            -o ServerAliveInterval=5 \
-            -o ServerAliveCountMax=2 \
-            "$VPS_CONSOLE_USER@$VPS_CONSOLE_HOST" deploy-console \
+          ssh_args=(
+            -T -i "$ssh_dir/id_ed25519"
+            -o BatchMode=yes
+            -o IdentitiesOnly=yes
+            -o ForwardAgent=no
+            -o ClearAllForwardings=yes
+            -o StrictHostKeyChecking=yes
+            -o UserKnownHostsFile="$ssh_dir/known_hosts"
+            -o GlobalKnownHostsFile=/dev/null
+            -o ConnectTimeout=10
+            -o ServerAliveInterval=5
+            -o ServerAliveCountMax=2
+          )
+          probe_output="$RUNNER_TEMP/console-command-probe.log"
+          if ssh "${ssh_args[@]}" "$VPS_CONSOLE_USER@$VPS_CONSOLE_HOST" id > "$probe_output" 2>&1; then
+            echo "Forced-command restriction is not active." >&2
+            exit 1
+          fi
+          grep -Fxq "CONSOLE_DEPLOY_REJECTED" "$probe_output" || {
+            echo "SSH rejection probe did not reach the forced-command receiver." >&2
+            exit 1
+          }
+          ssh "${ssh_args[@]}" "$VPS_CONSOLE_USER@$VPS_CONSOLE_HOST" deploy-console \
             < "$RUNNER_TEMP/console-release-bundle.tar"
+          rm -f "$probe_output"
           rm -f "$ssh_dir/id_ed25519" "$ssh_dir/known_hosts"
           rm -f "$RUNNER_TEMP/console-release-bundle.tar"
