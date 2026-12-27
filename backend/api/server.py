@@ -237,6 +237,8 @@ def main():
             port=api_port,
             workers=1,
             reload=False,
+            proxy_headers=True,
+            forwarded_allow_ips="127.0.0.1",
             log_level=os.getenv("API_LOG_LEVEL", "info"),
         ))
         runtime_thread.start()
