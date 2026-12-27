@@ -1,0 +1,68 @@
+name: Deploy isolated altcoin research service
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vps-altcoin-research-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main' && github.repository == '2862133086-a11y/binance-ai-trader-v2'
+    runs-on: ubuntu-latest
+    environment: vps-altcoin-deploy
+    timeout-minutes: 10
+    steps:
+      - name: Checkout protected main commit
+        uses: actions/checkout@v6
+        with:
+          ref: \${{ github.sha }}
+          persist-credentials: false
+
+      - name: Verify deployment source and build signed release
+        env:
+          ALTCOIN_SIGNING_PRIVATE_KEY_B64: \${{ secrets.ALTCOIN_SIGNING_PRIVATE_KEY_B64 }}
+        run: |
+          set -Eeuo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -n "$ALTCOIN_SIGNING_PRIVATE_KEY_B64"
+          install -d -m 0700 "$RUNNER_TEMP/altcoin-key" "$RUNNER_TEMP/release"
+          printf '%s' "$ALTCOIN_SIGNING_PRIVATE_KEY_B64" | base64 --decode > "$RUNNER_TEMP/altcoin-key/private.pem"
+          chmod 0600 "$RUNNER_TEMP/altcoin-key/private.pem"
+          openssl pkey -in "$RUNNER_TEMP/altcoin-key/private.pem" -pubout -out "$RUNNER_TEMP/altcoin-key/public.pem"
+          python deploy/package_altcoin_research_release.py \
+            --commit "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" \
+            --signing-key "$RUNNER_TEMP/altcoin-key/private.pem" \
+            --output "$RUNNER_TEMP/release"
+          tar -C "$RUNNER_TEMP/release" -czf "$RUNNER_TEMP/transfer.tar.gz" manifest.json manifest.sig research.tar.gz
+          test "$(stat -c '%s' "$RUNNER_TEMP/transfer.tar.gz")" -le 3145728
+          rm -rf "$RUNNER_TEMP/altcoin-key"
+
+      - name: Install pinned SSH identity and host key
+        env:
+          DEPLOY_SSH_PRIVATE_KEY: \${{ secrets.ALTCOIN_DEPLOY_SSH_PRIVATE_KEY }}
+          DEPLOY_KNOWN_HOSTS: \${{ secrets.ALTCOIN_DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -Eeuo pipefail
+          test -n "$DEPLOY_SSH_PRIVATE_KEY"
+          test -n "$DEPLOY_KNOWN_HOSTS"
+          install -m 0700 -d "$HOME/.ssh"
+          printf '%s\n' "$DEPLOY_SSH_PRIVATE_KEY" > "$HOME/.ssh/id_ed25519"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 0600 "$HOME/.ssh/id_ed25519" "$HOME/.ssh/known_hosts"
+
+      - name: Transfer signed bundle through forced command
+        env:
+          DEPLOY_HOST: \${{ secrets.ALTCOIN_DEPLOY_HOST }}
+          DEPLOY_USER: \${{ secrets.ALTCOIN_DEPLOY_USER }}
+        run: |
+          set -Eeuo pipefail
+          test -n "$DEPLOY_HOST"
+          test "$DEPLOY_USER" = "altcoin-deploy"
+          ssh_options=(-i "$HOME/.ssh/id_ed25519" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o ForwardAgent=no -o ClearAllForwardings=yes)
+          cat "$RUNNER_TEMP/transfer.tar.gz" | ssh "\${ssh_options[@]}" "$DEPLOY_USER@$DEPLOY_HOST" deploy-altcoin-research
+          rm -f "$RUNNER_TEMP/transfer.tar.gz"
