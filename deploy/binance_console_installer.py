@@ -147,7 +147,7 @@ def _validate_manifest(manifest_bytes: bytes, artifact: bytes) -> dict:
         manifest = json.loads(manifest_bytes)
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise InstallError("manifest is not valid JSON") from exc
-    expected = {"commit_sha", "run_id", "artifact_sha256", "file_count", "total_bytes"}
+    expected = {"commit_sha", "run_id", "build_timestamp", "artifact_sha256", "file_count", "total_bytes"}
     if not isinstance(manifest, dict) or set(manifest) != expected:
         raise InstallError("manifest fields do not match the contract")
     if json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode() != manifest_bytes:
@@ -156,6 +156,8 @@ def _validate_manifest(manifest_bytes: bytes, artifact: bytes) -> dict:
         raise InstallError("invalid commit SHA in manifest")
     if type(manifest["run_id"]) is not int or manifest["run_id"] <= 0:
         raise InstallError("invalid workflow run ID")
+    if not isinstance(manifest["build_timestamp"], str) or not re.fullmatch(r"\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z", manifest["build_timestamp"]):
+        raise InstallError("invalid UTC build timestamp")
     if not isinstance(manifest["artifact_sha256"], str) or not re.fullmatch(r"[0-9a-f]{64}", manifest["artifact_sha256"]):
         raise InstallError("invalid artifact digest")
     if hashlib.sha256(artifact).hexdigest() != manifest["artifact_sha256"]:
