@@ -142,3 +142,53 @@ def test_rejects_duplicate_manifest_inventory_path():
     ], "file_count": 2})
     with pytest.raises(BundleError):
         verify_bundle(bundle, accept_signature)
+
+
+def test_rejects_gzip_expansion_before_unbounded_read(monkeypatch):
+    import deploy.backend_release_bundle as verifier
+
+    expanded = make_tar([("backend/data.txt", b"A" * 4096, "file")], "w")
+    compressed = __import__("gzip").compress(expanded)
+    monkeypatch.setattr(verifier, "MAX_INNER_TAR_BYTES", 1024)
+    with pytest.raises(BundleError, match="decompressed archive size"):
+        verifier._read_tar_members(compressed, compressed=True, allowed_count=10)
+
+
+def test_rejects_directory_entry_in_outer_envelope():
+    valid = make_bundle()
+    outer = {}
+    with tarfile.open(fileobj=io.BytesIO(valid), mode="r:") as archive:
+        outer = {m.name: archive.extractfile(m).read() for m in archive.getmembers() if m.isfile()}
+    entries = [(name, value, "file") for name, value in outer.items()]
+    entries.append(("unexpected/", b"", "dir"))
+    with pytest.raises(BundleError, match="directory"):
+        verify_bundle(make_tar(entries), accept_signature)
+
+
+def test_rejects_file_count_float():
+    with pytest.raises(BundleError, match="file count"):
+        verify_bundle(make_bundle(manifest_override={"file_count": 1.0}), accept_signature)
+
+
+def test_rejects_file_directory_collision():
+    artifact = make_tar([
+        ("backend", b"file", "file"),
+        ("backend/module.py", b"child", "file"),
+    ], "w:gz")
+    manifest = {
+        "schema": CONTRACT, "commit": "a" * 40, "workflow_run_id": 1,
+        "built_at": "2026-12-28T00:00:00Z",
+        "artifact_sha256": hashlib.sha256(artifact).hexdigest(),
+        "file_count": 2, "total_bytes": 9,
+        "files": [
+            {"path": "backend", "size": 4, "sha256": hashlib.sha256(b"file").hexdigest()},
+            {"path": "backend/module.py", "size": 5, "sha256": hashlib.sha256(b"child").hexdigest()},
+        ],
+    }
+    bundle = make_tar([
+        ("manifest.json", canonical_json(manifest), "file"),
+        ("manifest.sig", b"S" * 64, "file"),
+        ("backend.tar.gz", artifact, "file"),
+    ])
+    with pytest.raises(BundleError, match="collision"):
+        verify_bundle(bundle, accept_signature)
