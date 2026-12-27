@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
-"""Root-only fixed-path installer for signed altcoin research releases."""
+"""Root-only atomic installer for signed altcoin research releases."""
 from __future__ import annotations
 
+import ctypes
+import gzip
 import hashlib
 import io
 import json
+import math
 import os
 from pathlib import Path, PurePosixPath
 import pwd
 import grp
-import gzip
-import math
-import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -24,6 +25,7 @@ STATE_DIR = Path("/var/lib/binance-altcoin-deploy/state")
 LAST_RUN = STATE_DIR / "last-run-id"
 PUBLIC_KEY = Path("/etc/binance-altcoin-deploy/release-ed25519.pub")
 TARGET = Path("/opt/binance-altcoin-research")
+BACKEND = TARGET / "backend"
 LOCK = Path("/run/lock/binance-altcoin-research-install.lock")
 SERVICE = "binance-altcoin-research.service"
 SCHEMA = "altcoin-research-release-v1"
@@ -76,7 +78,7 @@ def regular_file(path: Path, maximum: int) -> bytes:
             chunks.append(chunk)
         data = b"".join(chunks)
         after = os.fstat(fd)
-        if len(data) != info.st_size or (after.st_dev, after.st_ino, after.st_uid, after.st_gid, after.st_nlink) != (info.st_dev, info.st_ino, info.st_uid, info.st_gid, info.st_nlink):
+        if len(data) != info.st_size or (after.st_dev, after.st_ino, after.st_uid, after.st_gid, after.st_nlink, stat.S_IMODE(after.st_mode)) != (info.st_dev, info.st_ino, info.st_uid, info.st_gid, info.st_nlink, 0o600):
             fail("bundle file changed while reading")
         return data
     finally:
@@ -159,22 +161,17 @@ def verify_bundle() -> tuple[dict, dict[str, bytes]]:
     return manifest, extracted
 
 
-def ensure_target_parent(relative: str, service_gid: int) -> None:
-    parent = TARGET
-    for component in Path(relative).parts[:-1]:
-        parent = parent / component
-        if parent.exists() or parent.is_symlink():
-            info = os.lstat(parent)
-            if not stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
-                fail("target parent directory is unsafe")
-            if info.st_gid != service_gid and (info.st_mode & 0o005) != 0o005:
-                fail("service account cannot traverse target parent")
-            if info.st_gid == service_gid and (info.st_mode & 0o050) != 0o050:
-                fail("service account cannot traverse target parent")
-        else:
-            parent.mkdir(mode=0o750)
-            os.chown(parent, 0, service_gid)
-            os.chmod(parent, 0o750)
+def exchange_directories(first: Path, second: Path) -> None:
+    libc = ctypes.CDLL(None, use_errno=True)
+    function = getattr(libc, "renameat2", None)
+    if function is None:
+        fail("atomic directory exchange is unavailable")
+    function.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+    function.restype = ctypes.c_int
+    result = function(-100, os.fsencode(first), -100, os.fsencode(second), 2)
+    if result != 0:
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error))
 
 
 def valid_snapshot(snapshot: Path, activated_at: float) -> bool:
@@ -203,15 +200,21 @@ def valid_snapshot(snapshot: Path, activated_at: float) -> bool:
     return True
 
 
+def interrupt(_signum, _frame):
+    raise InterruptedError("deployment interrupted")
+
+
 def main() -> int:
     if os.geteuid() != 0 or len(sys.argv) != 1:
         fail("installer must run as root without arguments")
-    if TARGET.is_symlink() or not TARGET.is_dir():
-        fail("application target must already exist as a real directory")
+    signal.signal(signal.SIGTERM, interrupt)
+    signal.signal(signal.SIGINT, interrupt)
+    if TARGET.is_symlink() or not TARGET.is_dir() or BACKEND.is_symlink() or not BACKEND.is_dir():
+        fail("application or backend target must already exist as real directories")
     target_info = os.lstat(TARGET)
-    if target_info.st_uid != 0 or target_info.st_mode & 0o022:
+    backend_info = os.lstat(BACKEND)
+    if target_info.st_uid != 0 or target_info.st_mode & 0o022 or backend_info.st_uid != 0 or backend_info.st_mode & 0o022:
         fail("application target ownership or permissions are unsafe")
-    subprocess.run(["/usr/sbin/runuser", "-u", "binance-altcoin-research", "--", "test", "-x", str(TARGET)], check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if STATE_DIR.is_symlink() or not STATE_DIR.is_dir() or os.lstat(STATE_DIR).st_uid != 0 or stat.S_IMODE(os.lstat(STATE_DIR).st_mode) != 0o700:
         fail("deployment state directory is unsafe")
     state_info = os.lstat(LAST_RUN)
@@ -223,45 +226,52 @@ def main() -> int:
         fail("deployment replay state is invalid")
     os.umask(0o077)
     lock_fd = os.open(LOCK, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
-    backup: dict[str, bytes | None] = {}
-    changed: list[str] = []
-    service_group = grp.getgrnam("binance-altcoin-research")
+    swapped = False
+    stopped = False
+    stage_context = None
+    stage_backend = None
     try:
         manifest, files = verify_bundle()
         if manifest["workflow_run_id"] <= previous_run:
             fail("release replay or rollback rejected")
-        with tempfile.TemporaryDirectory(prefix=".altcoin-release-", dir=TARGET) as stage_name:
-            stage = Path(stage_name)
-            for relative, data in files.items():
-                path = stage / relative
-                path.parent.mkdir(parents=True, exist_ok=True, mode=0o755)
-                path.write_bytes(data)
-                path.chmod(0o644)
-            subprocess.run(["/usr/bin/python3", "-m", "compileall", "-q", str(stage / "backend")],
-                           check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            for relative in sorted(files):
-                ensure_target_parent(relative, service_group.gr_gid)
-                destination = TARGET / relative
-                if destination.is_symlink():
-                    fail("target contains symlink")
-                if destination.exists():
-                    info = os.lstat(destination)
-                    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != 0 or info.st_mode & 0o022:
-                        fail("target file type or ownership is unsafe")
-                    backup[relative] = destination.read_bytes()
-                else:
-                    backup[relative] = None
-                temporary = destination.with_name(destination.name + ".new")
-                if temporary.exists() or temporary.is_symlink():
-                    fail("stale target temporary file exists")
-                shutil.copyfile(stage / relative, temporary, follow_symlinks=False)
-                os.chown(temporary, 0, service_group.gr_gid)
-                os.chmod(temporary, 0o644)
-                os.replace(temporary, destination)
-                changed.append(relative)
+        service_group = grp.getgrnam("binance-altcoin-research")
+        subprocess.run(["/usr/sbin/runuser", "-u", "binance-altcoin-research", "--", "test", "-x", str(TARGET)],
+                       check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(["/usr/sbin/runuser", "-u", "binance-altcoin-research", "--", "test", "-x", str(BACKEND)],
+                       check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if subprocess.run(["/usr/bin/systemctl", "is-active", "--quiet", SERVICE]).returncode != 0:
+            fail("research service must already be active before deployment")
+        stage_context = tempfile.TemporaryDirectory(prefix=".altcoin-stage-", dir=TARGET)
+        stage_backend = Path(stage_context.name) / "backend"
+        stage_backend.mkdir(mode=0o750)
+        os.chown(stage_backend, 0, service_group.gr_gid)
+        for relative, data in files.items():
+            relative_path = Path(relative).relative_to("backend")
+            destination = stage_backend / relative_path
+            parent = stage_backend
+            for component in relative_path.parts[:-1]:
+                parent = parent / component
+                if not parent.exists():
+                    parent.mkdir(mode=0o750)
+                    os.chown(parent, 0, service_group.gr_gid)
+                    os.chmod(parent, 0o750)
+            compile(data.decode("utf-8"), relative, "exec")
+            fd = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+            with os.fdopen(fd, "wb") as output:
+                output.write(data)
+                output.flush()
+                os.fsync(output.fileno())
+            os.chown(destination, 0, service_group.gr_gid)
+            os.chmod(destination, 0o644)
+        subprocess.run(["/usr/bin/systemctl", "stop", SERVICE], check=True,
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45)
+        stopped = True
+        exchange_directories(BACKEND, stage_backend)
+        swapped = True
         activated_at = time.time()
         subprocess.run(["/usr/bin/systemctl", "restart", SERVICE], check=True,
                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45)
+        stopped = False
         subprocess.run(["/usr/bin/systemctl", "is-active", "--quiet", SERVICE], check=True, timeout=10)
         snapshot = Path("/var/www/paperharbor/research/altcoin-research.json")
         deadline = time.monotonic() + 90
@@ -278,24 +288,20 @@ def main() -> int:
         state_tmp.write_text(str(manifest["workflow_run_id"]) + "\n", encoding="ascii")
         os.chmod(state_tmp, 0o600)
         os.replace(state_tmp, LAST_RUN)
+        swapped = False
         print("ALTCOIN_RESEARCH_DEPLOY_OK")
         return 0
     except Exception:
-        for relative in reversed(changed):
-            destination = TARGET / relative
-            old = backup.get(relative)
-            if old is None:
-                destination.unlink(missing_ok=True)
-            else:
-                temporary = destination.with_name(destination.name + ".rollback")
-                temporary.write_bytes(old)
-                temporary.chmod(0o644)
-                os.replace(temporary, destination)
-        if changed:
+        if swapped and stage_backend is not None:
+            exchange_directories(BACKEND, stage_backend)
+            swapped = False
+        if stopped or stage_backend is not None:
             subprocess.run(["/usr/bin/systemctl", "restart", SERVICE], stdin=subprocess.DEVNULL,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45)
         raise
     finally:
+        if stage_context is not None:
+            stage_context.cleanup()
         os.close(lock_fd)
         LOCK.unlink(missing_ok=True)
 
