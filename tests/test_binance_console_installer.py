@@ -15,6 +15,7 @@ import deploy.binance_console_installer as installer
 
 from deploy.binance_console_installer import (
     InstallError,
+    _activate_release,
     _bundle_parts,
     _extract_artifact,
     _safe_member_name,
@@ -97,6 +98,39 @@ class ConsoleInstallerTests(unittest.TestCase):
             _extract_artifact(artifact, destination, manifest)
             self.assertEqual((destination / "index.html").read_bytes(), b"hello")
             self.assertEqual((destination / "assets/app.js").read_bytes(), b"12345")
+
+    def test_atomic_activation_switches_current_symlink(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            releases = root / "releases"
+            releases.mkdir()
+            old = releases / "old"
+            new = releases / "new"
+            old.mkdir()
+            new.mkdir()
+            current = root / "current"
+            current.symlink_to("releases/old")
+            _activate_release(root, releases, current, new, "new", "releases/old")
+            self.assertEqual(current.resolve(), new.resolve())
+            self.assertEqual(os.readlink(current), "releases/new")
+
+    def test_atomic_activation_restores_previous_release_on_verification_failure(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            releases = root / "releases"
+            releases.mkdir()
+            old = releases / "old"
+            new = releases / "new"
+            old.mkdir()
+            new.mkdir()
+            current = root / "current"
+            current.symlink_to("releases/old")
+            with patch("deploy.binance_console_installer._current_matches", return_value=False):
+                with self.assertRaises(InstallError):
+                    _activate_release(root, releases, current, new, "new", "releases/old")
+            self.assertTrue(current.is_symlink())
+            self.assertEqual(os.readlink(current), "releases/old")
+            self.assertEqual(current.resolve(), old.resolve())
 
     def test_extract_rejects_missing_index(self):
         artifact = make_tar([("assets/app.js", b"hello", "file")], "w:gz")
