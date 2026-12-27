@@ -40,8 +40,13 @@ class DispatcherTests(unittest.TestCase):
     def test_caddy_info_uses_only_fixed_read_commands(self):
         from scripts.vps_admin_dispatcher import caddy_info
         with patch("scripts.vps_admin_dispatcher._run", side_effect=[
-            "v2.8.4\n",
-            "Id=caddy.service\nActiveState=active\nUser=caddy\nGroup=caddy\n",
+            "v2.8.4
+",
+            "Id=caddy.service
+ActiveState=active
+User=caddy
+Group=caddy
+",
         ]) as run:
             result = json.loads(caddy_info())
         self.assertEqual(result["version"], "v2.8.4")
@@ -58,7 +63,9 @@ class DispatcherTests(unittest.TestCase):
 
     def test_backend_info_reads_only_fixed_unit_metadata_and_path_metadata(self):
         from scripts.vps_admin_dispatcher import backend_info
-        unit = "Id=binance-paper-api.service\nActiveState=active\n"
+        unit = "Id=binance-paper-api.service
+ActiveState=active
+"
         paths = json.dumps({"paths": []})
         with patch("scripts.vps_admin_dispatcher._run", return_value=unit) as run, patch(
             "scripts.vps_admin_dispatcher.path_metadata", return_value=paths
@@ -96,7 +103,9 @@ class DispatcherTests(unittest.TestCase):
             "path-metadata; id",
             "path-metadata /etc/passwd",
             "caddy-info; id",
-            "caddy-info --help",\n            "backend-info; id",\n            "backend-info --help",
+            "caddy-info --help",
+            "backend-info; id",
+            "backend-info --help",
         ):
             with self.subTest(command=command), self.assertRaises(ValueError):
                 dispatch(command)
