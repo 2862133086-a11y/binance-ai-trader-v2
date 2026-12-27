@@ -55,6 +55,20 @@ def _runtime_error_status(error_code, active_strategy):
 
 
 
+def _build_uvicorn_config(application, *, host, port, log_level):
+    """Build the single-worker API server with only the local reverse proxy trusted."""
+    return uvicorn.Config(
+        application,
+        host=host,
+        port=port,
+        workers=1,
+        reload=False,
+        proxy_headers=True,
+        forwarded_allow_ips="127.0.0.1",
+        log_level=log_level,
+    )
+
+
 def main():
     install_secret_redaction()
     try:
@@ -231,14 +245,10 @@ def main():
             api_port = int(os.getenv("API_PORT", "8000"))
         except (TypeError, ValueError):
             raise SystemExit("API端口配置无效") from None
-        server = uvicorn.Server(uvicorn.Config(
+        server = uvicorn.Server(_build_uvicorn_config(
             application,
             host=os.getenv("API_HOST", "127.0.0.1"),
             port=api_port,
-            workers=1,
-            reload=False,
-            proxy_headers=True,
-            forwarded_allow_ips="127.0.0.1",
             log_level=os.getenv("API_LOG_LEVEL", "info"),
         ))
         runtime_thread.start()
