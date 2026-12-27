@@ -522,7 +522,7 @@ function Dashboard({ onLogout }) {
                   <div><span>实际分析结果数</span><strong>{altcoinSnapshot.results.length}</strong></div>
                   <div><span>研究预警</span><strong>{altcoinSnapshot.alert_count ?? 0}</strong></div>
                 </div>
-                <p className="hint">最近扫描：{altcoinSnapshot.scanned_at || "—"} · 错误数量：{altcoinSnapshot.error_count ?? 0} · 数据状态：有效 · 自动刷新间隔10秒</p>
+                <p className="hint">最近扫描：{altcoinSnapshot.scanned_at || "—"} · 错误数量：{altcoinSnapshot.error_count ?? 0} · 数据状态：有效 · 自动刷新间隔30秒</p>
                 <div className="table-wrap">
                   <table>
                     <thead><tr><th>交易对</th><th>阶段</th><th>异动评分</th><th>预警</th><th>涨跌幅</th><th>最新价格</th></tr></thead>
