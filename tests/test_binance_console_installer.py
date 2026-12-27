@@ -76,6 +76,7 @@ class ConsoleInstallerTests(unittest.TestCase):
         manifest = {
             "commit_sha": "a" * 40,
             "run_id": 123,
+            "build_timestamp": "2026-12-27T13:00:00Z",
             "artifact_sha256": hashlib.sha256(artifact).hexdigest(),
             "file_count": 1,
             "total_bytes": 10,
@@ -132,6 +133,7 @@ class ConsoleInstallerTests(unittest.TestCase):
             manifest_bytes, signature, artifact = _bundle_parts(bundle_path.read_bytes())
             manifest = _validate_manifest(manifest_bytes, artifact)
             self.assertEqual(manifest["run_id"], 456)
+            self.assertRegex(manifest["build_timestamp"], r"^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$")
             real_lstat = os.lstat
             def fake_lstat(path, *args, **kwargs):
                 if Path(path) == public_key:
