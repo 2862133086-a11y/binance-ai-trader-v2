@@ -17,7 +17,7 @@ This document is a design only. It does not grant VPS permissions, install softw
 
 ## ChatGPT-to-Actions trigger
 
-Use a dedicated deployment-control GitHub issue (not arbitrary repository issues or pull requests) as the narrow request channel.
+Use the dedicated deployment-control issue #189 (https://github.com/2862133086-a11y/binance-ai-trader-v2/issues/189), not arbitrary repository issues or pull requests, as the narrow request channel. The issue currently has no listening workflow; comments on it do not deploy anything yet.
 
 1. ChatGPT posts a strictly formatted command comment to that one fixed issue, using the connected GitHub account.
 2. A workflow listening to `issue_comment: created` accepts a command only when all conditions match:
