@@ -133,7 +133,7 @@ class ConsoleInstallerTests(unittest.TestCase):
             manifest_bytes, signature, artifact = _bundle_parts(bundle_path.read_bytes())
             manifest = _validate_manifest(manifest_bytes, artifact)
             self.assertEqual(manifest["run_id"], 456)
-            self.assertRegex(manifest["build_timestamp"], r"^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$")
+            self.assertRegex(manifest["build_timestamp"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
             real_lstat = os.lstat
             def fake_lstat(path, *args, **kwargs):
                 if Path(path) == public_key:
