@@ -8,6 +8,26 @@ Design preparation only. This document does not install anything on a VPS, creat
 
 The channel deploys only the read-only altcoin research application to `/opt/binance-altcoin-research` and may restart only `binance-altcoin-research.service` after a verified successful installation. It must not modify the main backend, console, Caddy, databases, credentials, trading configuration, or any other service.
 
+The first reviewed source allowlist for the current monitor dependency graph is deliberately narrow:
+
+- `backend/strategy/altcoin_monitor.py`
+- `backend/strategy/altcoin_public_snapshot.py`
+- `backend/strategy/altcoin_scanner.py`
+- `backend/strategy/altcoin_anomaly.py`
+- `backend/security/redaction.py`
+- `backend/security/__init__.py`
+- `backend/market_data/binance_futures.py`
+- `backend/market_data/kline_provider.py`
+- `backend/market_data/kline_integrity_checker.py`
+- `backend/market_data/market_data_cache.py`
+- `backend/market_data/data_validator.py`
+- `backend/market_data/http_client.py`
+- `backend/market_data/__init__.py`
+
+The service currently uses Python standard-library modules for this dependency path; the deployment must not install packages or run `pip` on the VPS. This list must be revalidated against imports at the exact release commit and must fail closed if a required import is outside the allowlist. Do not bundle the entire `backend/` tree.
+
+The scanner's leverage context is obtained from public futures open-interest and funding-rate endpoints; the deployment must not add authenticated endpoints or credentials. This source review does not itself prove runtime network policy or live host state.
+
 The application continues to publish its existing public snapshot at:
 
 - `/var/www/paperharbor/research/altcoin-research.json`
