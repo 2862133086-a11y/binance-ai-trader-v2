@@ -66,7 +66,8 @@ def _safe_name(name: str) -> str:
 
 
 def _read_tar_members(
-    data: bytes, *, compressed: bool, allowed_count: int, allow_directories: bool = True
+    data: bytes, *, compressed: bool, allowed_count: int, allow_directories: bool = True,
+    max_file_bytes: int = MAX_FILE_BYTES,
 ):
     # Bound decompression while it happens, not after tarfile has consumed a
     # potentially enormous gzip stream.
@@ -107,7 +108,7 @@ def _read_tar_members(
                 continue
             if not member.isreg() or member.issparse():
                 raise BundleError("non-regular archive member")
-            if member.size < 0 or member.size > MAX_FILE_BYTES:
+            if member.size < 0 or member.size > max_file_bytes:
                 raise BundleError("file size limit exceeded")
             total += member.size
             if total > MAX_TOTAL_BYTES:
@@ -134,7 +135,10 @@ def verify_bundle(bundle: bytes, public_key: bytes) -> VerifiedBundle:
     """Verify a bounded bundle using a raw 32-byte Ed25519 public key."""
     if not isinstance(bundle, bytes) or not bundle or len(bundle) > MAX_BUNDLE:
         raise BundleError("bundle size invalid")
-    envelope = _read_tar_members(bundle, compressed=False, allowed_count=3, allow_directories=False)
+    envelope = _read_tar_members(
+        bundle, compressed=False, allowed_count=3, allow_directories=False,
+        max_file_bytes=MAX_ARTIFACT,
+    )
     if set(envelope) != ENVELOPE:
         raise BundleError("unexpected bundle envelope")
     manifest_bytes = envelope["manifest.json"]
