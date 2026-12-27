@@ -41,6 +41,16 @@ def _module_file(module_parts):
     return None
 
 
+def _add_with_package_initializers(found, candidate):
+    found.add(candidate)
+    parent = Path(candidate).parent
+    while parent != Path("."):
+        initializer = (parent / "__init__.py").as_posix()
+        if (ROOT / initializer).is_file():
+            found.add(initializer)
+        parent = parent.parent
+
+
 def _local_imports(source_path):
     source = (ROOT / source_path).read_text(encoding="utf-8")
     tree = ast.parse(source, filename=source_path)
@@ -56,7 +66,7 @@ def _local_imports(source_path):
             for alias in node.names:
                 candidate = _module_file(alias.name.split("."))
                 if candidate:
-                    found.add(candidate)
+                    _add_with_package_initializers(found, candidate)
         elif isinstance(node, ast.ImportFrom):
             if node.level:
                 keep = max(0, len(package_parts) - node.level + 1)
@@ -68,17 +78,17 @@ def _local_imports(source_path):
 
             candidate = _module_file(base)
             if candidate:
-                found.add(candidate)
+                _add_with_package_initializers(found, candidate)
                 if candidate.endswith("/__init__.py"):
                     for alias in node.names:
                         child = _module_file(base + alias.name.split("."))
                         if child:
-                            found.add(child)
+                            _add_with_package_initializers(found, child)
             elif node.module is None:
                 for alias in node.names:
                     child = _module_file(base + alias.name.split("."))
                     if child:
-                        found.add(child)
+                        _add_with_package_initializers(found, child)
     return found
 
 
