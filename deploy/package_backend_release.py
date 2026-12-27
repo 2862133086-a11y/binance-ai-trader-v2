@@ -143,18 +143,7 @@ def build_bundle(root: Path, output: Path, commit: str, run_id: int, signing_key
 
     artifact_buffer = io.BytesIO()
     with gzip.GzipFile(fileobj=artifact_buffer, mode="wb", mtime=0) as compressed:
-        with tarfile.open(fileobj=compressed, mode="w", format=tarfile.USTAR_FORMAT) as archive:
-            directories = sorted({
-                str(PurePosixPath(name).parent)
-                for name, _, _ in entries
-                if str(PurePosixPath(name).parent) != "."
-            })
-            for name in directories:
-                info = tarfile.TarInfo(name + "/")
-                info.type = tarfile.DIRTYPE
-                info.mode = 0o755
-                info.uid = info.gid = info.mtime = 0
-                archive.addfile(info)
+        with tarfile.open(fileobj=compressed, mode="w", format=tarfile.PAX_FORMAT) as archive:
             for name, _, data in entries:
                 info = tarfile.TarInfo(name)
                 info.size = len(data)
