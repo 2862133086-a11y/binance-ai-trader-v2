@@ -221,6 +221,37 @@ def _extract_artifact(artifact: bytes, destination: Path, manifest: dict) -> Non
         raise InstallError("artifact manifest counts do not match extracted files")
 
 
+def _current_matches(current: Path, releases: Path, target: Path) -> bool:
+    resolved = current.resolve(strict=True)
+    return resolved.is_relative_to(releases.resolve(strict=True)) and resolved == target.resolve(strict=True)
+
+
+def _restore_current(root: Path, current: Path, old_target: str | None) -> None:
+    if old_target is None:
+        current.unlink(missing_ok=True)
+        return
+    rollback_link = root / f".rollback-{os.getpid()}-{time.time_ns()}"
+    try:
+        os.symlink(old_target, rollback_link)
+        os.replace(rollback_link, current)
+    finally:
+        rollback_link.unlink(missing_ok=True)
+
+
+def _activate_release(root: Path, releases: Path, current: Path, target: Path, release_id: str, old_target: str | None) -> None:
+    temp_link = root / f".current-{os.getpid()}-{time.time_ns()}"
+    try:
+        os.symlink(f"releases/{release_id}", temp_link)
+        os.replace(temp_link, current)
+        if not _current_matches(current, releases, target):
+            raise InstallError("active release pointer verification failed")
+    except Exception:
+        _restore_current(root, current, old_target)
+        raise
+    finally:
+        temp_link.unlink(missing_ok=True)
+
+
 def install() -> str:
     if os.geteuid() != 0:
         raise InstallError("installer must run as root")
@@ -274,13 +305,8 @@ def install() -> str:
         os.rename(temp_release, target)
         temp_release = None
         release_created = True
-        temp_link = ROOT / f".current-{os.getpid()}"
-        os.symlink(f"releases/{release_id}", temp_link)
-        os.replace(temp_link, CURRENT)
+        _activate_release(ROOT, RELEASES, CURRENT, target, release_id, old_target)
         activated = True
-        check = CURRENT.resolve(strict=True)
-        if not check.is_relative_to(RELEASES.resolve(strict=True)) or check != target.resolve(strict=True):
-            raise InstallError("active release pointer verification failed")
         return release_id
     except Exception:
         if activated:
