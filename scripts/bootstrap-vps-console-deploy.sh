@@ -114,9 +114,10 @@ install -o root -g root -m 0755 "$RECEIVER_SOURCE" "$RECEIVER_DEST"
 created_receiver=1
 install -o root -g root -m 0755 "$INSTALLER_SOURCE" "$INSTALLER_DEST"
 created_installer=1
-printf '%s\n' '#!/bin/sh' 'exec /usr/bin/python3 -I -S /usr/local/libexec/binance_console_installer.py' > /run/binance-console-install-wrapper
-install -o root -g root -m 0755 /run/binance-console-install-wrapper "$WRAPPER"
-rm -f /run/binance-console-install-wrapper
+wrapper_tmp="$(mktemp /run/binance-console-install-wrapper.XXXXXX)"
+printf '%s\n' '#!/bin/sh' 'exec /usr/bin/python3 -I -S /usr/local/libexec/binance_console_installer.py' > "$wrapper_tmp"
+install -o root -g root -m 0755 "$wrapper_tmp" "$WRAPPER"
+rm -f "$wrapper_tmp"
 created_wrapper=1
 
 install -d -o root -g caddy -m 0750 "$ROOT"
@@ -134,7 +135,7 @@ created_signing_dir=1
 install -o root -g root -m 0644 "$SIGNING_PUBLIC_KEY" "$SIGNING_PUB"
 
 sudoers_tmp="$(mktemp /run/vps-deploy-sudoers.XXXXXX)"
-printf '%s ALL=(root) NOPASSWD: %s\n' "$ACCOUNT" "$WRAPPER" > "$sudoers_tmp"
+printf '%s ALL=(root) NOPASSWD: %s ""\n' "$ACCOUNT" "$WRAPPER" > "$sudoers_tmp"
 chmod 0440 "$sudoers_tmp"
 visudo -cf "$sudoers_tmp" >/dev/null
 install -o root -g root -m 0440 "$sudoers_tmp" "$SUDOERS"
