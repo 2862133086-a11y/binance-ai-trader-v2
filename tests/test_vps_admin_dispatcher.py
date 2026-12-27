@@ -69,6 +69,64 @@ class DispatcherTests(unittest.TestCase):
         self.assertEqual(run.call_args.args[0][-1], "binance-paper-api.service")
         self.assertIn("never read", result["note"])
 
+
+    def test_exact_backend_runtime_security_operation(self):
+        payload = json.dumps({"operation": "backend-runtime-security", "loopback_only": True})
+        with patch("scripts.vps_admin_dispatcher.backend_runtime_security", return_value=payload):
+            operation, output = dispatch("backend-runtime-security")
+        self.assertEqual(operation, "backend-runtime-security")
+        self.assertTrue(json.loads(output)["loopback_only"])
+
+    def test_backend_runtime_security_uses_fixed_probe_and_reports_status_only(self):
+        from scripts.vps_admin_dispatcher import backend_runtime_security
+        class FakeResponse:
+            def __init__(self, status):
+                self.status = status
+            def read(self, amount=0):
+                return b""
+        class FakeConnection:
+            statuses = [200, 415, 403]
+            requests = []
+            def __init__(self, host, port, timeout):
+                self.requests.append((host, port, timeout))
+            def request(self, method, path, body=None, headers=None):
+                self.requests.append((method, path, body, headers))
+            def getresponse(self):
+                return FakeResponse(self.statuses.pop(0))
+            def close(self):
+                pass
+        with patch("scripts.vps_admin_dispatcher._run", return_value="LISTEN 0 128 127.0.0.1:8000 0.0.0.0:*\\n"), patch(
+            "scripts.vps_admin_dispatcher.http.client.HTTPConnection", FakeConnection
+        ):
+            result = json.loads(backend_runtime_security())
+        self.assertTrue(result["loopback_only"])
+        self.assertEqual(result["healthz_status"], 200)
+        self.assertEqual(result["csrf_valid_origin_wrong_content_type_status"], 415)
+        self.assertEqual(result["csrf_invalid_origin_status"], 403)
+        self.assertEqual(len(FakeConnection.requests), 6)
+        self.assertNotIn("body", result)
+
+    def test_backend_runtime_security_flags_wildcard_listener(self):
+        from scripts.vps_admin_dispatcher import backend_runtime_security
+        class FakeResponse:
+            status = 404
+            def read(self, amount=0):
+                return b""
+        class FakeConnection:
+            def __init__(self, *args, **kwargs):
+                pass
+            def request(self, *args, **kwargs):
+                pass
+            def getresponse(self):
+                return FakeResponse()
+            def close(self):
+                pass
+        with patch("scripts.vps_admin_dispatcher._run", return_value="LISTEN 0 128 0.0.0.0:8000 0.0.0.0:*\\n"), patch(
+            "scripts.vps_admin_dispatcher.http.client.HTTPConnection", FakeConnection
+        ):
+            result = json.loads(backend_runtime_security())
+        self.assertFalse(result["loopback_only"])
+
     def test_path_metadata_uses_lstat_and_reports_only_metadata(self):
         fake = SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_uid=0, st_gid=0)
         with patch("scripts.vps_admin_dispatcher.os.lstat", return_value=fake) as lstat:
@@ -98,7 +156,7 @@ class DispatcherTests(unittest.TestCase):
             "caddy-info; id",
             "caddy-info --help",
             "backend-info; id",
-            "backend-info --help",
+            "backend-info --help",\n            "backend-runtime-security; id",\n            "backend-runtime-security --help",
         ):
             with self.subTest(command=command), self.assertRaises(ValueError):
                 dispatch(command)
