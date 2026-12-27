@@ -2,7 +2,7 @@ import json
 import unittest
 from unittest.mock import patch
 
-from scripts.vps_admin_dispatcher import dispatch, journal_tail
+from scripts.vps_admin_dispatcher import _redact, dispatch, journal_tail
 
 
 class DispatcherTests(unittest.TestCase):
@@ -31,6 +31,19 @@ class DispatcherTests(unittest.TestCase):
     def test_journal_argument_cannot_inject_extra_tokens(self):
         with self.assertRaises(ValueError):
             dispatch("journal-tail:binance-paper-api.service --no-pager")
+
+    def test_redacts_common_secret_formats(self):
+        value = "Bearer abc.def api_key=xyz token:secret authorization: Basic abc"
+        redacted = _redact(value)
+        self.assertNotIn("abc.def", redacted)
+        self.assertNotIn("xyz", redacted)
+        self.assertNotIn("secret", redacted)
+        self.assertIn("[REDACTED]", redacted)
+
+    def test_truncates_large_output(self):
+        result = _redact("x" * 9000)
+        self.assertLessEqual(len(result), 8020)
+        self.assertIn("[OUTPUT TRUNCATED]", result)
 
 
 if __name__ == "__main__":
