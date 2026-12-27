@@ -117,3 +117,12 @@ def test_runtime_result_removes_internal_exception_strings_from_status():
     assert result["background_error_code"] == "RuntimeError"
     assert result["runtime_error_code"] == "RuntimeError"
     assert result["cycles"] == 4
+
+def test_uvicorn_trusts_only_local_reverse_proxy():
+    config = server._build_uvicorn_config(
+        object(), host="127.0.0.1", port=8000, log_level="info"
+    )
+    assert config.proxy_headers is True
+    assert config.forwarded_allow_ips == "127.0.0.1"
+    assert config.workers == 1
+    assert config.reload is False
