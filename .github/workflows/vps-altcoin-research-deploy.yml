@@ -5,6 +5,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: vps-altcoin-research-deploy
@@ -22,6 +23,19 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+
+      - name: Require successful main-branch CI for this exact commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          gh api "/repos/$GITHUB_REPOSITORY/actions/workflows/trader.yml/runs?head_sha=$GITHUB_SHA&event=push&per_page=20" \
+            | jq -e '.workflow_runs | any(.status == "completed" and .conclusion == "success")' >/dev/null
+
+      - name: Run deployment boundary regression tests
+        run: |
+          python -m pip install --disable-pip-version-check pytest
+          python -m pytest -q tests/test_altcoin_research_deploy_allowlist.py tests/test_altcoin_research_deploy_implementation.py
 
       - name: Verify deployment source and build signed release
         env:

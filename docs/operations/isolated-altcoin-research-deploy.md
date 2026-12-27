@@ -2,7 +2,7 @@
 
 ## Status
 
-Design preparation only. This document does not install anything on a VPS, create credentials, change a service, or enable trading.
+Implementation is present in this branch and under CI validation. It does not install anything on a VPS, create credentials, change a live service, or enable trading until the separate one-time bootstrap and protected deployment workflow are deliberately run.
 
 ## Scope
 
@@ -63,7 +63,7 @@ The package builder and root installer independently enforce file count, compres
 
 The only application target is `/opt/binance-altcoin-research`. Before implementation, verify the live unit's actual `User`, `Group`, `WorkingDirectory`, `ExecStart`, and writable paths. Preserve its existing service account and state/public-output directories.
 
-Activation must be atomic and rollback-capable. The implementation must be compatible with systemd's configured working directory; do not replace that directory with a symlink unless the live unit and systemd path-resolution behavior have been explicitly tested. A safer compatible approach may be a staged tree plus an atomic, same-filesystem directory exchange or individually validated file replacement under an exclusive install lock, selected only after inspecting the live host.
+Activation stages the approved backend tree and uses Linux `renameat2(RENAME_EXCHANGE)` to atomically exchange `/opt/binance-altcoin-research/backend` without replacing the systemd working directory. The service is stopped only after signature, archive, manifest, source and compilation checks pass; only the exact research service is restarted. If activation or live snapshot validation fails, the directory exchange is reversed and only that service is restarted. The host must support `renameat2`; otherwise deployment fails closed.
 
 The installer must validate the candidate code and its required import/runtime checks before activation. After activation, restart only `binance-altcoin-research.service`, then verify it is active and that the public JSON is fresh, valid, and conforms to the expected schema. On failure, restore the previous application files and restart only that same service to recover the prior version.
 
@@ -84,11 +84,11 @@ The installer must validate the candidate code and its required import/runtime c
 
 ## Workflow and bootstrap gates
 
-The workflow must use protected `main`, a dedicated GitHub Environment such as `vps-altcoin-deploy`, strict SSH host-key checking, a dedicated SSH key, and an exact owner-authenticated deployment trigger. The job must verify the expected commit and bundle signature before transfer.
+The workflow `.github/workflows/vps-altcoin-research-deploy.yml` is manual-only (`workflow_dispatch`), restricted to this repository's `main`, requires a successful `trader.yml` push CI run for the exact commit, runs deployment-boundary regression tests, and uses protected Environment `vps-altcoin-deploy`, strict SSH host-key checking, a dedicated SSH key, and the exact forced command `deploy-altcoin-research`. Configure these Environment secrets after reviewing the bootstrap: `ALTCOIN_SIGNING_PRIVATE_KEY_B64`, `ALTCOIN_DEPLOY_SSH_PRIVATE_KEY`, `ALTCOIN_DEPLOY_KNOWN_HOSTS`, `ALTCOIN_DEPLOY_HOST`, and `ALTCOIN_DEPLOY_USER` (must equal `altcoin-deploy`).
 
-A one-time VPS bootstrap is a separate privileged operation. Before it is run, the exact bootstrap script, source checksums, account/key restrictions, directory ownership and modes, sudoers entry, public signing key, and rollback procedure must be reviewed. The bootstrap must refuse to overwrite any pre-existing target and must not edit `sshd_config`, global sudoers, existing users/keys, Caddy, unrelated systemd units, or application state.
+A one-time VPS bootstrap is a separate privileged operation. `scripts/bootstrap-vps-altcoin-research-deploy.sh` accepts only the Ed25519 release public key and dedicated SSH public key, verifies the receiver and installer Git blob IDs, requires the existing target/backend directories and service account to have safe ownership/access, and refuses pre-existing dedicated identities or paths. It creates one dedicated locked account, one forced-command authorized key, one root-owned public signing key, one 0700 incoming/state area, and one exact no-argument sudoers drop-in. It does not edit `sshd_config`, global sudoers, systemd units or Caddy. Before it is run, the exact script, source pins, account/key restrictions, directory ownership and modes, sudoers entry, public signing key, and rollback procedure must be reviewed. The bootstrap must refuse to overwrite any pre-existing target and must not edit `sshd_config`, global sudoers, existing users/keys, Caddy, unrelated systemd units, or application state.
 
-No bootstrap or VPS write is authorized merely by this design document. The already granted approval covers only this dedicated channel's stated scope; any newly discovered host changes outside that scope require separate approval.
+No bootstrap or VPS write has been performed by this PR. The already granted approval covers only this dedicated channel's stated scope; any newly discovered host changes outside that scope requires separate approval. A successful CI run and merged PR are prerequisites, not proof of VPS installation.
 
 ## End-to-end acceptance
 
