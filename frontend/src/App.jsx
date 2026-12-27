@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { translateStatus } from "./i18n/zh-CN.js";
 
-const API_BASE = import.meta.env.VITE_API_BASE_URL || "";
+const API_BASE = import.meta.env.PROD
+  ? import.meta.env.BASE_URL.replace(/\/$/, "")
+  : "";
 
 async function request(path, options = {}) {
   const apiUrl = new URL(`${API_BASE}${path}`, window.location.origin);

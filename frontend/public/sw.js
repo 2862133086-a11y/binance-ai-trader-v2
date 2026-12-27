@@ -1,5 +1,13 @@
-const CACHE_NAME = "binance-paper-shell-v2";
-const SHELL_URLS = ["/", "/manifest.webmanifest", "/icon.svg"];
+const BASE_PATH = new URL(self.registration.scope).pathname;
+const CACHE_NAME = "binance-console-shell-v1";
+const SHELL_URLS = [
+  BASE_PATH,
+  `${BASE_PATH}manifest.webmanifest`,
+  `${BASE_PATH}icon.svg`,
+];
+const API_PATH = `${BASE_PATH}api`;
+const HEALTH_PATH = `${BASE_PATH}healthz`;
+const ASSETS_PATH = `${BASE_PATH}assets/`;
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -11,7 +19,7 @@ self.addEventListener("install", (event) => {
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches.keys().then((keys) => Promise.all(
-      keys.filter((key) => key.startsWith("binance-paper-shell-") && key !== CACHE_NAME)
+      keys.filter((key) => key.startsWith("binance-console-shell-") && key !== CACHE_NAME)
         .map((key) => caches.delete(key))
     ))
   );
@@ -21,9 +29,9 @@ self.addEventListener("activate", (event) => {
 function isSensitiveRequest(request, url) {
   return request.method !== "GET"
     || url.origin !== self.location.origin
-    || url.pathname === "/healthz"
-    || url.pathname === "/api"
-    || url.pathname.startsWith("/api/")
+    || url.pathname === HEALTH_PATH
+    || url.pathname === API_PATH
+    || url.pathname.startsWith(`${API_PATH}/`)
     || request.headers.has("authorization")
     || request.headers.has("cookie");
 }
@@ -52,18 +60,18 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (isSensitiveRequest(request, url)) return;
 
-  if (request.mode === "navigate") {
+  if (request.mode === "navigate" && url.pathname.startsWith(BASE_PATH)) {
     event.respondWith(
       fetch(request).catch(async () => {
         const cache = await caches.open(CACHE_NAME);
-        return (await cache.match("/")) || Response.error();
+        return (await cache.match(BASE_PATH)) || Response.error();
       })
     );
     return;
   }
 
   if (
-    url.pathname.startsWith("/assets/")
+    url.pathname.startsWith(ASSETS_PATH)
     && ["script", "style", "image", "font"].includes(request.destination)
   ) {
     event.respondWith(cacheStaticResponse(request));
