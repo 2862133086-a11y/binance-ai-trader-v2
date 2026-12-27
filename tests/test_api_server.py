@@ -1,4 +1,4 @@
-"""API启动失败时的运行线程和数据库资源清理测试。"""
+""""API启动失败时的运行线程和数据库资源清理测试。"""
 import threading
 from types import SimpleNamespace
 
@@ -42,8 +42,10 @@ def test_invalid_server_config_does_not_start_runtime_and_closes_store(tmp_path,
             state["store_closed"] = True
 
     monkeypatch.setattr(server, "install_secret_redaction", lambda: None)
+    monkeypatch.setattr(server, "AuthManager", lambda *_args: object())
     monkeypatch.setattr(server.PaperRuntimeConfig, "from_env", staticmethod(lambda: SimpleNamespace(account_key="paper-test")))
     monkeypatch.setattr(server, "PaperTradingRuntime", Runtime)
+
     class Registry:
         def __init__(self, path, *, approver_keys):
             state["research_dependencies"]["registry"] = (path, approver_keys)
@@ -116,4 +118,11 @@ def test_runtime_result_removes_internal_exception_strings_from_status():
     assert result["runtime_error_code"] == "RuntimeError"
     assert result["cycles"] == 4
 
-
+def test_uvicorn_trusts_only_local_reverse_proxy():
+    config = server._build_uvicorn_config(
+        object(), host="127.0.0.1", port=8000, log_level="info"
+    )
+    assert config.proxy_headers is True
+    assert config.forwarded_allow_ips == "127.0.0.1"
+    assert config.workers == 1
+    assert config.reload is False

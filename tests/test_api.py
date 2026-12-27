@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from fastapi.testclient import TestClient
 
 from backend.api.app import create_app
+from tests.auth_helpers import make_auth_manager, make_authenticated_client
 
 
 class FakeService:
@@ -37,7 +38,7 @@ class FakeService:
 
 
 def test_dashboard_reads_work_without_api_keys():
-    client = TestClient(create_app(service=FakeService()))
+    client = make_authenticated_client(create_app(service=FakeService(), auth_manager=make_auth_manager()))
     assert client.get("/healthz").json() == {"status": "ok", "mode": "paper_only"}
     assert client.get("/api/v1/runtime/status").status_code == 200
     assert client.get("/api/v1/paper/account").status_code == 200
@@ -47,7 +48,7 @@ def test_dashboard_reads_work_without_api_keys():
 
 def test_paper_operator_controls_work_without_api_keys():
     service = FakeService()
-    client = TestClient(create_app(service=service))
+    client = make_authenticated_client(create_app(service=service, auth_manager=make_auth_manager()))
     pause = client.post("/api/v1/paper/pause", json={"reason": "test"})
     resume = client.post("/api/v1/paper/resume")
     close = client.post("/api/v1/paper/emergency-close", json={"reason": "test"})
@@ -59,7 +60,7 @@ def test_paper_operator_controls_work_without_api_keys():
 
 
 def test_missing_runtime_reports_unavailable_not_authentication_error():
-    client = TestClient(create_app())
+    client = make_authenticated_client(create_app(auth_manager=make_auth_manager()))
     response = client.get("/api/v1/paper/account")
     assert response.status_code == 503
     assert "PaperTradingService未连接" in response.json()["detail"]
@@ -72,7 +73,7 @@ def test_docs_are_disabled_and_untrusted_hosts_are_rejected():
 
 
 def test_rate_limit_blocks_excess_requests_but_keeps_liveness():
-    client = TestClient(create_app(service=FakeService(), rate_limit_requests_per_window=1, rate_limit_window_seconds=60))
+    client = make_authenticated_client(create_app(service=FakeService(), rate_limit_requests_per_window=2, rate_limit_window_seconds=60, auth_manager=make_auth_manager()))
     first = client.get("/api/v1/market-data/health")
     second = client.get("/api/v1/market-data/health")
     health = client.get("/healthz")

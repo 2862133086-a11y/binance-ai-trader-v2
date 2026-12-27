@@ -3,6 +3,7 @@ from types import SimpleNamespace
 import time
 
 from backend.api.app import create_app
+from tests.auth_helpers import make_auth_manager, make_authenticated_client
 
 
 class FakeEquityProvider:
@@ -20,7 +21,7 @@ class FakeEquityProvider:
 
 def test_equity_quotes_endpoint_is_available_without_api_key_and_returns_only_market_data():
     app = create_app(equity_market_data_provider=FakeEquityProvider())
-    client = TestClient(app)
+    client = make_authenticated_client(create_app(equity_market_data_provider=FakeEquityProvider(), auth_manager=make_auth_manager()))
     response = client.get("/api/v1/equities/quotes?symbols=SPY,QQQ")
     assert response.status_code == 200
     payload = response.json()
@@ -30,13 +31,13 @@ def test_equity_quotes_endpoint_is_available_without_api_key_and_returns_only_ma
 
 
 def test_equity_quotes_endpoint_fails_closed_without_provider():
-    client = TestClient(create_app())
+    client = make_authenticated_client(create_app(auth_manager=make_auth_manager()))
     response = client.get("/api/v1/equities/quotes")
     assert response.status_code == 503
 
 
 def test_equity_quotes_endpoint_rejects_duplicate_or_too_many_symbols():
-    client = TestClient(create_app(equity_market_data_provider=FakeEquityProvider()))
+    client = make_authenticated_client(create_app(equity_market_data_provider=FakeEquityProvider(), auth_manager=make_auth_manager()))
     assert client.get("/api/v1/equities/quotes?symbols=SPY,SPY").status_code == 422
     assert client.get(
         "/api/v1/equities/quotes?symbols=" + ",".join(["AAPL"] * 31),
@@ -68,9 +69,10 @@ def test_cross_market_context_uses_only_exactly_aligned_closed_bars():
         fetch_klines=lambda *args, **kwargs: crypto_rows,
     ))
     provider = FakeCrossMarketEquityProvider(equity_rows)
-    client = TestClient(create_app(
+    client = make_authenticated_client(create_app(
         service=service,
         equity_market_data_provider=provider,
+        auth_manager=make_auth_manager(),
     ))
     response = client.get(
         "/api/v1/market-data/cross-market-context?crypto_symbol=BTCUSDT&equity_symbol=SPY&interval=5m&limit=60",
@@ -84,8 +86,9 @@ def test_cross_market_context_uses_only_exactly_aligned_closed_bars():
 
 
 def test_cross_market_context_fails_closed_without_equity_provider():
-    client = TestClient(create_app(
+    client = make_authenticated_client(create_app(
         service=SimpleNamespace(kline_provider=SimpleNamespace()),
+        auth_manager=make_auth_manager(),
     ))
     response = client.get(
         "/api/v1/market-data/cross-market-context",
