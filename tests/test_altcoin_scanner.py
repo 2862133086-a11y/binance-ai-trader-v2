@@ -621,3 +621,30 @@ def test_scan_market_rejects_invalid_listing_age_threshold():
     result = scanner.scan_market(min_listing_age_days=float("nan"))
     assert result["status"] == "error"
     assert result["scanned"] == 0
+
+
+def test_rolling_volume_change_ratio_compares_latest_24_closed_hours_to_previous_24():
+    provider = BinanceKlineProvider()
+    candles = [
+        {"open": 1, "high": 1, "low": 1, "close": 1, "volume": 10}
+        for _ in range(24)
+    ] + [
+        {"open": 1, "high": 1, "low": 1, "close": 1, "volume": 20}
+        for _ in range(24)
+    ]
+    provider.fetch_and_cache = lambda **kwargs: {
+        "status": "success", "symbol": "TESTUSDT", "data": candles,
+    }
+    scanner = AltcoinAnomalyScanner(kline_provider=provider)
+
+    assert scanner._rolling_volume_change_ratio("TESTUSDT") == 2.0
+
+
+def test_rolling_volume_change_ratio_fails_closed_without_48_closed_hours():
+    provider = BinanceKlineProvider()
+    provider.fetch_and_cache = lambda **kwargs: {
+        "status": "success", "symbol": "TESTUSDT", "data": [],
+    }
+    scanner = AltcoinAnomalyScanner(kline_provider=provider)
+
+    assert scanner._rolling_volume_change_ratio("TESTUSDT") is None
