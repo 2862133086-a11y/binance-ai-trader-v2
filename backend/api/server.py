@@ -117,7 +117,7 @@ def main():
 
     hosts = [
         item.strip()
-        for item in os.getenv("API_ALLOWED_HOSTS", "localhost,127.0.0.1").split(",")
+        for item in os.getenv("API_ALLOWED_HOSTS", "localhost,127.0.0.1,paperharbor.duckdns.org").split(",")
         if item.strip()
     ]
     origins = [
