@@ -653,6 +653,14 @@ def create_app(
             raise HTTPException(status_code=503, detail="紧急模拟平仓返回格式无效")
         return result
 
+    @app.middleware("http")
+    async def prevent_private_api_caching(request, call_next):
+        response = await call_next(request)
+        if request.url.path == "/api/v1" or request.url.path.startswith("/api/v1/"):
+            response.headers["Cache-Control"] = "no-store"
+            response.headers["Pragma"] = "no-cache"
+        return response
+
     return app
 
 
