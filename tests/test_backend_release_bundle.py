@@ -165,7 +165,7 @@ def test_rejects_directory_entry_in_outer_envelope():
     outer = {}
     with tarfile.open(fileobj=io.BytesIO(valid), mode="r:") as archive:
         outer = {m.name: archive.extractfile(m).read() for m in archive.getmembers() if m.isfile()}
-    entries = [(name, value, "file") for name, value in outer.items()]
+    entries = [(name, value, "file") for name, value in list(outer.items())[:2]]
     entries.append(("unexpected/", b"", "dir"))
     with pytest.raises(BundleError, match="directory"):
         verify_bundle(make_tar(entries), PUBLIC_KEY)
