@@ -22,6 +22,9 @@ def package(dist: Path, output: Path, commit_sha: str, run_id: int, signing_key:
         raise ValueError("invalid build identity")
     if dist.is_symlink() or not dist.is_dir():
         raise ValueError("dist must be a real directory")
+    key_info = signing_key.lstat()
+    if not signing_key.is_file() or signing_key.is_symlink() or (key_info.st_mode & 0o777) != 0o600:
+        raise ValueError("signing key must be a regular 0600 file")
     files = []
     total = 0
     for path in sorted(dist.rglob("*")):
@@ -65,6 +68,8 @@ def package(dist: Path, output: Path, commit_sha: str, run_id: int, signing_key:
                 with path.open("rb") as stream:
                     archive.addfile(info, stream)
     artifact = artifact_buffer.getvalue()
+    if len(artifact) > 60 * 1024 * 1024:
+        raise ValueError("compressed frontend artifact exceeds the transfer limit")
     manifest = {
         "artifact_sha256": hashlib.sha256(artifact).hexdigest(),
         "commit_sha": commit_sha,
@@ -96,6 +101,9 @@ def package(dist: Path, output: Path, commit_sha: str, run_id: int, signing_key:
                     info.uid = info.gid = 0
                     info.mtime = 0
                     bundle.addfile(info, io.BytesIO(data))
+        if output.stat().st_size > 64 * 1024 * 1024:
+            output.unlink(missing_ok=True)
+            raise ValueError("release bundle exceeds the transfer limit")
     finally:
         manifest_path.unlink(missing_ok=True)
         signature_path.unlink(missing_ok=True)
