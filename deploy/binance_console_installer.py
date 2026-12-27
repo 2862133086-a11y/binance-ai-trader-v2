@@ -52,8 +52,8 @@ def _read_regular_nofollow(path: Path, owner_uid: int, max_bytes: int) -> bytes:
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
     try:
         info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != owner_uid or info.st_nlink != 1:
-            raise InstallError("incoming object is not a singly linked regular file")
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != owner_uid or info.st_gid != owner_uid or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600:
+            raise InstallError("incoming object ownership, mode, or type is unsafe")
         if info.st_size < 1 or info.st_size > max_bytes:
             raise InstallError("incoming object size is outside limits")
         chunks = []
@@ -75,18 +75,28 @@ def _read_regular_nofollow(path: Path, owner_uid: int, max_bytes: int) -> bytes:
 def _safe_member_name(name: str) -> str:
     if not name or len(name) > MAX_PATH or "\\" in name or "\x00" in name:
         raise InstallError("invalid archive path")
-    path = PurePosixPath(name)
-    if path.is_absolute() or any(part in ("", ".", "..") for part in path.parts):
+    raw = name[:-1] if name.endswith("/") else name
+    parts = raw.split("/")
+    if raw.startswith("/") or any(part in ("", ".", "..") for part in parts):
         raise InstallError("archive path traversal rejected")
-    normalized = path.as_posix().rstrip("/")
+    path = PurePosixPath(raw)
+    if path.is_absolute():
+        raise InstallError("archive path traversal rejected")
+    normalized = path.as_posix()
     if not normalized:
         raise InstallError("empty archive path")
     return normalized
 
 
 def _verify_signature(manifest: bytes, signature: bytes) -> None:
-    if not PUBLIC_KEY.is_file() or PUBLIC_KEY.is_symlink():
-        raise InstallError("release signing public key is unavailable")
+    try:
+        key_info = os.lstat(PUBLIC_KEY)
+    except OSError as exc:
+        raise InstallError("release signing public key is unavailable") from exc
+    if not stat.S_ISREG(key_info.st_mode) or key_info.st_uid != 0 or key_info.st_gid != 0 or stat.S_IMODE(key_info.st_mode) != 0o644:
+        raise InstallError("release signing public key ownership or mode is unsafe")
+    if len(signature) != 64:
+        raise InstallError("release signature has an invalid length")
     with tempfile.TemporaryDirectory(prefix="console-signature-") as temp:
         manifest_path = Path(temp) / "manifest.json"
         signature_path = Path(temp) / "manifest.sig"
@@ -140,6 +150,8 @@ def _validate_manifest(manifest_bytes: bytes, artifact: bytes) -> dict:
     expected = {"commit_sha", "run_id", "artifact_sha256", "file_count", "total_bytes"}
     if not isinstance(manifest, dict) or set(manifest) != expected:
         raise InstallError("manifest fields do not match the contract")
+    if json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode() != manifest_bytes:
+        raise InstallError("manifest is not in canonical JSON form")
     if not isinstance(manifest["commit_sha"], str) or not COMMIT_RE.fullmatch(manifest["commit_sha"]):
         raise InstallError("invalid commit SHA in manifest")
     if type(manifest["run_id"]) is not int or manifest["run_id"] <= 0:
@@ -236,6 +248,7 @@ def install() -> str:
     temp_release = None
     old_target = None
     activated = False
+    release_created = False
     try:
         if CURRENT.is_symlink():
             old_target = os.readlink(CURRENT)
@@ -258,6 +271,7 @@ def install() -> str:
                 os.chmod(path, 0o640)
         os.rename(temp_release, target)
         temp_release = None
+        release_created = True
         temp_link = ROOT / f".current-{os.getpid()}"
         os.symlink(f"releases/{release_id}", temp_link)
         os.replace(temp_link, CURRENT)
@@ -274,6 +288,8 @@ def install() -> str:
             else:
                 os.symlink(old_target, rollback_link)
                 os.replace(rollback_link, CURRENT)
+        if release_created and not activated:
+            shutil.rmtree(target, ignore_errors=True)
         raise
     finally:
         if temp_release is not None:
