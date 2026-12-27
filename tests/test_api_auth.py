@@ -113,7 +113,7 @@ def test_login_cookie_origin_csrf_and_logout(auth_manager):
     assert client.post("/api/v1/paper/resume").status_code == 403
     assert client.post(
         "/api/v1/paper/resume",
-        headers={"Origin": "https://testserver", "X-CSRF-Token": "é"},
+        headers={"Origin": "https://testserver", "X-CSRF-Token": b"\\xe9"},
     ).status_code == 403
     assert client.post(
         "/api/v1/paper/resume",
