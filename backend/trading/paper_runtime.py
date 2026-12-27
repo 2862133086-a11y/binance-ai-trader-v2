@@ -170,8 +170,11 @@ class PaperRuntimeConfig:
         if interval not in _ALLOWED_INTERVALS:
             raise ValueError("PAPER_RUNTIME_KLINE_INTERVAL仅支持5m、15m或1h")
 
+        # The deployed systemd units use PAPER_RUNTIME_DB_PATH. Keep the
+        # older PAPER_ORDER_DB_PATH as a fallback for existing environments.
         database_path = values.get(
-            "PAPER_ORDER_DB_PATH", "data/paper_orders.sqlite3"
+            "PAPER_RUNTIME_DB_PATH",
+            values.get("PAPER_ORDER_DB_PATH", "data/paper_orders.sqlite3"),
         ).strip()
         account_key = values.get("PAPER_ACCOUNT_KEY", "paper-main").strip()
         if not database_path:
