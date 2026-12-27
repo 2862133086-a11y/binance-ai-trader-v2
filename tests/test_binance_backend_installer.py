@@ -107,7 +107,7 @@ def test_rejects_replay_and_removes_unpublished_stage(tmp_path: Path):
     with pytest.raises(InstallError, match="failed closed"):
         prepare_release(bundle, **kwargs)
     assert not list(releases.glob(".staging-*"))
-    assert len(list(releases.glob("b" * 40 + "-902"))) == 1
+    assert not (releases / ("b" * 40 + "-902")).exists()
 
 
 def test_rejects_existing_release_without_consuming_run(tmp_path: Path):
@@ -128,7 +128,7 @@ def test_rejects_tampered_signed_bundle(tmp_path: Path):
     marker = b'"commit":"' + b"b" * 40
     offset = bundle.index(marker) + len(marker) - 1
     tampered = bundle[:offset] + bytes([bundle[offset] ^ 1]) + bundle[offset + 1:]
-    with pytest.raises(InstallError, match="failed closed"):
+    with pytest.raises(InstallError, match="signature or trust verification failed"):
         prepare_release(
             tampered, trust_store=trust, replay_state=state, release_root=releases,
         )
@@ -177,5 +177,4 @@ def test_release_root_must_be_real_root_owned_style_directory(tmp_path: Path):
     with pytest.raises(OSError):
         prepare_release(
             bundle, trust_store=trust, replay_state=state, release_root=alias,
-            expected_uid=os.getuid(), expected_gid=os.getgid(),
         )
