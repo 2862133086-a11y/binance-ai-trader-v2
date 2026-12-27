@@ -6,6 +6,7 @@ const SHELL_URLS = [
   `${BASE_PATH}icon.svg`,
 ];
 const API_PATH = `${BASE_PATH}api`;
+const HEALTH_PATH = `${BASE_PATH}healthz`;
 const ASSETS_PATH = `${BASE_PATH}assets/`;
 
 self.addEventListener("install", (event) => {
@@ -28,7 +29,7 @@ self.addEventListener("activate", (event) => {
 function isSensitiveRequest(request, url) {
   return request.method !== "GET"
     || url.origin !== self.location.origin
-    || url.pathname === `${API_PATH}/healthz`
+    || url.pathname === HEALTH_PATH
     || url.pathname === API_PATH
     || url.pathname.startsWith(`${API_PATH}/`)
     || request.headers.has("authorization")
