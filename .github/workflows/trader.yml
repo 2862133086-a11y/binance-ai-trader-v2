@@ -57,6 +57,32 @@ jobs:
       - name: Python 基础静态检查
         run: ruff check backend tests --select E4,E7,E9,F821,F822,F823 --output-format concise
 
+      - name: 验证只读管理引导脚本语法
+        run: bash -n scripts/bootstrap-vps-admin-readonly.sh
+      - name: 验证 OpenSSL 随机密码哈希功能
+        run: |
+          password_hash="$(printf '%s' "$(python -c 'import secrets; print(secrets.token_urlsafe(48))')" | openssl passwd -6 -stdin)"
+          [[ "$password_hash" =~ ^\$6\$ ]]
+          unset password_hash
+
+      - name: 验证引导脚本固定的调度器 SHA-256
+        run: |
+          python - <<'PY'
+          import hashlib
+          import re
+          from pathlib import Path
+
+          bootstrap = Path("scripts/bootstrap-vps-admin-readonly.sh").read_text(encoding="utf-8")
+          dispatcher = Path("scripts/vps_admin_dispatcher.py").read_bytes()
+          match = re.search(r'EXPECTED_DISPATCHER_SHA256="([a-f0-9]{64})"', bootstrap)
+          if match is None:
+              raise SystemExit("Pinned dispatcher SHA-256 is missing or malformed")
+          actual = hashlib.sha256(dispatcher).hexdigest()
+          if actual != match.group(1):
+              raise SystemExit(f"Dispatcher SHA-256 mismatch: pinned={match.group(1)} actual={actual}")
+          print("Pinned dispatcher SHA-256 matches the reviewed dispatcher")
+          PY
+
       - name: 运行自动化测试
         run: |
           python -m pytest -v --cov=backend --cov-report=term-missing --cov-report=xml:coverage.xml --cov-report=json:coverage.json --cov-fail-under=80

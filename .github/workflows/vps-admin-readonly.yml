@@ -1,0 +1,61 @@
+name: VPS read-only administration
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Fixed read-only operation
+        required: true
+        type: choice
+        options:
+          - health-summary
+          - disk-check
+          - service-status
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vps-admin-readonly
+  cancel-in-progress: false
+
+jobs:
+  readonly:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    environment: vps-admin-readonly
+    steps:
+      - name: Validate and execute fixed operation
+        shell: bash
+        env:
+          VPS_ADMIN_HOST: ${{ secrets.VPS_ADMIN_HOST }}
+          VPS_ADMIN_USER: ${{ secrets.VPS_ADMIN_USER }}
+          VPS_ADMIN_SSH_KEY: ${{ secrets.VPS_ADMIN_SSH_KEY }}
+          VPS_ADMIN_KNOWN_HOSTS: ${{ secrets.VPS_ADMIN_KNOWN_HOSTS }}
+          REQUESTED_OPERATION: ${{ inputs.operation }}
+        run: |
+          set -euo pipefail
+          test -n "$VPS_ADMIN_HOST"
+          test -n "$VPS_ADMIN_USER"
+          test -n "$VPS_ADMIN_SSH_KEY"
+          test -n "$VPS_ADMIN_KNOWN_HOSTS"
+          [[ "$VPS_ADMIN_HOST" =~ ^[A-Za-z0-9.-]+$ ]]
+          [[ "$VPS_ADMIN_USER" =~ ^[a-z_][a-z0-9_-]*[$]?$ ]]
+          case "$REQUESTED_OPERATION" in
+            health-summary|disk-check|service-status) operation="$REQUESTED_OPERATION" ;;
+            *) echo "Rejected operation"; exit 2 ;;
+          esac
+          install -m 700 -d "$RUNNER_TEMP/ssh"
+          printf '%s\n' "$VPS_ADMIN_SSH_KEY" > "$RUNNER_TEMP/ssh/id_ed25519"
+          printf '%s\n' "$VPS_ADMIN_KNOWN_HOSTS" > "$RUNNER_TEMP/ssh/known_hosts"
+          chmod 600 "$RUNNER_TEMP/ssh/id_ed25519" "$RUNNER_TEMP/ssh/known_hosts"
+          ssh -T -i "$RUNNER_TEMP/ssh/id_ed25519" \
+            -o BatchMode=yes \
+            -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/ssh/known_hosts" \
+            -o ConnectTimeout=10 \
+            -o ServerAliveInterval=5 \
+            -o ServerAliveCountMax=2 \
+            "$VPS_ADMIN_USER@$VPS_ADMIN_HOST" "$operation"
