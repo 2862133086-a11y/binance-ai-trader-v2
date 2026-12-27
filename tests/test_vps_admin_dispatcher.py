@@ -2,7 +2,7 @@ import json
 import unittest
 from unittest.mock import patch
 
-from scripts.vps_admin_dispatcher import _redact, dispatch, journal_tail
+from scripts.vps_admin_dispatcher import _limit_output, dispatch
 
 
 class DispatcherTests(unittest.TestCase):
@@ -17,33 +17,31 @@ class DispatcherTests(unittest.TestCase):
             operation, _ = dispatch("disk-check")
         self.assertEqual(operation, "disk-check")
 
+    def test_exact_service_status_operation(self):
+        with patch("scripts.vps_admin_dispatcher.service_status", return_value='{"ok": true}'):
+            operation, _ = dispatch("service-status")
+        self.assertEqual(operation, "service-status")
+
     def test_rejects_shell_and_unknown_commands(self):
-        for command in ("true", "health-summary; id", "health-summary --help", "sudo id", "", "journal-tail:"):
+        for command in (
+            "true",
+            "health-summary; id",
+            "health-summary --help",
+            "sudo id",
+            "",
+            "journal-tail:binance-paper-api.service",
+            "service-status && id",
+        ):
             with self.subTest(command=command), self.assertRaises(ValueError):
                 dispatch(command)
 
-    def test_journal_service_allowlist(self):
-        with patch("scripts.vps_admin_dispatcher._run", return_value="safe log"):
-            self.assertIn("safe log", journal_tail("binance-paper-api.service"))
-        with self.assertRaises(ValueError):
-            journal_tail("ssh.service")
-
-    def test_journal_argument_cannot_inject_extra_tokens(self):
-        with self.assertRaises(ValueError):
-            dispatch("journal-tail:binance-paper-api.service --no-pager")
-
-    def test_redacts_common_secret_formats(self):
-        value = "Bearer abc.def api_key=xyz token:secret authorization: Basic abc"
-        redacted = _redact(value)
-        self.assertNotIn("abc.def", redacted)
-        self.assertNotIn("xyz", redacted)
-        self.assertNotIn("secret", redacted)
-        self.assertIn("[REDACTED]", redacted)
-
     def test_truncates_large_output(self):
-        result = _redact("x" * 9000)
+        result = _limit_output("x" * 9000)
         self.assertLessEqual(len(result), 8020)
         self.assertIn("[OUTPUT TRUNCATED]", result)
+
+    def test_keeps_small_output_unchanged(self):
+        self.assertEqual(_limit_output("status=active"), "status=active")
 
 
 if __name__ == "__main__":
