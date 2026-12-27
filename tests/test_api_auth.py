@@ -131,3 +131,4 @@ def test_unknown_api_routes_are_also_protected(auth_manager):
 
     client = TestClient(create_app(auth_manager=auth_manager), base_url="https://testserver")
     assert client.get("/api/v1/not-a-route").status_code == 401
+    assert client.get("/api/v1").status_code == 401
