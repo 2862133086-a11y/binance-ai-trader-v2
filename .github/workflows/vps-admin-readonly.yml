@@ -11,9 +11,6 @@ on:
           - health-summary
           - disk-check
           - service-status
-          - journal-paper-api
-          - journal-altcoin-research
-          - journal-caddy
 
 permissions:
   contents: read
@@ -47,9 +44,6 @@ jobs:
           [[ "$VPS_ADMIN_USER" =~ ^[a-z_][a-z0-9_-]*[$]?$ ]]
           case "$REQUESTED_OPERATION" in
             health-summary|disk-check|service-status) operation="$REQUESTED_OPERATION" ;;
-            journal-paper-api) operation="journal-tail:binance-paper-api.service" ;;
-            journal-altcoin-research) operation="journal-tail:binance-altcoin-research.service" ;;
-            journal-caddy) operation="journal-tail:caddy.service" ;;
             *) echo "Rejected operation"; exit 2 ;;
           esac
           install -m 700 -d "$RUNNER_TEMP/ssh"
