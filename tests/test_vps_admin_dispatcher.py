@@ -37,7 +37,7 @@ class DispatcherTests(unittest.TestCase):
         self.assertEqual(len(result["paths"]), 11)
         self.assertEqual(result["paths"][0]["kind"], "directory")
         self.assertEqual(result["paths"][0]["mode"], "0755")
-        self.assertEqual(lstat.call_count, 9)
+        self.assertEqual(lstat.call_count, 11)
         self.assertNotIn("content", result["paths"][0])
 
     def test_path_metadata_reports_missing_paths(self):
