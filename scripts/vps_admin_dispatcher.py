@@ -20,9 +20,9 @@ SERVICES = ("binance-paper-api.service", "binance-altcoin-research.service", "ca
 JOURNAL_SERVICES = ("binance-paper-api.service", "binance-altcoin-research.service", "caddy.service")
 DISK_PATHS = ("/", "/opt/binance-ai-trader-v2", "/var/www")
 SECRET_PATTERNS = (
-    re.compile(r"(?i)(bearer\\s+)[A-Za-z0-9._~+/=-]+"),
-    re.compile(r"(?i)((?:api[_-]?key|secret|token|password)\\s*[=:]\\s*)[^\\s,;]+"),
-    re.compile(r"(?i)(authorization\\s*:\\s*)[^\\r\\n]+"),
+    re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._~+/=-]+"),
+    re.compile(r"(?i)((?:api[_-]?key|secret|token|password)\s*[=:]\s*)[^\s,;]+"),
+    re.compile(r"(?i)(authorization\s*:\s*)[^\r\n]+"),
 )
 
 
@@ -53,7 +53,7 @@ def _run(argv: tuple[str, ...]) -> str:
 def _redact(text: str) -> str:
     for pattern in SECRET_PATTERNS:
         text = pattern.sub(r"\\1[REDACTED]", text)
-    return text[:MAX_OUTPUT] + ("\\n[OUTPUT TRUNCATED]" if len(text) > MAX_OUTPUT else "")
+    return text[:MAX_OUTPUT] + ("\n[OUTPUT TRUNCATED]" if len(text) > MAX_OUTPUT else "")
 
 
 def health_summary() -> str:
