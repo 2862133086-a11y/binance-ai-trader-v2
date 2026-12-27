@@ -6,6 +6,7 @@ configuration, restart systemd, or touch the trading runtime.
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import os
 from pathlib import Path, PurePosixPath
 import pwd
@@ -192,7 +193,6 @@ def prepare_release(
     expected_files = {item.path: (item.size, item.sha256) for item in verified.files}
     if set(files) != set(expected_files):
         raise InstallError("verified file inventory changed before staging")
-    import hashlib
     for name, data in files.items():
         if expected_files[name] != (len(data), hashlib.sha256(data).hexdigest()):
             raise InstallError("verified file content changed before staging")
