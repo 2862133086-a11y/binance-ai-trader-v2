@@ -122,7 +122,8 @@ def verify_bundle() -> tuple[dict, dict[str, bytes]]:
     declared = {item.get("path"): item for item in entries if isinstance(item, dict)}
     if len(declared) != len(entries) or set(declared) != EXPECTED:
         fail("manifest path allowlist mismatch")
-    decompressed = gzip.decompress(archive_bytes) if len(archive_bytes) <= MAX_ARCHIVE else b""
+    with gzip.GzipFile(fileobj=io.BytesIO(archive_bytes), mode="rb") as compressed:
+        decompressed = compressed.read(MAX_TAR_BYTES + 1)
     if len(decompressed) > MAX_TAR_BYTES:
         fail("decompressed release archive exceeds limit")
     extracted: dict[str, bytes] = {}

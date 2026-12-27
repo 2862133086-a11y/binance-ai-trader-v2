@@ -20,12 +20,12 @@ jobs:
       - name: Checkout protected main commit
         uses: actions/checkout@v6
         with:
-          ref: \${{ github.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Verify deployment source and build signed release
         env:
-          ALTCOIN_SIGNING_PRIVATE_KEY_B64: \${{ secrets.ALTCOIN_SIGNING_PRIVATE_KEY_B64 }}
+          ALTCOIN_SIGNING_PRIVATE_KEY_B64: ${{ secrets.ALTCOIN_SIGNING_PRIVATE_KEY_B64 }}
         run: |
           set -Eeuo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
@@ -44,8 +44,8 @@ jobs:
 
       - name: Install pinned SSH identity and host key
         env:
-          DEPLOY_SSH_PRIVATE_KEY: \${{ secrets.ALTCOIN_DEPLOY_SSH_PRIVATE_KEY }}
-          DEPLOY_KNOWN_HOSTS: \${{ secrets.ALTCOIN_DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.ALTCOIN_DEPLOY_SSH_PRIVATE_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.ALTCOIN_DEPLOY_KNOWN_HOSTS }}
         run: |
           set -Eeuo pipefail
           test -n "$DEPLOY_SSH_PRIVATE_KEY"
@@ -57,12 +57,12 @@ jobs:
 
       - name: Transfer signed bundle through forced command
         env:
-          DEPLOY_HOST: \${{ secrets.ALTCOIN_DEPLOY_HOST }}
-          DEPLOY_USER: \${{ secrets.ALTCOIN_DEPLOY_USER }}
+          DEPLOY_HOST: ${{ secrets.ALTCOIN_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ALTCOIN_DEPLOY_USER }}
         run: |
           set -Eeuo pipefail
           test -n "$DEPLOY_HOST"
           test "$DEPLOY_USER" = "altcoin-deploy"
           ssh_options=(-i "$HOME/.ssh/id_ed25519" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o ForwardAgent=no -o ClearAllForwardings=yes)
-          cat "$RUNNER_TEMP/transfer.tar" | ssh "\${ssh_options[@]}" "$DEPLOY_USER@$DEPLOY_HOST" deploy-altcoin-research
+          cat "$RUNNER_TEMP/transfer.tar" | ssh "${ssh_options[@]}" "$DEPLOY_USER@$DEPLOY_HOST" deploy-altcoin-research
           rm -f "$RUNNER_TEMP/transfer.tar"
