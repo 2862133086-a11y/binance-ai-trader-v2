@@ -12,13 +12,14 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  health-summary:
-    if: ${{ github.ref == 'refs/heads/main' && github.event.issue.number == 189 && github.event.issue.pull_request == null && github.event.comment.user.id == 372262450 && github.event.comment.body == '/vps-status' }}
+  readonly-preflight:
+    if: ${{ github.ref == 'refs/heads/main' && github.event.issue.number == 189 && github.event.issue.pull_request == null && github.event.comment.user.id == 372262450 && (github.event.comment.body == '/vps-status' || github.event.comment.body == '/vps-disk' || github.event.comment.body == '/vps-services') }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
     environment: vps-admin-readonly
     steps:
-      - name: Validate fixed control request
+      - name: Validate fixed control request and map allowlisted operation
+        id: request
         shell: bash
         run: |
           set -euo pipefail
@@ -26,16 +27,25 @@ jobs:
             .issue.number == 189 and
             (.issue.pull_request == null) and
             .comment.user.id == $owner_id and
-            .comment.body == "/vps-status"
+            (["/vps-status", "/vps-disk", "/vps-services"] | index(.comment.body)) != null
           ' "$GITHUB_EVENT_PATH" >/dev/null
           test "$GITHUB_REF" = "refs/heads/main"
-      - name: Run fixed read-only VPS health check
+          body="$(jq -r '.comment.body' "$GITHUB_EVENT_PATH")"
+          case "$body" in
+            /vps-status) operation=health-summary ;;
+            /vps-disk) operation=disk-check ;;
+            /vps-services) operation=service-status ;;
+            *) echo "Rejected operation"; exit 2 ;;
+          esac
+          printf 'operation=%s\n' "$operation" >> "$GITHUB_OUTPUT"
+      - name: Run fixed read-only VPS operation
         shell: bash
         env:
           VPS_ADMIN_HOST: ${{ secrets.VPS_ADMIN_HOST }}
           VPS_ADMIN_USER: ${{ secrets.VPS_ADMIN_USER }}
           VPS_ADMIN_SSH_KEY: ${{ secrets.VPS_ADMIN_SSH_KEY }}
           VPS_ADMIN_KNOWN_HOSTS: ${{ secrets.VPS_ADMIN_KNOWN_HOSTS }}
+          REQUESTED_OPERATION: ${{ steps.request.outputs.operation }}
         run: |
           set -euo pipefail
           test -n "$VPS_ADMIN_HOST"
@@ -44,6 +54,10 @@ jobs:
           test -n "$VPS_ADMIN_KNOWN_HOSTS"
           [[ "$VPS_ADMIN_HOST" =~ ^[A-Za-z0-9.-]+$ ]]
           [[ "$VPS_ADMIN_USER" =~ ^[a-z_][a-z0-9_-]*[$]?$ ]]
+          case "$REQUESTED_OPERATION" in
+            health-summary|disk-check|service-status) operation="$REQUESTED_OPERATION" ;;
+            *) echo "Rejected operation"; exit 2 ;;
+          esac
           install -m 700 -d "$RUNNER_TEMP/ssh"
           printf '%s\n' "$VPS_ADMIN_SSH_KEY" > "$RUNNER_TEMP/ssh/id_ed25519"
           printf '%s\n' "$VPS_ADMIN_KNOWN_HOSTS" > "$RUNNER_TEMP/ssh/known_hosts"
@@ -56,4 +70,4 @@ jobs:
             -o ConnectTimeout=10 \
             -o ServerAliveInterval=5 \
             -o ServerAliveCountMax=2 \
-            "$VPS_ADMIN_USER@$VPS_ADMIN_HOST" health-summary
+            "$VPS_ADMIN_USER@$VPS_ADMIN_HOST" "$operation"
