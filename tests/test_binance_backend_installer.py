@@ -10,7 +10,7 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from deploy.backend_release_trust import REPLAY_SCHEMA, TRUST_SCHEMA, TrustError
+from deploy.backend_release_trust import REPLAY_SCHEMA, TRUST_SCHEMA
 from deploy.binance_backend_installer import (
     InstallError,
     _read_incoming_bundle,
@@ -76,8 +76,6 @@ def test_prepares_signed_release_without_activating_it(tmp_path: Path):
         trust_store=trust,
         replay_state=state,
         release_root=releases,
-        expected_uid=os.getuid(),
-        expected_gid=os.getgid(),
     )
 
     assert result == releases / ("b" * 40 + "-901")
@@ -102,11 +100,9 @@ def test_rejects_replay_and_removes_unpublished_stage(tmp_path: Path):
         "trust_store": trust,
         "replay_state": state,
         "release_root": releases,
-        "expected_uid": os.getuid(),
-        "expected_gid": os.getgid(),
     }
     prepare_release(bundle, **kwargs)
-    with pytest.raises(TrustError, match="already consumed"):
+    with pytest.raises(InstallError, match="failed closed"):
         prepare_release(bundle, **kwargs)
     assert not list(releases.glob(".staging-*"))
     assert len(list(releases.glob("b" * 40 + "-902"))) == 1
@@ -120,7 +116,6 @@ def test_rejects_existing_release_without_consuming_run(tmp_path: Path):
     with pytest.raises(InstallError, match="already exists"):
         prepare_release(
             bundle, trust_store=trust, replay_state=state, release_root=releases,
-            expected_uid=os.getuid(), expected_gid=os.getgid(),
         )
     assert not (state / "accepted.json").exists()
 
@@ -129,7 +124,7 @@ def test_rejects_tampered_signed_bundle(tmp_path: Path):
     bundle, trust, _ = _bundle(tmp_path, 904)
     state, releases = _roots(tmp_path)
     tampered = bundle[:-1] + bytes([bundle[-1] ^ 1])
-    with pytest.raises(TrustError, match="signature"):
+    with pytest.raises(InstallError, match="failed closed"):
         prepare_release(
             tampered, trust_store=trust, replay_state=state, release_root=releases,
             expected_uid=os.getuid(), expected_gid=os.getgid(),
