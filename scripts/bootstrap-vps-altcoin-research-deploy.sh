@@ -17,7 +17,7 @@ grep -Eq '^ssh-ed25519[[:space:]]+[A-Za-z0-9+/=]+' "$SSH_KEY"; ssh-keygen -lf "$
 TARGET="/opt/binance-altcoin-research"
 [[ -d "$TARGET" && ! -L "$TARGET" ]] || { echo "研究应用目录不存在或是符号链接；拒绝创建/替换。" >&2; exit 1; }
 [[ "$(stat -c '%u' "$TARGET")" == "0" ]] || { echo "研究应用目录必须由root拥有。" >&2; exit 1; }
-(( ( $(stat -c '%a' "$TARGET") & 0022 ) == 0 )) || { echo "研究应用目录可被组或其他用户写入。" >&2; exit 1; }
+(( ( 8#$(stat -c '%a' "$TARGET") & 0022 ) == 0 )) || { echo "研究应用目录可被组或其他用户写入。" >&2; exit 1; }
 id binance-altcoin-research >/dev/null 2>&1 || { echo "现有研究服务账户不存在。" >&2; exit 1; }
 runuser -u binance-altcoin-research -- test -x "$TARGET" || { echo "研究服务账户无法进入应用目录；拒绝修改现有权限。" >&2; exit 1; }
 getent group binance-altcoin-research >/dev/null || { echo "现有研究服务组不存在。" >&2; exit 1; }
