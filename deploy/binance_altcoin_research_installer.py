@@ -177,10 +177,26 @@ def exchange_directories(first: Path, second: Path) -> None:
 
 
 def valid_snapshot(snapshot: Path, activated_at: float) -> bool:
-    info = os.stat(snapshot, follow_symlinks=False)
-    if not stat.S_ISREG(info.st_mode) or info.st_mtime < activated_at or time.time() - info.st_mtime > 900:
-        return False
-    data = json.loads(snapshot.read_text(encoding="utf-8"))
+    # The research service account can write this directory. Open with O_NOFOLLOW
+    # and validate/read the same file descriptor to avoid a symlink-swap race.
+    fd = os.open(snapshot, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > 2 * 1024 * 1024:
+            return False
+        if info.st_mtime < activated_at or time.time() - info.st_mtime > 900:
+            return False
+        chunks = []
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+        if sum(map(len, chunks)) != info.st_size:
+            return False
+        data = json.loads(b"".join(chunks).decode("utf-8"))
+    finally:
+        os.close(fd)
     if not isinstance(data, dict) or data.get("schema_version") != 1:
         return False
     if data.get("research_only") is not True or data.get("trading_enabled") is not False:
@@ -290,9 +306,19 @@ def main() -> int:
         else:
             fail("public research snapshot did not refresh with valid sorted paper-only data")
         state_tmp = LAST_RUN.with_name("last-run-id.new")
-        state_tmp.write_text(str(manifest["workflow_run_id"]) + "\n", encoding="ascii")
-        os.chmod(state_tmp, 0o600)
+        state_fd = os.open(state_tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        try:
+            state_data = (str(manifest["workflow_run_id"]) + "\n").encode("ascii")
+            os.write(state_fd, state_data)
+            os.fsync(state_fd)
+        finally:
+            os.close(state_fd)
         os.replace(state_tmp, LAST_RUN)
+        state_dir_fd = os.open(STATE_DIR, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+        try:
+            os.fsync(state_dir_fd)
+        finally:
+            os.close(state_dir_fd)
         swapped = False
         print("ALTCOIN_RESEARCH_DEPLOY_OK")
         return 0

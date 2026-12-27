@@ -172,3 +172,47 @@ def test_installer_atomic_backend_exchange_and_snapshot_gate(tmp_path):
     snapshot.write_text(json.dumps(valid), encoding="utf-8")
     os.utime(snapshot, (now, now))
     assert not module.valid_snapshot(snapshot, now - 1)
+
+
+def test_snapshot_validator_rejects_symlink_without_following_target(tmp_path):
+    import importlib.util
+    import json
+    import os
+    import time
+
+    path = ROOT / "deploy/binance_altcoin_research_installer.py"
+    spec = importlib.util.spec_from_file_location("altcoin_deploy_installer_symlink_test", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    target = tmp_path / "target.json"
+    target.write_text(json.dumps({
+        "schema_version": 1, "research_only": True, "trading_enabled": False,
+        "status": "success", "scanned": 1, "results": [],
+    }), encoding="utf-8")
+    link = tmp_path / "snapshot.json"
+    link.symlink_to(target)
+    try:
+        assert not module.valid_snapshot(link, time.time() - 1)
+    except OSError:
+        # O_NOFOLLOW may report ELOOP; that is a fail-closed result.
+        pass
+
+
+def test_snapshot_validator_reads_a_bounded_regular_file(tmp_path):
+    import importlib.util
+    import json
+    import os
+    import time
+
+    path = ROOT / "deploy/binance_altcoin_research_installer.py"
+    spec = importlib.util.spec_from_file_location("altcoin_deploy_installer_bounded_test", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    snapshot = tmp_path / "snapshot.json"
+    snapshot.write_text(json.dumps({
+        "schema_version": 1, "research_only": True, "trading_enabled": False,
+        "status": "success", "scanned": 1, "results": [],
+    }), encoding="utf-8")
+    now = time.time()
+    os.utime(snapshot, (now, now))
+    assert module.valid_snapshot(snapshot, now - 1)
