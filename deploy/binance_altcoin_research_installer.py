@@ -65,7 +65,8 @@ def regular_file(path: Path, maximum: int) -> bytes:
                 break
             chunks.append(chunk)
         data = b"".join(chunks)
-        if len(data) != info.st_size:
+        after = os.fstat(fd)
+        if len(data) != info.st_size or (after.st_dev, after.st_ino, after.st_uid, after.st_nlink) != (info.st_dev, info.st_ino, info.st_uid, info.st_nlink):
             fail("bundle file changed while reading")
         return data
     finally:
@@ -73,17 +74,25 @@ def regular_file(path: Path, maximum: int) -> bytes:
 
 
 def verify_bundle() -> tuple[dict, dict[str, bytes]]:
-    if os.path.islink(INCOMING) or not INCOMING.is_dir():
-        fail("incoming directory unavailable")
+    incoming_info = os.lstat(INCOMING)
+    deploy = pwd.getpwnam("altcoin-deploy")
+    if not stat.S_ISDIR(incoming_info.st_mode) or (incoming_info.st_uid, incoming_info.st_gid, stat.S_IMODE(incoming_info.st_mode)) != (deploy.pw_uid, deploy.pw_gid, 0o700):
+        fail("incoming directory unavailable or unsafe")
     manifest_bytes = regular_file(INCOMING / "manifest.json", MAX_MANIFEST)
     signature = regular_file(INCOMING / "manifest.sig", MAX_SIGNATURE)
     archive_bytes = regular_file(INCOMING / "research.tar.gz", MAX_ARCHIVE)
-    subprocess.run(
-        ["/usr/bin/openssl", "pkeyutl", "-verify", "-pubin", "-inkey", str(PUBLIC_KEY),
-         "-rawin", "-in", str(INCOMING / "manifest.json"), "-sigfile", str(INCOMING / "manifest.sig")],
-        check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        timeout=10,
-    )
+    if PUBLIC_KEY.is_symlink() or not PUBLIC_KEY.is_file() or os.lstat(PUBLIC_KEY).st_uid != 0:
+        fail("release verification key is missing or unsafe")
+    with tempfile.TemporaryDirectory(prefix="verify-", dir=LAST_RUN.parent) as verify_dir:
+        private = Path(verify_dir)
+        (private / "manifest.json").write_bytes(manifest_bytes)
+        (private / "manifest.sig").write_bytes(signature)
+        subprocess.run(
+            ["/usr/bin/openssl", "pkeyutl", "-verify", "-pubin", "-inkey", str(PUBLIC_KEY),
+             "-rawin", "-in", str(private / "manifest.json"), "-sigfile", str(private / "manifest.sig")],
+            check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            timeout=10,
+        )
     manifest = json.loads(manifest_bytes)
     canonical = (json.dumps(manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=True) + "\n").encode()
     if canonical != manifest_bytes or manifest.get("schema") != SCHEMA:
@@ -166,7 +175,17 @@ def main() -> int:
                     backup[relative] = destination.read_bytes()
                 else:
                     backup[relative] = None
-                destination.parent.mkdir(parents=True, exist_ok=True, mode=0o755)
+                parent = TARGET
+                for component in Path(relative).parts[:-1]:
+                    parent = parent / component
+                    if parent.exists() or parent.is_symlink():
+                        parent_info = os.lstat(parent)
+                        if not stat.S_ISDIR(parent_info.st_mode) or stat.S_ISLNK(parent_info.st_mode):
+                            fail("target parent directory is unsafe")
+                    else:
+                        parent.mkdir(mode=0o750)
+                        os.chown(parent, 0, service_group.gr_gid)
+                        os.chmod(parent, 0o750)
                 temporary = destination.with_name(destination.name + ".new")
                 if temporary.exists() or temporary.is_symlink():
                     fail("stale target temporary file exists")
