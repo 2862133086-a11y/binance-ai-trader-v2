@@ -164,8 +164,10 @@ def create_app(
             if not origin_is_same_https:
                 return JSONResponse(status_code=403, content={"detail": "来源校验失败"})
             supplied_csrf = request.headers.get("x-csrf-token", "")
-            if not supplied_csrf or not secrets.compare_digest(
-                supplied_csrf, session.csrf_token,
+            if (
+                not supplied_csrf
+                or not supplied_csrf.isascii()
+                or not secrets.compare_digest(supplied_csrf, session.csrf_token)
             ):
                 return JSONResponse(status_code=403, content={"detail": "CSRF校验失败"})
         return await call_next(request)
