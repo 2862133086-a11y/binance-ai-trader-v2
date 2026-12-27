@@ -194,7 +194,7 @@ def build_bundle(root: Path, output: Path, commit: str, run_id: int, signing_key
                     archive.addfile(info, io.BytesIO(data))
         if temp_path.stat().st_size > MAX_BUNDLE:
             raise BuildError("release bundle exceeds limit")
-        os.replace(temp_path, output)
+        # Hard-link publication is atomic and fails if output appeared concurrently.\n        os.link(temp_path, output)
     finally:
         temp_path.unlink(missing_ok=True)
 
