@@ -41,7 +41,7 @@ class BuildError(ValueError):
 
 
 def _relative_path(value: str) -> PurePosixPath:
-    if not isinstance(value, str) or not value or "\\" in value or "\x00" in value:
+    if not isinstance(value, str) or not value or len(value.encode("utf-8")) > 240 or "\\" in value or "\x00" in value:
         raise BuildError("invalid include path")
     path = PurePosixPath(value)
     if path.is_absolute() or path.as_posix() != value or any(p in ("", ".", "..") for p in path.parts):
