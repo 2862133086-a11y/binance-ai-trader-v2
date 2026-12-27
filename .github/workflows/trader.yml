@@ -63,8 +63,27 @@ jobs:
           bash -n scripts/bootstrap-vps-console-deploy.sh
           ruby -e 'require "yaml"; YAML.parse_file(".github/workflows/vps-console-deploy.yml")'
           python -m compileall -q deploy/binance_console_installer.py deploy/package_console_release.py scripts/binance_console_receiver.py
-      - name: 计算控制台引导所需的固定 helper SHA-256
-        run: sha256sum scripts/binance_console_receiver.py deploy/binance_console_installer.py
+      - name: 验证控制台部署 helper 固定 SHA-256
+        run: |
+          python - <<'PY'
+          import hashlib
+          import re
+          from pathlib import Path
+
+          bootstrap = Path("scripts/bootstrap-vps-console-deploy.sh").read_text(encoding="utf-8")
+          expected = {
+              "scripts/binance_console_receiver.py": "EXPECTED_RECEIVER_SHA256",
+              "deploy/binance_console_installer.py": "EXPECTED_INSTALLER_SHA256",
+          }
+          for filename, constant in expected.items():
+              match = re.search(rf'{constant}="([a-f0-9]{{64}})"', bootstrap)
+              if match is None:
+                  raise SystemExit(f"Missing or malformed {constant}")
+              actual = hashlib.sha256(Path(filename).read_bytes()).hexdigest()
+              if actual != match.group(1):
+                  raise SystemExit(f"SHA-256 mismatch for {filename}: pinned={match.group(1)} actual={actual}")
+              print(f"Pinned SHA-256 verified: {filename}")
+          PY
 
       - name: 验证 OpenSSL 随机密码哈希功能
         run: |
