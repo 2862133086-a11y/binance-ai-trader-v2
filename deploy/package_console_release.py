@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
 import gzip
 import hashlib
 import io
@@ -72,6 +73,7 @@ def package(dist: Path, output: Path, commit_sha: str, run_id: int, signing_key:
         raise ValueError("compressed frontend artifact exceeds the transfer limit")
     manifest = {
         "artifact_sha256": hashlib.sha256(artifact).hexdigest(),
+        "build_timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "commit_sha": commit_sha,
         "file_count": len(files),
         "run_id": run_id,
