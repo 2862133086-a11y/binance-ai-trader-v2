@@ -129,6 +129,21 @@ def path_metadata() -> str:
     return json.dumps({"operation": "path-metadata", "paths": rows}, ensure_ascii=False)
 
 
+def caddy_info() -> str:
+    """Return only fixed Caddy binary version and systemd identity metadata."""
+    version = _run(("/usr/bin/caddy", "version")).strip()
+    unit = _run((
+        "/usr/bin/systemctl", "show", "--no-pager",
+        "--property=Id,ActiveState,SubState,User,Group", "caddy.service",
+    )).strip()
+    return json.dumps({
+        "operation": "caddy-info",
+        "version": version,
+        "systemd": unit,
+        "identity_note": "Empty User/Group means systemd defaults apply.",
+    }, ensure_ascii=False)
+
+
 def dispatch(original_command: str) -> tuple[str, str]:
     # Exact grammar only. No whitespace trimming, shell parsing, or arbitrary arguments.
     if original_command == "health-summary":
@@ -139,6 +154,8 @@ def dispatch(original_command: str) -> tuple[str, str]:
         return "service-status", service_status()
     if original_command == "path-metadata":
         return "path-metadata", path_metadata()
+    if original_command == "caddy-info":
+        return "caddy-info", caddy_info()
     raise ValueError("operation is not allowlisted")
 
 

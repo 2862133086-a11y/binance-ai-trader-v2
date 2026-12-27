@@ -30,6 +30,25 @@ class DispatcherTests(unittest.TestCase):
         self.assertEqual(operation, "path-metadata")
         self.assertEqual(json.loads(output), {"ok": True})
 
+    def test_exact_caddy_info_operation(self):
+        payload = json.dumps({"operation": "caddy-info", "version": "v2.8.4"})
+        with patch("scripts.vps_admin_dispatcher.caddy_info", return_value=payload):
+            operation, output = dispatch("caddy-info")
+        self.assertEqual(operation, "caddy-info")
+        self.assertEqual(json.loads(output)["version"], "v2.8.4")
+
+    def test_caddy_info_uses_only_fixed_read_commands(self):
+        from scripts.vps_admin_dispatcher import caddy_info
+        with patch("scripts.vps_admin_dispatcher._run", side_effect=[
+            "v2.8.4\n",
+            "Id=caddy.service\nActiveState=active\nUser=caddy\nGroup=caddy\n",
+        ]) as run:
+            result = json.loads(caddy_info())
+        self.assertEqual(result["version"], "v2.8.4")
+        self.assertIn("User=caddy", result["systemd"])
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual(run.call_args_list[0].args[0], ("/usr/bin/caddy", "version"))
+
     def test_path_metadata_uses_lstat_and_reports_only_metadata(self):
         fake = SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_uid=0, st_gid=0)
         with patch("scripts.vps_admin_dispatcher.os.lstat", return_value=fake) as lstat:
@@ -56,6 +75,8 @@ class DispatcherTests(unittest.TestCase):
             "service-status && id",
             "path-metadata; id",
             "path-metadata /etc/passwd",
+            "caddy-info; id",
+            "caddy-info --help",
         ):
             with self.subTest(command=command), self.assertRaises(ValueError):
                 dispatch(command)
