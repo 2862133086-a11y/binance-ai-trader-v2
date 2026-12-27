@@ -36,10 +36,12 @@ created_installer=0
 created_wrapper=0
 created_authorized_keys=0
 created_sudoers=0
+sudoers_tmp=""
 
 cleanup() {
   rc=$?
   if [[ $rc -ne 0 ]]; then
+    [[ -n "$sudoers_tmp" ]] && rm -f -- "$sudoers_tmp"
     [[ $created_sudoers -eq 1 ]] && rm -f -- "$SUDOERS"
     [[ $created_authorized_keys -eq 1 ]] && rm -f -- "$AUTH_KEYS"
     [[ $created_wrapper -eq 1 ]] && rm -f -- "$WRAPPER"
