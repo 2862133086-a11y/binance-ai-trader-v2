@@ -127,7 +127,6 @@ def test_rejects_tampered_signed_bundle(tmp_path: Path):
     with pytest.raises(InstallError, match="failed closed"):
         prepare_release(
             tampered, trust_store=trust, replay_state=state, release_root=releases,
-            expected_uid=os.getuid(), expected_gid=os.getgid(),
         )
     assert not list(releases.iterdir())
 
