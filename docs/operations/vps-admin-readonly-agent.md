@@ -18,7 +18,7 @@ Unknown commands, shell syntax, extra arguments, and unlisted units fail closed.
 
 A future, separately reviewed bootstrap will:
 
-1. Create a dedicated non-root account with a non-interactive password state and no sudo membership.
+1. Create a dedicated non-root account with no sudo membership and a cryptographically random, undisclosed password hash. The account is not marked locked, because OpenSSH may reject public-key authentication for locked accounts; the plaintext random password is discarded immediately.
 2. Install the dispatcher under a root-owned, non-writable path such as `/usr/local/libexec/vps_admin_dispatcher.py`.
 3. Put the public key in a root-owned authorized-keys file with a forced command invoking the dispatcher and with PTY, agent forwarding, TCP forwarding, and X11 forwarding disabled.
 4. Grant only the read access required for the listed status queries. Do not add the account to `systemd-journal` or any group that grants broad log access. No application files, environment files, databases, logs, or private keys are readable by this account.
