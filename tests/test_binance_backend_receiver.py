@@ -25,7 +25,7 @@ class BackendReceiverTests(unittest.TestCase):
     def test_receives_bundle_and_invokes_only_fixed_installer(self):
         with tempfile.TemporaryDirectory() as temp:
             incoming = self._incoming(Path(temp))
-            stdout = SimpleNamespace(buffer=io.BytesIO())
+            stdout = io.StringIO()
             completed = subprocess.CompletedProcess(args=[], returncode=0, stdout=b"BACKEND_INSTALL_SUCCESS\n")
             with (
                 patch.object(receiver.pwd, "getpwnam", return_value=self._account()),
@@ -36,7 +36,7 @@ class BackendReceiverTests(unittest.TestCase):
             run.assert_called_once()
             self.assertEqual(run.call_args.args[0], ["/usr/bin/sudo", "-n", receiver.INSTALLER])
             self.assertEqual(run.call_args.kwargs["env"], {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C"})
-            self.assertIn(b"BACKEND_INSTALL_SUCCESS", stdout.buffer.getvalue())
+            self.assertIn("BACKEND_INSTALL_SUCCESS", stdout.getvalue())
             self.assertFalse((incoming / receiver.BUNDLE_NAME).exists())
             self.assertFalse((incoming / receiver.PARTIAL_NAME).exists())
 
