@@ -80,3 +80,95 @@ def test_deployment_workflow_is_manual_protected_and_uses_strict_host_pinning():
     assert "ALTCOIN_SIGNING_PRIVATE_KEY_B64" in text
     assert "ALTCOIN_DEPLOY_SSH_PRIVATE_KEY" in text
     assert "deploy-altcoin-research" in text
+
+
+def test_signed_release_builder_emits_a_verifiable_bounded_exact_bundle(tmp_path):
+    import json
+    import subprocess
+    import tarfile
+
+    key = tmp_path / "release-private.pem"
+    public = tmp_path / "release-public.pem"
+    output = tmp_path / "release"
+    subprocess.run(
+        ["openssl", "genpkey", "-algorithm", "ED25519", "-out", str(key)],
+        check=True, capture_output=True,
+    )
+    subprocess.run(
+        ["openssl", "pkey", "-in", str(key), "-pubout", "-out", str(public)],
+        check=True, capture_output=True,
+    )
+    subprocess.run(
+        [
+            "python",
+            str(ROOT / "deploy/package_altcoin_research_release.py"),
+            "--commit", "a" * 40,
+            "--run-id", "123",
+            "--signing-key", str(key),
+            "--output", str(output),
+        ],
+        check=True, capture_output=True, timeout=30,
+    )
+    manifest_bytes = (output / "manifest.json").read_bytes()
+    manifest = json.loads(manifest_bytes)
+    assert manifest_bytes == (json.dumps(manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=True) + "\n").encode()
+    assert manifest["schema"] == "altcoin-research-release-v1"
+    assert manifest["workflow_run_id"] == 123
+    assert manifest["file_count"] == 13
+    subprocess.run(
+        [
+            "openssl", "pkeyutl", "-verify", "-pubin", "-inkey", str(public),
+            "-rawin", "-in", str(output / "manifest.json"),
+            "-sigfile", str(output / "manifest.sig"),
+        ],
+        check=True, capture_output=True,
+    )
+    with tarfile.open(output / "research.tar.gz", "r:gz") as archive:
+        members = archive.getmembers()
+        assert len(members) == 13
+        assert all(member.isfile() and not member.issym() and not member.islnk() for member in members)
+        assert {member.name for member in members} == {item["path"] for item in manifest["files"]}
+
+
+def test_installer_atomic_backend_exchange_and_snapshot_gate(tmp_path):
+    import importlib.util
+    import json
+    import time
+
+    path = ROOT / "deploy/binance_altcoin_research_installer.py"
+    spec = importlib.util.spec_from_file_location("altcoin_deploy_installer_test", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    old = tmp_path / "backend-old"
+    new = tmp_path / "backend-new"
+    old.mkdir()
+    new.mkdir()
+    (old / "version").write_text("old", encoding="utf-8")
+    (new / "version").write_text("new", encoding="utf-8")
+    module.exchange_directories(old, new)
+    assert (old / "version").read_text(encoding="utf-8") == "new"
+    assert (new / "version").read_text(encoding="utf-8") == "old"
+
+    snapshot = tmp_path / "snapshot.json"
+    valid = {
+        "schema_version": 1,
+        "research_only": True,
+        "trading_enabled": False,
+        "status": "success",
+        "scanned": 2,
+        "results": [
+            {"symbol": "AAAUSDT", "anomaly_score": 90},
+            {"symbol": "BBBUSDT", "anomaly_score": 50},
+            {"symbol": "CCCUSDT", "anomaly_score": None},
+        ],
+    }
+    snapshot.write_text(json.dumps(valid), encoding="utf-8")
+    now = time.time()
+    import os
+    os.utime(snapshot, (now, now))
+    assert module.valid_snapshot(snapshot, now - 1)
+    valid["results"].reverse()
+    snapshot.write_text(json.dumps(valid), encoding="utf-8")
+    os.utime(snapshot, (now, now))
+    assert not module.valid_snapshot(snapshot, now - 1)
