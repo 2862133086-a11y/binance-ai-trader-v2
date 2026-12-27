@@ -30,6 +30,7 @@ def receive(stream, incoming: Path = INCOMING) -> int:
         raise RuntimeError("incoming directory ownership or mode is unsafe")
     fd = os.open(PARTIAL, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
     total = 0
+    bundle_created = False
     try:
         with os.fdopen(fd, "wb", closefd=True) as output:
             while True:
@@ -46,6 +47,7 @@ def receive(stream, incoming: Path = INCOMING) -> int:
             os.fsync(output.fileno())
         # Hard-link then unlink is atomic and refuses to replace an existing bundle.
         os.link(PARTIAL, BUNDLE, follow_symlinks=False)
+        bundle_created = True
         os.unlink(PARTIAL)
         result = subprocess.run(
             ["/usr/bin/sudo", "-n", INSTALLER],
@@ -63,7 +65,8 @@ def receive(stream, incoming: Path = INCOMING) -> int:
         return 0
     finally:
         PARTIAL.unlink(missing_ok=True)
-        BUNDLE.unlink(missing_ok=True)
+        if bundle_created:
+            BUNDLE.unlink(missing_ok=True)
 
 
 def main() -> int:
