@@ -40,13 +40,8 @@ class DispatcherTests(unittest.TestCase):
     def test_caddy_info_uses_only_fixed_read_commands(self):
         from scripts.vps_admin_dispatcher import caddy_info
         with patch("scripts.vps_admin_dispatcher._run", side_effect=[
-            "v2.8.4
-",
-            "Id=caddy.service
-ActiveState=active
-User=caddy
-Group=caddy
-",
+            "v2.8.4\n",
+            "Id=caddy.service\nActiveState=active\nUser=caddy\nGroup=caddy\n",
         ]) as run:
             result = json.loads(caddy_info())
         self.assertEqual(result["version"], "v2.8.4")
@@ -63,9 +58,7 @@ Group=caddy
 
     def test_backend_info_reads_only_fixed_unit_metadata_and_path_metadata(self):
         from scripts.vps_admin_dispatcher import backend_info
-        unit = "Id=binance-paper-api.service
-ActiveState=active
-"
+        unit = "Id=binance-paper-api.service\\nActiveState=active\\n"
         paths = json.dumps({"paths": []})
         with patch("scripts.vps_admin_dispatcher._run", return_value=unit) as run, patch(
             "scripts.vps_admin_dispatcher.path_metadata", return_value=paths
@@ -76,7 +69,7 @@ ActiveState=active
         self.assertEqual(run.call_args.args[0][-1], "binance-paper-api.service")
         self.assertIn("never read", result["note"])
 
-    def test_path_metadata_uses_lstat_and_reports_only_metadata:
+    def test_path_metadata_uses_lstat_and_reports_only_metadata(self):
         fake = SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_uid=0, st_gid=0)
         with patch("scripts.vps_admin_dispatcher.os.lstat", return_value=fake) as lstat:
             result = json.loads(path_metadata())
