@@ -112,7 +112,17 @@ def test_write_requests_require_exact_same_origin_when_guard_enabled():
     assert missing_origin.status_code == 403
     assert cross_origin.status_code == 403
     assert cross_site_metadata.status_code == 403
+    missing_content_type = client.post(
+        "/api/v1/paper/pause",
+        content='{"reason":"test"}',
+        headers={"Origin": "https://paperharbor.duckdns.org"},
+    )
+
+    assert missing_origin.status_code == 403
+    assert cross_origin.status_code == 403
+    assert cross_site_metadata.status_code == 403
     assert form_submission.status_code == 415
+    assert missing_content_type.status_code == 415
     assert service.actions == []
 
 
