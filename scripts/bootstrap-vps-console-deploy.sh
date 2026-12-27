@@ -85,6 +85,12 @@ for cmd in useradd userdel usermod install sha256sum ssh-keygen python3 sudo ope
 done
 getent group caddy >/dev/null || { echo "Required caddy group is missing." >&2; exit 1; }
 getent group sudo >/dev/null || { echo "Required sudo group is missing." >&2; exit 1; }
+for parent in /var/www /var/lib /etc /usr/local/sbin; do
+  [[ -d "$parent" && ! -L "$parent" && "$(stat -c '%U:%G:%a' "$parent")" == "root:root:755" ]] || {
+    echo "Required parent directory is not root:root 0755: $parent" >&2
+    exit 1
+  }
+done
 getent passwd "$ACCOUNT" >/dev/null && { echo "Account already exists; refusing to modify it." >&2; exit 1; }
 for path in "$HOME_DIR" "$ROOT" "$RELEASES" "$STATE_ROOT" "$INCOMING" "$STATE" "$SIGNING_DIR" "$RECEIVER_DEST" "$INSTALLER_DEST" "$WRAPPER" "$SUDOERS"; do
   [[ ! -e "$path" && ! -L "$path" ]] || { echo "Refusing to adopt existing path: $path" >&2; exit 1; }
