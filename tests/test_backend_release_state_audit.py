@@ -47,7 +47,7 @@ def test_reports_healthy_active_release(tmp_path: Path):
     _release(root)
     (root / "current").symlink_to(RELEASE)
     result = inspect_release_state(root)
-    assert result.status == "healthy"
+    assert result.status == "active_pointer_valid"
     assert result.active_release == RELEASE
     assert result.findings == ()
 
