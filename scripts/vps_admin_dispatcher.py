@@ -6,6 +6,7 @@ Only exact operation identifiers are accepted; no shell or user arguments run.
 """
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import shutil
@@ -169,6 +170,84 @@ def backend_info() -> str:
     }, ensure_ascii=False)
 
 
+
+def backend_runtime_security() -> str:
+    """Probe only the loopback Paper API and report listener/CSRF status codes."""
+    listener_text = _run(("/usr/bin/ss", "-H", "-ltn", "sport", "=", ":8000")).strip()
+    listeners = []
+    for line in listener_text.splitlines():
+        fields = line.split()
+        if len(fields) >= 4:
+            listeners.append(fields[3])
+    loopback_only = bool(listeners) and all(
+        endpoint.startswith("127.") or endpoint.startswith("[::1]:") or endpoint.startswith("::1:")
+        for endpoint in listeners
+    )
+
+    health_status = None
+    csrf_valid_origin_status = None
+    csrf_invalid_origin_status = None
+    connection = http.client.HTTPConnection("127.0.0.1", 8000, timeout=3)
+    try:
+        connection.request("GET", "/healthz", headers={"Host": "paperharbor.duckdns.org"})
+        response = connection.getresponse()
+        health_status = response.status
+        response.read(0)
+    except OSError:
+        pass
+    finally:
+        connection.close()
+
+    connection = http.client.HTTPConnection("127.0.0.1", 8000, timeout=3)
+    try:
+        connection.request(
+            "POST", "/__vps_admin_csrf_probe__",
+            body=b"x",
+            headers={
+                "Host": "paperharbor.duckdns.org",
+                "Origin": "https://paperharbor.duckdns.org",
+                "Content-Type": "text/plain",
+            },
+        )
+        response = connection.getresponse()
+        csrf_valid_origin_status = response.status
+        response.read(0)
+    except OSError:
+        pass
+    finally:
+        connection.close()
+
+    connection = http.client.HTTPConnection("127.0.0.1", 8000, timeout=3)
+    try:
+        connection.request(
+            "POST", "/__vps_admin_csrf_probe__",
+            body=b"{}",
+            headers={
+                "Host": "paperharbor.duckdns.org",
+                "Origin": "https://invalid.example",
+                "Content-Type": "application/json",
+            },
+        )
+        response = connection.getresponse()
+        csrf_invalid_origin_status = response.status
+        response.read(0)
+    except OSError:
+        pass
+    finally:
+        connection.close()
+
+    return json.dumps({
+        "operation": "backend-runtime-security",
+        "listeners_8000": listeners,
+        "loopback_only": loopback_only,
+        "healthz_status": health_status,
+        "csrf_valid_origin_wrong_content_type_status": csrf_valid_origin_status,
+        "csrf_invalid_origin_status": csrf_invalid_origin_status,
+        "csrf_probe_expected_statuses": {"healthz": 200, "valid_origin_wrong_content_type": 415, "invalid_origin": 403},
+        "note": "POST probes target a fixed nonexistent path; response bodies and environment variables are never read.",
+    }, ensure_ascii=False)
+
+
 def dispatch(original_command: str) -> tuple[str, str]:
     # Exact grammar only. No whitespace trimming, shell parsing, or arbitrary arguments.
     if original_command == "health-summary":
@@ -183,6 +262,8 @@ def dispatch(original_command: str) -> tuple[str, str]:
         return "caddy-info", caddy_info()
     if original_command == "backend-info":
         return "backend-info", backend_info()
+    if original_command == "backend-runtime-security":
+        return "backend-runtime-security", backend_runtime_security()
     raise ValueError("operation is not allowlisted")
 
 
