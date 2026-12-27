@@ -87,7 +87,7 @@ def test_rejects_keyring_with_broad_permissions_or_symlink(tmp_path: Path):
     path.chmod(0o600)
     alias = tmp_path / "alias.json"
     alias.symlink_to(path)
-    with pytest.raises(OSError):
+    with pytest.raises(TrustError, match="cannot be read"):
         load_trusted_keys(alias, expected_uid=os.getuid())
 
 
