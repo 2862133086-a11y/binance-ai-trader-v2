@@ -49,15 +49,30 @@ Fixed host paths:
 
 The installer expects `/var/lib/binance-console` to be `root:root` 0711 so the deploy account can traverse to its own 0700 incoming directory without listing or writing the parent; `state` remains `root:root` 0700.
 
-## Not yet implemented
+## Bootstrap and workflow
 
-The following are deliberately separate remaining steps:
+`scripts/bootstrap-vps-console-deploy.sh` is the one-time root bootstrap. It refuses to adopt existing target paths, requires checksum-pinned receiver and installer source files, creates only the dedicated `vps-deploy` account and isolated console directories, installs root-owned helpers, installs one forced-command public key, and creates one sudoers drop-in permitting only the no-argument installer wrapper. It does not edit `sshd_config`, existing sudo policy, existing users/keys, Caddy, systemd, or application data. The helper checksums must be pinned and the exact script reviewed before it can be run.
 
-1. A one-time bootstrap script that creates `vps-deploy`, directories, receiver, installer, public key, and exact permissions without touching existing accounts, SSH daemon settings, sudo policy for other users, Caddy, systemd, or application data.
-4. A protected GitHub Environment, signing-key setup, separate deploy SSH key, pinned host key, actor/issue-gated workflow, and deployment audit/reporting.
-5. End-to-end tests against a disposable host, including malicious bundle tests, replay, lock contention, interrupted activation, and rollback.
+`.github/workflows/vps-console-deploy.yml` listens only for the exact `/deploy-console` comment on issue #189 by the repository owner. It builds the protected `main` frontend using Node 22 and `npm ci`, audits dependencies, signs a bounded release bundle, and transfers it through the forced-command receiver using strict host-key checking. It uses a separate GitHub Environment named `vps-console-deploy`.
 
-Do not create a deployment workflow that assumes these host-side controls exist. Do not upload any private key to the VPS. The deploy account must not be in `sudo` or `caddy`, and must not write to release or state directories.
+Before enabling that workflow, configure the GitHub Environment with required reviewers and add these environment secrets:
+
+- `CONSOLE_RELEASE_SIGNING_PRIVATE_KEY`: Ed25519 PEM private key used only to sign release manifests.
+- `VPS_CONSOLE_HOST`: VPS DNS name or IPv4 address.
+- `VPS_CONSOLE_USER`: exactly `vps-deploy`.
+- `VPS_CONSOLE_SSH_KEY`: private Ed25519 SSH key dedicated to this deploy account.
+- `VPS_CONSOLE_KNOWN_HOSTS`: independently verified VPS host-key line(s).
+
+Neither private key is committed, sent to ChatGPT, or installed on the VPS. The VPS receives only the SSH public key and signing public key. Do not add secrets until the Environment protection rules are in place.
+
+## Remaining validation
+
+1. Pin the helper SHA-256 values in the bootstrap and make CI verify them.
+2. Complete the full CI/security checks for this PR and review the final diff.
+3. After explicit approval, execute the exact bootstrap once and verify the account cannot obtain a shell, PTY, forwarding, arbitrary commands, or broader sudo.
+4. Run a signed harmless test artifact end-to-end and verify atomic activation and rollback on the VPS.
+5. Add any Caddy route only in a separate change with separate approval.
+6. Run end-to-end tests against a disposable host, including malicious bundle tests, replay, lock contention, interrupted activation, and rollback.
 
 ## Validation and approval gates
 
