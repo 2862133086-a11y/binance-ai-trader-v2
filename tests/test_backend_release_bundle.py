@@ -6,12 +6,20 @@ import json
 import tarfile
 
 import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from deploy.backend_release_bundle import (
     BundleError,
     CONTRACT,
     canonical_json,
     verify_bundle,
+)
+
+PRIVATE_KEY = Ed25519PrivateKey.from_private_bytes(bytes(range(32)))
+PUBLIC_KEY = PRIVATE_KEY.public_key().public_bytes(
+    encoding=serialization.Encoding.Raw,
+    format=serialization.PublicFormat.Raw,
 )
 
 
@@ -33,7 +41,7 @@ def make_tar(entries, mode="w"):
     return output.getvalue()
 
 
-def make_bundle(*, files=None, signature=b"S" * 64, manifest_override=None):
+def make_bundle(*, files=None, signature=None, manifest_override=None):
     files = files or {"backend/__init__.py": b"# safe\n"}
     artifact = make_tar([(name, data, "file") for name, data in files.items()], "w:gz")
     inventory = [
@@ -53,6 +61,7 @@ def make_bundle(*, files=None, signature=b"S" * 64, manifest_override=None):
     if manifest_override:
         manifest.update(manifest_override)
     manifest_bytes = canonical_json(manifest)
+    signature = signature if signature is not None else PRIVATE_KEY.sign(manifest_bytes)
     return make_tar([
         ("manifest.json", manifest_bytes, "file"),
         ("manifest.sig", signature, "file"),
@@ -60,25 +69,21 @@ def make_bundle(*, files=None, signature=b"S" * 64, manifest_override=None):
     ])
 
 
-def accept_signature(_message, signature):
-    return signature == b"S" * 64
-
-
 def test_accepts_valid_signed_bundle_and_returns_inventory():
-    result = verify_bundle(make_bundle(), accept_signature)
+    result = verify_bundle(make_bundle(), PUBLIC_KEY)
     assert result.manifest["commit"] == "a" * 40
     assert result.files[0].path == "backend/__init__.py"
 
 
 def test_rejects_invalid_signature_before_parsing_manifest():
     with pytest.raises(BundleError, match="signature"):
-        verify_bundle(make_bundle(signature=b"X" * 64), accept_signature)
+        verify_bundle(make_bundle(signature=b"X" * 64), PUBLIC_KEY)
 
 
 def test_rejects_artifact_digest_mismatch():
     bundle = make_bundle(manifest_override={"artifact_sha256": "0" * 64})
     with pytest.raises(BundleError, match="digest mismatch"):
-        verify_bundle(bundle, accept_signature)
+        verify_bundle(bundle, PUBLIC_KEY)
 
 
 def test_rejects_noncanonical_manifest():
@@ -88,6 +93,7 @@ def test_rejects_noncanonical_manifest():
         outer = {m.name: archive.extractfile(m).read() for m in archive.getmembers() if m.isfile()}
     manifest = json.loads(outer["manifest.json"])
     outer["manifest.json"] = json.dumps(manifest, indent=2).encode()
+    outer["manifest.sig"] = PRIVATE_KEY.sign(outer["manifest.json"])
     rebuilt = make_tar([(name, value, "file") for name, value in outer.items()])
     with pytest.raises(BundleError, match="canonical"):
         verify_bundle(rebuilt, accept_signature)
@@ -106,7 +112,7 @@ def test_rejects_unsafe_archive_paths(bad_name):
     }
     bundle = make_tar([
         ("manifest.json", canonical_json(manifest), "file"),
-        ("manifest.sig", b"S" * 64, "file"),
+        ("manifest.sig", PRIVATE_KEY.sign(canonical_json(manifest)), "file"),
         ("backend.tar.gz", artifact, "file"),
     ])
     with pytest.raises(BundleError):
