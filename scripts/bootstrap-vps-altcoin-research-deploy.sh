@@ -14,7 +14,8 @@ EXPECTED_INSTALLER_GIT_BLOB="14d1eff29cc72af97e7b3f93cacdabb36986889b"
 [[ "$(python3 -c 'import hashlib,sys;d=sys.stdin.buffer.read();print(hashlib.sha1(b"blob "+str(len(d)).encode()+b"\0"+d).hexdigest())' < "$INSTALLER_SOURCE")" == "$EXPECTED_INSTALLER_GIT_BLOB" ]] || { echo "installer Git blob SHA-1校验失败。" >&2; exit 1; }
 openssl pkey -pubin -in "$SIGNING_KEY" -noout >/dev/null
 openssl pkey -pubin -in "$SIGNING_KEY" -text -noout | grep -q ED25519 || { echo "签名公钥必须是Ed25519。" >&2; exit 1; }
-grep -Eq '^ssh-ed25519[[:space:]]+[A-Za-z0-9+/=]+' "$SSH_KEY"; ssh-keygen -lf "$SSH_KEY" >/dev/null
+[[ "$(wc -l < "$SSH_KEY")" -eq 1 && "$(awk 'NR == 1 { print $1 }' "$SSH_KEY")" == "ssh-ed25519" ]] || { echo "SSH公钥必须恰好是一行ssh-ed25519公钥；拒绝附加authorized_keys条目或选项。" >&2; exit 1; }
+ssh-keygen -lf "$SSH_KEY" >/dev/null
 TARGET="/opt/binance-altcoin-research"
 [[ -d "$TARGET" && ! -L "$TARGET" ]] || { echo "研究应用目录不存在或是符号链接；拒绝创建/替换。" >&2; exit 1; }
 [[ "$(stat -c '%u' "$TARGET")" == "0" ]] || { echo "研究应用目录必须由root拥有。" >&2; exit 1; }
