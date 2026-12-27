@@ -18,6 +18,7 @@ from deploy.binance_console_installer import (
     _activate_release,
     _bundle_parts,
     _extract_artifact,
+    _read_regular_nofollow,
     _safe_member_name,
     _validate_manifest,
 )
@@ -51,6 +52,15 @@ class ConsoleInstallerTests(unittest.TestCase):
     def test_accepts_simple_relative_paths(self):
         self.assertEqual(_safe_member_name("assets/app.js"), "assets/app.js")
         self.assertEqual(_safe_member_name("assets/"), "assets")
+
+    def test_incoming_bundle_read_checks_uid_gid_mode_and_link_count(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "bundle.tar"
+            path.write_bytes(b"bundle")
+            path.chmod(0o600)
+            self.assertEqual(_read_regular_nofollow(path, os.getuid(), os.getgid(), 1024), b"bundle")
+            with self.assertRaises(InstallError):
+                _read_regular_nofollow(path, os.getuid(), os.getgid() + 1, 1024)
 
     def test_bundle_requires_exact_three_regular_entries(self):
         bundle = make_tar([
