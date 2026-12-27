@@ -35,6 +35,10 @@ The application continues to publish its existing public snapshot at:
 
 The service remains paper-only/read-only. No authenticated exchange endpoints, order endpoints, API keys, or live-trading controls are in scope.
 
+## Existing installer boundary
+
+The repository's existing `deploy/install_altcoin_research_service.sh` is not the new release receiver or application updater. It requires the application code to be present already, validates the existing Caddy route and systemd unit, and with explicit `--activate` replaces the unit file and restarts the service. The new channel must not call this script as a substitute for a signed application deployment, must not package or replace the unit file, and must not make Caddy or systemd configuration changes. The live unit remains an independently managed host prerequisite.
+
 ## Identity and command boundary
 
 Use a new dedicated unprivileged account, separate from `vps-deploy` and all existing accounts. Its SSH key must be restricted to a forced command, with PTY, agent forwarding, port forwarding, X11 forwarding, and user rc disabled. The receiver accepts only the exact original command `deploy-altcoin-research`.
