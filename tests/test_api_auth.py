@@ -74,3 +74,59 @@ def test_session_expires():
     assert manager.authenticate(token) is not None
     now[0] += 8 * 60 * 60 + 1
     assert manager.authenticate(token) is None
+
+def test_private_api_defaults_to_deny_and_auth_unavailable_fails_closed(auth_manager):
+    from fastapi.testclient import TestClient
+    from backend.api.app import create_app
+
+    anonymous = TestClient(create_app(auth_manager=auth_manager), base_url="https://testserver")
+    assert anonymous.get("/api/v1/paper/account").status_code == 401
+    assert anonymous.post("/api/v1/paper/resume").status_code == 401
+    unavailable = TestClient(create_app(), base_url="https://testserver")
+    assert unavailable.get("/api/v1/paper/account").status_code == 503
+
+
+def test_login_cookie_origin_csrf_and_logout(auth_manager):
+    from fastapi.testclient import TestClient
+    from backend.api.app import create_app
+
+    client = TestClient(create_app(auth_manager=auth_manager), base_url="https://testserver")
+    rejected = client.post(
+        "/api/v1/auth/login",
+        headers={"Origin": "https://attacker.example"},
+        json={"password": "correct horse battery staple"},
+    )
+    assert rejected.status_code == 403
+    login = client.post(
+        "/api/v1/auth/login",
+        headers={"Origin": "https://testserver"},
+        json={"password": "correct horse battery staple"},
+    )
+    assert login.status_code == 200
+    cookie = login.headers["set-cookie"].lower()
+    assert "httponly" in cookie and "secure" in cookie and "samesite=lax" in cookie
+    csrf = login.json()["csrf_token"]
+    assert client.get("/api/v1/auth/session").json()["authenticated"] is True
+    assert client.post("/api/v1/paper/resume").status_code == 403
+    assert client.post(
+        "/api/v1/paper/resume",
+        headers={"Origin": "https://attacker.example", "X-CSRF-Token": csrf},
+    ).status_code == 403
+    assert client.post(
+        "/api/v1/paper/resume",
+        headers={"Origin": "https://testserver", "X-CSRF-Token": csrf},
+    ).status_code == 503
+    logout = client.post(
+        "/api/v1/auth/logout",
+        headers={"Origin": "https://testserver", "X-CSRF-Token": csrf},
+    )
+    assert logout.status_code == 200
+    assert client.get("/api/v1/paper/account").status_code == 401
+
+
+def test_unknown_api_routes_are_also_protected(auth_manager):
+    from fastapi.testclient import TestClient
+    from backend.api.app import create_app
+
+    client = TestClient(create_app(auth_manager=auth_manager), base_url="https://testserver")
+    assert client.get("/api/v1/not-a-route").status_code == 401
