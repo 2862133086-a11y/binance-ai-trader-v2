@@ -91,7 +91,7 @@ def test_detects_exhaustion_and_confirms_reversal_for_research_only():
     )
 
     result = analyze_altcoin_anomaly(
-        candles, rolling_volume_change_ratio=2.0,
+        candles, rolling_volume_change_ratio=3.0,
     )
 
     assert result["status"] == "success"
@@ -156,6 +156,7 @@ def test_invalid_kline_is_rejected():
         {"volume_surge_threshold": 1},
         {"exhaustion_wick_ratio": 0},
         {"exhaustion_close_location": 1},
+        {"rolling_volume_surge_threshold": 1},
     ],
 )
 def test_invalid_configuration_is_rejected(kwargs):
@@ -269,13 +270,21 @@ def test_anomaly_analysis_rejects_partial_timestamp_fields():
     assert "时间戳字段不完整" in result["reason"]
 
 
-def test_rolling_volume_multiple_contributes_twenty_points_and_is_bounded():
+def test_rolling_volume_multiple_reaches_full_score_at_three_x():
     candles = make_klines()
-    result = analyze_altcoin_anomaly(
+    at_two = analyze_altcoin_anomaly(
         candles, rolling_volume_change_ratio=2.0,
     )
-    assert result["score_components"]["rolling_24h_volume"] == 20.0
-    assert result["rolling_volume_change_ratio"] == 2.0
+    at_three = analyze_altcoin_anomaly(
+        candles, rolling_volume_change_ratio=3.0,
+    )
+    above_three = analyze_altcoin_anomaly(
+        candles, rolling_volume_change_ratio=4.0,
+    )
+    assert at_two["score_components"]["rolling_24h_volume"] == 10.0
+    assert at_three["score_components"]["rolling_24h_volume"] == 20.0
+    assert above_three["score_components"]["rolling_24h_volume"] == 20.0
+    assert at_three["rolling_volume_change_ratio"] == 3.0
 
 
 def test_missing_rolling_volume_data_adds_no_points():
