@@ -226,7 +226,7 @@ def install() -> str:
     caddy_gid = __import__("grp").getgrnam("caddy").gr_gid
     _check_real_directory(ROOT, 0, caddy_gid, 0o750)
     _check_real_directory(RELEASES, 0, caddy_gid, 0o750)
-    _check_real_directory(STATE_ROOT, 0, 0, 0o700)
+    _check_real_directory(STATE_ROOT, 0, 0, 0o711)
     _check_real_directory(INCOMING, deploy_uid, deploy_uid, 0o700)
     _check_real_directory(STATE, 0, 0, 0o700)
     if PUBLIC_KEY.is_symlink() or not PUBLIC_KEY.is_file():
