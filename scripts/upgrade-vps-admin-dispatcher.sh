@@ -4,7 +4,7 @@
 set -Eeuo pipefail
 umask 077
 
-readonly SOURCE_EXPECTED_SHA256="4a2618f66e6b446ada3ac30b0ba7f63f57a25f748e043425b04daca6e86693fe"
+readonly SOURCE_EXPECTED_SHA256="c5c27ecbcd4829306803decd774dd81ed26a5fbd2192375eb9d6c1a3f153299b"
 readonly TARGET="/usr/local/libexec/vps_admin_dispatcher.py"
 readonly BACKUP_ROOT="/var/backups"
 
@@ -20,7 +20,7 @@ readonly SOURCE="$1"
 [[ -f "$SOURCE" && ! -L "$SOURCE" ]] || { echo "Source must be a regular non-symlink file." >&2; exit 1; }
 [[ -f "$TARGET" && ! -L "$TARGET" ]] || { echo "Existing dispatcher is missing or is not a regular non-symlink file; refusing." >&2; exit 1; }
 [[ "$(stat -c '%u:%g:%a' "$TARGET")" == "0:0:755" ]] || { echo "Existing dispatcher ownership/mode is unexpected; refusing." >&2; exit 1; }
-[[ -d "$BACKUP_ROOT" && ! -L "$BACKUP_ROOT" && "$(stat -c '%u:%g' "$BACKUP_ROOT")" == "0:0" ]] || { echo "Backup directory is not a root-owned real directory." >&2; exit 1; }
+[[ -d "$BACKUP_ROOT" && ! -L "$BACKUP_ROOT" && "$(stat -c '%u:%g' "$BACKUP_ROOT")" == "0:0" ]] || { echo "Backup directory is not a root-owned real directory; refusing." >&2; exit 1; }
 
 actual_sha="$(sha256sum "$SOURCE" | awk '{print $1}')"
 [[ "$actual_sha" == "$SOURCE_EXPECTED_SHA256" ]] || { echo "Dispatcher checksum mismatch." >&2; exit 1; }
