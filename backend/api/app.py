@@ -116,7 +116,7 @@ def create_app(
                         status_code=403,
                         content={"detail": "仅允许同源写请求"},
                     )
-                if content_type and content_type != "application/json":
+                if content_type != "application/json":
                     return JSONResponse(
                         status_code=415,
                         content={"detail": "写请求仅接受 application/json"},
