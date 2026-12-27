@@ -86,14 +86,15 @@ def _read_tar_members(
     except (tarfile.TarError, OSError) as exc:
         raise BundleError("invalid tar archive") from exc
     with archive:
-        members = archive.getmembers()
-        if len(members) > allowed_count:
-            raise BundleError("too many archive members")
         seen: set[str] = set()
         directories: set[str] = set()
         files: dict[str, bytes] = {}
         total = 0
-        for member in members:
+        member_count = 0
+        for member in archive:
+            member_count += 1
+            if member_count > allowed_count:
+                raise BundleError("too many archive members")
             raw_name = member.name.rstrip("/") if member.isdir() else member.name
             name = _safe_name(raw_name)
             if name in seen:
