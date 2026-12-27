@@ -37,9 +37,17 @@ created_wrapper=0
 created_authorized_keys=0
 created_sudoers=0
 sudoers_tmp=""
+receiver_tmp=""
+installer_tmp=""
+deploy_key_tmp=""
+signing_key_tmp=""
 
 cleanup() {
   rc=$?
+  if [[ -n "$receiver_tmp" ]] && [[ -e "$receiver_tmp" ]]; then rm -f -- "$receiver_tmp"; fi
+  if [[ -n "$installer_tmp" ]] && [[ -e "$installer_tmp" ]]; then rm -f -- "$installer_tmp"; fi
+  if [[ -n "$deploy_key_tmp" ]] && [[ -e "$deploy_key_tmp" ]]; then rm -f -- "$deploy_key_tmp"; fi
+  if [[ -n "$signing_key_tmp" ]] && [[ -e "$signing_key_tmp" ]]; then rm -f -- "$signing_key_tmp"; fi
   if [[ $rc -ne 0 ]]; then
     [[ -n "$sudoers_tmp" ]] && rm -f -- "$sudoers_tmp"
     [[ $created_sudoers -eq 1 ]] && rm -f -- "$SUDOERS"
@@ -82,17 +90,27 @@ done
 [[ -f "$RECEIVER_SOURCE" && ! -L "$RECEIVER_SOURCE" && -f "$INSTALLER_SOURCE" && ! -L "$INSTALLER_SOURCE" ]] || { echo "Helper source files must be regular non-symlink files." >&2; exit 1; }
 [[ -f "$DEPLOY_PUBLIC_KEY" && ! -L "$DEPLOY_PUBLIC_KEY" && -f "$SIGNING_PUBLIC_KEY" && ! -L "$SIGNING_PUBLIC_KEY" ]] || { echo "Public key files must be regular non-symlink files." >&2; exit 1; }
 [[ "$EXPECTED_RECEIVER_SHA256" != "TO_BE_PINNED" && "$EXPECTED_INSTALLER_SHA256" != "TO_BE_PINNED" ]] || { echo "Helper checksums have not been pinned." >&2; exit 1; }
-[[ "$(sha256sum "$RECEIVER_SOURCE" | awk '{print $1}')" == "$EXPECTED_RECEIVER_SHA256" ]] || { echo "Receiver checksum mismatch." >&2; exit 1; }
-[[ "$(sha256sum "$INSTALLER_SOURCE" | awk '{print $1}')" == "$EXPECTED_INSTALLER_SHA256" ]] || { echo "Installer checksum mismatch." >&2; exit 1; }
-python3 -I -S -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); compile(p.read_text(encoding="utf-8"), str(p), "exec")' "$RECEIVER_SOURCE"
-python3 -I -S -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); compile(p.read_text(encoding="utf-8"), str(p), "exec")' "$INSTALLER_SOURCE"
 
-mapfile -t key_lines < "$DEPLOY_PUBLIC_KEY"
+# Stage root-owned snapshots first, then verify and install only those exact bytes.
+receiver_tmp="$(mktemp /run/binance-console-receiver.XXXXXX)"
+installer_tmp="$(mktemp /run/binance-console-installer.XXXXXX)"
+deploy_key_tmp="$(mktemp /run/binance-console-deploy-key.XXXXXX)"
+signing_key_tmp="$(mktemp /run/binance-console-signing-key.XXXXXX)"
+install -o root -g root -m 0600 "$RECEIVER_SOURCE" "$receiver_tmp"
+install -o root -g root -m 0600 "$INSTALLER_SOURCE" "$installer_tmp"
+install -o root -g root -m 0600 "$DEPLOY_PUBLIC_KEY" "$deploy_key_tmp"
+install -o root -g root -m 0600 "$SIGNING_PUBLIC_KEY" "$signing_key_tmp"
+[[ "$(sha256sum "$receiver_tmp" | awk '{print $1}')" == "$EXPECTED_RECEIVER_SHA256" ]] || { echo "Receiver checksum mismatch." >&2; exit 1; }
+[[ "$(sha256sum "$installer_tmp" | awk '{print $1}')" == "$EXPECTED_INSTALLER_SHA256" ]] || { echo "Installer checksum mismatch." >&2; exit 1; }
+python3 -I -S -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); compile(p.read_text(encoding="utf-8"), str(p), "exec")' "$receiver_tmp"
+python3 -I -S -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); compile(p.read_text(encoding="utf-8"), str(p), "exec")' "$installer_tmp"
+
+mapfile -t key_lines < "$deploy_key_tmp"
 [[ ${#key_lines[@]} -eq 1 ]] || { echo "Deploy public-key file must contain exactly one line." >&2; exit 1; }
 read -r key_type key_data key_comment <<< "${key_lines[0]}"
 [[ "$key_type" == "ssh-ed25519" && "$key_data" =~ ^[A-Za-z0-9+/]+=*$ ]] || { echo "Only a valid ssh-ed25519 deploy key is accepted." >&2; exit 1; }
-ssh-keygen -lf "$DEPLOY_PUBLIC_KEY" >/dev/null
-openssl pkey -pubin -in "$SIGNING_PUBLIC_KEY" -text -noout 2>/dev/null | grep -q "ED25519" || { echo "Release signing key must be an Ed25519 PEM public key." >&2; exit 1; }
+ssh-keygen -lf "$deploy_key_tmp" >/dev/null
+openssl pkey -pubin -in "$signing_key_tmp" -text -noout 2>/dev/null | grep -q "ED25519" || { echo "Release signing key must be an Ed25519 PEM public key." >&2; exit 1; }
 
 useradd --create-home --home-dir "$HOME_DIR" --shell /bin/sh --user-group "$ACCOUNT"
 created_account=1
@@ -111,9 +129,9 @@ created_authorized_keys=1
 
 install -d -o root -g root -m 0755 "$LIBEXEC"
 created_receiver=1
-install -o root -g root -m 0755 "$RECEIVER_SOURCE" "$RECEIVER_DEST"
+install -o root -g root -m 0755 "$receiver_tmp" "$RECEIVER_DEST"
 created_installer=1
-install -o root -g root -m 0755 "$INSTALLER_SOURCE" "$INSTALLER_DEST"
+install -o root -g root -m 0755 "$installer_tmp" "$INSTALLER_DEST"
 wrapper_tmp="$(mktemp /run/binance-console-install-wrapper.XXXXXX)"
 printf '%s\n' '#!/bin/sh' 'exec /usr/bin/python3 -I -S /usr/local/libexec/binance_console_installer.py' > "$wrapper_tmp"
 created_wrapper=1
@@ -132,7 +150,7 @@ install -d -o root -g root -m 0700 "$STATE"
 created_state=1
 install -d -o root -g root -m 0755 "$SIGNING_DIR"
 created_signing_dir=1
-install -o root -g root -m 0644 "$SIGNING_PUBLIC_KEY" "$SIGNING_PUB"
+install -o root -g root -m 0644 "$signing_key_tmp" "$SIGNING_PUB"
 
 sudoers_tmp="$(mktemp /run/vps-deploy-sudoers.XXXXXX)"
 printf '%s ALL=(root) NOPASSWD: %s ""\n' "$ACCOUNT" "$WRAPPER" > "$sudoers_tmp"
@@ -162,6 +180,11 @@ grep -F "$WRAPPER" <<< "$sudo_listing" >/dev/null || { echo "Exact installer sud
 [[ "$(stat -c '%U:%G:%a' "$STATE")" == "root:root:700" ]]
 [[ "$(stat -c '%U:%G:%a' "$SIGNING_PUB")" == "root:root:644" ]]
 
+rm -f "$receiver_tmp" "$installer_tmp" "$deploy_key_tmp" "$signing_key_tmp"
+receiver_tmp=""
+installer_tmp=""
+deploy_key_tmp=""
+signing_key_tmp=""
 trap - EXIT
 echo "BINANCE_CONSOLE_DEPLOY_BOOTSTRAP_INSTALLED"
 echo "Next: verify forced-command rejection and run a signed harmless test bundle before any Caddy route is approved."
