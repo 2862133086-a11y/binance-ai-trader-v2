@@ -44,7 +44,7 @@ if id altcoin-deploy >/dev/null 2>&1 || getent group altcoin-deploy >/dev/null |
 fi
 [[ -d /usr/local/libexec && ! -L /usr/local/libexec ]] || { echo "/usr/local/libexec目录不存在或不安全。" >&2; exit 1; }
 SUDOERS_TMP="$(mktemp /run/altcoin-research-sudoers.XXXXXX)"
-printf '%s\\n' 'altcoin-deploy ALL=(root) NOPASSWD: /usr/local/sbin/binance-altcoin-research-install ""' > "$SUDOERS_TMP"
+printf '%s\n' 'altcoin-deploy ALL=(root) NOPASSWD: /usr/local/sbin/binance-altcoin-research-install ""' > "$SUDOERS_TMP"
 chown root:root "$SUDOERS_TMP"; chmod 0440 "$SUDOERS_TMP"
 visudo -cf "$SUDOERS_TMP" >/dev/null
 GROUP_CREATED=0
