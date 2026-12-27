@@ -5,7 +5,9 @@ import tarfile
 import tempfile
 import unittest
 from pathlib import Path
+import stat
 import subprocess
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from deploy.package_console_release import package
@@ -130,7 +132,10 @@ class ConsoleInstallerTests(unittest.TestCase):
             manifest_bytes, signature, artifact = _bundle_parts(bundle_path.read_bytes())
             manifest = _validate_manifest(manifest_bytes, artifact)
             self.assertEqual(manifest["run_id"], 456)
-            with patch.object(installer, "PUBLIC_KEY", public_key):
+            with patch.object(installer, "PUBLIC_KEY", public_key), patch(
+                "deploy.binance_console_installer.os.lstat",
+                return_value=SimpleNamespace(st_mode=stat.S_IFREG | 0o644, st_uid=0, st_gid=0),
+            ):
                 installer._verify_signature(manifest_bytes, signature)
 
     def test_package_rejects_symlink_input(self):
@@ -140,8 +145,11 @@ class ConsoleInstallerTests(unittest.TestCase):
             dist.mkdir()
             (dist / "index.html").write_text("ok", encoding="utf-8")
             (dist / "escape").symlink_to(root / "outside")
+            signing_key = root / "signing.pem"
+            signing_key.write_text("not-used", encoding="utf-8")
+            signing_key.chmod(0o600)
             with self.assertRaises(ValueError):
-                package(dist, root / "bundle.tar", "c" * 40, 1, root / "missing.pem")
+                package(dist, root / "bundle.tar", "c" * 40, 1, signing_key)
 
 
 if __name__ == "__main__":
