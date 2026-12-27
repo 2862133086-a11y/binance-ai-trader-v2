@@ -1,13 +1,13 @@
 import hashlib
 import io
 import json
+import os
 import tarfile
 import tempfile
 import unittest
 from pathlib import Path
 import stat
 import subprocess
-from types import SimpleNamespace
 from unittest.mock import patch
 
 from deploy.package_console_release import package
@@ -132,9 +132,13 @@ class ConsoleInstallerTests(unittest.TestCase):
             manifest_bytes, signature, artifact = _bundle_parts(bundle_path.read_bytes())
             manifest = _validate_manifest(manifest_bytes, artifact)
             self.assertEqual(manifest["run_id"], 456)
+            real_lstat = os.lstat
+            def fake_lstat(path, *args, **kwargs):
+                if Path(path) == public_key:
+                    return os.stat_result((stat.S_IFREG | 0o644, 1, 1, 1, 0, 0, 0, 0, 0, 0))
+                return real_lstat(path, *args, **kwargs)
             with patch.object(installer, "PUBLIC_KEY", public_key), patch(
-                "deploy.binance_console_installer.os.lstat",
-                return_value=SimpleNamespace(st_mode=stat.S_IFREG | 0o644, st_uid=0, st_gid=0),
+                "deploy.binance_console_installer.os.lstat", side_effect=fake_lstat
             ):
                 installer._verify_signature(manifest_bytes, signature)
 
