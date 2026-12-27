@@ -1,16 +1,16 @@
 {
-  "id": "/",
+  "id": "/console/",
   "name": "AI量化交易平台（模拟交易）",
   "short_name": "AI交易",
   "description": "只读监控与人工控制的模拟交易控制台",
   "lang": "zh-CN",
-  "start_url": "/",
-  "scope": "/",
+  "start_url": "/console/",
+  "scope": "/console/",
   "display": "standalone",
   "orientation": "any",
   "background_color": "#0b1220",
   "theme_color": "#0b1220",
   "icons": [
-    {"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"}
+    {"src": "/console/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"}
   ]
 }
