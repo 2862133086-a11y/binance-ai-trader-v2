@@ -79,7 +79,7 @@ def test_rejects_symlink_in_release_tree(tmp_path: Path, signing_key):
     (root / "linked.py").symlink_to(outside)
     key, _ = signing_key
     with pytest.raises(BuildError, match="symlink"):
-        build_bundle(root, tmp_path / "bundle.tar", "c" * 40, 8, key, ["."])
+        build_bundle(root, tmp_path / "bundle.tar", "c" * 40, 8, key, ["linked.py"])
 
 
 @pytest.mark.parametrize("include", ["../outside.py", "/etc/passwd", "C:/outside.py", ""])
