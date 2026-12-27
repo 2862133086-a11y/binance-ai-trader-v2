@@ -34,7 +34,7 @@ class DispatcherTests(unittest.TestCase):
         fake = SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_uid=0, st_gid=0)
         with patch("scripts.vps_admin_dispatcher.os.lstat", return_value=fake) as lstat:
             result = json.loads(path_metadata())
-        self.assertEqual(len(result["paths"]), 9)
+        self.assertEqual(len(result["paths"]), 11)
         self.assertEqual(result["paths"][0]["kind"], "directory")
         self.assertEqual(result["paths"][0]["mode"], "0755")
         self.assertEqual(lstat.call_count, 9)
