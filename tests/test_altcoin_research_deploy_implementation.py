@@ -38,9 +38,11 @@ def test_installer_has_one_fixed_service_and_no_general_command_execution():
                 if node.args and isinstance(node.args[0], ast.List):
                     values = [item.value if isinstance(item, ast.Constant) else None for item in node.args[0].elts]
                     if values and values[0] == "/usr/bin/systemctl":
-                        assert len(values) == 4
-                        assert values[1] in {"restart", "is-active"}
-                        assert values[-1] == "SERVICE"
+                        assert len(node.args[0].elts) in {3, 4}
+                        assert isinstance(node.args[0].elts[1], ast.Constant)
+                        assert node.args[0].elts[1].value in {"restart", "is-active"}
+                        assert isinstance(node.args[0].elts[-1], ast.Name)
+                        assert node.args[0].elts[-1].id == "SERVICE"
     assert "daemon-reload" not in text
     assert "/etc/systemd/system" not in text
     assert "Caddyfile" not in text
