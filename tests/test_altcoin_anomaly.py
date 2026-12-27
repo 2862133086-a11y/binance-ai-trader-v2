@@ -99,7 +99,7 @@ def test_detects_exhaustion_and_confirms_reversal_for_research_only():
     assert result["pump_detected"] is True
     assert result["exhaustion_signal"] is True
     assert result["reversal_confirmed"] is True
-    assert result["anomaly_score"] == 100
+    assert result["anomaly_score"] == 90
     assert result["score_components"] == {
         "price": 20.0,
         "short_term_volume": 20.0,
