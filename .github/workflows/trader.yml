@@ -62,6 +62,9 @@ jobs:
           bash -n scripts/bootstrap-vps-admin-readonly.sh
           bash -n scripts/bootstrap-vps-console-deploy.sh
           python -m compileall -q deploy/binance_console_installer.py deploy/package_console_release.py scripts/binance_console_receiver.py
+      - name: 计算控制台引导所需的固定 helper SHA-256
+        run: sha256sum scripts/binance_console_receiver.py deploy/binance_console_installer.py
+
       - name: 验证 OpenSSL 随机密码哈希功能
         run: |
           password_hash="$(printf '%s' "$(python -c 'import secrets; print(secrets.token_urlsafe(48))')" | openssl passwd -6 -stdin)"
