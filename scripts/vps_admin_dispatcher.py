@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import syslog
@@ -17,6 +18,18 @@ MAX_OUTPUT = 8_000
 TIMEOUT_SECONDS = 8
 SERVICES = ("binance-paper-api.service", "binance-altcoin-research.service", "caddy.service", "ssh.service")
 DISK_PATHS = ("/", "/opt/binance-ai-trader-v2", "/var/www")
+# Exact metadata-only inventory. lstat() never follows symlinks and no file contents are read.
+PATH_METADATA_TARGETS = (
+    "/opt",
+    "/opt/binance-ai-trader-v2",
+    "/opt/binance-ai-trader-v2/frontend",
+    "/opt/binance-ai-trader-v2/frontend/dist",
+    "/var/www",
+    "/var/www/binance-trader",
+    "/srv",
+    "/etc/caddy",
+    "/etc/caddy/Caddyfile",
+)
 
 
 def _audit(operation: str, result: str) -> None:
@@ -85,6 +98,35 @@ def service_status() -> str:
     return json.dumps({"operation": "service-status", "services": rows}, ensure_ascii=False)
 
 
+def path_metadata() -> str:
+    rows = []
+    for path in PATH_METADATA_TARGETS:
+        try:
+            info = os.lstat(path)
+            mode = stat.S_IMODE(info.st_mode)
+            if stat.S_ISDIR(info.st_mode):
+                kind = "directory"
+            elif stat.S_ISREG(info.st_mode):
+                kind = "regular-file"
+            elif stat.S_ISLNK(info.st_mode):
+                kind = "symlink"
+            else:
+                kind = "other"
+            rows.append({
+                "path": path,
+                "exists": True,
+                "kind": kind,
+                "mode": format(mode, "04o"),
+                "uid": info.st_uid,
+                "gid": info.st_gid,
+            })
+        except FileNotFoundError:
+            rows.append({"path": path, "exists": False})
+        except OSError as exc:
+            rows.append({"path": path, "exists": None, "error": type(exc).__name__})
+    return json.dumps({"operation": "path-metadata", "paths": rows}, ensure_ascii=False)
+
+
 def dispatch(original_command: str) -> tuple[str, str]:
     # Exact grammar only. No whitespace trimming, shell parsing, or arbitrary arguments.
     if original_command == "health-summary":
@@ -93,6 +135,8 @@ def dispatch(original_command: str) -> tuple[str, str]:
         return "disk-check", disk_check()
     if original_command == "service-status":
         return "service-status", service_status()
+    if original_command == "path-metadata":
+        return "path-metadata", path_metadata()
     raise ValueError("operation is not allowlisted")
 
 
