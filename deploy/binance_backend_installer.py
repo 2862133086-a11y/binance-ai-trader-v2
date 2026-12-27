@@ -178,8 +178,11 @@ def prepare_release(
     release_root: Path,
 ) -> Path:
     """Verify, consume the run ID, and atomically publish an inactive release."""
-    keys = load_trusted_keys(trust_store, expected_uid=os.geteuid())
-    key_id, verified = verify_with_trusted_keys(bundle, keys)
+    try:
+        keys = load_trusted_keys(trust_store, expected_uid=os.geteuid())
+        key_id, verified = verify_with_trusted_keys(bundle, keys)
+    except TrustError as exc:
+        raise InstallError("release signature or trust verification failed") from exc
     manifest = verified.manifest
     commit = manifest["commit"]
     run_id = manifest["workflow_run_id"]
