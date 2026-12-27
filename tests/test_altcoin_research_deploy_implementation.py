@@ -289,3 +289,8 @@ def test_receiver_rejects_unexpected_or_traversal_entries_before_installer(tmp_p
         module.receive(io.BytesIO(payload))
     assert calls == []
     assert list(incoming.iterdir()) == []
+
+
+def test_replay_state_is_read_only_after_deployment_lock_is_acquired():
+    text = source("deploy/binance_altcoin_research_installer.py")
+    assert text.index("fcntl.flock") < text.index("previous_run = int(LAST_RUN.read_text")
