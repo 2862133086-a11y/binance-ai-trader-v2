@@ -43,6 +43,8 @@ jobs:
           test -n "$VPS_ADMIN_USER"
           test -n "$VPS_ADMIN_SSH_KEY"
           test -n "$VPS_ADMIN_KNOWN_HOSTS"
+          [[ "$VPS_ADMIN_HOST" =~ ^[A-Za-z0-9.-]+$ ]]
+          [[ "$VPS_ADMIN_USER" =~ ^[a-z_][a-z0-9_-]*[$]?$ ]]
           case "$REQUESTED_OPERATION" in
             health-summary|disk-check|service-status) operation="$REQUESTED_OPERATION" ;;
             journal-paper-api) operation="journal-tail:binance-paper-api.service" ;;
