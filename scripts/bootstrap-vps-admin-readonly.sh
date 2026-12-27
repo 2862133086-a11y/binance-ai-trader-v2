@@ -35,7 +35,7 @@ fi
 readonly DISPATCHER_SOURCE="$1"
 readonly PUBLIC_KEY_FILE="$2"
 
-for cmd in useradd userdel usermod install sha256sum ssh-keygen python3 sudo; do
+for cmd in useradd userdel usermod install sha256sum ssh-keygen python3 sudo openssl; do
   command -v "$cmd" >/dev/null 2>&1 || { echo "Missing required command: $cmd" >&2; exit 1; }
 done
 [[ -f "$DISPATCHER_SOURCE" && -f "$PUBLIC_KEY_FILE" ]] || { echo "Input file missing." >&2; exit 1; }
@@ -61,7 +61,11 @@ rm -f "$tmp_key"
 
 useradd --create-home --home-dir "$HOME_DIR" --shell /bin/sh --user-group "$ACCOUNT"
 created_account=1
-usermod --lock "$ACCOUNT"
+random_password="$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')"
+password_hash="$(printf '%s' "$random_password" | openssl passwd -6 -stdin)"
+unset random_password
+usermod --password "$password_hash" "$ACCOUNT"
+unset password_hash
 
 install -d -o root -g root -m 0755 /usr/local/libexec
 install -o root -g root -m 0755 "$DISPATCHER_SOURCE" "$DISPATCHER"
