@@ -6,7 +6,7 @@ This one-time operation upgrades only `/usr/local/libexec/vps_admin_dispatcher.p
 
 ## Preconditions
 
-- Use the exact reviewed `main` revision containing PR #192.
+- Use the exact reviewed `main` revision containing the current backend preflight metadata operation.
 - The existing dispatcher must be a regular non-symlink file owned by root:root with mode 0755.
 - `/var/backups` must be a real root-owned directory.
 - The supplied dispatcher must match the pinned SHA-256 in the upgrade script.
@@ -29,4 +29,4 @@ After the one-time VPS administrator approval, transfer the reviewed dispatcher 
 
 ## Post-upgrade verification
 
-Use the existing fixed GitHub Issue #189 command `/vps-paths`. Expected result is metadata for the nine hard-coded paths only: existence, type, permission mode, UID, and GID. No file contents or secrets are read.
+Use the existing fixed GitHub Issue #189 command `/vps-paths`. Expected result is metadata for the twenty hard-coded paths only: existence, type, permission mode, UID, and GID. No file contents or secrets are read.
