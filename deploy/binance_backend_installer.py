@@ -184,13 +184,12 @@ def prepare_release(
     manifest = verified.manifest
     commit = manifest["commit"]
     run_id = manifest["workflow_run_id"]
+    envelope = _read_tar_members(
+        bundle, compressed=False, allowed_count=3, allow_directories=False,
+        max_file_bytes=MAX_BUNDLE_BYTES,
+    )
     files = _read_tar_members(
-        __import__("deploy.backend_release_bundle", fromlist=["_read_tar_members"])._read_tar_members(
-            bundle, compressed=False, allowed_count=3, allow_directories=False,
-            max_file_bytes=MAX_BUNDLE_BYTES,
-        )["backend.tar.gz"],
-        compressed=True,
-        allowed_count=2200,
+        envelope["backend.tar.gz"], compressed=True, allowed_count=2200
     )
     if set(files) != {item.path for item in verified.files}:
         raise InstallError("verified file inventory changed before staging")
