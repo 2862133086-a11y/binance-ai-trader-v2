@@ -90,7 +90,81 @@ python3 -I -S -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); compile(p.rea
 mapfile -t key_lines < "$DEPLOY_PUBLIC_KEY"
 [[ ${#key_lines[@]} -eq 1 ]] || { echo "Deploy public-key file must contain exactly one line." >&2; exit 1; }
 read -r key_type key_data key_comment <<< "${key_lines[0]}"
-[[ "$key_type" == "ssh-ed25519" && -n "$key_data" ]] || { echo "Only a plain ssh-ed25519 deploy key is accepted." >&2; exit 1; }
+[[ "$key_type" == "ssh-ed25519" && -n "$key_data" && "${key_lines[0]}" != *
+openssl pkey -pubin -in "$SIGNING_PUBLIC_KEY" -text -noout 2>/dev/null | grep -q "ED25519" || { echo "Release signing key must be an Ed25519 PEM public key." >&2; exit 1; }
+
+useradd --create-home --home-dir "$HOME_DIR" --shell /bin/sh --user-group "$ACCOUNT"
+created_account=1
+random_password="$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')"
+password_hash="$(printf '%s' "$random_password" | openssl passwd -6 -stdin)"
+unset random_password
+usermod --password "$password_hash" "$ACCOUNT"
+unset password_hash
+chown root:root "$HOME_DIR"
+chmod 0755 "$HOME_DIR"
+install -d -o root -g root -m 0755 "$HOME_DIR/.ssh"
+printf 'command="/usr/bin/python3 -I -S %s",no-agent-forwarding,no-port-forwarding,no-pty,no-user-rc,no-X11-forwarding %s\n' "$RECEIVER_DEST" "$key_type $key_data" > "$AUTH_KEYS"
+chown root:root "$AUTH_KEYS"
+chmod 0644 "$AUTH_KEYS"
+created_authorized_keys=1
+
+install -d -o root -g root -m 0755 "$LIBEXEC"
+install -o root -g root -m 0755 "$RECEIVER_SOURCE" "$RECEIVER_DEST"
+created_receiver=1
+install -o root -g root -m 0755 "$INSTALLER_SOURCE" "$INSTALLER_DEST"
+created_installer=1
+wrapper_tmp="$(mktemp /run/binance-console-install-wrapper.XXXXXX)"
+printf '%s\n' '#!/bin/sh' 'exec /usr/bin/python3 -I -S /usr/local/libexec/binance_console_installer.py' > "$wrapper_tmp"
+install -o root -g root -m 0755 "$wrapper_tmp" "$WRAPPER"
+rm -f "$wrapper_tmp"
+created_wrapper=1
+
+install -d -o root -g caddy -m 0750 "$ROOT"
+created_root=1
+install -d -o root -g caddy -m 0750 "$RELEASES"
+created_releases=1
+install -d -o root -g root -m 0711 "$STATE_ROOT"
+created_state_root=1
+install -d -o "$ACCOUNT" -g "$ACCOUNT" -m 0700 "$INCOMING"
+created_incoming=1
+install -d -o root -g root -m 0700 "$STATE"
+created_state=1
+install -d -o root -g root -m 0755 "$SIGNING_DIR"
+created_signing_dir=1
+install -o root -g root -m 0644 "$SIGNING_PUBLIC_KEY" "$SIGNING_PUB"
+
+sudoers_tmp="$(mktemp /run/vps-deploy-sudoers.XXXXXX)"
+printf '%s ALL=(root) NOPASSWD: %s ""\n' "$ACCOUNT" "$WRAPPER" > "$sudoers_tmp"
+chmod 0440 "$sudoers_tmp"
+visudo -cf "$sudoers_tmp" >/dev/null
+install -o root -g root -m 0440 "$sudoers_tmp" "$SUDOERS"
+rm -f "$sudoers_tmp"
+created_sudoers=1
+visudo -cf "$SUDOERS" >/dev/null
+
+if groups "$ACCOUNT" | grep -Eq '(^|[[:space:]])(sudo|wheel|caddy|systemd-journal)([[:space:]]|$)'; then
+  echo "Unexpected privileged group membership." >&2
+  exit 1
+fi
+sudo_listing="$(sudo -l -U "$ACCOUNT" 2>/dev/null)"
+if grep -q 'ALL' <<< "$sudo_listing"; then
+  echo "Unexpected broad sudo permission." >&2
+  exit 1
+fi
+grep -F "$WRAPPER" <<< "$sudo_listing" >/dev/null || { echo "Exact installer sudo rule is missing." >&2; exit 1; }
+[[ "$(stat -c '%U:%G:%a' "$RECEIVER_DEST")" == "root:root:755" ]]
+[[ "$(stat -c '%U:%G:%a' "$INSTALLER_DEST")" == "root:root:755" ]]
+[[ "$(stat -c '%U:%G:%a' "$WRAPPER")" == "root:root:755" ]]
+[[ "$(stat -c '%U:%G:%a' "$AUTH_KEYS")" == "root:root:644" ]]
+[[ "$(stat -c '%U:%G:%a' "$INCOMING")" == "$ACCOUNT:$ACCOUNT:700" ]]
+[[ "$(stat -c '%U:%G:%a' "$STATE_ROOT")" == "root:root:711" ]]
+[[ "$(stat -c '%U:%G:%a' "$STATE")" == "root:root:700" ]]
+[[ "$(stat -c '%U:%G:%a' "$SIGNING_PUB")" == "root:root:644" ]]
+
+trap - EXIT
+echo "BINANCE_CONSOLE_DEPLOY_BOOTSTRAP_INSTALLED"
+echo "Next: verify forced-command rejection and run a signed harmless test bundle before any Caddy route is approved."
+\\r'* ]] || { echo "Only a plain ssh-ed25519 deploy key is accepted." >&2; exit 1; }
 ssh-keygen -lf "$DEPLOY_PUBLIC_KEY" >/dev/null
 openssl pkey -pubin -in "$SIGNING_PUBLIC_KEY" -text -noout 2>/dev/null | grep -q "ED25519" || { echo "Release signing key must be an Ed25519 PEM public key." >&2; exit 1; }
 
