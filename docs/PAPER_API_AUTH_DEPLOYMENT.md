@@ -14,9 +14,11 @@ The API refuses to start unless both `AUTH_PASSWORD_HASH` and
   of 16..64 bytes, and a 32..64 byte derived key. Encode salt and derived key
   as unpadded URL-safe Base64 in this format:
   `scrypt$N$r$p$salt_b64url$derived_key_b64url`.
-- Use a unique cryptographically random session secret of at least 32 bytes.
-  Do not reuse the dashboard password, exchange credentials, or another
-  application's secret.
+- Generate the session secret as URL-safe Base64 text from at least 32
+  cryptographically random bytes (for example, Python's
+  `secrets.token_urlsafe(32)`). The application stores the UTF-8 text and
+  requires at least 32 encoded bytes. Do not reuse the dashboard password,
+  exchange credentials, or another application's secret.
 - Store both values only in the server-side secret environment file or secret
   manager. Never commit them, paste them into issues/PRs, put them in command
   arguments, or print them to logs or terminal transcripts.
