@@ -23,7 +23,8 @@ def _audit(result: str) -> None:
     syslog.syslog(syslog.LOG_INFO, f"operation=deploy-console result={result}")
 
 
-def receive(stream, incoming: Path = INCOMING) -> int:
+def receive(stream, incoming: Path | None = None) -> int:
+    incoming = incoming or INCOMING
     account = pwd.getpwnam("vps-deploy")
     info = os.lstat(incoming)
     if not stat.S_ISDIR(info.st_mode) or (info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)) != (account.pw_uid, account.pw_gid, 0o700):
