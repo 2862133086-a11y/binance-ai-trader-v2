@@ -31,6 +31,7 @@ created_state_root=0
 created_incoming=0
 created_state=0
 created_signing_dir=0
+created_libexec=0
 created_receiver=0
 created_installer=0
 created_wrapper=0
@@ -62,6 +63,7 @@ cleanup() {
     [[ $created_releases -eq 1 ]] && rmdir -- "$RELEASES" 2>/dev/null || true
     [[ $created_root -eq 1 ]] && rmdir -- "$ROOT" 2>/dev/null || true
     [[ $created_signing_dir -eq 1 ]] && rmdir -- "$SIGNING_DIR" 2>/dev/null || true
+    [[ $created_libexec -eq 1 ]] && rmdir -- "$LIBEXEC" 2>/dev/null || true
     if [[ $created_account -eq 1 ]]; then userdel -r "$ACCOUNT" >/dev/null 2>&1 || true; fi
     echo "BINANCE_CONSOLE_BOOTSTRAP_FAILED_ROLLBACK_ATTEMPTED" >&2
   fi
@@ -127,7 +129,12 @@ chown root:root "$AUTH_KEYS"
 chmod 0644 "$AUTH_KEYS"
 created_authorized_keys=1
 
-install -d -o root -g root -m 0755 "$LIBEXEC"
+if [[ -e "$LIBEXEC" || -L "$LIBEXEC" ]]; then
+  [[ -d "$LIBEXEC" && ! -L "$LIBEXEC" && "$(stat -c '%U:%G:%a' "$LIBEXEC")" == "root:root:755" ]] || { echo "Existing libexec directory is not root:root 0755; refusing to change it." >&2; exit 1; }
+else
+  install -d -o root -g root -m 0755 "$LIBEXEC"
+  created_libexec=1
+fi
 created_receiver=1
 install -o root -g root -m 0755 "$receiver_tmp" "$RECEIVER_DEST"
 created_installer=1
