@@ -40,8 +40,7 @@ jobs:
             /vps-backend-info) operation=backend-info ;;
             *) echo "Rejected operation"; exit 2 ;;
           esac
-          printf 'operation=%s
-' "$operation" >> "$GITHUB_OUTPUT"
+          printf 'operation=%s\n' "$operation" >> "$GITHUB_OUTPUT"
       - name: Run fixed read-only VPS operation
         shell: bash
         env:
@@ -63,10 +62,8 @@ jobs:
             *) echo "Rejected operation"; exit 2 ;;
           esac
           install -m 700 -d "$RUNNER_TEMP/ssh"
-          printf '%s
-' "$VPS_ADMIN_SSH_KEY" > "$RUNNER_TEMP/ssh/id_ed25519"
-          printf '%s
-' "$VPS_ADMIN_KNOWN_HOSTS" > "$RUNNER_TEMP/ssh/known_hosts"
+          printf '%s\n' "$VPS_ADMIN_SSH_KEY" > "$RUNNER_TEMP/ssh/id_ed25519"
+          printf '%s\n' "$VPS_ADMIN_KNOWN_HOSTS" > "$RUNNER_TEMP/ssh/known_hosts"
           chmod 600 "$RUNNER_TEMP/ssh/id_ed25519" "$RUNNER_TEMP/ssh/known_hosts"
           ssh -T -i "$RUNNER_TEMP/ssh/id_ed25519" \
             -o BatchMode=yes \
