@@ -102,8 +102,11 @@ jobs:
           ssh -T -i "$ssh_dir/id_ed25519" \
             -o BatchMode=yes \
             -o IdentitiesOnly=yes \
+            -o ForwardAgent=no \
+            -o ClearAllForwardings=yes \
             -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$ssh_dir/known_hosts" \
+            -o GlobalKnownHostsFile=/dev/null \
             -o ConnectTimeout=10 \
             -o ServerAliveInterval=5 \
             -o ServerAliveCountMax=2 \
