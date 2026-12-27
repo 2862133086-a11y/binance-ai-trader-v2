@@ -1,0 +1,77 @@
+name: VPS SSH Connectivity Check
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: "Choose verify-ssh to run a connection-only check"
+        required: true
+        type: choice
+        options:
+          - verify-ssh
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vps-connectivity-check
+  cancel-in-progress: false
+
+jobs:
+  verify-ssh:
+    name: Verify restricted VPS SSH access (no deployment)
+    runs-on: ubuntu-latest
+    environment: vps-connection
+    timeout-minutes: 3
+    steps:
+      - name: Validate configuration
+        shell: bash
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+        run: |
+          set -euo pipefail
+          [[ "$CONFIRMATION" == "verify-ssh" ]] || { echo "::error::Invalid confirmation"; exit 1; }
+          for name in DEPLOY_HOST DEPLOY_USER DEPLOY_SSH_KEY DEPLOY_KNOWN_HOSTS; do
+            if [[ -z "${!name:-}" ]]; then
+              echo "::error::Required Environment secret is missing: $name"
+              exit 1
+            fi
+          done
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "::error::Invalid DEPLOY_HOST format"; exit 1; }
+          [[ "$DEPLOY_USER" =~ ^[a-z_][a-z0-9_-]*[$]?$ ]] || { echo "::error::Invalid DEPLOY_USER format"; exit 1; }
+
+      - name: Verify pinned SSH host and restricted connection
+        shell: bash
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key_file="$(mktemp)"
+          known_hosts_file="$(mktemp)"
+          trap 'rm -f "$key_file" "$known_hosts_file"' EXIT
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$key_file"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$known_hosts_file"
+          chmod 600 "$key_file" "$known_hosts_file"
+          result="$(ssh -F /dev/null \
+            -i "$key_file" \
+            -o IdentitiesOnly=yes \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$known_hosts_file" \
+            -o GlobalKnownHostsFile=/dev/null \
+            -o ConnectTimeout=10 \
+            -o ClearAllForwardings=yes \
+            "$DEPLOY_USER@$DEPLOY_HOST" true)"
+          [[ "$result" == "VPS_SSH_CONNECTIVITY_OK" ]] || {
+            echo "::error::Unexpected response from restricted VPS check"
+            exit 1
+          }
+          echo "VPS_SSH_CONNECTIVITY_OK"
