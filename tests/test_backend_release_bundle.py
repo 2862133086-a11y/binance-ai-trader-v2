@@ -13,6 +13,8 @@ from deploy.backend_release_bundle import (
     BundleError,
     CONTRACT,
     canonical_json,
+    MAX_ARTIFACT,
+    _read_tar_members,
     verify_bundle,
 )
 
@@ -198,3 +200,15 @@ def test_rejects_file_directory_collision():
     ])
     with pytest.raises(BundleError, match="collision"):
         verify_bundle(bundle, PUBLIC_KEY)
+
+
+def test_outer_envelope_uses_artifact_specific_size_limit():
+    payload = b"Z" * (16 * 1024 * 1024 + 1)
+    envelope = make_tar([("backend.tar.gz", payload, "file")])
+    with pytest.raises(BundleError, match="file size limit"):
+        _read_tar_members(envelope, compressed=False, allowed_count=1, allow_directories=False)
+    parsed = _read_tar_members(
+        envelope, compressed=False, allowed_count=1, allow_directories=False,
+        max_file_bytes=MAX_ARTIFACT,
+    )
+    assert len(parsed["backend.tar.gz"]) == len(payload)
