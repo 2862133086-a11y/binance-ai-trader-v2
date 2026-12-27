@@ -101,7 +101,7 @@ def create_app(
 
     @app.middleware("http")
     async def enforce_api_rate_limit(request, call_next):
-        if request.url.path == "/healthz":
+        if request.url.path in {"/healthz", "/api/v1/auth/login", "/api/v1/auth/session"}:
             return await call_next(request)
         client_key = request.client.host if request.client and request.client.host else "unknown"
         allowed, retry_after = limiter.allow(client_key)
