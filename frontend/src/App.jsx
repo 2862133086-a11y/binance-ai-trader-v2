@@ -158,6 +158,7 @@ export default function App() {
   const [researchBusyJob, setResearchBusyJob] = useState("");
   const [altcoinSnapshot, setAltcoinSnapshot] = useState(null);
   const [altcoinSnapshotError, setAltcoinSnapshotError] = useState("");
+  const [altcoinSort, setAltcoinSort] = useState({ key: "anomaly_score", direction: "desc" });
 
   const loadDashboard = useCallback(async (signal) => {
     const headers = signal ? { signal } : {};
@@ -263,19 +264,32 @@ export default function App() {
 
   const sortedAltcoinResults = useMemo(() => {
     if (!Array.isArray(altcoinSnapshot?.results)) return [];
+    const valueFor = (item) => {
+      if (altcoinSort.key === "volume_change_ratio") return item?.market?.volume_change_ratio;
+      if (altcoinSort.key === "price_change_percent") return item?.market?.price_change_percent;
+      return item?.anomaly_score;
+    };
     return [...altcoinSnapshot.results].sort((left, right) => {
-      const leftScore = typeof left?.anomaly_score === "number"
-        && Number.isFinite(left.anomaly_score) ? left.anomaly_score : null;
-      const rightScore = typeof right?.anomaly_score === "number"
-        && Number.isFinite(right.anomaly_score) ? right.anomaly_score : null;
-      if (leftScore === null && rightScore !== null) return 1;
-      if (leftScore !== null && rightScore === null) return -1;
-      if (leftScore !== null && rightScore !== null && leftScore !== rightScore) {
-        return rightScore - leftScore;
+      const leftValue = valueFor(left);
+      const rightValue = valueFor(right);
+      const leftValid = typeof leftValue === "number" && Number.isFinite(leftValue);
+      const rightValid = typeof rightValue === "number" && Number.isFinite(rightValue);
+      if (!leftValid && rightValid) return 1;
+      if (leftValid && !rightValid) return -1;
+      if (leftValid && rightValid && leftValue !== rightValue) {
+        return altcoinSort.direction === "asc" ? leftValue - rightValue : rightValue - leftValue;
       }
       return String(left?.symbol || "").localeCompare(String(right?.symbol || ""));
     });
-  }, [altcoinSnapshot]);
+  }, [altcoinSnapshot, altcoinSort]);
+
+  const toggleAltcoinSort = (key) => {
+    setAltcoinSort((current) => ({
+      key,
+      direction: current.key === key && current.direction === "desc" ? "asc" : "desc",
+    }));
+  };
+
 
   const accountPosition = account?.position;
   const scanResults = Array.isArray(runtime?.results) ? runtime.results : [];
@@ -511,10 +525,11 @@ export default function App() {
                   <div><span>候选币数量</span><strong>{altcoinSnapshot.candidate_count ?? 0}</strong></div>
                   <div><span>研究预警</span><strong>{altcoinSnapshot.alert_count ?? 0}</strong></div>
                 </div>
+                <p className="hint">成交量倍数 = 最近24根已收盘1小时K线成交量 ÷ 前24根已收盘1小时K线成交量（约48小时对比，1小时粒度）；涨幅为币安滚动24小时涨跌幅。点击评分、成交量倍数或涨幅列标题可切换升降序，默认评分从高到低。</p>
                 <p className="hint">最近扫描：{altcoinSnapshot.scanned_at || "—"} · 错误数量：{altcoinSnapshot.error_count ?? 0} · 数据状态：{Number.isFinite(Date.parse(altcoinSnapshot.scanned_at)) && Date.now() - Date.parse(altcoinSnapshot.scanned_at) > 600_000 ? "过期（超过10分钟）" : "时间有效"} · 自动刷新间隔30秒</p>
                 <div className="table-wrap">
                   <table>
-                    <thead><tr><th>交易对</th><th>阶段</th><th>异动评分</th><th>预警</th><th>涨跌幅</th><th>最新价格</th></tr></thead>
+                    <thead><tr><th>交易对</th><th>阶段</th><th><button type="button" className="table-sort-button" onClick={() => toggleAltcoinSort("anomaly_score")}>异动评分{altcoinSort.key === "anomaly_score" ? (altcoinSort.direction === "desc" ? " ↓" : " ↑") : ""}</button></th><th>预警</th><th><button type="button" className="table-sort-button" onClick={() => toggleAltcoinSort("volume_change_ratio")}>成交量倍数{altcoinSort.key === "volume_change_ratio" ? (altcoinSort.direction === "desc" ? " ↓" : " ↑") : ""}</button></th><th><button type="button" className="table-sort-button" onClick={() => toggleAltcoinSort("price_change_percent")}>24小时涨幅{altcoinSort.key === "price_change_percent" ? (altcoinSort.direction === "desc" ? " ↓" : " ↑") : ""}</button></th><th>最新价格</th></tr></thead>
                     <tbody>
                       {sortedAltcoinResults.map((item) => (
                         <tr key={item.symbol}>
@@ -522,6 +537,7 @@ export default function App() {
                           <td>{item.stage || "—"}</td>
                           <td>{formatNumber(item.anomaly_score, 2)}</td>
                           <td><StatusPill value={item.alert ? "alert" : item.status === "success" ? "observe_only" : "error"} /></td>
+                          <td>{item.market?.volume_change_ratio == null ? "—" : `${formatNumber(item.market.volume_change_ratio, 2)}x`}</td>
                           <td>{item.market?.price_change_percent == null ? "—" : `${formatNumber(item.market.price_change_percent, 2)}%`}</td>
                           <td>{formatNumber(item.market?.last_price, 6)}</td>
                         </tr>
