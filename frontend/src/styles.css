@@ -159,13 +159,7 @@ footer { margin-top: 26px; text-align: center; color: #61758e; font-size: 10px; 
   .research-job-heading { flex-direction: column; }
   .research-job-heading .mono { text-align: left; }
 }
-.system-health-panel { margin-bottom: 16px; }
-.system-health-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
-.system-health-grid > div { min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: #0e1929; }
-.system-health-grid > div > span { display: block; color: var(--muted); font-size: 11px; margin-bottom: 9px; }
-.system-health-grid strong { display: block; }
 .pill.critical { border-color: #8e444c; background: #572b32; color: #ffd9d9; }
-@media (max-width: 620px) { .system-health-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; } .system-health-grid > div { padding: 11px; } }
 
 
 /* Authentication screen */
