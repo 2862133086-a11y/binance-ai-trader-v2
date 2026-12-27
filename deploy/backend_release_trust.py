@@ -115,34 +115,6 @@ def _open_state_directory(path: Path, *, expected_uid: int) -> int:
     return fd
 
 
-def _atomic_write_at(directory_fd: int, name: str, data: bytes, *, expected_uid: int) -> None:
-    fd, temporary = tempfile.mkstemp(prefix=".replay-", dir=f"/proc/self/fd/{directory_fd}")
-    try:
-        os.fchmod(fd, 0o600)
-        os.fchown(fd, expected_uid, -1)
-        view = memoryview(data)
-        while view:
-            written = os.write(fd, view)
-            view = view[written:]
-        os.fsync(fd)
-        os.close(fd)
-        fd = -1
-        os.link(
-            temporary, name,
-            src_dir_fd=None, dst_dir_fd=directory_fd,
-            follow_symlinks=False,
-        )
-        os.unlink(temporary)
-        os.fsync(directory_fd)
-    finally:
-        if fd >= 0:
-            os.close(fd)
-        try:
-            os.unlink(temporary)
-        except FileNotFoundError:
-            pass
-
-
 def _write_replay_at(directory_fd: int, data: bytes, *, expected_uid: int) -> None:
     # Atomic replace is safe while the exclusive directory lock is held.
     fd, temporary = tempfile.mkstemp(prefix=".replay-", dir=f"/proc/self/fd/{directory_fd}")
@@ -219,13 +191,24 @@ def claim_release_once(
         accepted = state["accepted"]
         if len(accepted) >= MAX_REPLAY_ENTRIES:
             raise TrustError("replay ledger capacity reached; refusing new releases")
-        if any(
-            not isinstance(item, dict)
-            or set(item) != {"key_id", "workflow_run_id", "commit"}
-            or item["workflow_run_id"] == workflow_run_id
-            for item in accepted
-        ):
-            raise TrustError("release workflow run was already consumed or replay ledger is malformed")
+        seen_runs: set[int] = set()
+        for item in accepted:
+            if (
+                not isinstance(item, dict)
+                or set(item) != {"key_id", "workflow_run_id", "commit"}
+                or not isinstance(item["key_id"], str)
+                or not KEY_ID.fullmatch(item["key_id"])
+                or isinstance(item["workflow_run_id"], bool)
+                or not isinstance(item["workflow_run_id"], int)
+                or item["workflow_run_id"] <= 0
+                or not isinstance(item["commit"], str)
+                or not re.fullmatch(r"[a-f0-9]{40}", item["commit"])
+                or item["workflow_run_id"] in seen_runs
+            ):
+                raise TrustError("replay ledger is malformed")
+            seen_runs.add(item["workflow_run_id"])
+        if workflow_run_id in seen_runs:
+            raise TrustError("release workflow run was already consumed")
         accepted.append({"key_id": key_id, "workflow_run_id": workflow_run_id, "commit": commit})
         updated = canonical_json(state)
         if len(updated) > MAX_REPLAY_BYTES:
