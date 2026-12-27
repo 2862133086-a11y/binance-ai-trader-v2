@@ -52,7 +52,7 @@ jobs:
           npm run build
       - name: Commit generated lockfile
         run: |
-          git add frontend/package-lock.json
+          git add package-lock.json
           if git diff --cached --quiet; then
             echo "No lockfile changes to commit."
           else
