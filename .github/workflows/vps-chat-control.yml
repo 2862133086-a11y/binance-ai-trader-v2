@@ -45,15 +45,15 @@ jobs:
           [[ "$VPS_ADMIN_HOST" =~ ^[A-Za-z0-9.-]+$ ]]
           [[ "$VPS_ADMIN_USER" =~ ^[a-z_][a-z0-9_-]*[$]?$ ]]
           install -m 700 -d "$RUNNER_TEMP/ssh"
-          printf '%s\\n' "$VPS_ADMIN_SSH_KEY" > "$RUNNER_TEMP/ssh/id_ed25519"
-          printf '%s\\n' "$VPS_ADMIN_KNOWN_HOSTS" > "$RUNNER_TEMP/ssh/known_hosts"
+          printf '%s\n' "$VPS_ADMIN_SSH_KEY" > "$RUNNER_TEMP/ssh/id_ed25519"
+          printf '%s\n' "$VPS_ADMIN_KNOWN_HOSTS" > "$RUNNER_TEMP/ssh/known_hosts"
           chmod 600 "$RUNNER_TEMP/ssh/id_ed25519" "$RUNNER_TEMP/ssh/known_hosts"
-          ssh -T -i "$RUNNER_TEMP/ssh/id_ed25519" \\
-            -o BatchMode=yes \\
-            -o IdentitiesOnly=yes \\
-            -o StrictHostKeyChecking=yes \\
-            -o UserKnownHostsFile="$RUNNER_TEMP/ssh/known_hosts" \\
-            -o ConnectTimeout=10 \\
-            -o ServerAliveInterval=5 \\
-            -o ServerAliveCountMax=2 \\
+          ssh -T -i "$RUNNER_TEMP/ssh/id_ed25519" \
+            -o BatchMode=yes \
+            -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/ssh/known_hosts" \
+            -o ConnectTimeout=10 \
+            -o ServerAliveInterval=5 \
+            -o ServerAliveCountMax=2 \
             "$VPS_ADMIN_USER@$VPS_ADMIN_HOST" health-summary
