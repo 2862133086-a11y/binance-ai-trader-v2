@@ -243,8 +243,8 @@ def prepare_release(
             src_dir_fd=release_root_fd,
             dst_dir_fd=release_root_fd,
         )
-        os.fsync(release_root_fd)
         published = True
+        os.fsync(release_root_fd)
         return release_root / release_name
     except (OSError, TrustError) as exc:
         raise InstallError("release preparation failed closed") from exc
