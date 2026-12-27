@@ -44,6 +44,9 @@ def make_tar(entries, mode="w:"):
 
 
 class ConsoleInstallerTests(unittest.TestCase):
+    def test_signing_directory_is_public_key_parent(self):
+        self.assertEqual(installer.SIGNING_DIR, installer.PUBLIC_KEY.parent)
+
     def test_rejects_traversal_and_noncanonical_paths(self):
         for name in ("../escape", "/absolute", "a/../b", "a//b", "./index.html", "a\\b"):
             with self.subTest(name=name), self.assertRaises(InstallError):
