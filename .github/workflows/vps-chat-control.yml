@@ -37,7 +37,8 @@ jobs:
             /vps-services) operation=service-status ;;
             /vps-paths) operation=path-metadata ;;
             /vps-caddy-info) operation=caddy-info ;;
-            /vps-backend-info) operation=backend-info ;;\n            /vps-backend-security) operation=backend-runtime-security ;;
+            /vps-backend-info) operation=backend-info ;;
+            /vps-backend-security) operation=backend-runtime-security ;;
             *) echo "Rejected operation"; exit 2 ;;
           esac
           printf 'operation=%s\n' "$operation" >> "$GITHUB_OUTPUT"
