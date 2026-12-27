@@ -12,8 +12,8 @@ import re
 import stat
 
 _RELEASE_NAME = re.compile(r"^[a-f0-9]{40}-[1-9][0-9]{0,18}$")
-_STAGING_NAME = re.compile(r"^\\.staging-([a-f0-9]{40})-([1-9][0-9]{0,18})$")
-_TEMP_CURRENT_NAME = re.compile(r"^\\.current-[0-9]+-[a-f0-9]{16}$")
+_STAGING_NAME = re.compile(r"^\.staging-([a-f0-9]{40})-([1-9][0-9]{0,18})$")
+_TEMP_CURRENT_NAME = re.compile(r"^\.current-[0-9]+-[a-f0-9]{16}$")
 _LOCK_NAMES = (".prepare.lock", ".activation.lock")
 
 
