@@ -139,7 +139,7 @@ def create_app(
     @app.middleware("http")
     async def enforce_session_authentication(request, call_next):
         path = request.url.path
-        if not path.startswith("/api/v1/"):
+        if path != "/api/v1" and not path.startswith("/api/v1/"):
             return await call_next(request)
         if auth_manager is None:
             return JSONResponse(status_code=503, content={"detail": "认证服务未配置"})
