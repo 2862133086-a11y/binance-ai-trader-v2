@@ -12,7 +12,7 @@ Build only `frontend/` on Node.js 22 using the committed `frontend/package-lock.
 
 `deploy/package_console_release.py` creates a bundle containing exactly:
 
-- `manifest.json`: canonical JSON with commit SHA, GitHub workflow run ID, SHA-256 of the compressed frontend archive, file count, and total uncompressed bytes.
+- `manifest.json`: canonical JSON with commit SHA, GitHub workflow run ID, UTC build timestamp, SHA-256 of the compressed frontend archive, file count, and total uncompressed bytes.
 - `manifest.sig`: 64-byte Ed25519 signature over the exact manifest bytes.
 - `dist.tar.gz`: frontend static files only.
 
