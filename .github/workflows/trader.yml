@@ -59,6 +59,23 @@ jobs:
 
       - name: 验证只读管理引导脚本语法
         run: bash -n scripts/bootstrap-vps-admin-readonly.sh
+      - name: 验证引导脚本固定的调度器 SHA-256
+        run: |
+          python - <<'PY'
+          import hashlib
+          import re
+          from pathlib import Path
+
+          bootstrap = Path("scripts/bootstrap-vps-admin-readonly.sh").read_text(encoding="utf-8")
+          dispatcher = Path("scripts/vps_admin_dispatcher.py").read_bytes()
+          match = re.search(r'EXPECTED_DISPATCHER_SHA256="([a-f0-9]{64})"', bootstrap)
+          if match is None:
+              raise SystemExit("Pinned dispatcher SHA-256 is missing or malformed")
+          actual = hashlib.sha256(dispatcher).hexdigest()
+          if actual != match.group(1):
+              raise SystemExit(f"Dispatcher SHA-256 mismatch: pinned={match.group(1)} actual={actual}")
+          print("Pinned dispatcher SHA-256 matches the reviewed dispatcher")
+          PY
 
       - name: 运行自动化测试
         run: |
