@@ -27,7 +27,7 @@ jobs:
             .issue.number == 189 and
             (.issue.pull_request == null) and
             .comment.user.id == $owner_id and
-            .comment.body as $body | (["/vps-status", "/vps-disk", "/vps-services"] | index($body)) != null
+            (.comment.body as $body | (["/vps-status", "/vps-disk", "/vps-services"] | index($body)) != null)
           ' "$GITHUB_EVENT_PATH" >/dev/null
           test "$GITHUB_REF" = "refs/heads/main"
           body="$(jq -r '.comment.body' "$GITHUB_EVENT_PATH")"
