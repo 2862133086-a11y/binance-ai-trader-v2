@@ -114,3 +114,17 @@ A backend release is not eligible for production deployment until all of the fol
 - A separate explicit approval names the exact commit, target paths, service restart, and rollback procedure.
 
 Until those gates and approvals are satisfied, continue code review and CI-only work. Do not deploy backend code, alter Caddy, or change production service state.
+
+
+## 8. Trusted-key and replay state format
+
+The CI-only trust module `deploy/backend_release_trust.py` defines the following installer contract; it is not itself an installer and is not wired to the receiver until the root installer is separately implemented and reviewed.
+
+- Trust file: `/etc/binance-backend-deploy/trusted-keys.json`, regular file, root-owned, mode `0600`, single hard link, canonical UTF-8 JSON, bounded to 64 KiB.
+- Schema: `binance-backend-trust-v1`; `keys` maps the first 16 lowercase hex characters of SHA-256(raw Ed25519 public key) to the 32-byte public key encoded as 64 lowercase hex characters.
+- Rotation: temporarily include old and new key IDs; after the new signer is verified in an approved release, remove the old key in a separately reviewed trust-store update. Unknown, duplicate, malformed, or mismatched keys fail closed.
+- Replay state directory: `/var/lib/binance-backend-deploy/state`, root-owned mode `0700`; lock and ledger files are regular root-owned mode `0600`, no symlinks or hard links.
+- A workflow run ID is globally single-use in this ledger, even if a later bundle claims a different commit or key. The ledger is updated under an exclusive file lock using fsync and atomic replacement. Corruption or capacity exhaustion rejects new releases rather than pruning old IDs.
+- The verifier consumes the run ID only after signature and manifest verification succeeds, and before any future extraction or activation.
+
+The keyring and replay ledger are currently library-level controls with temporary-directory tests. No trust file, replay directory, installer, sudo rule, SSH key, or VPS state has been created or modified.
