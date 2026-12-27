@@ -23,7 +23,9 @@ async function request(path, options = {}) {
   });
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw new Error(payload.detail || `HTTP ${response.status}`);
+    const error = new Error(payload.detail || `HTTP ${response.status}`);
+    error.status = response.status;
+    throw error;
   }
   return payload;
 }
@@ -227,7 +229,14 @@ export default function App() {
     if (authStatus !== "authenticated") return undefined;
     const controller = new AbortController();
     const refresh = () => loadDashboard(controller.signal).catch((cause) => {
-      if (cause.name !== "AbortError") setError(cause.message || "刷新失败");
+      if (cause.name === "AbortError") return;
+      if (cause.status === 401) {
+        activeCsrfToken = "";
+        setAuthError("登录已过期，请重新登录。");
+        setAuthStatus("anonymous");
+        return;
+      }
+      setError(cause.message || "刷新失败");
     });
     refresh();
     const timer = window.setInterval(refresh, 15_000);
