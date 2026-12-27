@@ -67,12 +67,13 @@ Neither private key is committed, sent to ChatGPT, or installed on the VPS. The 
 
 ## Remaining validation
 
-1. Pin the helper SHA-256 values in the bootstrap and make CI verify them.
+1. Confirm the pinned helper SHA-256 values continue to match in CI.
 2. Complete the full CI/security checks for this PR and review the final diff.
-3. After explicit approval, execute the exact bootstrap once and verify the account cannot obtain a shell, PTY, forwarding, arbitrary commands, or broader sudo.
-4. Run a signed harmless test artifact end-to-end and verify atomic activation and rollback on the VPS.
-5. Add any Caddy route only in a separate change with separate approval.
-6. Run end-to-end tests against a disposable host, including malicious bundle tests, replay, lock contention, interrupted activation, and rollback.
+3. Configure the protected GitHub Environment and add the dedicated secrets.
+4. After explicit approval, execute the exact bootstrap once and verify the account cannot obtain a shell, PTY, forwarding, arbitrary commands, or broader sudo.
+5. Run a signed harmless test artifact end-to-end and verify atomic activation and rollback on the VPS.
+6. Add any Caddy route only in a separate change with separate approval.
+7. Run end-to-end tests against a disposable host, including malicious bundle tests, replay, lock contention, interrupted activation, and rollback.
 
 ## Validation and approval gates
 
