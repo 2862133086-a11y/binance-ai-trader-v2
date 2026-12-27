@@ -32,5 +32,9 @@ def authenticated_client_factory(auth_manager):
             json={"password": TEST_PASSWORD},
         )
         assert response.status_code == 200, response.text
+        client.headers.update({
+            "Origin": "https://testserver",
+            "X-CSRF-Token": response.json()["csrf_token"],
+        })
         return client
     return create
