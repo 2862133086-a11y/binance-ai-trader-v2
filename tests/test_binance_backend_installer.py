@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 from pathlib import Path
 import stat
 
@@ -102,6 +103,7 @@ def test_rejects_replay_and_removes_unpublished_stage(tmp_path: Path):
         "release_root": releases,
     }
     prepare_release(bundle, **kwargs)
+    shutil.rmtree(releases / ("b" * 40 + "-902"))
     with pytest.raises(InstallError, match="failed closed"):
         prepare_release(bundle, **kwargs)
     assert not list(releases.glob(".staging-*"))
