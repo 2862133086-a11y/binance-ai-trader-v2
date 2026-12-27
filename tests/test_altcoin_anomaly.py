@@ -90,7 +90,9 @@ def test_detects_exhaustion_and_confirms_reversal_for_research_only():
         },
     )
 
-    result = analyze_altcoin_anomaly(candles)
+    result = analyze_altcoin_anomaly(
+        candles, rolling_volume_change_ratio=2.0,
+    )
 
     assert result["status"] == "success"
     assert result["stage"] == "reversal_confirmed"
@@ -98,6 +100,14 @@ def test_detects_exhaustion_and_confirms_reversal_for_research_only():
     assert result["exhaustion_signal"] is True
     assert result["reversal_confirmed"] is True
     assert result["anomaly_score"] == 100
+    assert result["score_components"] == {
+        "price": 20.0,
+        "short_term_volume": 20.0,
+        "rolling_24h_volume": 20.0,
+        "early": 0.0,
+        "exhaustion": 15.0,
+        "reversal": 15.0,
+    }
     assert result["short_executable"] is False
     assert "做空专项审核" in result["warning"]
 
@@ -257,3 +267,18 @@ def test_anomaly_analysis_rejects_partial_timestamp_fields():
 
     assert result["status"] == "error"
     assert "时间戳字段不完整" in result["reason"]
+
+
+def test_rolling_volume_multiple_contributes_twenty_points_and_is_bounded():
+    candles = make_klines()
+    result = analyze_altcoin_anomaly(
+        candles, rolling_volume_change_ratio=2.0,
+    )
+    assert result["score_components"]["rolling_24h_volume"] == 20.0
+    assert result["rolling_volume_change_ratio"] == 2.0
+
+
+def test_missing_rolling_volume_data_adds_no_points():
+    result = analyze_altcoin_anomaly(make_klines())
+    assert result["rolling_volume_change_ratio"] is None
+    assert result["score_components"]["rolling_24h_volume"] == 0.0
