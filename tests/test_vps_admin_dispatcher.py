@@ -156,7 +156,9 @@ class DispatcherTests(unittest.TestCase):
             "caddy-info; id",
             "caddy-info --help",
             "backend-info; id",
-            "backend-info --help",\n            "backend-runtime-security; id",\n            "backend-runtime-security --help",
+            "backend-info --help",
+            "backend-runtime-security; id",
+            "backend-runtime-security --help",
         ):
             with self.subTest(command=command), self.assertRaises(ValueError):
                 dispatch(command)
