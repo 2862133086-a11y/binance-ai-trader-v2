@@ -9,7 +9,7 @@ readonly HOME_DIR="/home/${ACCOUNT}"
 readonly SSH_DIR="${HOME_DIR}/.ssh"
 readonly AUTH_KEYS="${SSH_DIR}/authorized_keys"
 readonly DISPATCHER="/usr/local/libexec/vps_admin_dispatcher.py"
-readonly EXPECTED_DISPATCHER_SHA256="10c138578eef8ca0abc0d4df2b7a40610f29b14b8c9c98c54cdaa188865d9517"
+readonly EXPECTED_DISPATCHER_SHA256="3719dcb73b02e75735f227466cc86a4df03a5e254d13ee8aadf6c740215bf5ae"
 
 created_account=0
 installed_dispatcher=0
