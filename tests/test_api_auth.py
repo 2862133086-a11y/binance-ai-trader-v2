@@ -15,7 +15,8 @@ from backend.api.auth import (
 def encoded_hash(password="correct horse battery staple"):
     salt = b"0123456789abcdef"
     digest = hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1, dklen=64)
-    b64 = lambda value: base64.urlsafe_b64encode(value).decode().rstrip("=")
+    def b64(value):
+        return base64.urlsafe_b64encode(value).decode().rstrip("=")
     return "scrypt$16384$8$1$" + b64(salt) + "$" + b64(digest)
 
 
