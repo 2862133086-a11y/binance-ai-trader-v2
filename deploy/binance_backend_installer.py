@@ -175,8 +175,6 @@ def prepare_release(
     trust_store: Path,
     replay_state: Path,
     release_root: Path,
-    expected_uid: int,
-    expected_gid: int,
 ) -> Path:
     """Verify, consume the run ID, and atomically publish an inactive release."""
     keys = load_trusted_keys(trust_store, expected_uid=os.geteuid())
@@ -191,8 +189,13 @@ def prepare_release(
     files = _read_tar_members(
         envelope["backend.tar.gz"], compressed=True, allowed_count=2200
     )
-    if set(files) != {item.path for item in verified.files}:
+    expected_files = {item.path: (item.size, item.sha256) for item in verified.files}
+    if set(files) != set(expected_files):
         raise InstallError("verified file inventory changed before staging")
+    import hashlib
+    for name, data in files.items():
+        if expected_files[name] != (len(data), hashlib.sha256(data).hexdigest()):
+            raise InstallError("verified file content changed before staging")
     release_root_fd = _open_directory(release_root, uid=os.geteuid(), gid=None, mode=0o755)
     lock_fd = -1
     staging_name = f".staging-{commit}-{run_id}"
@@ -264,8 +267,6 @@ def main() -> int:
             trust_store=TRUST_STORE,
             replay_state=REPLAY_STATE,
             release_root=RELEASE_ROOT,
-            expected_uid=account.pw_uid,
-            expected_gid=account.pw_gid,
         )
         _audit("prepared", release.name.split("-", 1)[0])
         print("BACKEND_RELEASE_PREPARED", flush=True)
