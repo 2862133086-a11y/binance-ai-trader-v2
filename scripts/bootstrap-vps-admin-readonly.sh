@@ -67,7 +67,7 @@ install -d -o root -g root -m 0755 /usr/local/libexec
 install -o root -g root -m 0755 "$DISPATCHER_SOURCE" "$DISPATCHER"
 installed_dispatcher=1
 install -d -o root -g root -m 0755 "$SSH_DIR"
-printf 'command="/usr/bin/python3 %s",no-agent-forwarding,no-port-forwarding,no-pty,no-user-rc,no-X11-forwarding %s\n' "$DISPATCHER" "${key_lines[0]}" > "$AUTH_KEYS"
+printf 'command="/usr/bin/python3 -I -S %s",no-agent-forwarding,no-port-forwarding,no-pty,no-user-rc,no-X11-forwarding %s\n' "$DISPATCHER" "${key_lines[0]}" > "$AUTH_KEYS"
 chown root:root "$AUTH_KEYS"
 chmod 0644 "$AUTH_KEYS"
 chown "$ACCOUNT:$ACCOUNT" "$HOME_DIR"
