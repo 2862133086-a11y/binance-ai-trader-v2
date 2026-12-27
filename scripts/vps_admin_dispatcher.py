@@ -13,7 +13,6 @@ import shutil
 import subprocess
 import sys
 import syslog
-from typing import Callable
 
 MAX_OUTPUT = 8_000
 TIMEOUT_SECONDS = 8
@@ -91,7 +90,7 @@ def disk_check() -> str:
 def service_status() -> str:
     rows = []
     for service in SERVICES:
-        rows.append({"service": service, "status": _run(("/usr/bin/systemctl", "status", "--no-pager", "--full", service))})
+        rows.append({"service": service, "status": _run(("/usr/bin/systemctl", "show", "--no-pager", "--property=Id,ActiveState,SubState,UnitFileState", service))})
     return json.dumps({"operation": "service-status", "services": rows}, ensure_ascii=False)
 
 
