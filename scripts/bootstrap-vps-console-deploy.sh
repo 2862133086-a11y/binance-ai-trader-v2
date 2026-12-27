@@ -110,15 +110,15 @@ chmod 0644 "$AUTH_KEYS"
 created_authorized_keys=1
 
 install -d -o root -g root -m 0755 "$LIBEXEC"
-install -o root -g root -m 0755 "$RECEIVER_SOURCE" "$RECEIVER_DEST"
 created_receiver=1
-install -o root -g root -m 0755 "$INSTALLER_SOURCE" "$INSTALLER_DEST"
+install -o root -g root -m 0755 "$RECEIVER_SOURCE" "$RECEIVER_DEST"
 created_installer=1
+install -o root -g root -m 0755 "$INSTALLER_SOURCE" "$INSTALLER_DEST"
 wrapper_tmp="$(mktemp /run/binance-console-install-wrapper.XXXXXX)"
 printf '%s\n' '#!/bin/sh' 'exec /usr/bin/python3 -I -S /usr/local/libexec/binance_console_installer.py' > "$wrapper_tmp"
+created_wrapper=1
 install -o root -g root -m 0755 "$wrapper_tmp" "$WRAPPER"
 rm -f "$wrapper_tmp"
-created_wrapper=1
 
 install -d -o root -g caddy -m 0750 "$ROOT"
 created_root=1
@@ -138,9 +138,9 @@ sudoers_tmp="$(mktemp /run/vps-deploy-sudoers.XXXXXX)"
 printf '%s ALL=(root) NOPASSWD: %s ""\n' "$ACCOUNT" "$WRAPPER" > "$sudoers_tmp"
 chmod 0440 "$sudoers_tmp"
 visudo -cf "$sudoers_tmp" >/dev/null
+created_sudoers=1
 install -o root -g root -m 0440 "$sudoers_tmp" "$SUDOERS"
 rm -f "$sudoers_tmp"
-created_sudoers=1
 visudo -cf "$SUDOERS" >/dev/null
 
 if groups "$ACCOUNT" | grep -Eq '(^|[[:space:]])(sudo|wheel|caddy|systemd-journal)([[:space:]]|$)'; then
