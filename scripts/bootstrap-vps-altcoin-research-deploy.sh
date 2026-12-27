@@ -7,7 +7,7 @@ SIGNING_KEY="$1"; SSH_KEY="$2"
 RECEIVER_SOURCE="$ROOT/scripts/binance_altcoin_research_receiver.py"
 INSTALLER_SOURCE="$ROOT/deploy/binance_altcoin_research_installer.py"
 EXPECTED_RECEIVER_GIT_BLOB="0ff8e0a81b0291945497af4a7fcefae6a795e2f0"
-EXPECTED_INSTALLER_GIT_BLOB="0e4f9284668a62b07e373aafb8a50684544d612b"
+EXPECTED_INSTALLER_GIT_BLOB="14d1eff29cc72af97e7b3f93cacdabb36986889b"
 [[ -f "$SIGNING_KEY" && ! -L "$SIGNING_KEY" && -f "$SSH_KEY" && ! -L "$SSH_KEY" ]] || { echo "公钥文件无效。" >&2; exit 1; }
 [[ -f "$RECEIVER_SOURCE" && ! -L "$RECEIVER_SOURCE" && -f "$INSTALLER_SOURCE" && ! -L "$INSTALLER_SOURCE" ]] || { echo "部署源码缺失。" >&2; exit 1; }
 [[ "$(python3 -c 'import hashlib,sys;d=sys.stdin.buffer.read();print(hashlib.sha1(b"blob "+str(len(d)).encode()+b"\0"+d).hexdigest())' < "$RECEIVER_SOURCE")" == "$EXPECTED_RECEIVER_GIT_BLOB" ]] || { echo "receiver Git blob SHA-1校验失败。" >&2; exit 1; }
@@ -26,6 +26,15 @@ runuser -u binance-altcoin-research -- test -x "$TARGET" || { echo "研究服务
 (( ( 8#$(stat -c %a "$TARGET/backend") & 0022 ) == 0 )) || { echo "backend目录权限不安全。" >&2; exit 1; }
 runuser -u binance-altcoin-research -- test -x "$TARGET/backend" && runuser -u binance-altcoin-research -- test -r "$TARGET/backend/strategy/altcoin_monitor.py" || { echo "研究服务账户无法读取当前入口文件。" >&2; exit 1; }
 getent group binance-altcoin-research >/dev/null || { echo "现有研究服务组不存在。" >&2; exit 1; }
+SERVICE="binance-altcoin-research.service"
+systemctl is-active --quiet "$SERVICE" || { echo "现有研究服务必须处于active状态；拒绝初始化。" >&2; exit 1; }
+[[ "$(systemctl show -p User --value "$SERVICE")" == "binance-altcoin-research" ]] || { echo "研究服务User不匹配。" >&2; exit 1; }
+[[ "$(systemctl show -p Group --value "$SERVICE")" == "binance-altcoin-research" ]] || { echo "研究服务Group不匹配。" >&2; exit 1; }
+[[ "$(systemctl show -p WorkingDirectory --value "$SERVICE")" == "/opt/binance-altcoin-research" ]] || { echo "研究服务WorkingDirectory不匹配。" >&2; exit 1; }
+[[ -z "$(systemctl show -p DropInPaths --value "$SERVICE")" ]] || { echo "研究服务存在未审查的systemd drop-in；拒绝初始化。" >&2; exit 1; }
+EXEC_START="$(systemctl show -p ExecStart --value "$SERVICE")"
+[[ "$EXEC_START" == *"argv[]=/usr/bin/python3 -m backend.strategy.altcoin_monitor --interval 5m --limit 100 --max-symbols 20 --min-quote-volume 5000000 --interval-seconds 300 --output /var/lib/binance-altcoin-research/altcoin_scan_history.jsonl --public-output /var/www/paperharbor/research/altcoin-research.json"* ]] || { echo "研究服务ExecStart不匹配；拒绝初始化。" >&2; exit 1; }
+[[ "$(systemctl show -p ProtectSystem --value "$SERVICE")" == "strict" && "$(systemctl show -p NoNewPrivileges --value "$SERVICE")" == "yes" && "$(systemctl show -p PrivateTmp --value "$SERVICE")" == "yes" ]] || { echo "研究服务安全加固属性不匹配。" >&2; exit 1; }
 [[ -d /var/www/paperharbor/research && ! -L /var/www/paperharbor/research ]] || { echo "公开快照目录不存在。" >&2; exit 1; }
 runuser -u binance-altcoin-research -- test -w /var/www/paperharbor/research || { echo "研究服务账户无法写入公开快照目录。" >&2; exit 1; }
 runuser -u caddy -- test -r /var/www/paperharbor/research || { echo "Caddy账户无法读取公开快照目录。" >&2; exit 1; }

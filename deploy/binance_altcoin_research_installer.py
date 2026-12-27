@@ -241,10 +241,6 @@ def main() -> int:
     state_info = os.lstat(LAST_RUN)
     if not stat.S_ISREG(state_info.st_mode) or (state_info.st_uid, state_info.st_gid) != (0, 0) or state_info.st_nlink != 1 or stat.S_IMODE(state_info.st_mode) != 0o600:
         fail("deployment replay state is unsafe")
-    try:
-        previous_run = int(LAST_RUN.read_text(encoding="ascii").strip())
-    except (OSError, ValueError):
-        fail("deployment replay state is invalid")
     os.umask(0o077)
     lock_fd = os.open(LOCK, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
     lock_info = os.fstat(lock_fd)
@@ -256,6 +252,13 @@ def main() -> int:
     except BlockingIOError:
         os.close(lock_fd)
         fail("another altcoin research deployment is already running")
+    # Read replay state only after acquiring the lock. Otherwise two concurrent
+    # deployments can both validate against the same stale run ID.
+    try:
+        previous_run = int(LAST_RUN.read_text(encoding="ascii").strip())
+    except (OSError, ValueError):
+        os.close(lock_fd)
+        fail("deployment replay state is invalid")
     swapped = False
     stopped = False
     stage_context = None
