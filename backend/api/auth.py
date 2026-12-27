@@ -60,7 +60,7 @@ def parse_password_hash(encoded: str) -> PasswordHash:
         digest = _decode_b64url(match.group(5))
     except (ValueError, TypeError):
         raise AuthenticationConfigurationError("AUTH_PASSWORD_HASH编码无效") from None
-    if n < 2**14 or n > 2**18 or n & (n - 1) or r != 8 or p != 1:
+    if n < 2**14 or n > 2**16 or n & (n - 1) or r != 8 or p != 1:
         raise AuthenticationConfigurationError("AUTH_PASSWORD_HASH参数不在允许范围")
     if len(salt) != 16 or len(digest) != 64:
         raise AuthenticationConfigurationError("AUTH_PASSWORD_HASH长度无效")
