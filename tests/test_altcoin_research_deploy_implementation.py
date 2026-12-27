@@ -305,3 +305,13 @@ def test_bootstrap_verifies_the_existing_research_unit_before_installing():
     assert 'systemctl show -p DropInPaths --value "$SERVICE"' in text
     assert 'systemctl show -p ExecStart --value "$SERVICE"' in text
     assert 'systemctl show -p ProtectSystem --value "$SERVICE"' in text
+
+
+def test_bootstrap_prevalidates_sudoers_and_rolls_back_partial_initialization():
+    text = source("scripts/bootstrap-vps-altcoin-research-deploy.sh")
+    assert text.index('visudo -cf "$SUDOERS_TMP"') < text.index('groupadd --system altcoin-deploy')
+    assert 'trap cleanup_bootstrap EXIT' in text
+    assert 'GROUP_CREATED=1' in text and 'USER_CREATED=1' in text
+    assert 'userdel --remove altcoin-deploy' in text
+    assert 'groupdel altcoin-deploy' in text
+    assert 'BOOTSTRAP_COMPLETE=1' in text

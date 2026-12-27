@@ -42,8 +42,30 @@ runuser -u caddy -- test -r /var/www/paperharbor/research || { echo "Caddy账户
 if id altcoin-deploy >/dev/null 2>&1 || getent group altcoin-deploy >/dev/null || [[ -e /var/lib/altcoin-deploy || -e /var/lib/binance-altcoin-deploy || -e /etc/sudoers.d/altcoin-research-deploy || -e /etc/binance-altcoin-deploy || -e /usr/local/libexec/binance_altcoin_research_receiver.py || -e /usr/local/sbin/binance-altcoin-research-install ]]; then
   echo "发现同名预存组件；拒绝覆盖。" >&2; exit 1
 fi
+[[ -d /usr/local/libexec && ! -L /usr/local/libexec ]] || { echo "/usr/local/libexec目录不存在或不安全。" >&2; exit 1; }
+SUDOERS_TMP="$(mktemp /run/altcoin-research-sudoers.XXXXXX)"
+printf '%s\\n' 'altcoin-deploy ALL=(root) NOPASSWD: /usr/local/sbin/binance-altcoin-research-install ""' > "$SUDOERS_TMP"
+chown root:root "$SUDOERS_TMP"; chmod 0440 "$SUDOERS_TMP"
+visudo -cf "$SUDOERS_TMP" >/dev/null
+GROUP_CREATED=0
+USER_CREATED=0
+BOOTSTRAP_COMPLETE=0
+cleanup_bootstrap() {
+  local result=$?
+  if [[ "$BOOTSTRAP_COMPLETE" != "1" ]]; then
+    rm -f /etc/sudoers.d/altcoin-research-deploy /usr/local/libexec/binance_altcoin_research_receiver.py /usr/local/sbin/binance-altcoin-research-install /etc/binance-altcoin-deploy/release-ed25519.pub /var/lib/binance-altcoin-deploy/state/last-run-id
+    rmdir /var/lib/binance-altcoin-deploy/state /var/lib/binance-altcoin-deploy/incoming /var/lib/binance-altcoin-deploy /etc/binance-altcoin-deploy 2>/dev/null || true
+    if [[ "$USER_CREATED" == "1" ]]; then userdel --remove altcoin-deploy >/dev/null 2>&1 || true; fi
+    if [[ "$GROUP_CREATED" == "1" ]]; then groupdel altcoin-deploy >/dev/null 2>&1 || true; fi
+  fi
+  rm -f "$SUDOERS_TMP"
+  return "$result"
+}
+trap cleanup_bootstrap EXIT
 groupadd --system altcoin-deploy
+GROUP_CREATED=1
 useradd --system --gid altcoin-deploy --home-dir /var/lib/altcoin-deploy --create-home --shell /bin/bash altcoin-deploy
+USER_CREATED=1
 passwd -l altcoin-deploy >/dev/null
 install -d -o root -g root -m 0755 /var/lib/binance-altcoin-deploy
 install -d -o altcoin-deploy -g altcoin-deploy -m 0700 /var/lib/binance-altcoin-deploy/incoming
@@ -52,7 +74,6 @@ printf '0\n' > /var/lib/binance-altcoin-deploy/state/last-run-id
 chown root:root /var/lib/binance-altcoin-deploy/state/last-run-id; chmod 0600 /var/lib/binance-altcoin-deploy/state/last-run-id
 install -d -o root -g root -m 0755 /etc/binance-altcoin-deploy
 install -o root -g root -m 0644 "$SIGNING_KEY" /etc/binance-altcoin-deploy/release-ed25519.pub
-[[ -d /usr/local/libexec && ! -L /usr/local/libexec ]] || { echo "/usr/local/libexec目录不存在或不安全。" >&2; exit 1; }
 install -o root -g root -m 0755 "$RECEIVER_SOURCE" /usr/local/libexec/binance_altcoin_research_receiver.py
 install -o root -g root -m 0755 "$INSTALLER_SOURCE" /usr/local/sbin/binance-altcoin-research-install
 install -d -o altcoin-deploy -g altcoin-deploy -m 0700 /var/lib/altcoin-deploy/.ssh
