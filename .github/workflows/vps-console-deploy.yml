@@ -93,7 +93,7 @@ jobs:
           test -n "$VPS_CONSOLE_KNOWN_HOSTS"
           [[ "$VPS_CONSOLE_HOST" =~ ^[A-Za-z0-9.-]+$ ]]
           ssh_dir="$RUNNER_TEMP/console-ssh"
-          trap 'rm -rf "$ssh_dir" "$RUNNER_TEMP/console-release-bundle.tar"' EXIT
+          trap 'rm -rf "$ssh_dir" "$RUNNER_TEMP/console-release-bundle.tar"; rm -f "$RUNNER_TEMP/console-command-probe.log"' EXIT
           install -m 700 -d "$ssh_dir"
           printf '%s\n' "$VPS_CONSOLE_SSH_KEY" > "$ssh_dir/id_ed25519"
           printf '%s\n' "$VPS_CONSOLE_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
