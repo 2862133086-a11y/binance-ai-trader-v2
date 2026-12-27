@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { translateStatus } from "./i18n/zh-CN.js";
 
 const API_BASE = import.meta.env.PROD
-  ? import.meta.env.BASE_URL.replace(/\\/$/, "")
+  ? import.meta.env.BASE_URL.replace(/\/$/, "")
   : "";
 
 async function request(path, options = {}) {
