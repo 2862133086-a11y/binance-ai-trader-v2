@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { translateStatus } from "./i18n/zh-CN.js";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || "";
+let activeCsrfToken = "";
 
 async function request(path, options = {}) {
   const apiUrl = new URL(`${API_BASE}${path}`, window.location.origin);
@@ -10,9 +11,11 @@ async function request(path, options = {}) {
   }
   const response = await fetch(`${apiUrl.pathname}${apiUrl.search}`, {
     ...options,
+    credentials: "same-origin",
     headers: {
       ...(options.body ? { "Content-Type": "application/json" } : {}),
-
+      ...(options.method && options.method.toUpperCase() !== "GET" && activeCsrfToken
+        ? { "X-CSRF-Token": activeCsrfToken } : {}),
       ...(options.headers || {}),
     },
     cache: "no-store",
@@ -132,7 +135,10 @@ function Panel({ title, action, children, className = "" }) {
 }
 
 export default function App() {
-
+  const [authStatus, setAuthStatus] = useState("checking");
+  const [loginPassword, setLoginPassword] = useState("");
+  const [authError, setAuthError] = useState("");
+  const [authBusy, setAuthBusy] = useState(false);
   const [connected, setConnected] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -156,6 +162,23 @@ export default function App() {
   const [researchBusyJob, setResearchBusyJob] = useState("");
   const [altcoinSnapshot, setAltcoinSnapshot] = useState(null);
   const [altcoinSnapshotError, setAltcoinSnapshotError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    request("/api/v1/auth/session")
+      .then((session) => {
+        if (!active) return;
+        activeCsrfToken = session.authenticated ? session.csrf_token || "" : "";
+        setAuthStatus(session.authenticated ? "authenticated" : "anonymous");
+      })
+      .catch(() => {
+        if (!active) return;
+        activeCsrfToken = "";
+        setAuthStatus("anonymous");
+        setAuthError("无法连接认证服务，请稍后重试。");
+      });
+    return () => { active = false; };
+  }, []);
 
   const loadDashboard = useCallback(async (signal) => {
     const headers = signal ? { signal } : {};
@@ -201,6 +224,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (authStatus !== "authenticated") return undefined;
     const controller = new AbortController();
     const refresh = () => loadDashboard(controller.signal).catch((cause) => {
       if (cause.name !== "AbortError") setError(cause.message || "刷新失败");
@@ -211,7 +235,7 @@ export default function App() {
       window.clearInterval(timer);
       controller.abort();
     };
-  }, [loadDashboard]);
+  }, [loadDashboard, authStatus]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -258,6 +282,70 @@ export default function App() {
       controller.abort();
     };
   }, []);
+
+  const submitLogin = async (event) => {
+    event.preventDefault();
+    if (authBusy) return;
+    setAuthBusy(true);
+    setAuthError("");
+    try {
+      const result = await request("/api/v1/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ password: loginPassword }),
+      });
+      activeCsrfToken = result.csrf_token || "";
+      setLoginPassword("");
+      setAuthStatus("authenticated");
+    } catch (cause) {
+      setAuthError(cause.message || "登录失败");
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const logout = async () => {
+    try {
+      await request("/api/v1/auth/logout", { method: "POST" });
+    } catch (cause) {
+      setAuthError(cause.message || "退出登录失败");
+    }
+    activeCsrfToken = "";
+    setAuthStatus("anonymous");
+    window.location.reload();
+  };
+
+  if (authStatus === "checking") {
+    return <main className="login-screen"><section className="login-panel"><p>正在验证安全会话…</p></section></main>;
+  }
+  if (authStatus !== "authenticated") {
+    return (
+      <main className="login-screen">
+        <section className="login-panel">
+          <div className="eyebrow">BINANCE AI TRADER · PAPER ONLY</div>
+          <h1>安全登录</h1>
+          <p className="hint">登录后才能查看模拟账户、订单和控制面板。</p>
+          <form className="login-form" onSubmit={submitLogin}>
+            <label htmlFor="owner-password">管理密码</label>
+            <input
+              id="owner-password"
+              type="password"
+              autoComplete="current-password"
+              value={loginPassword}
+              onChange={(event) => setLoginPassword(event.target.value)}
+              minLength={1}
+              maxLength={1024}
+              required
+            />
+            <button type="submit" disabled={authBusy || !loginPassword}>
+              {authBusy ? "正在验证…" : "登录"}
+            </button>
+          </form>
+          {authError && <p className="login-error" role="alert">{authError}</p>}
+          <p className="hint">仅模拟交易；此登录不会启用真实交易或交易所私有 API。</p>
+        </section>
+      </main>
+    );
+  }
 
   const accountPosition = account?.position;
   const scanResults = Array.isArray(runtime?.results) ? runtime.results : [];
@@ -754,7 +842,7 @@ export default function App() {
 
       {error && <div className="toast error" role="alert">{error}</div>}
       {notice && <div className="toast success" role="status">{notice}</div>}
-      <footer>仅模拟交易 · 默认不执行真实资金操作 · 无需 API Key · 单人自用 Paper 模拟</footer>
+      <footer>仅模拟交易 · 默认不执行真实资金操作 · 无需交易所 API Key · <button className="text-button" onClick={logout}>退出登录</button></footer>
     </main>
   );
 }
