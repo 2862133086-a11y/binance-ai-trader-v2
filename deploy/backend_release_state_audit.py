@@ -65,7 +65,7 @@ def inspect_release_state(release_root: Path) -> ReleaseState:
     """Inspect release root without modifying it or invoking service operations.
 
     Status values:
-      - healthy: current points to a valid prepared release and no debris exists.
+      - active_pointer_valid: current points to a prepared release; this does not assert service health.
       - prepared_only: valid releases exist but current is absent.
       - empty: no releases and no current pointer exist.
       - recovery_required: stale staging or temporary pointer entries exist.
@@ -142,7 +142,7 @@ def inspect_release_state(release_root: Path) -> ReleaseState:
         elif stale_staging or temporary_pointers:
             status = "recovery_required"
         elif active_release is not None:
-            status = "healthy"
+            status = "active_pointer_valid"
         elif releases:
             status = "prepared_only"
         else:
