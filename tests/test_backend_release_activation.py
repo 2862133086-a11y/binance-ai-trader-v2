@@ -117,7 +117,7 @@ def test_rejects_symlinked_release_directory(tmp_path: Path):
     (root / RELEASE_B).rmdir()
     (root / RELEASE_B).symlink_to(RELEASE_A, target_is_directory=True)
 
-    with pytest.raises(OSError):
+    with pytest.raises(ActivationError, match="activation filesystem operation failed closed"):
         activate_release(root, RELEASE_B, restart_and_check=lambda _: True)
 
 
