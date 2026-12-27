@@ -57,8 +57,11 @@ jobs:
       - name: Python 基础静态检查
         run: ruff check backend tests --select E4,E7,E9,F821,F822,F823 --output-format concise
 
-      - name: 验证只读管理引导脚本语法
-        run: bash -n scripts/bootstrap-vps-admin-readonly.sh
+      - name: 验证 VPS 管理与控制台引导脚本语法
+        run: |
+          bash -n scripts/bootstrap-vps-admin-readonly.sh
+          bash -n scripts/bootstrap-vps-console-deploy.sh
+          python -m compileall -q deploy/binance_console_installer.py deploy/package_console_release.py scripts/binance_console_receiver.py
       - name: 验证 OpenSSL 随机密码哈希功能
         run: |
           password_hash="$(printf '%s' "$(python -c 'import secrets; print(secrets.token_urlsafe(48))')" | openssl passwd -6 -stdin)"
