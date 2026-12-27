@@ -7,7 +7,7 @@ SIGNING_KEY="$1"; SSH_KEY="$2"
 RECEIVER_SOURCE="$ROOT/scripts/binance_altcoin_research_receiver.py"
 INSTALLER_SOURCE="$ROOT/deploy/binance_altcoin_research_installer.py"
 EXPECTED_RECEIVER_GIT_BLOB="f089c9ca54209c140380e998238bccfd15741250"
-EXPECTED_INSTALLER_GIT_BLOB="2f800bd6c87094d95079d6ddb4e3b758adddd0d4"
+EXPECTED_INSTALLER_GIT_BLOB="25f5df59f108985b8cb236d81f338a5e1dbf8e0a"
 [[ -f "$SIGNING_KEY" && ! -L "$SIGNING_KEY" && -f "$SSH_KEY" && ! -L "$SSH_KEY" ]] || { echo "公钥文件无效。" >&2; exit 1; }
 [[ -f "$RECEIVER_SOURCE" && ! -L "$RECEIVER_SOURCE" && -f "$INSTALLER_SOURCE" && ! -L "$INSTALLER_SOURCE" ]] || { echo "部署源码缺失。" >&2; exit 1; }
 [[ "$(python3 -c 'import hashlib,sys;d=sys.stdin.buffer.read();print(hashlib.sha1(b"blob "+str(len(d)).encode()+b"\0"+d).hexdigest())' < "$RECEIVER_SOURCE")" == "$EXPECTED_RECEIVER_GIT_BLOB" ]] || { echo "receiver Git blob SHA-1校验失败。" >&2; exit 1; }
@@ -22,6 +22,8 @@ id binance-altcoin-research >/dev/null 2>&1 || { echo "现有研究服务账户�
 runuser -u binance-altcoin-research -- test -x "$TARGET" || { echo "研究服务账户无法进入应用目录；拒绝修改现有权限。" >&2; exit 1; }
 getent group binance-altcoin-research >/dev/null || { echo "现有研究服务组不存在。" >&2; exit 1; }
 [[ -d /var/www/paperharbor/research && ! -L /var/www/paperharbor/research ]] || { echo "公开快照目录不存在。" >&2; exit 1; }
+runuser -u binance-altcoin-research -- test -w /var/www/paperharbor/research || { echo "研究服务账户无法写入公开快照目录。" >&2; exit 1; }
+runuser -u caddy -- test -r /var/www/paperharbor/research || { echo "Caddy账户无法读取公开快照目录。" >&2; exit 1; }
 [[ -x /usr/bin/openssl && -x /usr/bin/systemctl ]] || { echo "缺少系统工具。" >&2; exit 1; }
 if id altcoin-deploy >/dev/null 2>&1 || getent group altcoin-deploy >/dev/null || [[ -e /var/lib/altcoin-deploy || -e /var/lib/binance-altcoin-deploy || -e /etc/sudoers.d/altcoin-research-deploy || -e /etc/binance-altcoin-deploy || -e /usr/local/libexec/binance_altcoin_research_receiver.py || -e /usr/local/sbin/binance-altcoin-research-install ]]; then
   echo "发现同名预存组件；拒绝覆盖。" >&2; exit 1

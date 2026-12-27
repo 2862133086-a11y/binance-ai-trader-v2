@@ -44,6 +44,8 @@ def test_installer_has_one_fixed_service_and_no_general_command_execution():
                         assert isinstance(node.args[0].elts[-1], ast.Name)
                         assert node.args[0].elts[-1].id == "SERVICE"
     assert "renameat2" in text
+    assert "os.chmod(stage_backend, 0o750)" in text
+    assert "len(signature) != 64" in text
     assert "daemon-reload" not in text
     assert "/etc/systemd/system" not in text
     assert "Caddyfile" not in text

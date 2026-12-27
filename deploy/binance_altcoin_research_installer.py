@@ -92,9 +92,11 @@ def verify_bundle() -> tuple[dict, dict[str, bytes]]:
         fail("incoming directory unavailable or unsafe")
     manifest_bytes = regular_file(INCOMING / "manifest.json", MAX_MANIFEST)
     signature = regular_file(INCOMING / "manifest.sig", MAX_SIGNATURE)
+    if len(signature) != 64:
+        fail("Ed25519 signature length is invalid")
     archive_bytes = regular_file(INCOMING / "research.tar.gz", MAX_ARCHIVE)
     key_info = os.lstat(PUBLIC_KEY)
-    if not stat.S_ISREG(key_info.st_mode) or key_info.st_uid != 0 or key_info.st_nlink != 1 or key_info.st_mode & 0o022:
+    if not stat.S_ISREG(key_info.st_mode) or (key_info.st_uid, key_info.st_gid) != (0, 0) or key_info.st_nlink != 1 or stat.S_IMODE(key_info.st_mode) != 0o644:
         fail("release verification key is missing or unsafe")
     with tempfile.TemporaryDirectory(prefix="verify-", dir=STATE_DIR) as verify_dir:
         private = Path(verify_dir)
@@ -217,10 +219,10 @@ def main() -> int:
     backend_info = os.lstat(BACKEND)
     if target_info.st_uid != 0 or target_info.st_mode & 0o022 or backend_info.st_uid != 0 or backend_info.st_mode & 0o022:
         fail("application target ownership or permissions are unsafe")
-    if STATE_DIR.is_symlink() or not STATE_DIR.is_dir() or os.lstat(STATE_DIR).st_uid != 0 or stat.S_IMODE(os.lstat(STATE_DIR).st_mode) != 0o700:
+    if STATE_DIR.is_symlink() or not STATE_DIR.is_dir() or (os.lstat(STATE_DIR).st_uid, os.lstat(STATE_DIR).st_gid) != (0, 0) or stat.S_IMODE(os.lstat(STATE_DIR).st_mode) != 0o700:
         fail("deployment state directory is unsafe")
     state_info = os.lstat(LAST_RUN)
-    if not stat.S_ISREG(state_info.st_mode) or state_info.st_uid != 0 or state_info.st_nlink != 1 or stat.S_IMODE(state_info.st_mode) != 0o600:
+    if not stat.S_ISREG(state_info.st_mode) or (state_info.st_uid, state_info.st_gid) != (0, 0) or state_info.st_nlink != 1 or stat.S_IMODE(state_info.st_mode) != 0o600:
         fail("deployment replay state is unsafe")
     try:
         previous_run = int(LAST_RUN.read_text(encoding="ascii").strip())
@@ -247,6 +249,7 @@ def main() -> int:
         stage_backend = Path(stage_context.name) / "backend"
         stage_backend.mkdir(mode=0o750)
         os.chown(stage_backend, 0, service_group.gr_gid)
+        os.chmod(stage_backend, 0o750)
         for relative, data in files.items():
             relative_path = Path(relative).relative_to("backend")
             destination = stage_backend / relative_path
