@@ -5,11 +5,13 @@ performs deployment actions. Signature verification is injected by the caller.
 """
 from __future__ import annotations
 
+import gzip
 import hashlib
 import io
 import json
 import re
 import tarfile
+import zlib
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import PurePosixPath
@@ -18,8 +20,10 @@ from typing import Callable
 MAX_BUNDLE = 64 * 1024 * 1024
 MAX_ARTIFACT = 48 * 1024 * 1024
 MAX_FILES = 2000
-MAX_FILE_BYTES = 16 *  1024 * 1024
+MAX_FILE_BYTES = 16 * 1024 * 1024
 MAX_TOTAL_BYTES = 128 * 1024 * 1024
+MAX_TAR_OVERHEAD = 4 * 1024 * 1024
+MAX_INNER_TAR_BYTES = MAX_TOTAL_BYTES + MAX_TAR_OVERHEAD
 CONTRACT = "binance-backend-release-v1"
 ENVELOPE = {"manifest.json", "manifest.sig", "backend.tar.gz"}
 HEX64 = re.compile(r"^[a-f0-9]{64}$")
@@ -60,10 +64,24 @@ def _safe_name(name: str) -> str:
     return name
 
 
-def _read_tar_members(data: bytes, *, compressed: bool, allowed_count: int):
-    mode = "r:gz" if compressed else "r:"
+def _read_tar_members(
+    data: bytes, *, compressed: bool, allowed_count: int, allow_directories: bool = True
+):
+    # Bound decompression while it happens, not after tarfile has consumed a
+    # potentially enormous gzip stream.
+    if compressed:
+        try:
+            with gzip.GzipFile(fileobj=io.BytesIO(data), mode="rb") as stream:
+                tar_bytes = stream.read(MAX_INNER_TAR_BYTES + 1)
+        except (OSError, EOFError, zlib.error) as exc:
+            raise BundleError("invalid compressed tar archive") from exc
+        if len(tar_bytes) > MAX_INNER_TAR_BYTES:
+            raise BundleError("decompressed archive size limit exceeded")
+        source = io.BytesIO(tar_bytes)
+    else:
+        source = io.BytesIO(data)
     try:
-        archive = tarfile.open(fileobj=io.BytesIO(data), mode=mode)
+        archive = tarfile.open(fileobj=source, mode="r:")
     except (tarfile.TarError, OSError) as exc:
         raise BundleError("invalid tar archive") from exc
     with archive:
@@ -71,6 +89,7 @@ def _read_tar_members(data: bytes, *, compressed: bool, allowed_count: int):
         if len(members) > allowed_count:
             raise BundleError("too many archive members")
         seen: set[str] = set()
+        directories: set[str] = set()
         files: dict[str, bytes] = {}
         total = 0
         for member in members:
@@ -79,6 +98,9 @@ def _read_tar_members(data: bytes, *, compressed: bool, allowed_count: int):
                 raise BundleError("duplicate archive member")
             seen.add(name)
             if member.isdir():
+                if not allow_directories:
+                    raise BundleError("unexpected directory in bundle envelope")
+                directories.add(name.rstrip("/"))
                 continue
             if not member.isreg() or member.issparse():
                 raise BundleError("non-regular archive member")
@@ -95,19 +117,21 @@ def _read_tar_members(data: bytes, *, compressed: bool, allowed_count: int):
                 raise BundleError("truncated or oversized archive member")
             files[name] = content
         names = set(files)
+        if names & directories:
+            raise BundleError("file/directory path collision")
         for name in names:
             parts = PurePosixPath(name).parts
             for index in range(1, len(parts)):
-                if PurePosixPath(*parts[:index]).as_posix() in names:
+                parent = PurePosixPath(*parts[:index]).as_posix()
+                if parent in names or parent in directories:
                     raise BundleError("file/directory path collision")
         return files
-
 
 def verify_bundle(bundle: bytes, verify_signature: Callable[[bytes, bytes], bool]) -> VerifiedBundle:
     """Verify a bounded outer tar and inner gzip tar; callback verifies Ed25519."""
     if not isinstance(bundle, bytes) or not bundle or len(bundle) > MAX_BUNDLE:
         raise BundleError("bundle size invalid")
-    envelope = _read_tar_members(bundle, compressed=False, allowed_count=3)
+    envelope = _read_tar_members(bundle, compressed=False, allowed_count=3, allow_directories=False)
     if set(envelope) != ENVELOPE:
         raise BundleError("unexpected bundle envelope")
     manifest_bytes = envelope["manifest.json"]
@@ -147,7 +171,7 @@ def verify_bundle(bundle: bytes, verify_signature: Callable[[bytes, bytes], bool
         raise BundleError("artifact digest mismatch")
     if not isinstance(manifest["files"], list) or len(manifest["files"]) > MAX_FILES:
         raise BundleError("invalid file inventory")
-    if isinstance(manifest["file_count"], bool) or manifest["file_count"] != len(manifest["files"]):
+    if isinstance(manifest["file_count"], bool) or not isinstance(manifest["file_count"], int) or manifest["file_count"] != len(manifest["files"]):
         raise BundleError("file count mismatch")
     if isinstance(manifest["total_bytes"], bool) or not isinstance(manifest["total_bytes"], int):
         raise BundleError("invalid total byte count")
