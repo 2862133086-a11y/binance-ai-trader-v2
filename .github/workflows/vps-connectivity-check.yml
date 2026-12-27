@@ -65,12 +65,16 @@ jobs:
           printf '%s\n' "$DEPLOY_SSH_KEY" > "$key_file"
           printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$known_hosts_file"
           chmod 600 "$key_file" "$known_hosts_file"
-          ssh -F /dev/null \
+          result="$(ssh -F /dev/null \
             -i "$key_file" \
             -o IdentitiesOnly=yes \
             -o BatchMode=yes \
             -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$known_hosts_file" \
             -o ConnectTimeout=10 \
-            "$DEPLOY_USER@$DEPLOY_HOST" true
-          echo "SSH authentication succeeded. No files, services, firewall rules, or trading settings were changed."
+            "$DEPLOY_USER@$DEPLOY_HOST" true)"
+          if [[ "$result" != "VPS_SSH_CONNECTIVITY_OK" ]]; then
+            echo "::error::The forced connectivity command did not return the expected marker."
+            exit 1
+          fi
+          echo "SSH authentication and forced-command restriction succeeded. No files, services, firewall rules, or trading settings were changed."
