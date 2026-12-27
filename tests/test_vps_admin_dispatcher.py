@@ -47,7 +47,7 @@ class DispatcherTests(unittest.TestCase):
         self.assertEqual(result["version"], "v2.8.4")
         self.assertIn("User=caddy", result["systemd"])
         self.assertEqual(run.call_count, 2)
-        self.assertEqual(run.call_args_list[0].args[0], ("/usr/bin/caddy", "version"))
+        self.assertEqual(run.call_args_list[0].args, ("/usr/bin/caddy", "version"))
 
     def test_path_metadata_uses_lstat_and_reports_only_metadata(self):
         fake = SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_uid=0, st_gid=0)
