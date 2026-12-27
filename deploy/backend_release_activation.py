@@ -27,7 +27,7 @@ class ActivationError(RuntimeError):
 @dataclass(frozen=True)
 class ActivationResult:
     previous_release: str | None
-    active_release: str
+    active_release: str | None
     rolled_back: bool
     healthy: bool
 
@@ -162,7 +162,7 @@ def activate_release(
             rollback_healthy = False
         if not rollback_healthy:
             raise ActivationError("activation failed and rollback health check failed")
-        return ActivationResult(previous, previous or "", True, False)
+        return ActivationResult(previous, previous, True, False)
     except OSError as exc:
         raise ActivationError("activation filesystem operation failed closed") from exc
     finally:
