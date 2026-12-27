@@ -261,6 +261,22 @@ export default function App() {
     };
   }, []);
 
+  const sortedAltcoinResults = useMemo(() => {
+    if (!Array.isArray(altcoinSnapshot?.results)) return [];
+    return [...altcoinSnapshot.results].sort((left, right) => {
+      const leftScore = typeof left?.anomaly_score === "number"
+        && Number.isFinite(left.anomaly_score) ? left.anomaly_score : null;
+      const rightScore = typeof right?.anomaly_score === "number"
+        && Number.isFinite(right.anomaly_score) ? right.anomaly_score : null;
+      if (leftScore === null && rightScore !== null) return 1;
+      if (leftScore !== null && rightScore === null) return -1;
+      if (leftScore !== null && rightScore !== null && leftScore !== rightScore) {
+        return rightScore - leftScore;
+      }
+      return String(left?.symbol || "").localeCompare(String(right?.symbol || ""));
+    });
+  }, [altcoinSnapshot]);
+
   const accountPosition = account?.position;
   const scanResults = Array.isArray(runtime?.results) ? runtime.results : [];
   const marketSymbols = useMemo(
@@ -500,7 +516,7 @@ export default function App() {
                   <table>
                     <thead><tr><th>交易对</th><th>阶段</th><th>异动评分</th><th>预警</th><th>涨跌幅</th><th>最新价格</th></tr></thead>
                     <tbody>
-                      {altcoinSnapshot.results.map((item) => (
+                      {sortedAltcoinResults.map((item) => (
                         <tr key={item.symbol}>
                           <td>{item.symbol}</td>
                           <td>{item.stage || "—"}</td>
