@@ -16,7 +16,8 @@ def auth_manager():
     digest = hashlib.scrypt(
         TEST_PASSWORD.encode(), salt=salt, n=2**14, r=8, p=1, dklen=64,
     )
-    encode = lambda value: base64.urlsafe_b64encode(value).decode().rstrip("=")
+    def encode(value):
+        return base64.urlsafe_b64encode(value).decode().rstrip("=")
     encoded = "scrypt$16384$8$1$" + encode(salt) + "$" + encode(digest)
     return OwnerAuthManager(parse_password_hash(encoded), b"test-session-secret-" * 4)
 
