@@ -94,7 +94,8 @@ def _read_tar_members(
         files: dict[str, bytes] = {}
         total = 0
         for member in members:
-            name = _safe_name(member.name)
+            raw_name = member.name.rstrip("/") if member.isdir() else member.name
+            name = _safe_name(raw_name)
             if name in seen:
                 raise BundleError("duplicate archive member")
             seen.add(name)
