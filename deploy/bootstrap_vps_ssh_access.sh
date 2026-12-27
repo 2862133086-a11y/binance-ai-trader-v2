@@ -18,7 +18,7 @@ if [[ "$KEY_TYPE" != "ssh-ed25519" || -z "${KEY_DATA:-}" || "$KEY_DATA" =~ [^A-Z
   echo "公钥格式无效；只接受单行 Ed25519 公钥。" >&2
   exit 1
 fi
-if ! printf '%s\n' "$PUBLIC_KEY" | ssh-keygen -lf - >/dev/null 2>&1; then
+if ! ssh-keygen -lf "$1" >/dev/null 2>&1; then
   echo "公钥校验失败。" >&2
   exit 1
 fi
