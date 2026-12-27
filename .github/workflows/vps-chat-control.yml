@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   readonly-preflight:
-    if: ${{ github.ref == 'refs/heads/main' && github.event.issue.number == 189 && github.event.issue.pull_request == null && github.event.comment.user.id == 372262450 && (github.event.comment.body == '/vps-status' || github.event.comment.body == '/vps-disk' || github.event.comment.body == '/vps-services' || github.event.comment.body == '/vps-paths' || github.event.comment.body == '/vps-caddy-info') }}
+    if: ${{ github.ref == 'refs/heads/main' && github.event.issue.number == 189 && github.event.issue.pull_request == null && github.event.comment.user.id == 372262450 && (github.event.comment.body == '/vps-status' || github.event.comment.body == '/vps-disk' || github.event.comment.body == '/vps-services' || github.event.comment.body == '/vps-paths' || github.event.comment.body == '/vps-caddy-info' || github.event.comment.body == '/vps-backend-info') }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
     environment: vps-admin-readonly
@@ -27,7 +27,7 @@ jobs:
             .issue.number == 189 and
             (.issue.pull_request == null) and
             .comment.user.id == $owner_id and
-            (.comment.body as $body | (["/vps-status", "/vps-disk", "/vps-services", "/vps-paths", "/vps-caddy-info"] | index($body)) != null)
+            (.comment.body as $body | (["/vps-status", "/vps-disk", "/vps-services", "/vps-paths", "/vps-caddy-info", "/vps-backend-info"] | index($body)) != null)
           ' "$GITHUB_EVENT_PATH" >/dev/null
           test "$GITHUB_REF" = "refs/heads/main"
           body="$(jq -r '.comment.body' "$GITHUB_EVENT_PATH")"
@@ -36,7 +36,7 @@ jobs:
             /vps-disk) operation=disk-check ;;
             /vps-services) operation=service-status ;;
             /vps-paths) operation=path-metadata ;;
-            /vps-caddy-info) operation=caddy-info ;;
+            /vps-caddy-info) operation=caddy-info ;;\n            /vps-backend-info) operation=backend-info ;;
             *) echo "Rejected operation"; exit 2 ;;
           esac
           printf 'operation=%s\n' "$operation" >> "$GITHUB_OUTPUT"
