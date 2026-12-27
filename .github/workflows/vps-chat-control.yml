@@ -1,0 +1,59 @@
+name: VPS Chat control (read-only)
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vps-chat-readonly-control
+  cancel-in-progress: false
+
+jobs:
+  health-summary:
+    if: ${{ github.ref == 'refs/heads/main' && github.event.issue.number == 189 && github.event.issue.pull_request == null && github.event.comment.user.id == 372262450 && github.event.comment.body == '/vps-status' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    environment: vps-admin-readonly
+    steps:
+      - name: Validate fixed control request
+        shell: bash
+        run: |
+          set -euo pipefail
+          jq -e --argjson owner_id 372262450 '
+            .issue.number == 189 and
+            (.issue.pull_request == null) and
+            .comment.user.id == $owner_id and
+            .comment.body == "/vps-status"
+          ' "$GITHUB_EVENT_PATH" >/dev/null
+          test "$GITHUB_REF" = "refs/heads/main"
+      - name: Run fixed read-only VPS health check
+        shell: bash
+        env:
+          VPS_ADMIN_HOST: ${{ secrets.VPS_ADMIN_HOST }}
+          VPS_ADMIN_USER: ${{ secrets.VPS_ADMIN_USER }}
+          VPS_ADMIN_SSH_KEY: ${{ secrets.VPS_ADMIN_SSH_KEY }}
+          VPS_ADMIN_KNOWN_HOSTS: ${{ secrets.VPS_ADMIN_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test -n "$VPS_ADMIN_HOST"
+          test -n "$VPS_ADMIN_USER"
+          test -n "$VPS_ADMIN_SSH_KEY"
+          test -n "$VPS_ADMIN_KNOWN_HOSTS"
+          [[ "$VPS_ADMIN_HOST" =~ ^[A-Za-z0-9.-]+$ ]]
+          [[ "$VPS_ADMIN_USER" =~ ^[a-z_][a-z0-9_-]*[$]?$ ]]
+          install -m 700 -d "$RUNNER_TEMP/ssh"
+          printf '%s\n' "$VPS_ADMIN_SSH_KEY" > "$RUNNER_TEMP/ssh/id_ed25519"
+          printf '%s\n' "$VPS_ADMIN_KNOWN_HOSTS" > "$RUNNER_TEMP/ssh/known_hosts"
+          chmod 600 "$RUNNER_TEMP/ssh/id_ed25519" "$RUNNER_TEMP/ssh/known_hosts"
+          ssh -T -i "$RUNNER_TEMP/ssh/id_ed25519" \
+            -o BatchMode=yes \
+            -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/ssh/known_hosts" \
+            -o ConnectTimeout=10 \
+            -o ServerAliveInterval=5 \
+            -o ServerAliveCountMax=2 \
+            "$VPS_ADMIN_USER@$VPS_ADMIN_HOST" health-summary
