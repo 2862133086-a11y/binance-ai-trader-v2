@@ -1,4 +1,4 @@
-"""Paper API is directly usable without API-key authentication."""
+"""Paper API access requires owner session authentication."""
 from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
