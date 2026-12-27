@@ -1,9 +1,6 @@
 from __future__ import annotations
 
-import io
-import os
 from pathlib import Path
-import tarfile
 
 import pytest
 from cryptography.hazmat.primitives import serialization
