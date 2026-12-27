@@ -125,7 +125,9 @@ def test_rejects_existing_release_without_consuming_run(tmp_path: Path):
 def test_rejects_tampered_signed_bundle(tmp_path: Path):
     bundle, trust, _ = _bundle(tmp_path, 904)
     state, releases = _roots(tmp_path)
-    tampered = bundle[:-1] + bytes([bundle[-1] ^ 1])
+    marker = b'"commit":"' + b"b" * 40
+    offset = bundle.index(marker) + len(marker) - 1
+    tampered = bundle[:offset] + bytes([bundle[offset] ^ 1]) + bundle[offset + 1:]
     with pytest.raises(InstallError, match="failed closed"):
         prepare_release(
             tampered, trust_store=trust, replay_state=state, release_root=releases,
