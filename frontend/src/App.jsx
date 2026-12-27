@@ -172,8 +172,6 @@ function Dashboard({ onLogout }) {
   const [researchBusyJob, setResearchBusyJob] = useState("");
   const [altcoinSnapshot, setAltcoinSnapshot] = useState(null);
   const [altcoinSnapshotError, setAltcoinSnapshotError] = useState("");
-  const [systemHealth, setSystemHealth] = useState(null);
-  const [systemHealthError, setSystemHealthError] = useState("");
 
   const loadDashboard = useCallback(async (signal) => {
     const headers = signal ? { signal } : {};
@@ -271,37 +269,13 @@ function Dashboard({ onLogout }) {
       }
     };
     refreshAltcoinSnapshot();
-    const timer = window.setInterval(refreshAltcoinSnapshot, 10_000);
+    const timer = window.setInterval(refreshAltcoinSnapshot, 30_000);
     return () => {
       window.clearInterval(timer);
       controller.abort();
     };
   }, []);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    const refreshSystemHealth = async () => {
-      try {
-        const response = await fetch("/status/system-health.json", { cache: "no-store", redirect: "error", signal: controller.signal });
-        if (!response.ok) throw new Error("健康快照暂不可用");
-        const data = await response.json();
-        const levels = ["healthy", "warning", "critical"];
-        const timestamp = Date.parse(data?.checked_at ?? "");
-        const age = Date.now() - timestamp;
-        if (data?.schema_version !== 1 || !Number.isFinite(timestamp) || age < -60000 || age > 180000 || !levels.includes(data.overall) || ![data.services?.api, data.services?.research, data.services?.website, data.research_data, data.resources?.disk, data.resources?.memory, data.resources?.load].every((value) => levels.includes(value)) || Object.keys(data).sort().join(",") !== "checked_at,overall,research_data,resources,schema_version,services" || Object.keys(data.services).sort().join(",") !== "api,research,website" || Object.keys(data.resources).sort().join(",") !== "disk,load,memory") throw new Error("健康快照格式或新鲜度校验失败");
-        setSystemHealth(data);
-        setSystemHealthError("");
-      } catch (cause) {
-        if (cause.name !== "AbortError") {
-          setSystemHealth(null);
-          setSystemHealthError("健康状态暂不可用，请稍后刷新");
-        }
-      }
-    };
-    refreshSystemHealth();
-    const timer = window.setInterval(refreshSystemHealth, 15000);
-    return () => { window.clearInterval(timer); controller.abort(); };
-  }, []);
 
   const altcoinScannedAtMs = Date.parse(altcoinSnapshot?.scanned_at ?? "");
   const altcoinNowMs = Date.now();
@@ -461,23 +435,6 @@ function Dashboard({ onLogout }) {
         </div>
       </header>
 
-      <section className="panel system-health-panel">
-        <div className="panel-heading"><h2>服务器健康监控</h2><span className="mono">只读 · 每15秒刷新</span></div>
-        {systemHealth ? <>
-          <div className="system-health-grid">
-            <div><span>整体状态</span><strong><StatusPill value={systemHealth.overall} /></strong></div>
-            <div><span>交易控制 API</span><strong><StatusPill value={systemHealth.services.api} /></strong></div>
-            <div><span>研究服务</span><strong><StatusPill value={systemHealth.services.research} /></strong></div>
-            <div><span>网站服务</span><strong><StatusPill value={systemHealth.services.website} /></strong></div>
-            <div><span>研究行情数据</span><strong><StatusPill value={systemHealth.research_data} /></strong></div>
-            <div><span>磁盘空间</span><strong><StatusPill value={systemHealth.resources.disk} /></strong></div>
-            <div><span>可用内存</span><strong><StatusPill value={systemHealth.resources.memory} /></strong></div>
-            <div><span>系统负载</span><strong><StatusPill value={systemHealth.resources.load} /></strong></div>
-          </div>
-          <p className="hint">最近检查：{new Date(systemHealth.checked_at).toLocaleString("zh-CN", { hour12: false })}</p>
-        </> : <p className="empty">{systemHealthError || "正在读取服务器健康状态…"}</p>}
-        <p className="hint">此面板仅展示只读状态，不公开账户、订单、持仓或密钥，也不具备交易执行权限。</p>
-      </section>
 
       <>
           <div className="toolbar">
