@@ -28,6 +28,7 @@ def _validate_configuration(
     early_volume_surge_threshold,
     exhaustion_wick_ratio,
     exhaustion_close_location,
+    rolling_volume_surge_threshold,
 ):
     if (
         isinstance(lookback, bool)
@@ -115,6 +116,7 @@ def analyze_altcoin_anomaly(
         early_volume_surge_threshold,
         exhaustion_wick_ratio,
         exhaustion_close_location,
+        rolling_volume_surge_threshold,
     )
 
     required_count = lookback + volume_period + 1
