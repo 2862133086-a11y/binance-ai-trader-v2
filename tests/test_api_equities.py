@@ -18,9 +18,9 @@ class FakeEquityProvider:
         }
 
 
-def test_equity_quotes_endpoint_is_available_without_api_key_and_returns_only_market_data():
-    app = create_app(equity_market_data_provider=FakeEquityProvider())
-    client = TestClient(app)
+def test_equity_quotes_endpoint_requires_login_and_returns_only_market_data(auth_manager, authenticated_client_factory):
+    app = create_app(equity_market_data_provider=FakeEquityProvider(), auth_manager=auth_manager)
+    client = authenticated_client_factory(app)
     response = client.get("/api/v1/equities/quotes?symbols=SPY,QQQ")
     assert response.status_code == 200
     payload = response.json()
@@ -29,14 +29,14 @@ def test_equity_quotes_endpoint_is_available_without_api_key_and_returns_only_ma
     assert "orders" not in payload
 
 
-def test_equity_quotes_endpoint_fails_closed_without_provider():
-    client = TestClient(create_app())
+def test_equity_quotes_endpoint_fails_closed_without_provider(auth_manager, authenticated_client_factory):
+    client = authenticated_client_factory(create_app(auth_manager=auth_manager))
     response = client.get("/api/v1/equities/quotes")
     assert response.status_code == 503
 
 
-def test_equity_quotes_endpoint_rejects_duplicate_or_too_many_symbols():
-    client = TestClient(create_app(equity_market_data_provider=FakeEquityProvider()))
+def test_equity_quotes_endpoint_rejects_duplicate_or_too_many_symbols(auth_manager, authenticated_client_factory):
+    client = authenticated_client_factory(create_app(equity_market_data_provider=FakeEquityProvider(), auth_manager=auth_manager))
     assert client.get("/api/v1/equities/quotes?symbols=SPY,SPY").status_code == 422
     assert client.get(
         "/api/v1/equities/quotes?symbols=" + ",".join(["AAPL"] * 31),
@@ -54,7 +54,7 @@ class FakeCrossMarketEquityProvider(FakeEquityProvider):
         return {symbols[0]: self.rows}
 
 
-def test_cross_market_context_uses_only_exactly_aligned_closed_bars():
+def test_cross_market_context_uses_only_exactly_aligned_closed_bars(auth_manager, authenticated_client_factory):
     start = int(time.time() * 1000) - 30 * 300_000
     crypto_rows = [
         {"open_time": start + i * 300_000, "close": 100.0 + i}
@@ -68,9 +68,10 @@ def test_cross_market_context_uses_only_exactly_aligned_closed_bars():
         fetch_klines=lambda *args, **kwargs: crypto_rows,
     ))
     provider = FakeCrossMarketEquityProvider(equity_rows)
-    client = TestClient(create_app(
+    client = authenticated_client_factory(create_app(
         service=service,
         equity_market_data_provider=provider,
+        auth_manager=auth_manager,
     ))
     response = client.get(
         "/api/v1/market-data/cross-market-context?crypto_symbol=BTCUSDT&equity_symbol=SPY&interval=5m&limit=60",
@@ -83,9 +84,10 @@ def test_cross_market_context_uses_only_exactly_aligned_closed_bars():
     assert payload["matched_observations"] >= 20
 
 
-def test_cross_market_context_fails_closed_without_equity_provider():
-    client = TestClient(create_app(
+def test_cross_market_context_fails_closed_without_equity_provider(auth_manager, authenticated_client_factory):
+    client = authenticated_client_factory(create_app(
         service=SimpleNamespace(kline_provider=SimpleNamespace()),
+        auth_manager=auth_manager,
     ))
     response = client.get(
         "/api/v1/market-data/cross-market-context",
