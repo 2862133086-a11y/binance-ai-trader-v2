@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -17,13 +16,7 @@ import syslog
 MAX_OUTPUT = 8_000
 TIMEOUT_SECONDS = 8
 SERVICES = ("binance-paper-api.service", "binance-altcoin-research.service", "caddy.service", "ssh.service")
-JOURNAL_SERVICES = ("binance-paper-api.service", "binance-altcoin-research.service", "caddy.service")
 DISK_PATHS = ("/", "/opt/binance-ai-trader-v2", "/var/www")
-SECRET_PATTERNS = (
-    re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._~+/=-]+"),
-    re.compile(r"(?i)((?:api[_-]?key|secret|token|password)\s*[=:]\s*)[^\s,;]+"),
-    re.compile(r"(?i)(authorization\s*:\s*)[^\r\n]+"),
-)
 
 
 def _audit(operation: str, result: str) -> None:
@@ -37,7 +30,7 @@ def _run(argv: tuple[str, ...]) -> str:
         argv,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
+        stderr=subprocess.DEVNULL,
         text=True,
         encoding="utf-8",
         errors="replace",
@@ -50,9 +43,7 @@ def _run(argv: tuple[str, ...]) -> str:
     return completed.stdout
 
 
-def _redact(text: str) -> str:
-    for pattern in SECRET_PATTERNS:
-        text = pattern.sub(r"\\1[REDACTED]", text)
+def _limit_output(text: str) -> str:
     return text[:MAX_OUTPUT] + ("\n[OUTPUT TRUNCATED]" if len(text) > MAX_OUTPUT else "")
 
 
@@ -94,13 +85,6 @@ def service_status() -> str:
     return json.dumps({"operation": "service-status", "services": rows}, ensure_ascii=False)
 
 
-def journal_tail(service: str) -> str:
-    if service not in JOURNAL_SERVICES:
-        raise ValueError("service is not allowlisted for journal access")
-    output = _run(("/usr/bin/journalctl", "--no-pager", "--output=short-iso", "--lines=50", "--unit", service))
-    return json.dumps({"operation": "journal-tail", "service": service, "lines": _redact(output)}, ensure_ascii=False)
-
-
 def dispatch(original_command: str) -> tuple[str, str]:
     # Exact grammar only. No whitespace trimming, shell parsing, or arbitrary arguments.
     if original_command == "health-summary":
@@ -109,12 +93,6 @@ def dispatch(original_command: str) -> tuple[str, str]:
         return "disk-check", disk_check()
     if original_command == "service-status":
         return "service-status", service_status()
-    prefix = "journal-tail:"
-    if original_command.startswith(prefix):
-        service = original_command[len(prefix):]
-        if not service or ":" in service or " " in service:
-            raise ValueError("invalid journal-tail argument")
-        return "journal-tail", journal_tail(service)
     raise ValueError("operation is not allowlisted")
 
 
@@ -123,7 +101,7 @@ def main() -> int:
     try:
         operation, output = dispatch(original)
         _audit(operation, "success")
-        print(_redact(output))
+        print(_limit_output(output))
         return 0
     except (ValueError, RuntimeError, subprocess.TimeoutExpired, OSError) as exc:
         _audit("rejected-or-failed", type(exc).__name__)
