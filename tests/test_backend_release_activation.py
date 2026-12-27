@@ -139,6 +139,39 @@ def test_callback_exception_triggers_rollback(tmp_path: Path):
     assert calls == [RELEASE_B, RELEASE_A]
 
 
+def test_rollback_recovers_when_restore_replace_succeeds_but_fsync_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    import deploy.backend_release_activation as activation
+
+    root = _root(tmp_path)
+    (root / "current").symlink_to(RELEASE_A)
+    original_fsync = activation.os.fsync
+    calls = 0
+
+    def fail_rollback_fsync(fd: int) -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise OSError("simulated rollback directory fsync failure")
+        original_fsync(fd)
+
+    monkeypatch.setattr(activation.os, "fsync", fail_rollback_fsync)
+    checked: list[str | None] = []
+
+    def check(target: str | None) -> bool:
+        checked.append(target)
+        return target == RELEASE_A
+
+    result = activate_release(root, RELEASE_B, restart_and_check=check)
+
+    assert result.rolled_back is True
+    assert result.active_release == RELEASE_A
+    assert os.readlink(root / "current") == RELEASE_A
+    assert calls >= 3
+    assert checked == [RELEASE_B, RELEASE_A]
+
+
 def test_directory_fsync_failure_after_pointer_replace_restores_previous(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
