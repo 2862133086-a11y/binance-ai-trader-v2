@@ -43,7 +43,7 @@ def receive(stream) -> int:
                 raise RuntimeError("empty transfer")
             output.flush()
             os.fsync(output.fileno())
-        with tarfile.open(OUTER, "r:gz") as archive:
+        with tarfile.open(OUTER, "r:") as archive:
             members = archive.getmembers()
             if len(members) != len(EXPECTED_FILES) or {m.name for m in members} != EXPECTED_FILES:
                 raise RuntimeError("unexpected transfer entries")

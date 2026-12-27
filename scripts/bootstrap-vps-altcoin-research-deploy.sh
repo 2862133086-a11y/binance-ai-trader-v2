@@ -2,12 +2,12 @@
 set -Eeuo pipefail
 umask 077
 if [[ "$#" -ne 2 || "$EUID" -ne 0 ]]; then echo "用法：sudo $0 /path/to/release-ed25519.pub /path/to/altcoin-deploy-ssh.pub" >&2; exit 2; fi
-ROOT="$(cd -- "$(dirname -- "\${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 SIGNING_KEY="$1"; SSH_KEY="$2"
 RECEIVER_SOURCE="$ROOT/scripts/binance_altcoin_research_receiver.py"
 INSTALLER_SOURCE="$ROOT/deploy/binance_altcoin_research_installer.py"
 EXPECTED_RECEIVER_GIT_BLOB="f089c9ca54209c140380e998238bccfd15741250"
-EXPECTED_INSTALLER_GIT_BLOB="071b81baef24ca57757f8d07590958abec05bb5e"
+EXPECTED_INSTALLER_GIT_BLOB="3c59cd34516ac4f68989cc85e0ecd1348e162f8c"
 [[ -f "$SIGNING_KEY" && ! -L "$SIGNING_KEY" && -f "$SSH_KEY" && ! -L "$SSH_KEY" ]] || { echo "公钥文件无效。" >&2; exit 1; }
 [[ -f "$RECEIVER_SOURCE" && ! -L "$RECEIVER_SOURCE" && -f "$INSTALLER_SOURCE" && ! -L "$INSTALLER_SOURCE" ]] || { echo "部署源码缺失。" >&2; exit 1; }
 [[ "$(python3 -c 'import hashlib,sys;d=sys.stdin.buffer.read();print(hashlib.sha1(b"blob "+str(len(d)).encode()+b"\0"+d).hexdigest())' < "$RECEIVER_SOURCE")" == "$EXPECTED_RECEIVER_GIT_BLOB" ]] || { echo "receiver Git blob SHA-1校验失败。" >&2; exit 1; }
@@ -19,6 +19,7 @@ TARGET="/opt/binance-altcoin-research"
 [[ "$(stat -c '%u' "$TARGET")" == "0" ]] || { echo "研究应用目录必须由root拥有。" >&2; exit 1; }
 (( ( $(stat -c '%a' "$TARGET") & 0022 ) == 0 )) || { echo "研究应用目录可被组或其他用户写入。" >&2; exit 1; }
 id binance-altcoin-research >/dev/null 2>&1 || { echo "现有研究服务账户不存在。" >&2; exit 1; }
+runuser -u binance-altcoin-research -- test -x "$TARGET" || { echo "研究服务账户无法进入应用目录；拒绝修改现有权限。" >&2; exit 1; }
 getent group binance-altcoin-research >/dev/null || { echo "现有研究服务组不存在。" >&2; exit 1; }
 [[ -d /var/www/paperharbor/research && ! -L /var/www/paperharbor/research ]] || { echo "公开快照目录不存在。" >&2; exit 1; }
 [[ -x /usr/bin/openssl && -x /usr/bin/systemctl ]] || { echo "缺少系统工具。" >&2; exit 1; }

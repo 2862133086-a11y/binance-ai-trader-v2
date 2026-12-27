@@ -9,6 +9,8 @@ import os
 from pathlib import Path, PurePosixPath
 import pwd
 import grp
+import gzip
+import math
 import shutil
 import stat
 import subprocess
@@ -30,6 +32,7 @@ MAX_SIGNATURE = 256
 MAX_ARCHIVE = 2 * 1024 * 1024
 MAX_FILE = 512 * 1024
 MAX_TOTAL = 4 * 1024 * 1024
+MAX_TAR_BYTES = 5 * 1024 * 1024
 EXPECTED = {
     "backend/strategy/altcoin_monitor.py",
     "backend/strategy/altcoin_public_snapshot.py",
@@ -119,9 +122,12 @@ def verify_bundle() -> tuple[dict, dict[str, bytes]]:
     declared = {item.get("path"): item for item in entries if isinstance(item, dict)}
     if len(declared) != len(entries) or set(declared) != EXPECTED:
         fail("manifest path allowlist mismatch")
+    decompressed = gzip.decompress(archive_bytes) if len(archive_bytes) <= MAX_ARCHIVE else b""
+    if len(decompressed) > MAX_TAR_BYTES:
+        fail("decompressed release archive exceeds limit")
     extracted: dict[str, bytes] = {}
     total = 0
-    with tarfile.open(fileobj=io.BytesIO(archive_bytes), mode="r:gz") as archive:
+    with tarfile.open(fileobj=io.BytesIO(decompressed), mode="r:") as archive:
         members = archive.getmembers()
         if len(members) != len(EXPECTED):
             fail("archive entry count mismatch")
@@ -187,7 +193,7 @@ def valid_snapshot(snapshot: Path, activated_at: float) -> bool:
         if not isinstance(item, dict) or not isinstance(item.get("symbol"), str):
             return False
         score = item.get("anomaly_score")
-        if score is not None and (isinstance(score, bool) or not isinstance(score, (int, float))):
+        if score is not None and (isinstance(score, bool) or not isinstance(score, (int, float)) or not math.isfinite(score)):
             return False
         key = (score is None, -score if score is not None else 0, item["symbol"])
         if previous is not None and key < previous:
@@ -204,6 +210,7 @@ def main() -> int:
     target_info = os.lstat(TARGET)
     if target_info.st_uid != 0 or target_info.st_mode & 0o022:
         fail("application target ownership or permissions are unsafe")
+    subprocess.run(["/usr/sbin/runuser", "-u", "binance-altcoin-research", "--", "test", "-x", str(TARGET)], check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if STATE_DIR.is_symlink() or not STATE_DIR.is_dir() or os.lstat(STATE_DIR).st_uid != 0 or stat.S_IMODE(os.lstat(STATE_DIR).st_mode) != 0o700:
         fail("deployment state directory is unsafe")
     state_info = os.lstat(LAST_RUN)
