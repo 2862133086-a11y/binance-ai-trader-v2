@@ -24,6 +24,15 @@ PATH_METADATA_TARGETS = (
     "/opt/binance-ai-trader-v2",
     "/opt/binance-ai-trader-v2/frontend",
     "/opt/binance-ai-trader-v2/frontend/dist",
+    "/opt/binance-ai-trader-v2/backend",
+    "/opt/binance-ai-trader-v2/backend/api",
+    "/opt/binance-ai-trader-v2/backend/api/app.py",
+    "/opt/binance-ai-trader-v2/backend/api/server.py",
+    "/opt/binance-ai-trader-v2/.venv",
+    "/opt/binance-ai-trader-v2/.venv/bin/python",
+    "/etc/binance-ai-trader",
+    "/etc/binance-ai-trader/paper-runtime.env",
+    "/etc/systemd/system/binance-paper-api.service",
     "/var/www",
     "/var/www/binance-trader",
     "/var/www/binance-console",
@@ -144,6 +153,22 @@ def caddy_info() -> str:
     }, ensure_ascii=False)
 
 
+def backend_info() -> str:
+    """Return fixed Paper API unit metadata and filesystem metadata only."""
+    unit = _run((
+        "/usr/bin/systemctl", "show", "--no-pager",
+        "--property=Id,ActiveState,SubState,User,Group,WorkingDirectory,ExecStart,EnvironmentFiles,FragmentPath",
+        "binance-paper-api.service",
+    )).strip()
+    paths = json.loads(path_metadata())["paths"]
+    return json.dumps({
+        "operation": "backend-info",
+        "systemd": unit,
+        "paths": paths,
+        "note": "Environment file contents and process environment are never read.",
+    }, ensure_ascii=False)
+
+
 def dispatch(original_command: str) -> tuple[str, str]:
     # Exact grammar only. No whitespace trimming, shell parsing, or arbitrary arguments.
     if original_command == "health-summary":
@@ -156,6 +181,8 @@ def dispatch(original_command: str) -> tuple[str, str]:
         return "path-metadata", path_metadata()
     if original_command == "caddy-info":
         return "caddy-info", caddy_info()
+    if original_command == "backend-info":
+        return "backend-info", backend_info()
     raise ValueError("operation is not allowlisted")
 
 
