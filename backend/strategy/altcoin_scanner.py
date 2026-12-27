@@ -163,6 +163,38 @@ class AltcoinAnomalyScanner:
         analysis["short_executable"] = False
         return analysis
 
+    def _rolling_volume_change_ratio(self, symbol):
+        """Compare the latest 24 closed hourly volumes with the preceding 24 hours.
+
+        The hourly buckets provide a rolling 24h comparison at one-hour resolution;
+        incomplete/current candles are excluded by BinanceKlineProvider.
+        """
+        try:
+            result = self.kline_provider.fetch_and_cache(
+                symbol=symbol, interval="1h", limit=49,
+            )
+            if (
+                not isinstance(result, dict)
+                or result.get("status") != "success"
+                or result.get("symbol") != symbol
+                or not isinstance(result.get("data"), list)
+                or len(result["data"]) < 48
+            ):
+                return None
+            candles = result["data"][-48:]
+            recent_volume = math.fsum(float(item["volume"]) for item in candles[-24:])
+            previous_volume = math.fsum(float(item["volume"]) for item in candles[:24])
+            if (
+                not math.isfinite(recent_volume)
+                or not math.isfinite(previous_volume)
+                or previous_volume <= 0
+            ):
+                return None
+            ratio = recent_volume / previous_volume
+            return round(ratio, 4) if math.isfinite(ratio) else None
+        except (ArithmeticError, KeyError, TypeError, ValueError, OverflowError):
+            return None
+
     def scan_market(
         self,
         interval="5m",
@@ -415,6 +447,8 @@ class AltcoinAnomalyScanner:
             item["symbol"]: item
             for item in selected
         }
+        for item in selected:
+            item["volume_change_ratio"] = self._rolling_volume_change_ratio(item["symbol"])
         leverage_context_errors = 0
         leverage_period = (
             interval
