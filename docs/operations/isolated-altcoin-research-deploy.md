@@ -1,0 +1,71 @@
+# Isolated altcoin research deployment channel
+
+## Status
+
+Design preparation only. This document does not install anything on a VPS, create credentials, change a service, or enable trading.
+
+## Scope
+
+The channel deploys only the read-only altcoin research application to `/opt/binance-altcoin-research` and may restart only `binance-altcoin-research.service` after a verified successful installation. It must not modify the main backend, console, Caddy, databases, credentials, trading configuration, or any other service.
+
+The application continues to publish its existing public snapshot at:
+
+- `/var/www/paperharbor/research/altcoin-research.json`
+- history remains under `/var/lib/binance-altcoin-research/altcoin_scan_history.jsonl`
+
+The service remains paper-only/read-only. No authenticated exchange endpoints, order endpoints, API keys, or live-trading controls are in scope.
+
+## Identity and command boundary
+
+Use a new dedicated unprivileged account, separate from `vps-deploy` and all existing accounts. Its SSH key must be restricted to a forced command, with PTY, agent forwarding, port forwarding, X11 forwarding, and user rc disabled. The receiver accepts only the exact original command `deploy-altcoin-research`.
+
+The receiver may write one bounded incoming bundle to a fixed private directory and invoke one fixed no-argument root installer through a sudoers rule. It must never accept a path, shell fragment, service name, or arbitrary argument from the client.
+
+The installer and receiver must be separate from the console and main-backend deployment paths. Do not add deployment capability to the read-only VPS dispatcher.
+
+## Signed release contract
+
+The release contains exactly:
+
+- `manifest.json`: canonical JSON containing commit SHA, workflow run ID, UTC build timestamp, artifact SHA-256, file count, total uncompressed bytes, and an explicit release schema/version.
+- `manifest.sig`: Ed25519 signature over the exact manifest bytes.
+- `research.tar.gz`: bounded archive containing only the approved research application source files.
+
+The GitHub Actions workflow obtains the signing private key only from a dedicated protected GitHub Environment. The private key is never committed, sent in chat, or copied to the VPS. The VPS stores only the root-owned public key.
+
+The package builder and root installer independently enforce file count, compressed and uncompressed byte limits, normalized relative paths, exact entry allowlists, regular-file-only archives, no symlinks/hardlinks/devices/FIFOs, no duplicate paths, and no secret-like files. The installer uses no-follow file opens and rejects unexpected owner, group, mode, link count, or path types.
+
+## Target and activation
+
+The only application target is `/opt/binance-altcoin-research`. Before implementation, verify the live unit's actual `User`, `Group`, `WorkingDirectory`, `ExecStart`, and writable paths. Preserve its existing service account and state/public-output directories.
+
+Activation must be atomic and rollback-capable. The implementation must be compatible with systemd's configured working directory; do not replace that directory with a symlink unless the live unit and systemd path-resolution behavior have been explicitly tested. A safer compatible approach may be a staged tree plus an atomic, same-filesystem directory exchange or individually validated file replacement under an exclusive install lock, selected only after inspecting the live host.
+
+The installer must validate the candidate code and its required import/runtime checks before activation. After activation, restart only `binance-altcoin-research.service`, then verify it is active and that the public JSON is fresh, valid, and conforms to the expected schema. On failure, restore the previous application files and restart only that same service to recover the prior version.
+
+## Required tests
+
+- exact command and account enforcement;
+- PTY/forwarding/shell rejection at bootstrap/configuration review;
+- bounded transfer and rejection of empty, oversized, truncated, or pre-existing bundles;
+- signature failure, manifest canonicalization/schema errors, digest mismatch, and replay;
+- path traversal, absolute paths, duplicate entries, symlinks, hardlinks, devices, FIFOs, and special files;
+- unexpected files, secret-like names, file-count and size limits;
+- unsafe incoming path owner/mode/link-count and symlink rejection;
+- concurrent-install lock behavior;
+- interrupted staging/activation and rollback;
+- only the exact research service can be restarted;
+- post-deploy service and public snapshot validation;
+- proof that the console, Caddy, main backend, database, trading configuration, and other services remain untouched.
+
+## Workflow and bootstrap gates
+
+The workflow must use protected `main`, a dedicated GitHub Environment such as `vps-altcoin-deploy`, strict SSH host-key checking, a dedicated SSH key, and an exact owner-authenticated deployment trigger. The job must verify the expected commit and bundle signature before transfer.
+
+A one-time VPS bootstrap is a separate privileged operation. Before it is run, the exact bootstrap script, source checksums, account/key restrictions, directory ownership and modes, sudoers entry, public signing key, and rollback procedure must be reviewed. The bootstrap must refuse to overwrite any pre-existing target and must not edit `sshd_config`, global sudoers, existing users/keys, Caddy, unrelated systemd units, or application state.
+
+No bootstrap or VPS write is authorized merely by this design document. The already granted approval covers only this dedicated channel's stated scope; any newly discovered host changes outside that scope require separate approval.
+
+## End-to-end acceptance
+
+The feature is complete only when the live dashboard is displaying the live public research snapshot generated by the newly deployed code, with at most 20 results ordered by `anomaly_score` descending, missing scores last, and symbol ascending as the stable tie-breaker. The verification must inspect actual live data and browser-visible behavior, not merely a successful GitHub Actions run.
