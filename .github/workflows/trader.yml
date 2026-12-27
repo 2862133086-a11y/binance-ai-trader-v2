@@ -87,6 +87,29 @@ jobs:
               print(f"Pinned SHA-256 verified: {filename}")
           PY
 
+      - name: 验证山寨币部署通道固定Git对象ID
+        run: |
+          python - <<'PY'
+          import hashlib
+          import re
+          from pathlib import Path
+
+          bootstrap = Path("scripts/bootstrap-vps-altcoin-research-deploy.sh").read_text(encoding="utf-8")
+          expected = {
+              "scripts/binance_altcoin_research_receiver.py": "EXPECTED_RECEIVER_GIT_BLOB",
+              "deploy/binance_altcoin_research_installer.py": "EXPECTED_INSTALLER_GIT_BLOB",
+          }
+          for filename, constant in expected.items():
+              match = re.search(rf'{constant}="([a-f0-9]{{40}})"', bootstrap)
+              if match is None:
+                  raise SystemExit(f"Missing or malformed {constant}")
+              data = Path(filename).read_bytes()
+              actual = hashlib.sha1(b"blob " + str(len(data)).encode() + bytes([0]) + data).hexdigest()
+              if actual != match.group(1):
+                  raise SystemExit(f"Git blob ID mismatch for {filename}: pinned={match.group(1)} actual={actual}")
+              print(f"Pinned Git blob ID verified: {filename}")
+          PY
+
       - name: 验证 OpenSSL 随机密码哈希功能
         run: |
           password_hash="$(printf '%s' "$(python -c 'import secrets; print(secrets.token_urlsafe(48))')" | openssl passwd -6 -stdin)"
