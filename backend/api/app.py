@@ -66,6 +66,7 @@ def create_app(
     equity_market_data_provider=None,
     allowed_hosts=None,
     cors_origins=None,
+    write_allowed_origin=None,
     rate_limit_requests_per_window=120,
     rate_limit_window_seconds=60.0,
     rate_limit_max_clients=10_000,
@@ -95,6 +96,32 @@ def create_app(
         window_seconds=rate_limit_window_seconds,
         max_clients=rate_limit_max_clients,
     )
+
+    if write_allowed_origin:
+        allowed_write_origin = write_allowed_origin.rstrip("/")
+
+        @app.middleware("http")
+        async def enforce_same_origin_writes(request, call_next):
+            if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+                origin = request.headers.get("origin")
+                fetch_site = request.headers.get("sec-fetch-site", "").lower()
+                content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+                if origin != allowed_write_origin:
+                    return JSONResponse(
+                        status_code=403,
+                        content={"detail": "跨站或缺少来源的写请求已拒绝"},
+                    )
+                if fetch_site and fetch_site != "same-origin":
+                    return JSONResponse(
+                        status_code=403,
+                        content={"detail": "仅允许同源写请求"},
+                    )
+                if content_type != "application/json":
+                    return JSONResponse(
+                        status_code=415,
+                        content={"detail": "写请求仅接受 application/json"},
+                    )
+            return await call_next(request)
 
     @app.middleware("http")
     async def enforce_api_rate_limit(request, call_next):

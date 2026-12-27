@@ -106,7 +106,7 @@ def main():
 
     hosts = [
         item.strip()
-        for item in os.getenv("API_ALLOWED_HOSTS", "localhost,127.0.0.1").split(",")
+        for item in os.getenv("API_ALLOWED_HOSTS", "localhost,127.0.0.1,paperharbor.duckdns.org").split(",")
         if item.strip()
     ]
     origins = [
@@ -188,6 +188,9 @@ def main():
             equity_market_data_provider=equity_provider,
             allowed_hosts=hosts,
             cors_origins=origins,
+            write_allowed_origin=os.getenv(
+                "API_WRITE_ALLOWED_ORIGIN", "https://paperharbor.duckdns.org"
+            ).strip(),
             rate_limit_requests_per_window=rate_limit_requests,
             rate_limit_window_seconds=rate_limit_window,
             rate_limit_max_clients=rate_limit_max_clients,

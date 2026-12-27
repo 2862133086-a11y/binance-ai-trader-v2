@@ -1,4 +1,4 @@
-"""Paper API is directly usable without API-key authentication."""
+"""Paper API behavior and same-origin write protection."""
 from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
@@ -80,3 +80,67 @@ def test_rate_limit_blocks_excess_requests_but_keeps_liveness():
     assert second.status_code == 429
     assert int(second.headers["Retry-After"]) >= 1
     assert health.status_code == 200
+
+
+def test_write_requests_require_exact_same_origin_when_guard_enabled():
+    service = FakeService()
+    client = TestClient(create_app(
+        service=service,
+        write_allowed_origin="https://paperharbor.duckdns.org",
+    ))
+
+    missing_origin = client.post("/api/v1/paper/pause", json={"reason": "test"})
+    cross_origin = client.post(
+        "/api/v1/paper/pause",
+        json={"reason": "test"},
+        headers={"Origin": "https://attacker.example"},
+    )
+    cross_site_metadata = client.post(
+        "/api/v1/paper/pause",
+        json={"reason": "test"},
+        headers={
+            "Origin": "https://paperharbor.duckdns.org",
+            "Sec-Fetch-Site": "cross-site",
+        },
+    )
+    form_submission = client.post(
+        "/api/v1/paper/pause",
+        data={"reason": "test"},
+        headers={"Origin": "https://paperharbor.duckdns.org"},
+    )
+
+    assert missing_origin.status_code == 403
+    assert cross_origin.status_code == 403
+    assert cross_site_metadata.status_code == 403
+    missing_content_type = client.post(
+        "/api/v1/paper/pause",
+        content='{"reason":"test"}',
+        headers={"Origin": "https://paperharbor.duckdns.org"},
+    )
+
+    assert missing_origin.status_code == 403
+    assert cross_origin.status_code == 403
+    assert cross_site_metadata.status_code == 403
+    assert form_submission.status_code == 415
+    assert missing_content_type.status_code == 415
+    assert service.actions == []
+
+
+def test_same_origin_json_write_requests_are_allowed():
+    service = FakeService()
+    client = TestClient(create_app(
+        service=service,
+        write_allowed_origin="https://paperharbor.duckdns.org",
+    ))
+
+    response = client.post(
+        "/api/v1/paper/pause",
+        json={"reason": "same-origin test"},
+        headers={
+            "Origin": "https://paperharbor.duckdns.org",
+            "Sec-Fetch-Site": "same-origin",
+        },
+    )
+
+    assert response.status_code == 200
+    assert service.actions == [("pause", "same-origin test", "owner")]
