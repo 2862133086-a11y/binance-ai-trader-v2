@@ -47,7 +47,7 @@ async function cacheStaticResponse(request) {
     response.ok
     && response.type === "basic"
     && /(?:^|,)\s*public\b/i.test(cacheControl)
-    && /\\bimmutable\\b/i.test(cacheControl)
+    && /\bimmutable\b/i.test(cacheControl)
     && !/no-store|no-cache|private/i.test(cacheControl)
   ) {
     await cache.put(request, response.clone());
