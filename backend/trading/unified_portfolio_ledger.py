@@ -142,6 +142,23 @@ class UnifiedPaperPortfolioLedger:
                     raise LegacyPortfolioSchemaError(
                         "portfolio schema version is missing or unsupported"
                     )
+                required_tables = {
+                    "portfolio_identity",
+                    "portfolio_cash",
+                    "portfolio_reservations",
+                    "portfolio_arbitrage_pairs",
+                    "portfolio_arbitrage_pair_metadata",
+                    "portfolio_events",
+                    "portfolio_fills",
+                    "portfolio_arbitrage_leg_fill_details",
+                    "portfolio_arbitrage_closures_v2",
+                }
+                missing_tables = required_tables - existing_tables
+                if missing_tables:
+                    raise LegacyPortfolioSchemaError(
+                        "versioned portfolio database is incomplete; explicit migration "
+                        f"required (missing tables: {', '.join(sorted(missing_tables))})"
+                    )
             if self.database_path != ":memory:":
                 for attempt in range(20):
                     try:
