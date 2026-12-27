@@ -57,6 +57,9 @@ jobs:
       - name: Python 基础静态检查
         run: ruff check backend tests --select E4,E7,E9,F821,F822,F823 --output-format concise
 
+      - name: 验证只读管理引导脚本语法
+        run: bash -n scripts/bootstrap-vps-admin-readonly.sh
+
       - name: 运行自动化测试
         run: |
           python -m pytest -v --cov=backend --cov-report=term-missing --cov-report=xml:coverage.xml --cov-report=json:coverage.json --cov-fail-under=80
