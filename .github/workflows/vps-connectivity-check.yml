@@ -1,0 +1,76 @@
+name: VPS SSH Connectivity Check
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: "Choose verify-ssh to run a non-deploying connection check"
+        required: true
+        type: choice
+        options:
+          - verify-ssh
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vps-connectivity-check
+  cancel-in-progress: false
+
+jobs:
+  verify-ssh:
+    name: Verify restricted VPS SSH access (no deployment)
+    runs-on: ubuntu-latest
+    environment: vps-connection
+    timeout-minutes: 3
+    steps:
+      - name: Validate configuration
+        shell: bash
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          for name in DEPLOY_HOST DEPLOY_USER DEPLOY_SSH_KEY DEPLOY_KNOWN_HOSTS; do
+            if [[ -z "${!name:-}" ]]; then
+              echo "::error::Required GitHub Environment secret is missing: $name"
+              exit 1
+            fi
+          done
+          if [[ ! "$DEPLOY_HOST" =~ ^[A-Za-z0-9.-]+$ ]]; then
+            echo "::error::DEPLOY_HOST must be a hostname or IPv4 address"
+            exit 1
+          fi
+          if [[ ! "$DEPLOY_USER" =~ ^[a-z_][a-z0-9_-]*[$]?$ ]]; then
+            echo "::error::DEPLOY_USER has an invalid format"
+            exit 1
+          fi
+          echo "Required connection settings are present; secret values are not displayed."
+
+      - name: Verify SSH authentication without changing the server
+        shell: bash
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          key_file="$(mktemp)"
+          known_hosts_file="$(mktemp)"
+          trap 'rm -f "$key_file" "$known_hosts_file"' EXIT
+          umask 077
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$key_file"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$known_hosts_file"
+          chmod 600 "$key_file" "$known_hosts_file"
+          ssh -F /dev/null \
+            -i "$key_file" \
+            -o IdentitiesOnly=yes \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$known_hosts_file" \
+            -o ConnectTimeout=10 \
+            "$DEPLOY_USER@$DEPLOY_HOST" true
+          echo "SSH authentication succeeded. No files, services, firewall rules, or trading settings were changed."
