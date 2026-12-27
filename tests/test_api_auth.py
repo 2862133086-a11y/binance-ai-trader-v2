@@ -107,7 +107,9 @@ def test_login_cookie_origin_csrf_and_logout(auth_manager):
     cookie = login.headers["set-cookie"].lower()
     assert "httponly" in cookie and "secure" in cookie and "samesite=lax" in cookie
     csrf = login.json()["csrf_token"]
-    assert client.get("/api/v1/auth/session").json()["authenticated"] is True
+    session_response = client.get("/api/v1/auth/session")
+    assert session_response.json()["authenticated"] is True
+    assert session_response.headers["Cache-Control"] == "no-store"
     assert client.post("/api/v1/paper/resume").status_code == 403
     assert client.post(
         "/api/v1/paper/resume",
