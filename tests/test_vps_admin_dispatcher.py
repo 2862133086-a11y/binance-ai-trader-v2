@@ -1,8 +1,10 @@
 import json
 import unittest
 from unittest.mock import patch
+from types import SimpleNamespace
+import stat
 
-from scripts.vps_admin_dispatcher import _limit_output, dispatch
+from scripts.vps_admin_dispatcher import _limit_output, dispatch, path_metadata
 
 
 class DispatcherTests(unittest.TestCase):
@@ -22,6 +24,27 @@ class DispatcherTests(unittest.TestCase):
             operation, _ = dispatch("service-status")
         self.assertEqual(operation, "service-status")
 
+    def test_exact_path_metadata_operation(self):
+        with patch("scripts.vps_admin_dispatcher.path_metadata", return_value='{"ok": true}'):
+            operation, output = dispatch("path-metadata")
+        self.assertEqual(operation, "path-metadata")
+        self.assertEqual(json.loads(output), {"ok": True})
+
+    def test_path_metadata_uses_lstat_and_reports_only_metadata(self):
+        fake = SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_uid=0, st_gid=0)
+        with patch("scripts.vps_admin_dispatcher.os.lstat", return_value=fake) as lstat:
+            result = json.loads(path_metadata())
+        self.assertEqual(len(result["paths"]), 9)
+        self.assertEqual(result["paths"][0]["kind"], "directory")
+        self.assertEqual(result["paths"][0]["mode"], "0755")
+        self.assertEqual(lstat.call_count, 9)
+        self.assertNotIn("content", result["paths"][0])
+
+    def test_path_metadata_reports_missing_paths(self):
+        with patch("scripts.vps_admin_dispatcher.os.lstat", side_effect=FileNotFoundError):
+            result = json.loads(path_metadata())
+        self.assertTrue(all(item["exists"] is False for item in result["paths"]))
+
     def test_rejects_shell_and_unknown_commands(self):
         for command in (
             "true",
@@ -31,6 +54,8 @@ class DispatcherTests(unittest.TestCase):
             "",
             "journal-tail:binance-paper-api.service",
             "service-status && id",
+            "path-metadata; id",
+            "path-metadata /etc/passwd",
         ):
             with self.subTest(command=command), self.assertRaises(ValueError):
                 dispatch(command)
