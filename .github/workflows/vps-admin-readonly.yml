@@ -1,0 +1,65 @@
+name: VPS read-only administration
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Fixed read-only operation
+        required: true
+        type: choice
+        options:
+          - health-summary
+          - disk-check
+          - service-status
+          - journal-paper-api
+          - journal-altcoin-research
+          - journal-caddy
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vps-admin-readonly
+  cancel-in-progress: false
+
+jobs:
+  readonly:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    environment: vps-admin-readonly
+    steps:
+      - name: Validate and execute fixed operation
+        shell: bash
+        env:
+          VPS_ADMIN_HOST: ${{ secrets.VPS_ADMIN_HOST }}
+          VPS_ADMIN_USER: ${{ secrets.VPS_ADMIN_USER }}
+          VPS_ADMIN_SSH_KEY: ${{ secrets.VPS_ADMIN_SSH_KEY }}
+          VPS_ADMIN_KNOWN_HOSTS: ${{ secrets.VPS_ADMIN_KNOWN_HOSTS }}
+          REQUESTED_OPERATION: ${{ inputs.operation }}
+        run: |
+          set -euo pipefail
+          test -n "$VPS_ADMIN_HOST"
+          test -n "$VPS_ADMIN_USER"
+          test -n "$VPS_ADMIN_SSH_KEY"
+          test -n "$VPS_ADMIN_KNOWN_HOSTS"
+          case "$REQUESTED_OPERATION" in
+            health-summary|disk-check|service-status) operation="$REQUESTED_OPERATION" ;;
+            journal-paper-api) operation="journal-tail:binance-paper-api.service" ;;
+            journal-altcoin-research) operation="journal-tail:binance-altcoin-research.service" ;;
+            journal-caddy) operation="journal-tail:caddy.service" ;;
+            *) echo "Rejected operation"; exit 2 ;;
+          esac
+          install -m 700 -d "$RUNNER_TEMP/ssh"
+          printf '%s\n' "$VPS_ADMIN_SSH_KEY" > "$RUNNER_TEMP/ssh/id_ed25519"
+          printf '%s\n' "$VPS_ADMIN_KNOWN_HOSTS" > "$RUNNER_TEMP/ssh/known_hosts"
+          chmod 600 "$RUNNER_TEMP/ssh/id_ed25519" "$RUNNER_TEMP/ssh/known_hosts"
+          ssh -T -i "$RUNNER_TEMP/ssh/id_ed25519" \
+            -o BatchMode=yes \
+            -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/ssh/known_hosts" \
+            -o ConnectTimeout=10 \
+            -o ServerAliveInterval=5 \
+            -o ServerAliveCountMax=2 \
+            "$VPS_ADMIN_USER@$VPS_ADMIN_HOST" "$operation"
