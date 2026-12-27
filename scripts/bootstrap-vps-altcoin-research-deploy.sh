@@ -13,6 +13,7 @@ EXPECTED_INSTALLER_GIT_BLOB="25f5df59f108985b8cb236d81f338a5e1dbf8e0a"
 [[ "$(python3 -c 'import hashlib,sys;d=sys.stdin.buffer.read();print(hashlib.sha1(b"blob "+str(len(d)).encode()+b"\0"+d).hexdigest())' < "$RECEIVER_SOURCE")" == "$EXPECTED_RECEIVER_GIT_BLOB" ]] || { echo "receiver Git blob SHA-1校验失败。" >&2; exit 1; }
 [[ "$(python3 -c 'import hashlib,sys;d=sys.stdin.buffer.read();print(hashlib.sha1(b"blob "+str(len(d)).encode()+b"\0"+d).hexdigest())' < "$INSTALLER_SOURCE")" == "$EXPECTED_INSTALLER_GIT_BLOB" ]] || { echo "installer Git blob SHA-1校验失败。" >&2; exit 1; }
 openssl pkey -pubin -in "$SIGNING_KEY" -noout >/dev/null
+openssl pkey -pubin -in "$SIGNING_KEY" -text -noout | grep -q ED25519 || { echo "签名公钥必须是Ed25519。" >&2; exit 1; }
 grep -Eq '^ssh-ed25519[[:space:]]+[A-Za-z0-9+/=]+' "$SSH_KEY"; ssh-keygen -lf "$SSH_KEY" >/dev/null
 TARGET="/opt/binance-altcoin-research"
 [[ -d "$TARGET" && ! -L "$TARGET" ]] || { echo "研究应用目录不存在或是符号链接；拒绝创建/替换。" >&2; exit 1; }
@@ -20,6 +21,10 @@ TARGET="/opt/binance-altcoin-research"
 (( ( 8#$(stat -c '%a' "$TARGET") & 0022 ) == 0 )) || { echo "研究应用目录可被组或其他用户写入。" >&2; exit 1; }
 id binance-altcoin-research >/dev/null 2>&1 || { echo "现有研究服务账户不存在。" >&2; exit 1; }
 runuser -u binance-altcoin-research -- test -x "$TARGET" || { echo "研究服务账户无法进入应用目录；拒绝修改现有权限。" >&2; exit 1; }
+[[ -d "$TARGET/backend" && ! -L "$TARGET/backend" ]] || { echo "backend目录不存在或是符号链接。" >&2; exit 1; }
+[[ "$(stat -c %u "$TARGET/backend")" == "0" ]] || { echo "backend目录必须由root拥有。" >&2; exit 1; }
+(( ( 8#$(stat -c %a "$TARGET/backend") & 0022 ) == 0 )) || { echo "backend目录权限不安全。" >&2; exit 1; }
+runuser -u binance-altcoin-research -- test -x "$TARGET/backend" && runuser -u binance-altcoin-research -- test -r "$TARGET/backend/strategy/altcoin_monitor.py" || { echo "研究服务账户无法读取当前入口文件。" >&2; exit 1; }
 getent group binance-altcoin-research >/dev/null || { echo "现有研究服务组不存在。" >&2; exit 1; }
 [[ -d /var/www/paperharbor/research && ! -L /var/www/paperharbor/research ]] || { echo "公开快照目录不存在。" >&2; exit 1; }
 runuser -u binance-altcoin-research -- test -w /var/www/paperharbor/research || { echo "研究服务账户无法写入公开快照目录。" >&2; exit 1; }

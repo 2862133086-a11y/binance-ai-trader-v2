@@ -16,7 +16,7 @@ jobs:
     if: github.ref == 'refs/heads/main' && github.repository == '2862133086-a11y/binance-ai-trader-v2'
     runs-on: ubuntu-latest
     environment: vps-altcoin-deploy
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - name: Checkout protected main commit
         uses: actions/checkout@v6
@@ -52,6 +52,7 @@ jobs:
             --commit "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" \
             --signing-key "$RUNNER_TEMP/altcoin-key/private.pem" \
             --output "$RUNNER_TEMP/release"
+          openssl pkeyutl -verify -pubin -inkey "$RUNNER_TEMP/altcoin-key/public.pem" -rawin -in "$RUNNER_TEMP/release/manifest.json" -sigfile "$RUNNER_TEMP/release/manifest.sig"
           tar -C "$RUNNER_TEMP/release" -cf "$RUNNER_TEMP/transfer.tar" manifest.json manifest.sig research.tar.gz
           test "$(stat -c '%s' "$RUNNER_TEMP/transfer.tar")" -le 3145728
           rm -rf "$RUNNER_TEMP/altcoin-key"

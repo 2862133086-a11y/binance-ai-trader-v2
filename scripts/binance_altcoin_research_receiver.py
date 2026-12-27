@@ -64,7 +64,7 @@ def receive(stream) -> int:
                     os.fsync(output.fileno())
         result = subprocess.run(
             ["/usr/bin/sudo", "-n", INSTALLER], stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=180, check=False,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=300, check=False,
             env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C"},
         )
         if result.returncode:
