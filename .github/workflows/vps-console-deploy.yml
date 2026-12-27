@@ -62,7 +62,9 @@ jobs:
           key_file="$RUNNER_TEMP/console-release-signing.pem"
           printf '%s\n' "$CONSOLE_RELEASE_SIGNING_PRIVATE_KEY" > "$key_file"
           chmod 600 "$key_file"
-          openssl pkey -in "$key_file" -text -noout 2>/dev/null | grep -q "ED25519"
+          public_key_file="$RUNNER_TEMP/console-release-signing-public.pem"
+          openssl pkey -in "$key_file" -pubout -out "$public_key_file"
+          openssl pkey -pubin -in "$public_key_file" -text -noout 2>/dev/null | grep -q "ED25519"
           python deploy/package_console_release.py \
             --dist frontend/dist \
             --output "$RUNNER_TEMP/console-release-bundle.tar" \
@@ -70,7 +72,7 @@ jobs:
             --run-id "$GITHUB_RUN_ID" \
             --signing-key "$key_file"
           test -s "$RUNNER_TEMP/console-release-bundle.tar"
-          rm -f "$key_file"
+          rm -f "$key_file" "$public_key_file"
 
       - name: Transfer signed bundle through restricted SSH receiver
         shell: bash
