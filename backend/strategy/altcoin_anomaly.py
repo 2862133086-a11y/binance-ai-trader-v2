@@ -92,7 +92,7 @@ def analyze_altcoin_anomaly(
     exhaustion_wick_ratio=0.45,
     exhaustion_close_location=0.35,
     rolling_volume_change_ratio=None,
-    rolling_volume_surge_threshold=2.0,
+    rolling_volume_surge_threshold=3.0,
 ):
     """识别山寨币放量急涨、冲高衰竭和潜在反转。
 
