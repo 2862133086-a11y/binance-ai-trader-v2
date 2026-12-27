@@ -141,6 +141,9 @@ def validate_manifest(manifest_bytes: bytes, artifact: bytes) -> dict[str, Any]:
         name = _safe_path(entry["path"])
         if name in seen or (previous and name <= previous):
             raise ReleaseValidationError("file inventory must be unique and sorted")
+        parents = PurePosixPath(name).parents
+        if any(parent.as_posix() in seen for parent in parents if parent.as_posix() != "."):
+            raise ReleaseValidationError("file and directory path collision")
         seen.add(name)
         previous = name
         size = entry["size"]
@@ -160,6 +163,7 @@ def validate_artifact(artifact: bytes, manifest: dict[str, Any]) -> None:
     """Stream-check gzip tar members against the signed inventory; never extract."""
     expected = {entry["path"]: entry for entry in manifest["files"]}
     seen: set[str] = set()
+    directories: set[str] = set()
     total = 0
     try:
         with tarfile.open(fileobj=io.BytesIO(artifact), mode="r|gz") as archive:
@@ -169,12 +173,19 @@ def validate_artifact(artifact: bytes, manifest: dict[str, Any]) -> None:
                     if not directory:
                         raise ReleaseValidationError("invalid directory entry")
                     _safe_directory(directory)
+                    if directory in expected or directory in seen:
+                        raise ReleaseValidationError("directory collides with a file path")
+                    directories.add(directory)
                     continue
                 if not member.isfile() or member.issym() or member.islnk() or getattr(member, "sparse", None):
                     raise ReleaseValidationError("artifact contains a non-regular entry")
                 name = _safe_path(member.name)
                 if name in seen or name not in expected:
                     raise ReleaseValidationError("artifact has duplicate or unlisted file")
+                if any(parent.as_posix() in seen for parent in PurePosixPath(name).parents if parent.as_posix() != "."):
+                    raise ReleaseValidationError("artifact file and directory path collision")
+                if any(name.startswith(directory + "/") is False and directory.startswith(name + "/") for directory in directories):
+                    raise ReleaseValidationError("artifact file and directory path collision")
                 record = expected[name]
                 if member.size != record["size"]:
                     raise ReleaseValidationError("artifact file size mismatch")
