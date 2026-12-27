@@ -218,3 +218,74 @@ def test_snapshot_validator_reads_a_bounded_regular_file(tmp_path):
     now = time.time()
     os.utime(snapshot, (now, now))
     assert module.valid_snapshot(snapshot, now - 1)
+
+
+def _receiver_transfer(entries):
+    import io
+    import tarfile
+
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:") as archive:
+        for name, data in entries:
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            archive.addfile(info, io.BytesIO(data))
+    return buffer.getvalue()
+
+
+def test_receiver_accepts_only_the_three_bounded_release_files(tmp_path, monkeypatch):
+    import importlib.util
+    import os
+    from types import SimpleNamespace
+
+    path = ROOT / "scripts/binance_altcoin_research_receiver.py"
+    spec = importlib.util.spec_from_file_location("altcoin_receiver_valid_test", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    incoming = tmp_path / "incoming"
+    incoming.mkdir(mode=0o700)
+    os.chmod(incoming, 0o700)
+    monkeypatch.setattr(module, "INCOMING", incoming)
+    monkeypatch.setattr(module, "OUTER", incoming / "transfer.tar.gz")
+    monkeypatch.setattr(module.pwd, "getpwnam", lambda _: SimpleNamespace(pw_uid=os.geteuid(), pw_gid=os.getegid()))
+    calls = []
+    monkeypatch.setattr(module.subprocess, "run", lambda *args, **kwargs: calls.append((args, kwargs)) or SimpleNamespace(returncode=0))
+    payload = _receiver_transfer([
+        ("manifest.json", b"{}"),
+        ("manifest.sig", b"x" * 64),
+        ("research.tar.gz", b"archive"),
+    ])
+    assert module.receive(__import__("io").BytesIO(payload)) == 0
+    assert len(calls) == 1
+    assert calls[0][0][0] == ["/usr/bin/sudo", "-n", module.INSTALLER]
+    assert list(incoming.iterdir()) == []
+
+
+def test_receiver_rejects_unexpected_or_traversal_entries_before_installer(tmp_path, monkeypatch):
+    import importlib.util
+    import io
+    import os
+    from types import SimpleNamespace
+
+    path = ROOT / "scripts/binance_altcoin_research_receiver.py"
+    spec = importlib.util.spec_from_file_location("altcoin_receiver_traversal_test", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    incoming = tmp_path / "incoming"
+    incoming.mkdir(mode=0o700)
+    os.chmod(incoming, 0o700)
+    monkeypatch.setattr(module, "INCOMING", incoming)
+    monkeypatch.setattr(module, "OUTER", incoming / "transfer.tar.gz")
+    monkeypatch.setattr(module.pwd, "getpwnam", lambda _: SimpleNamespace(pw_uid=os.geteuid(), pw_gid=os.getegid()))
+    calls = []
+    monkeypatch.setattr(module.subprocess, "run", lambda *args, **kwargs: calls.append(args) or SimpleNamespace(returncode=0))
+    payload = _receiver_transfer([
+        ("manifest.json", b"{}"),
+        ("manifest.sig", b"x" * 64),
+        ("../escape", b"no"),
+    ])
+    import pytest
+    with pytest.raises(RuntimeError):
+        module.receive(io.BytesIO(payload))
+    assert calls == []
+    assert list(incoming.iterdir()) == []
