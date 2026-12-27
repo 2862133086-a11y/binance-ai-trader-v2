@@ -28,6 +28,7 @@ def _validate_configuration(
     early_volume_surge_threshold,
     exhaustion_wick_ratio,
     exhaustion_close_location,
+    rolling_volume_surge_threshold,
 ):
     if (
         isinstance(lookback, bool)
@@ -50,6 +51,7 @@ def _validate_configuration(
         ("early_volume_surge_threshold", early_volume_surge_threshold),
         ("exhaustion_wick_ratio", exhaustion_wick_ratio),
         ("exhaustion_close_location", exhaustion_close_location),
+        ("rolling_volume_surge_threshold", rolling_volume_surge_threshold),
     ):
         if not _valid_number(value):
             raise ValueError(f"{name}必须是有限数字")
@@ -75,6 +77,9 @@ def _validate_configuration(
     if not 0 < exhaustion_close_location < 1:
         raise ValueError("exhaustion_close_location必须在0和1之间")
 
+    if rolling_volume_surge_threshold <= 1:
+        raise ValueError("rolling_volume_surge_threshold必须大于1")
+
 
 def analyze_altcoin_anomaly(
     klines,
@@ -86,6 +91,8 @@ def analyze_altcoin_anomaly(
     early_volume_surge_threshold=2.0,
     exhaustion_wick_ratio=0.45,
     exhaustion_close_location=0.35,
+    rolling_volume_change_ratio=None,
+    rolling_volume_surge_threshold=3.0,
 ):
     """识别山寨币放量急涨、冲高衰竭和潜在反转。
 
@@ -109,6 +116,7 @@ def analyze_altcoin_anomaly(
         early_volume_surge_threshold,
         exhaustion_wick_ratio,
         exhaustion_close_location,
+        rolling_volume_surge_threshold,
     )
 
     required_count = lookback + volume_period + 1
@@ -288,21 +296,41 @@ def analyze_altcoin_anomaly(
         stage = "normal"
 
     price_score = min(
-        35.0,
-        max(0.0, pump_return / pump_return_threshold * 35.0),
+        20.0,
+        max(0.0, pump_return / pump_return_threshold * 20.0),
     )
     volume_score = min(
-        30.0,
+        20.0,
         max(
             0.0,
             (volume_surge - 1.0)
             / (volume_surge_threshold - 1.0)
-            * 30.0,
+            * 20.0,
         ),
+    )
+    if (
+        isinstance(rolling_volume_change_ratio, bool)
+        or not isinstance(rolling_volume_change_ratio, (int, float))
+        or not math.isfinite(rolling_volume_change_ratio)
+        or rolling_volume_change_ratio < 0
+    ):
+        rolling_volume_change_ratio = None
+    rolling_volume_score = (
+        min(
+            20.0,
+            max(
+                0.0,
+                (rolling_volume_change_ratio - 1.0)
+                / (rolling_volume_surge_threshold - 1.0)
+                * 20.0,
+            ),
+        )
+        if rolling_volume_change_ratio is not None
+        else 0.0
     )
     early_score = 10.0 if early_move_detected and not pump_detected else 0.0
     exhaustion_score = (
-        20.0 if pump_detected and exhaustion_signal else 0.0
+        15.0 if pump_detected and exhaustion_signal else 0.0
     )
     reversal_score = 15.0 if reversal_confirmed else 0.0
     score = round(
@@ -310,6 +338,7 @@ def analyze_altcoin_anomaly(
             100.0,
             price_score
             + volume_score
+            + rolling_volume_score
             + early_score
             + exhaustion_score
             + reversal_score,
@@ -323,6 +352,18 @@ def analyze_altcoin_anomaly(
         "anomaly_score": score,
         "pump_return": round(pump_return, 6),
         "volume_surge": round(volume_surge, 4),
+        "rolling_volume_change_ratio": (
+            round(rolling_volume_change_ratio, 4)
+            if rolling_volume_change_ratio is not None else None
+        ),
+        "score_components": {
+            "price": round(price_score, 2),
+            "short_term_volume": round(volume_score, 2),
+            "rolling_24h_volume": round(rolling_volume_score, 2),
+            "early": round(early_score, 2),
+            "exhaustion": round(exhaustion_score, 2),
+            "reversal": round(reversal_score, 2),
+        },
         "upper_wick_ratio": round(upper_wick_ratio, 4),
         "close_location": round(close_location, 4),
         "early_move_detected": early_move_detected,

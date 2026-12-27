@@ -56,7 +56,7 @@ def build_public_snapshot(record):
     if not isinstance(raw_results, list):
         raw_results = []
     public_results = []
-    for item in raw_results[:_MAX_RESULTS]:
+    for item in raw_results:
         if not isinstance(item, dict):
             continue
         symbol = item.get("symbol")
@@ -91,9 +91,21 @@ def build_public_snapshot(record):
                     market.get("price_change_percent")
                 ),
                 "quote_volume": _finite_number(market.get("quote_volume")),
+                "volume_change_ratio": _finite_number(market.get("volume_change_ratio")),
             },
         }
         public_results.append(public_item)
+
+    # Rank all valid public records before applying the output cap. Otherwise,
+    # an early low-scoring record could crowd a later high-scoring anomaly out.
+    public_results.sort(
+        key=lambda item: (
+            item["anomaly_score"] is None,
+            -item["anomaly_score"] if item["anomaly_score"] is not None else 0,
+            item["symbol"],
+        )
+    )
+    public_results = public_results[:_MAX_RESULTS]
 
     def safe_count(key):
         value = result.get(key, 0)

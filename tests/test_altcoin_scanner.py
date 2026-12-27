@@ -121,7 +121,7 @@ def make_scanner(monkeypatch=None, results=None):
 def test_scan_symbol_returns_research_alert_without_trade_permission(monkeypatch):
     scanner = make_scanner(monkeypatch)
 
-    result = scanner.scan_symbol("dogeusdt")
+    result = scanner.scan_symbol("dogeusdt", rolling_volume_change_ratio=3.0)
 
     assert result["status"] == "success"
     assert result["symbol"] == "DOGEUSDT"
@@ -134,11 +134,10 @@ def test_scan_symbol_returns_research_alert_without_trade_permission(monkeypatch
 def test_scan_symbols_deduplicates_and_sorts_alerts(monkeypatch):
     scanner = make_scanner(monkeypatch)
 
-    result = scanner.scan_symbols([
-        "DOGEUSDT",
-        "XRPUSDT",
-        "dogeusdt",
-    ])
+    result = scanner.scan_symbols(
+        ["DOGEUSDT", "XRPUSDT", "dogeusdt"],
+        rolling_volume_change_ratios={"DOGEUSDT": 3.0, "XRPUSDT": 3.0},
+    )
 
     assert result["status"] == "success"
     assert result["scanned"] == 2
@@ -180,7 +179,10 @@ def test_scan_symbols_reports_partial_failures(monkeypatch):
         },
     )
 
-    result = scanner.scan_symbols(["DOGEUSDT", "BADUSDT"])
+    result = scanner.scan_symbols(
+        ["DOGEUSDT", "BADUSDT"],
+        rolling_volume_change_ratios={"DOGEUSDT": 3.0},
+    )
 
     assert result["status"] == "partial"
     assert result["scanned"] == 2
@@ -259,7 +261,7 @@ def test_scan_market_filters_and_prioritizes_liquid_altcoins():
     calls = []
 
     def fake_fetch(symbol, **kwargs):
-        calls.append(symbol)
+        calls.append((symbol, kwargs.get("interval")))
         return {
             "status": "success",
             "symbol": symbol,
@@ -320,6 +322,7 @@ def test_scan_market_filters_and_prioritizes_liquid_altcoins():
         },
     )
 
+    scanner._rolling_volume_change_ratio = lambda symbol: 3.0
     result = scanner.scan_market(
         max_symbols=2,
         min_quote_volume=5_000_000,
@@ -329,7 +332,7 @@ def test_scan_market_filters_and_prioritizes_liquid_altcoins():
     assert result["candidate_count"] == 3
     assert result["scanned"] == 2
     assert result["selected_symbols"] == ["DOGEUSDT", "ADAUSDT"]
-    assert calls == ["DOGEUSDT", "ADAUSDT"]
+    assert [symbol for symbol, interval in calls if interval != "1h"] == ["DOGEUSDT", "ADAUSDT"]
     assert all(
         item["short_executable"] is False
         for item in result["results"]
@@ -338,6 +341,7 @@ def test_scan_market_filters_and_prioritizes_liquid_altcoins():
 
 def test_scan_market_attaches_funding_and_open_interest_context():
     scanner = make_scanner(monkeypatch=None)
+    scanner._rolling_volume_change_ratio = lambda symbol: 3.0
     result = scanner.scan_market(
         min_quote_volume=0,
         max_symbols=1,
@@ -374,6 +378,7 @@ def test_scan_market_reports_partial_when_leverage_context_is_unavailable():
         },
     )
 
+    scanner._rolling_volume_change_ratio = lambda symbol: 3.0
     result = scanner.scan_market(min_quote_volume=0, max_symbols=1)
 
     assert result["status"] == "partial"
@@ -621,3 +626,54 @@ def test_scan_market_rejects_invalid_listing_age_threshold():
     result = scanner.scan_market(min_listing_age_days=float("nan"))
     assert result["status"] == "error"
     assert result["scanned"] == 0
+
+
+def test_rolling_volume_change_ratio_compares_latest_24_closed_hours_to_previous_24():
+    provider = BinanceKlineProvider()
+    candles = [
+        {"open": 1, "high": 1, "low": 1, "close": 1, "volume": 10}
+        for _ in range(24)
+    ] + [
+        {"open": 1, "high": 1, "low": 1, "close": 1, "volume": 20}
+        for _ in range(24)
+    ]
+    provider.fetch_and_cache = lambda **kwargs: {
+        "status": "success", "symbol": "TESTUSDT", "data": candles,
+    }
+    scanner = AltcoinAnomalyScanner(kline_provider=provider)
+
+    assert scanner._rolling_volume_change_ratio("TESTUSDT") == 2.0
+
+
+def test_rolling_volume_change_ratio_fails_closed_without_48_closed_hours():
+    provider = BinanceKlineProvider()
+    provider.fetch_and_cache = lambda **kwargs: {
+        "status": "success", "symbol": "TESTUSDT", "data": [],
+    }
+    scanner = AltcoinAnomalyScanner(kline_provider=provider)
+
+    assert scanner._rolling_volume_change_ratio("TESTUSDT") is None
+
+
+def test_scan_market_passes_rolling_volume_ratio_into_anomaly_score():
+    provider = BinanceKlineProvider()
+    scanner = AltcoinAnomalyScanner(kline_provider=provider)
+    captured = {}
+    scanner._rolling_volume_change_ratio = lambda symbol: 2.0
+    scanner.scan_symbols = lambda symbols, **kwargs: (
+        captured.update(kwargs) or {
+            "status": "success", "scanned": 1, "error_count": 0,
+            "results": [{"symbol": symbols[0], "status": "success"}],
+            "alerts": [], "short_executable": False,
+        }
+    )
+    scanner.ticker_source = lambda: {
+        "status": "success",
+        "data": [{
+            "symbol": "TESTUSDT", "quote_volume": 10_000_000,
+            "price_change_percent": 5.0, "last_price": 1.0,
+        }],
+    }
+    result = scanner.scan_market(max_symbols=1, min_quote_volume=0)
+    assert captured["rolling_volume_change_ratios"] == {"TESTUSDT": 2.0}
+    assert result["results"][0]["market_context"]["volume_change_ratio"] == 2.0

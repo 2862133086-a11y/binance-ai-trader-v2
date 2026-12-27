@@ -90,14 +90,24 @@ def test_detects_exhaustion_and_confirms_reversal_for_research_only():
         },
     )
 
-    result = analyze_altcoin_anomaly(candles)
+    result = analyze_altcoin_anomaly(
+        candles, rolling_volume_change_ratio=3.0,
+    )
 
     assert result["status"] == "success"
     assert result["stage"] == "reversal_confirmed"
     assert result["pump_detected"] is True
     assert result["exhaustion_signal"] is True
     assert result["reversal_confirmed"] is True
-    assert result["anomaly_score"] == 100
+    assert result["anomaly_score"] == 90
+    assert result["score_components"] == {
+        "price": 20.0,
+        "short_term_volume": 20.0,
+        "rolling_24h_volume": 20.0,
+        "early": 0.0,
+        "exhaustion": 15.0,
+        "reversal": 15.0,
+    }
     assert result["short_executable"] is False
     assert "做空专项审核" in result["warning"]
 
@@ -146,6 +156,7 @@ def test_invalid_kline_is_rejected():
         {"volume_surge_threshold": 1},
         {"exhaustion_wick_ratio": 0},
         {"exhaustion_close_location": 1},
+        {"rolling_volume_surge_threshold": 1},
     ],
 )
 def test_invalid_configuration_is_rejected(kwargs):
@@ -257,3 +268,26 @@ def test_anomaly_analysis_rejects_partial_timestamp_fields():
 
     assert result["status"] == "error"
     assert "时间戳字段不完整" in result["reason"]
+
+
+def test_rolling_volume_multiple_reaches_full_score_at_three_x():
+    candles = make_klines()
+    at_two = analyze_altcoin_anomaly(
+        candles, rolling_volume_change_ratio=2.0,
+    )
+    at_three = analyze_altcoin_anomaly(
+        candles, rolling_volume_change_ratio=3.0,
+    )
+    above_three = analyze_altcoin_anomaly(
+        candles, rolling_volume_change_ratio=4.0,
+    )
+    assert at_two["score_components"]["rolling_24h_volume"] == 10.0
+    assert at_three["score_components"]["rolling_24h_volume"] == 20.0
+    assert above_three["score_components"]["rolling_24h_volume"] == 20.0
+    assert at_three["rolling_volume_change_ratio"] == 3.0
+
+
+def test_missing_rolling_volume_data_adds_no_points():
+    result = analyze_altcoin_anomaly(make_klines())
+    assert result["rolling_volume_change_ratio"] is None
+    assert result["score_components"]["rolling_24h_volume"] == 0.0
