@@ -49,7 +49,7 @@ def _check_real_directory(path: Path, uid: int, gid: int, mode: int) -> None:
 
 
 def _read_regular_nofollow(path: Path, owner_uid: int, max_bytes: int) -> bytes:
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
     try:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_uid != owner_uid or info.st_gid != owner_uid or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600:
@@ -187,7 +187,7 @@ def _extract_artifact(artifact: bytes, destination: Path, manifest: dict) -> Non
                     continue
                 if not member.isfile() or member.issym() or member.islnk() or member.isdev() or member.isfifo():
                     raise InstallError("links and special archive entries are forbidden")
-                if member.mode & 0o002 or member.size < 0 or member.size > MAX_ARTIFACT:
+                if member.mode & 0o022 or member.size < 0 or member.size > MAX_ARTIFACT:
                     raise InstallError("unsafe file mode or size")
                 lower = name.lower()
                 if lower.endswith((".map", ".pem", ".key")) or any(part.startswith(".env") for part in PurePosixPath(name).parts):
