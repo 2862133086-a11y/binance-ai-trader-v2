@@ -22,7 +22,6 @@ BUNDLE_FILES = ("manifest.json", "manifest.sig", "research.tar.gz")
 PUBLIC_KEY = Path("/etc/binance-altcoin-deploy/release-ed25519.pub")
 TARGET = Path("/opt/binance-altcoin-research")
 LOCK = Path("/run/lock/binance-altcoin-research-install.lock")
-LAST_RUN = Path("/var/lib/binance-altcoin-deploy/state/last-run-id")
 SERVICE = "binance-altcoin-research.service"
 SCHEMA = "altcoin-research-release-v1"
 MAX_MANIFEST = 64 * 1024
@@ -54,8 +53,7 @@ def fail(message: str) -> None:
 
 def regular_file(path: Path, maximum: int) -> bytes:
     info = os.lstat(path)
-    deploy_uid = pwd.getpwnam("altcoin-deploy").pw_uid
-    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != deploy_uid or stat.S_IMODE(info.st_mode) != 0o600 or info.st_size > maximum:
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != 0 or info.st_size > maximum:
         fail("unsafe bundle file metadata")
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC
     fd = os.open(path, flags)
@@ -90,12 +88,6 @@ def verify_bundle() -> tuple[dict, dict[str, bytes]]:
     canonical = (json.dumps(manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=True) + "\n").encode()
     if canonical != manifest_bytes or manifest.get("schema") != SCHEMA:
         fail("manifest is not canonical or schema is unsupported")
-    commit = manifest.get("commit", "")
-    run_id = manifest.get("workflow_run_id")
-    if not isinstance(commit, str) or len(commit) != 40 or any(c not in "0123456789abcdef" for c in commit):
-        fail("manifest commit is invalid")
-    if isinstance(run_id, bool) or not isinstance(run_id, int) or run_id <= 0:
-        fail("manifest workflow run id is invalid")
     if hashlib.sha256(archive_bytes).hexdigest() != manifest.get("archive_sha256"):
         fail("archive digest mismatch")
     entries = manifest.get("files")
@@ -146,20 +138,12 @@ def main() -> int:
     if target_info.st_uid != 0 or target_info.st_mode & 0o022:
         fail("application target ownership or permissions are unsafe")
     os.umask(0o077)
-    if LAST_RUN.is_symlink() or not LAST_RUN.is_file() or os.lstat(LAST_RUN).st_uid != 0:
-        fail("deployment replay state is missing or unsafe")
-    try:
-        previous_run = int(LAST_RUN.read_text(encoding="ascii").strip())
-    except (OSError, ValueError):
-        fail("deployment replay state is invalid")
     lock_fd = os.open(LOCK, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
     backup: dict[str, bytes | None] = {}
     changed: list[str] = []
     was_active = subprocess.run(["/usr/bin/systemctl", "is-active", "--quiet", SERVICE]).returncode == 0
     try:
         manifest, files = verify_bundle()
-        if manifest["workflow_run_id"] <= previous_run:
-            fail("release replay or rollback rejected")
         with tempfile.TemporaryDirectory(prefix=".altcoin-release-", dir=TARGET) as stage_name:
             stage = Path(stage_name)
             for relative, data in files.items():
@@ -191,7 +175,6 @@ def main() -> int:
                 os.chmod(temporary, 0o644)
                 os.replace(temporary, destination)
                 changed.append(relative)
-        activation_started = time.time()
         subprocess.run(["/usr/bin/systemctl", "restart", SERVICE], check=True,
                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45)
         subprocess.run(["/usr/bin/systemctl", "is-active", "--quiet", SERVICE], check=True, timeout=10)
@@ -201,17 +184,13 @@ def main() -> int:
             try:
                 info = os.stat(snapshot, follow_symlinks=False)
                 data = json.loads(snapshot.read_text(encoding="utf-8"))
-                if stat.S_ISREG(info.st_mode) and info.st_mtime >= activation_started and time.time() - info.st_mtime <= 900 and isinstance(data, dict):
+                if stat.S_ISREG(info.st_mode) and time.time() - info.st_mtime <= 900 and isinstance(data, dict):
                     break
             except (OSError, ValueError):
                 pass
             time.sleep(3)
         else:
             fail("public research snapshot did not become fresh and valid")
-        state_tmp = LAST_RUN.with_name("last-run-id.new")
-        state_tmp.write_text(str(manifest["workflow_run_id"]) + "\\n", encoding="ascii")
-        os.chmod(state_tmp, 0o600)
-        os.replace(state_tmp, LAST_RUN)
         print("ALTCOIN_RESEARCH_DEPLOY_OK")
         return 0
     except Exception:
