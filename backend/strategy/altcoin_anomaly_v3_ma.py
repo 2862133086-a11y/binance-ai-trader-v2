@@ -25,7 +25,7 @@ def derive_v3_ma_trend_metrics(klines, *, now_ms, target_direction):
     """
     if isinstance(now_ms, bool) or not isinstance(now_ms, int) or now_ms <= 0:
         raise ValueError("now_ms must be a positive integer")
-    if target_direction not in VALID_DIRECTIONS:
+    if not isinstance(target_direction, str) or target_direction not in VALID_DIRECTIONS:
         raise ValueError("target_direction must be up/down/neutral/unknown")
     if not isinstance(klines, (list, tuple)):
         return {"status": "incomplete", "metrics": None,
