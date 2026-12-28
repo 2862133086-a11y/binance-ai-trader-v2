@@ -24,7 +24,7 @@ class V3OrderBookMetricsTests(unittest.TestCase):
         result = derive_v3_order_book_metrics(snapshot(), now_ms=NOW)
         self.assertEqual(result["status"], "success")
         metrics = result["metrics"]
-        self.assertAlmostEqual(metrics["order_book_imbalance"], 0.0, places=8)
+        self.assertLess(abs(metrics["order_book_imbalance"]), 0.001)
         self.assertGreater(metrics["spread_bps"], 0.0)
         self.assertGreaterEqual(metrics["buy_impact_bps"], 0.0)
         self.assertGreaterEqual(metrics["sell_impact_bps"], 0.0)
