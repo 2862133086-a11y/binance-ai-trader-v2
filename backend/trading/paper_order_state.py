@@ -437,8 +437,14 @@ class PaperOrderStateStore:
         """在同一事务内创建NEW订单及不可变交易intent，避免无参数订单孤儿化。"""
         key, kind = self._validate_order_intent(account_key, intent)
         schema_version = intent.get("intent_schema_version", 1)
-        if isinstance(schema_version, bool) or schema_version not in {1, 2}:
+        if (
+            isinstance(schema_version, bool)
+            or not isinstance(schema_version, int)
+            or schema_version not in {1, 2}
+        ):
             raise ValueError("订单intent schema版本无效")
+        if schema_version == 2 and kind != "OPEN":
+            raise ValueError("当前仅允许OPEN intent使用schema v2")
         qty = _number(quantity, "quantity")
         if not isinstance(order_id, str) or not order_id.strip():
             raise ValueError("order_id不能为空")
@@ -496,7 +502,11 @@ class PaperOrderStateStore:
         if kind != "OPEN":
             raise ValueError("原子开仓注册只接受OPEN intent")
         schema_version = intent.get("intent_schema_version", 1)
-        if isinstance(schema_version, bool) or schema_version not in {1, 2}:
+        if (
+            isinstance(schema_version, bool)
+            or not isinstance(schema_version, int)
+            or schema_version not in {1, 2}
+        ):
             raise ValueError("订单intent schema版本无效")
         qty = _number(quantity, "quantity")
         if not isinstance(order_id, str) or not order_id.strip():
@@ -783,14 +793,24 @@ class PaperOrderStateStore:
             for row in intents:
                 if not isinstance(row["account_key"], str) or not row["account_key"].strip():
                     raise ValueError("订单intent账户归属无效")
-                if isinstance(row["schema_version"], bool) or row["schema_version"] not in {1, 2}:
+                if (
+                    isinstance(row["schema_version"], bool)
+                    or not isinstance(row["schema_version"], int)
+                    or row["schema_version"] not in {1, 2}
+                ):
                     raise ValueError("订单intent schema版本无效")
                 payload = _load_strict_json(row["payload_json"])
-                payload_schema_version = payload.get("intent_schema_version", 1)
-                if payload_schema_version != row["schema_version"]:
-                    raise ValueError("订单intent schema版本与payload不一致")
                 if not isinstance(payload, dict):
                     raise ValueError("订单intent必须是JSON对象")
+                payload_schema_version = payload.get("intent_schema_version", 1)
+                if (
+                    isinstance(payload_schema_version, bool)
+                    or not isinstance(payload_schema_version, int)
+                    or payload_schema_version != row["schema_version"]
+                ):
+                    raise ValueError("订单intent schema版本与payload不一致")
+                if row["schema_version"] == 2 and row["intent_type"] != "OPEN":
+                    raise ValueError("当前备份不允许CLOSE intent使用schema v2")
                 canonical = json.dumps(
                     payload, ensure_ascii=False, allow_nan=False,
                     sort_keys=True, separators=(",", ":"),
@@ -1126,12 +1146,18 @@ class PaperOrderStateStore:
         try:
             payload = _load_strict_json(row["payload_json"])
             digest = hashlib.sha256(row["payload_json"].encode("utf-8")).hexdigest()
+            if not isinstance(payload, dict):
+                raise ValueError("intent payload格式无效")
             payload_schema_version = payload.get("intent_schema_version", 1)
             if (
                 digest != row["payload_hash"]
                 or isinstance(row["schema_version"], bool)
+                or not isinstance(row["schema_version"], int)
                 or row["schema_version"] not in {1, 2}
+                or isinstance(payload_schema_version, bool)
+                or not isinstance(payload_schema_version, int)
                 or payload_schema_version != row["schema_version"]
+                or (row["schema_version"] == 2 and row["intent_type"] != "OPEN")
             ):
                 raise ValueError("intent checksum或schema版本无效")
             self._validate_order_intent(key, payload)
