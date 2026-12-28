@@ -1961,6 +1961,25 @@ class PaperOrderStateStore:
                         "reason": "funding_timestamp_shares_unresolvable_unix_second_with_paper_fill",
                     }
 
+                later_fill = db.execute(
+                    """SELECT event_id FROM paper_fill_evidence
+                       WHERE account_key=?
+                         AND CAST(fill_timestamp AS INTEGER)>?
+                       LIMIT 1""",
+                    (key, funding_timestamp_ms // 1000),
+                ).fetchone()
+                if later_fill is not None:
+                    self._mark_funding_reconciliation_required_in_transaction(
+                        db, key, symbol=symbol,
+                        cursor_timestamp_ms=funding_timestamp_ms,
+                    )
+                    db.commit()
+                    return {
+                        "status": "reconciliation_required",
+                        "event_id": event_id,
+                        "reason": "funding_event_arrived_after_later_paper_fill",
+                    }
+
                 cursor = db.execute(
                     "SELECT last_funding_timestamp_ms, status FROM paper_funding_cursors "
                     "WHERE account_key=? AND symbol=?",
