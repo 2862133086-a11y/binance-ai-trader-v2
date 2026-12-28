@@ -2,8 +2,8 @@ import json
 import sqlite3
 import threading
 import time
-from decimal import Decimal
 from datetime import datetime, timezone
+from decimal import Decimal
 
 import pytest
 
@@ -32,6 +32,7 @@ def test_funding_decimal_arithmetic_is_exact_beyond_default_context():
     assert product == Decimal(
         "1219326311370217952261850327336229233322.374638011112635269"
     )
+
 
 def _funding_account_state(balance, funding_timestamp_ms, cashflow=0.0):
     funding_day = datetime.fromtimestamp(
