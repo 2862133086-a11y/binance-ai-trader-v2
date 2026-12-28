@@ -4763,3 +4763,22 @@ def test_open_v2_notional_evidence_fails_closed_on_unverified_contract_metadata(
         _build_open_v2_notional_evidence(
             "BTCUSDT", 0.1, context, source, max_book_age_ms=5000,
         )
+
+
+
+def test_open_v2_metadata_failure_rejects_before_order_or_position_registration(monkeypatch):
+    service, trader = make_service(
+        monkeypatch,
+        contract_metadata_source=lambda symbol: {
+            "status": "error",
+            "symbol": symbol,
+            "data": [],
+            "message": "exchangeInfo unavailable",
+        },
+    )
+
+    result = service.evaluate_symbol("BTCUSDT", execute=True)
+
+    assert result["status"] == "rejected"
+    assert trader.position is None
+    assert service.order_state_store.list_orders() == []
