@@ -384,6 +384,14 @@ def score_altcoin_anomaly_v2(
     """Score the eight-factor V2.2 model and apply separate data-quality deductions."""
     if not isinstance(metrics, dict):
         raise ValueError("metrics必须是字典")
+    if quality_flags is not None and not isinstance(quality_flags, (dict, list, tuple, set)):
+        raise ValueError("quality_flags必须是字典或字符串集合")
+    if isinstance(quality_flags, dict) and not all(isinstance(key, str) for key in quality_flags):
+        raise ValueError("quality_flags键必须是字符串")
+    if isinstance(quality_flags, (list, tuple, set)) and not all(
+        isinstance(flag, str) for flag in quality_flags
+    ):
+        raise ValueError("quality_flags必须只包含字符串")
 
     missing = [
         key for key in REQUIRED_METRICS
@@ -443,22 +451,19 @@ def score_altcoin_anomaly_v2(
     )
     critical_invalid = any(key in CRITICAL_METRIC_SOURCES for key in invalid)
     critical_missing = any(key in CRITICAL_METRIC_SOURCES for key in missing)
+    quality_flag_set = set(quality_flags or ())
+    severe_quality_flag = bool(quality_flag_set & {
+        "market_anomaly", "trade_kline_mismatch",
+        "source_unverified", "suspected_manipulation",
+    })
     critical_block = (
         critical_missing or critical_invalid or missing_timestamps
-        or invalid_timestamps or stale or future
-        or any(flag in {
-            "market_anomaly", "trade_kline_mismatch",
-            "source_unverified", "suspected_manipulation",
-        } for flag in (quality_flags or {} if isinstance(quality_flags, dict) else quality_flags or []))
+        or invalid_timestamps or stale or future or severe_quality_flag
     )
     if critical_block:
         status = (
             "stale_data" if stale or future
-            else "invalid_data" if critical_invalid or invalid_timestamps
-            or quality_flags and any(flag in {
-                "market_anomaly", "trade_kline_mismatch",
-                "source_unverified", "suspected_manipulation",
-            } for flag in (quality_flags if isinstance(quality_flags, (list, tuple, set)) else quality_flags.keys()))
+            else "invalid_data" if critical_invalid or invalid_timestamps or severe_quality_flag
             else "incomplete"
         )
         return {
