@@ -1407,6 +1407,9 @@ def test_atomic_open_pauses_funding_ledger_when_funding_event_shares_fill_second
     fixed_time = 1_800_000_000.5
     monkeypatch.setattr("backend.trading.paper_order_state.time.time", lambda: fixed_time)
     funding_timestamp_ms = 1_800_000_000_900
+    event_id = (
+        event_id
+    )
     store = PaperOrderStateStore(tmp_path / "funding-open-collision.sqlite3")
     trader = PaperTrader(
         initial_balance=200, fee_rate=0, slippage_rate=0,
@@ -1419,7 +1422,7 @@ def test_atomic_open_pauses_funding_ledger_when_funding_event_shares_fill_second
                (event_id, account_key, symbol, funding_timestamp_ms, funding_rate,
                 mark_price, signed_position_quantity, cashflow, payload_hash, created_at)
                VALUES (?, ?, 'BTCUSDT', ?, '0.001', '100', '0', '0', ?, ?)""",
-            (f"paper:funding-open-collision:binance:futures:funding:BTCUSDT:{funding_timestamp_ms}", "funding-open-collision",
+            (event_id, "funding-open-collision",
              funding_timestamp_ms, _funding_event_payload_hash(
                   "funding-open-collision", "BTCUSDT", funding_timestamp_ms,
                   "0.001", "100", "0", "0",
@@ -1429,7 +1432,7 @@ def test_atomic_open_pauses_funding_ledger_when_funding_event_shares_fill_second
             """INSERT INTO paper_funding_ledger_entries
                (event_id, account_key, ledger_version, cumulative_cashflow, created_at)
                VALUES (?, ?, 1, '0', ?)""",
-            (f"paper:funding-open-collision:binance:futures:funding:BTCUSDT:{funding_timestamp_ms}", "funding-open-collision", fixed_time),
+            (event_id, "funding-open-collision", fixed_time),
         )
         db.execute(
             """INSERT INTO paper_funding_ledger_accounts
@@ -1581,6 +1584,9 @@ def test_funding_history_verifier_detects_late_backfilled_prefix_event(
     assert trader.funding_reconciliation_required is False
 
     funding_timestamp_ms = 1_799_999_999_000
+    event_id = (
+        event_id
+    )
     with store._connect() as db:
         db.execute("BEGIN IMMEDIATE")
         db.execute(
@@ -1588,7 +1594,7 @@ def test_funding_history_verifier_detects_late_backfilled_prefix_event(
                (event_id, account_key, symbol, funding_timestamp_ms, funding_rate,
                 mark_price, signed_position_quantity, cashflow, payload_hash, created_at)
                VALUES (?, ?, 'BTCUSDT', ?, '0.001', '100', '1', '-0.1', ?, ?)""",
-            (f"paper:funding-late-backfill:binance:futures:funding:BTCUSDT:{funding_timestamp_ms}", "funding-late-backfill",
+            (event_id, "funding-late-backfill",
              funding_timestamp_ms, _funding_event_payload_hash(
                   "funding-late-backfill", "BTCUSDT", funding_timestamp_ms,
                   "0.001", "100", "1", "-0.1",
@@ -1598,7 +1604,7 @@ def test_funding_history_verifier_detects_late_backfilled_prefix_event(
             """INSERT INTO paper_funding_ledger_entries
                (event_id, account_key, ledger_version, cumulative_cashflow, created_at)
                VALUES (?, ?, 1, '-0.1', ?)""",
-            (f"paper:funding-late-backfill:binance:futures:funding:BTCUSDT:{funding_timestamp_ms}", "funding-late-backfill", fixed_time),
+            (event_id, "funding-late-backfill", fixed_time),
         )
         db.execute(
             """INSERT INTO paper_funding_ledger_accounts
@@ -1746,6 +1752,9 @@ def test_nonzero_funding_event_without_trade_history_pauses_account(tmp_path):
         state_store=store, account_key="funding-without-history",
     )
     funding_timestamp_ms = int(time.time() * 1000) - 1000
+    event_id = (
+        event_id
+    )
     with store._connect() as db:
         db.execute("BEGIN IMMEDIATE")
         db.execute(
@@ -1753,7 +1762,7 @@ def test_nonzero_funding_event_without_trade_history_pauses_account(tmp_path):
                (event_id, account_key, symbol, funding_timestamp_ms, funding_rate,
                 mark_price, signed_position_quantity, cashflow, payload_hash, created_at)
                VALUES (?, ?, 'BTCUSDT', ?, '0.001', '100', '1', '-0.1', ?, ?)""",
-            (f"paper:funding-without-history:binance:futures:funding:BTCUSDT:{funding_timestamp_ms}", "funding-without-history",
+            (event_id, "funding-without-history",
              funding_timestamp_ms, _funding_event_payload_hash(
                   "funding-without-history", "BTCUSDT", funding_timestamp_ms,
                   "0.001", "100", "1", "-0.1",
@@ -1763,7 +1772,7 @@ def test_nonzero_funding_event_without_trade_history_pauses_account(tmp_path):
             """INSERT INTO paper_funding_ledger_entries
                (event_id, account_key, ledger_version, cumulative_cashflow, created_at)
                VALUES (?, ?, 1, '-0.1', ?)""",
-            (f"paper:funding-without-history:binance:futures:funding:BTCUSDT:{funding_timestamp_ms}", "funding-without-history", time.time()),
+            (event_id, "funding-without-history", time.time()),
         )
         db.execute(
             """INSERT INTO paper_funding_ledger_accounts
