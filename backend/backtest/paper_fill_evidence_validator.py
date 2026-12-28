@@ -100,6 +100,8 @@ def _validate_one(row: dict[str, Any]) -> dict[str, Any]:
     symbol = _required_text(row.get("symbol"), "symbol", max_length=40).upper()
     if not symbol.isascii() or not symbol.isalnum():
         raise _EvidenceError("symbol_invalid")
+    if not symbol.endswith("USDT"):
+        raise _EvidenceError("fee_quote_asset_unverified")
     side = row.get("side")
     if side not in ("BUY", "SELL"):
         raise _EvidenceError("side_invalid")
