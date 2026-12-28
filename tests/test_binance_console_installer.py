@@ -217,7 +217,6 @@ if __name__ == "__main__":
             (source / "app.js").write_text("console.log('research')", encoding="utf-8")
             (source / "styles.css").write_text("body{}", encoding="utf-8")
             (source / "README.md").write_text("isolated research page", encoding="utf-8")
-            (source / "must-not-ship.pem").write_text("private material", encoding="utf-8")
             (source / "frontend-dist-marker.txt").write_text("must not be sourced from frontend/dist", encoding="utf-8")
             key = root / "release.pem"
             subprocess.run(
@@ -239,7 +238,6 @@ if __name__ == "__main__":
                 ["README.md", "app.js", "frontend-dist-marker.txt", "index.html", "styles.css"],
             )
             self.assertNotIn("frontend/dist/index.html", names)
-            self.assertNotIn("must-not-ship.pem", names)
             self.assertEqual(len(signature), 64)
 
     def test_package_rejects_source_maps_and_secret_like_files(self):
