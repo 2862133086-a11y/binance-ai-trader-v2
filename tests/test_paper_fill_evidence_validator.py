@@ -1,0 +1,153 @@
+import copy
+import json
+
+import pytest
+
+from backend.backtest.paper_fill_evidence_validator import (
+    validate_paper_fill_evidence_rows,
+)
+
+
+def _row(**changes):
+    row = {
+        "event_id": "paper-fill-001",
+        "symbol": "BTCUSDT",
+        "side": "BUY",
+        "fill_quantity": 0.25,
+        "fill_price": 100.2,
+        "fee": 0.02505,
+        "fill_timestamp": 1_700_000_000.123,
+        "evidence_schema_version": 1,
+        "decision_context_json": json.dumps({
+            "decision_context_version": 1,
+            "decision_timestamp": 1_700_000_000.1,
+            "decision_timestamp_unit": "s",
+            "arrival_mid_price": 100.0,
+            "market_regime": "normal",
+            "market_regime_version": "regime-v2",
+            "orderbook_snapshot_timestamp": 1_699_999_999_999,
+            "orderbook_snapshot_timestamp_unit": "ms",
+            "orderbook_snapshot_age_ms": 101,
+            "spread_bps": 2.5,
+            "bid_depth_usdt": 12000.0,
+            "ask_depth_usdt": 15000.0,
+        }),
+    }
+    row.update(changes)
+    return row
+
+
+def test_valid_evidence_becomes_calibration_sample_without_mutating_source():
+    rows = [_row()]
+    original = copy.deepcopy(rows)
+
+    report = validate_paper_fill_evidence_rows(rows)
+
+    assert rows == original
+    assert report["source_row_count"] == 1
+    assert report["accepted_count"] == 1
+    assert report["rejected_count"] == 0
+    sample = report["calibration_samples"][0]
+    assert sample["symbol"] == "BTCUSDT"
+    assert sample["regime"] == "normal@regime-v2"
+    assert sample["market_regime"] == "normal"
+    assert sample["market_regime_version"] == "regime-v2"
+    assert sample["timestamp_ms"] == 1_700_000_000_123
+    assert sample["latency_ms"] == 23
+    assert sample["fee_quote"] == "0.02505"
+    assert sample["orderbook_snapshot_age_ms"] == 101
+    assert report["raw_evidence_modified"] is False
+    assert report["parameter_updates_applied"] is False
+    assert report["trading_authorized"] is False
+
+
+@pytest.mark.parametrize(("changes", "reason"), [
+    ({"fee": None}, "fee_missing_or_invalid"),
+    ({"fill_quantity": 0}, "fill_quantity_must_be_positive"),
+    ({"fill_price": float("inf")}, "fill_price_non_finite"),
+    ({"fill_timestamp": None}, "fill_timestamp_missing_or_invalid"),
+    ({"evidence_schema_version": 2}, "unsupported_evidence_schema_version"),
+    ({"side": "SHORT"}, "side_invalid"),
+    ({"symbol": "BTC/USDT"}, "symbol_invalid"),
+])
+def test_invalid_row_is_rejected_with_reason(changes, reason):
+    report = validate_paper_fill_evidence_rows([_row(**changes)])
+    assert report["accepted_count"] == 0
+    assert report["rejected_count"] == 1
+    assert report["rejection_reasons"] == {reason: 1}
+
+
+@pytest.mark.parametrize(("context_changes", "reason"), [
+    ({"market_regime": None}, "market_regime_missing_or_invalid"),
+    ({"market_regime_version": None}, "market_regime_version_missing_or_invalid"),
+    ({"arrival_mid_price": None}, "arrival_mid_price_missing_or_invalid"),
+    ({"decision_timestamp": None}, "decision_timestamp_missing_or_invalid"),
+    ({"orderbook_snapshot_timestamp": None}, "orderbook_snapshot_timestamp_missing_or_invalid"),
+    ({"orderbook_snapshot_age_ms": None}, "orderbook_snapshot_age_ms_missing_or_invalid"),
+    ({"spread_bps": None}, "spread_bps_missing_or_invalid"),
+    ({"bid_depth_usdt": None}, "bid_depth_usdt_missing_or_invalid"),
+    ({"ask_depth_usdt": None}, "ask_depth_usdt_missing_or_invalid"),
+    ({"decision_timestamp_unit": "ms"}, "decision_timestamp_unit_invalid"),
+    ({"orderbook_snapshot_timestamp_unit": "s"}, "orderbook_timestamp_unit_invalid"),
+    ({"orderbook_snapshot_age_ms": 999}, "orderbook_age_mismatch"),
+    ({"decision_context_version": 99}, "unsupported_decision_context_version"),
+])
+def test_incomplete_or_inconsistent_context_is_rejected(context_changes, reason):
+    context = json.loads(_row()["decision_context_json"])
+    context.update(context_changes)
+    report = validate_paper_fill_evidence_rows([
+        _row(decision_context_json=json.dumps(context))
+    ])
+    assert report["accepted_count"] == 0
+    assert report["rejection_reasons"] == {reason: 1}
+
+
+def test_missing_regime_is_never_inferred_or_backfilled():
+    context = json.loads(_row()["decision_context_json"])
+    context.pop("market_regime")
+    report = validate_paper_fill_evidence_rows([
+        _row(decision_context_json=json.dumps(context))
+    ])
+    assert report["accepted_count"] == 0
+    assert report["rejection_reasons"] == {
+        "market_regime_missing_or_invalid": 1
+    }
+
+
+def test_decision_after_fill_is_rejected():
+    context = json.loads(_row()["decision_context_json"])
+    context["decision_timestamp"] = 1_700_000_001.0
+    report = validate_paper_fill_evidence_rows([
+        _row(decision_context_json=json.dumps(context))
+    ])
+    assert report["rejection_reasons"] == {"decision_after_fill": 1}
+
+
+def test_duplicate_json_keys_are_rejected():
+    payload = '{"decision_context_version":1,"decision_context_version":1}'
+    report = validate_paper_fill_evidence_rows([
+        _row(decision_context_json=payload)
+    ])
+    assert report["rejection_reasons"] == {
+        "decision_context_duplicate_key": 1
+    }
+
+
+def test_mixed_valid_and_invalid_rows_return_counts_and_reasons():
+    report = validate_paper_fill_evidence_rows([
+        _row(),
+        _row(event_id="paper-fill-002", fee=None),
+        _row(event_id="paper-fill-003", side="HOLD"),
+    ])
+    assert report["accepted_count"] == 1
+    assert report["rejected_count"] == 2
+    assert report["rejection_reasons"] == {
+        "fee_missing_or_invalid": 1,
+        "side_invalid": 1,
+    }
+
+
+@pytest.mark.parametrize("rows", [[], None, "not rows"])
+def test_invalid_collection_fails_closed(rows):
+    with pytest.raises(ValueError):
+        validate_paper_fill_evidence_rows(rows)
