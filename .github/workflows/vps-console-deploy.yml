@@ -10,7 +10,7 @@ permissions:
 jobs:
   deploy-console:
     concurrency:
-      group: vps-binance-console-deploy
+      group: ${{ github.event.comment.body == '/deploy-console' && 'vps-binance-console-deploy' || 'vps-binance-console-noop-console' }}
       cancel-in-progress: false
     if: ${{ github.ref == 'refs/heads/main' && github.event.issue.number == 189 && github.event.issue.pull_request == null && github.event.comment.user.id == 372262450 && github.event.comment.body == '/deploy-console' }}
     runs-on: ubuntu-latest
