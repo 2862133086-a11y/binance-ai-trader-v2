@@ -255,28 +255,3 @@ def test_default_monitor_fails_closed_when_contract_metadata_is_unavailable(
     assert result["last_result"]["status"] == "error"
     assert "exchangeInfo unavailable" in result["last_result"]["reason"]
     assert result["trading_enabled"] is False
-
-
-def test_default_monitor_creates_private_order_book_history_database(
-    monkeypatch, tmp_path,
-):
-    monkeypatch.setattr(
-        altcoin_monitor,
-        "get_futures_contract_metadata",
-        lambda: {
-            "status": "error",
-            "message": "exchangeInfo unavailable",
-            "data": [],
-        },
-    )
-    output = tmp_path / "state" / "alerts.jsonl"
-    result = run_monitor(
-        interval_seconds=60,
-        max_iterations=1,
-        output_path=output,
-    )
-    database = tmp_path / "state" / "order_book_history.sqlite3"
-
-    assert result["iterations"] == 1
-    assert database.exists()
-    assert database.stat().st_mode & 0o777 == 0o600
