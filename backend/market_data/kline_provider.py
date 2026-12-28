@@ -144,7 +144,7 @@ class BinanceKlineProvider:
 
         # bool是int的子类，必须在数值转换前拒绝，避免True被当作1.0价格。
         if any(
-            isinstance(raw[index], bool)
+            index < len(raw) and isinstance(raw[index], bool)
             for index in (0, 1, 2, 3, 4, 5, 6, 7)
         ) or (len(raw) > 9 and isinstance(raw[9], bool)):
             return None
