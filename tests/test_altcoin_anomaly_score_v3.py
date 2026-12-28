@@ -1,6 +1,19 @@
 import unittest
 
-from backend.strategy.altcoin_anomaly_score_v3 import score_altcoin_anomaly_v3
+from backend.strategy.altcoin_anomaly_score_v3 import score_altcoin_anomaly_v3 as _score_v3
+
+
+def score_altcoin_anomaly_v3(metrics, *, data_quality_passed=False,
+                             market_cap_rank=11,
+                             market_cap_as_of_ms=1_800_000_000_000,
+                             now_ms=1_800_000_000_000):
+    return _score_v3(
+        metrics,
+        data_quality_passed=data_quality_passed,
+        market_cap_rank=market_cap_rank,
+        market_cap_as_of_ms=market_cap_as_of_ms,
+        now_ms=now_ms,
+    )
 
 
 def complete_metrics():
@@ -82,6 +95,33 @@ class AltcoinAnomalyScoreV3Tests(unittest.TestCase):
         result = score_altcoin_anomaly_v3(complete_metrics(), data_quality_passed=False)
         self.assertEqual(result["core_score"], 100.0)
         self.assertFalse(result["ranking_eligible"])
+
+
+    def test_top_10_market_cap_is_excluded_before_scoring(self):
+        result = score_altcoin_anomaly_v3(
+            complete_metrics(), data_quality_passed=True, market_cap_rank=10
+        )
+        self.assertEqual(result["status"], "excluded_top_10_market_cap")
+        self.assertIsNone(result["core_score"])
+        self.assertIsNone(result["total_score"])
+        self.assertFalse(result["ranking_eligible"])
+
+    def test_missing_market_cap_rank_fails_closed(self):
+        result = _score_v3(complete_metrics(), data_quality_passed=True)
+        self.assertEqual(result["status"], "universe_unverified")
+        self.assertIsNone(result["core_score"])
+        self.assertFalse(result["ranking_eligible"])
+
+    def test_stale_market_cap_rank_fails_closed(self):
+        result = score_altcoin_anomaly_v3(
+            complete_metrics(),
+            data_quality_passed=True,
+            market_cap_rank=11,
+            market_cap_as_of_ms=1_700_000_000_000,
+            now_ms=1_800_000_000_000,
+        )
+        self.assertEqual(result["status"], "universe_unverified")
+        self.assertIsNone(result["core_score"])
 
     def test_invalid_taker_ratio_rejected(self):
         metrics = complete_metrics()
