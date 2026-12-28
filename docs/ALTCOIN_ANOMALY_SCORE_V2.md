@@ -53,6 +53,9 @@ and never changes the eight factor weights.
 The same root issue is counted once; total deductions never exceed 30. Real
 market sell pressure is a market signal, not a data-quality defect.
 
+The final-score grade is S (90–100), A (80–89), B (70–79), C (60–69), or
+D (below 60). This overall grade is distinct from the data-quality grade.
+
 Quality grades: A means complete, fresh and reliable (normal ranking); B means
 a slight delay or one non-core omission (eligible); C means multiple non-core
 incompletions (eligible with lower confidence); D means abnormal or critical
