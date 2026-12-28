@@ -38,7 +38,7 @@ def test_candidate_installer_is_the_exact_main_source():
     import subprocess
 
     data = (ROOT / "deploy/binance_altcoin_research_installer.py").read_bytes()
-    blob = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\\0" + data).hexdigest()
+    blob = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
     tree = ast.parse(SCRIPT.read_text(encoding="utf-8"))
     expected = next(
         ast.literal_eval(node.value)
