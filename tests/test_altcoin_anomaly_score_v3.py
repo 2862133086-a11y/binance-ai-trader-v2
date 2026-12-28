@@ -13,7 +13,7 @@ def complete_metrics():
         "taker_flow_last_4": [100.0, 200.0, 300.0, 400.0],
         "oi_change_1h_percent": 5.0,
         "price_change_1h_percent": 2.0,
-        "oi_change_last_4_percent": [0.1, 0.2, 0.0, 0.3],
+        "oi_change_last_4_percent": [0.1, 0.2, 0.1, 0.3],
         "relative_strength_vs_btc_percent": 2.0,
         "relative_strength_vs_eth_percent": 2.0,
         "breakout_confirmed": True,
