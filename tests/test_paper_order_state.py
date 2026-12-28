@@ -2324,7 +2324,7 @@ def test_funding_ledger_sequence_is_account_scoped_across_symbols(tmp_path):
     )
     second = store.commit_funding_settlement(
         "funding-multi-symbol",
-        _funding_account_state(999.6, timestamp_ms, -0.2),
+        _funding_account_state(999.6, timestamp_ms, -0.4),
         expected_account_version=2, symbol="ETHUSDT",
         funding_timestamp_ms=timestamp_ms, funding_rate="0.001",
         mark_price="100", signed_position_quantity="2",
