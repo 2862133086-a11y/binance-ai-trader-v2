@@ -14,6 +14,7 @@ ALLOWED_SOURCE_FILES = frozenset(
         "backend/strategy/altcoin_monitor.py",
         "backend/strategy/altcoin_public_snapshot.py",
         "backend/strategy/altcoin_scanner.py",
+        "backend/strategy/altcoin_liquidity_impact.py",
         "backend/strategy/altcoin_anomaly.py",
         "backend/strategy/altcoin_anomaly_score_v2.py",
         "backend/market_data/order_book_history.py",
