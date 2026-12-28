@@ -160,6 +160,7 @@ export default function App() {
   const [altcoinSnapshotError, setAltcoinSnapshotError] = useState("");
   const [altcoinSort, setAltcoinSort] = useState({ key: "anomaly_score_v2", direction: "desc" });
   const [selectedAltcoinSymbol, setSelectedAltcoinSymbol] = useState("");
+  const [activeFeature, setActiveFeature] = useState("home");
 
   const loadDashboard = useCallback(async (signal) => {
     const headers = signal ? { signal } : {};
@@ -447,20 +448,48 @@ export default function App() {
         <div className="mode-tag"><span /> 模拟模式</div>
       </header>
 
-      <nav className="function-nav" aria-label="功能导航">
-        <a href="#overview"><span aria-hidden="true">▦</span>总览</a>
-        <a href="#market"><span aria-hidden="true">◫</span>行情</a>
-        <a href="#altcoin-research"><span aria-hidden="true">⌁</span>山寨币研究</a>
-        <a href="#ai-research"><span aria-hidden="true">✳</span>AI决策</a>
-        <a href="#paper-account"><span aria-hidden="true">▣</span>模拟交易</a>
-        <a href="#risk-control"><span aria-hidden="true">⬡</span>风险控制</a>
-        <a href="#strategy-scan"><span aria-hidden="true">☷</span>策略管理</a>
-        <a href="#funding-research"><span aria-hidden="true">▤</span>资金管理</a>
-        <a href="#trade-review"><span aria-hidden="true">▧</span>交易复盘</a>
-        <a href="#system-monitor"><span aria-hidden="true">⌁</span>系统监控</a>
-      </nav>
+      {activeFeature === "home" ? (
+        <section className="feature-home" aria-label="功能首页">
+          <div className="feature-home-heading">
+            <div><p className="eyebrow">WORKSPACE</p><h2>功能中心</h2><p>选择一个功能进入独立工作页面</p></div>
+            <span className="feature-home-status"><i />模拟模式 · 只读研究与 Paper</span>
+          </div>
+          <div className="feature-card-grid">
+            {[
+              ["overview", "▦", "运行总览", "账户、持仓与运行状态"],
+              ["market", "◫", "市场行情", "行情观察与跨市场联动"],
+              ["altcoin", "⌁", "山寨币异动研究", "V2.2 异动评分与排行"],
+              ["ai", "✳", "AI 决策研究", "研究作业与人工审批"],
+              ["paper", "▣", "模拟交易", "模拟账户、持仓与订单"],
+              ["risk", "⬡", "风险控制", "模拟运行风险控制"],
+              ["strategy", "☷", "策略管理", "策略扫描与运行判断"],
+              ["funding", "▤", "资金管理", "资金费率与套利研究"],
+              ["review", "▧", "交易复盘", "已平仓交易证据分析"],
+              ["system", "⌁", "系统监控", "行情健康与数据状态"],
+            ].map(([key, icon, title, description]) => (
+              <button type="button" className="feature-card" key={key} onClick={() => setActiveFeature(key)}>
+                <span className="feature-card-icon" aria-hidden="true">{icon}</span>
+                <span className="feature-card-copy"><strong>{title}</strong><small>{description}</small></span>
+                <span className="feature-card-arrow" aria-hidden="true">›</span>
+              </button>
+            ))}
+          </div>
+        </section>
+      ) : (
+        <div className="feature-backbar">
+          <button type="button" className="feature-back-button" onClick={() => setActiveFeature("home")}>
+            <span aria-hidden="true">←</span> 返回功能首页
+          </button>
+          <span>{({
+            overview:"运行总览", market:"市场行情", altcoin:"山寨币异动研究",
+            ai:"AI 决策研究", paper:"模拟交易", risk:"风险控制",
+            strategy:"策略管理", funding:"资金管理", review:"交易复盘", system:"系统监控"
+          })[activeFeature] || "功能页面"}</span>
+        </div>
+      )}
 
       <>
+      <div className={`feature-page ${activeFeature === "overview" ? "active" : ""}`}>
           <div className="toolbar">
             <div className="connection"><span className="live-dot" /> 控制 API 自动连接 · 每15秒刷新</div>
           </div>
@@ -490,7 +519,10 @@ export default function App() {
               <em>{health?.accepted_count ?? 0} 条有效更新 · {health?.rejected_count ?? 0} 条拒绝</em>
             </div>
           </div>
+      </div>
 
+
+      <div className={`feature-page ${activeFeature === "market" ? "active" : ""}`}>
           <Panel id="market" title="市场行情观察（只读）" className="review-panel">
             {equityQuotes.length ? (
               <>
@@ -534,8 +566,11 @@ export default function App() {
               <p className="empty">{crossMarketError || "等待足够的同步美股/加密市场K线样本。"}</p>
             )}
           </Panel>
+      </div>
 
 
+
+      <div className={`feature-page ${activeFeature === "altcoin" ? "active" : ""}`}>
           <Panel id="altcoin-research" title="山寨币异动研究 V2" className="review-panel altcoin-v2-panel">
             <div className="altcoin-hero">
               <div>
@@ -680,8 +715,11 @@ export default function App() {
             )}
             {altcoinSnapshotError && altcoinSnapshot && <p className="empty" role="alert">{altcoinSnapshotError}；当前保留上一份快照。</p>}
             <p className="altcoin-disclaimer">研究用途 · 仅公开行情只读 · 不提供可执行开仓/做空信号 · 不触发模拟订单或实盘订单。异动分不代表上涨概率；流动性等级未完成校准前保持“待校准”。</p>
-          </Panel>
+          </Panel>      </div>
 
+
+
+      <div className={`feature-page ${activeFeature === "strategy" ? "active" : ""}`}>
           <Panel id="strategy-scan" title="最近策略扫描" className="review-panel">
             {scanResults.length ? (
               <div className="table-wrap">
@@ -707,9 +745,12 @@ export default function App() {
               </div>
             ) : <p className="empty">等待模拟运行器完成首轮扫描；扫描结果只展示分析判断，不构成收益保证。</p>}
             <p className="hint">扫描轮次 {runtime?.cycles ?? 0} · 累计扫描 {runtime?.scanned_symbol_count ?? 0} 个交易对</p>
-          </Panel>
+          </Panel>      </div>
 
-          <div className="content-grid">
+
+
+
+      <div className={`feature-page ${activeFeature === "paper" ? "active" : ""}`}>
             <Panel id="paper-account" title="账户与持仓">
               {accountPosition ? (
                 <dl className="details">
@@ -727,6 +768,8 @@ export default function App() {
               </div>
             </Panel>
 
+            </div>
+      <div className={`feature-page ${activeFeature === "system" ? "active" : ""}`}>
             <Panel id="system-monitor" title="行情健康">
               {marketSymbols.length ? (
                 <div className="symbol-list">
@@ -751,8 +794,9 @@ export default function App() {
                 </div>
               )}
             </Panel>
-          </div>
+      </div>
 
+      <div className={`feature-page ${activeFeature === "risk" ? "active" : ""}`}>
           <Panel id="risk-control" title="人工风险控制" className="admin-panel">
             <div className="admin-controls">
               <p className="hint">人工操作已停用：尚未配置经批准的替代身份认证。</p>
@@ -769,8 +813,11 @@ export default function App() {
               </div>
             </div>
             <p className="hint">暂停不会自动撤销已有订单或平仓。紧急平仓仅使用新鲜有效公开REST报价执行模拟平仓；行情无效、过期或不可用时拒绝操作。为防止未认证操作，暂停、恢复、紧急平仓和研究审批均暂时关闭。</p>
-          </Panel>
+          </Panel>      </div>
 
+
+
+      <div className={`feature-page ${activeFeature === "ai" ? "active" : ""}`}>
           <Panel id="ai-research" title="AI研究作业人工审批（仅回测）" className="review-panel">
             <div className="research-toolbar">
               <p className="hint">研究审批接口暂时关闭。批准只会将任务放入回测队列，不会修改风控参数、晋级策略、部署或下单。</p>
@@ -838,8 +885,11 @@ export default function App() {
             ) : (
               <p className="empty">{researchLoading ? "正在读取待审批任务…" : "尚未加载研究任务，或当前没有待审批任务。"}</p>
             )}
-          </Panel>
+          </Panel>      </div>
 
+
+
+      <div className={`feature-page ${activeFeature === "review" ? "active" : ""}`}>
           <Panel id="trade-review" title="证据化交易复盘" className="review-panel">
             <div className="review-summary">
               <div><span>已平仓交易</span><strong>{review?.total_trades ?? 0}</strong></div>
@@ -861,8 +911,11 @@ export default function App() {
               </div>
             ) : <p className="empty">当前样本尚未形成满足最小样本数的亏损聚类。</p>}
             <p className="hint">报告只总结已平仓交易证据并提出待验证假设，不推断因果，也不会自动修改策略。</p>
-          </Panel>
+          </Panel>      </div>
 
+
+
+      <div className={`feature-page ${activeFeature === "funding" ? "active" : ""}`}>
           <Panel id="funding-research" title="资金费率套利研究（只读）" className="review-panel">
             {fundingError ? (
               <p className="empty">研究数据暂不可用：{fundingError}</p>
@@ -890,8 +943,11 @@ export default function App() {
               </div>
             ) : <p className="empty">暂无资金费率研究快照。需要独立启用研究扫描器并积累真实结算样本。</p>}
             <p className="hint">研究候选不等于可执行交易；该扫描器不创建模拟仓位，不执行双腿订单，也不接入实盘。</p>
-          </Panel>
+          </Panel>      </div>
 
+
+
+      <div className={`feature-page ${activeFeature === "paper" ? "active" : ""}`}>
           <Panel id="paper-orders" title="最近模拟订单">
             {orders.length ? (
               <div className="table-wrap">
@@ -911,7 +967,9 @@ export default function App() {
                 </table>
               </div>
             ) : <p className="empty">暂无订单记录。</p>}
-          </Panel>
+          </Panel>      </div>
+
+
       </>
 
       {error && <div className="toast error" role="alert">{error}</div>}
