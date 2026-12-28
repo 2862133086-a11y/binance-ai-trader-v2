@@ -4582,6 +4582,8 @@ def test_execution_readiness_stays_closed_until_atomic_position_registry_is_inte
     from backend.trading.unified_portfolio_ledger import UnifiedPaperPortfolioLedger
 
     database = tmp_path / "shared-paper.sqlite3"
+    # Initialize the versioned unified ledger before adding order-state tables.
+    ledger = UnifiedPaperPortfolioLedger(database, account_id="paper-main")
     store = PaperOrderStateStore(database)
     trader = PaperTrader(
         initial_balance=200, fee_rate=0, slippage_rate=0,
@@ -4592,7 +4594,6 @@ def test_execution_readiness_stays_closed_until_atomic_position_registry_is_inte
         min_risk_reward_ratio=0.1,
         min_altcoin_risk_reward_ratio=0.1,
     )
-    ledger = UnifiedPaperPortfolioLedger(database, account_id="paper-main")
     service = PaperTradingService(
         trading_engine=engine,
         order_state_store=store,
