@@ -153,7 +153,9 @@ def derive_price_volume_metrics(klines):
         "price_change_percent": (current_close / closes[-13] - 1.0) * 100.0,
         "realized_volatility_ratio": recent_rv / baseline_rv,
         "volume_ratio": recent_volume / baseline_volume,
-        "moving_average_deviation_percent": max(ma_distances.values()),\n        "ma20_deviation_percent": ma_distances[20],\n        "ma50_deviation_percent": ma_distances[50],
+        "moving_average_deviation_percent": max(ma_distances.values()),
+        "ma20_deviation_percent": ma_distances[20],
+        "ma50_deviation_percent": ma_distances[50],
         "taker_buy_ratio": taker_ratio,
     }
     if not all(_finite(value) for value in metrics.values()):
