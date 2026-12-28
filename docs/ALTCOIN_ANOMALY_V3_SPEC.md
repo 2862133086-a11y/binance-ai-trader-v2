@@ -35,7 +35,7 @@ Status: first isolated scorer implementation; research-only; not connected to th
 | Price / breakout | Breakout confirmation | 6 | Zero unless a closed 15m candle closes beyond the prior 20 closed 15m candle high/low; then linear on absolute breakout distance from 0% to 1%. |
 | Order book | Depth imbalance | 4 | 4 * clamp(abs(validated bid/ask imbalance)/0.5, 0, 1), where imbalance is bounded [-1,1]. |
 | Order book | Spread | 3 | <=2 bps: 3; <=5: 2; <=10: 1; >10: 0. |
-| Order book | Market impact | 3 | Worst side simulated impact <=5 bps: 3; <=10: 2; <=25: 1; >25: 0. |
+| Order book | Market impact | 3 | Simulate a fixed 1,000 USDT marketable buy and a fixed 1,000 USDT marketable sell against validated order-book depth; use the worse of the two resulting slippages. <=5 bps: 3; <=10: 2; <=25: 1; >25: 0. If either side cannot fill the full notional within the validated depth snapshot, mark the metric unavailable and fail the data-quality gate; do not treat partial depth as a zero-impact fill. |
 
 ## Auxiliary score (20 points)
 
@@ -68,7 +68,7 @@ A missing core input makes the score incomplete; it is never silently converted 
 
 The pure scorer currently accepts a normalized metrics dictionary plus a verified CoinGecko `market_cap_rank`, `market_cap_as_of_ms`, and evaluation `now_ms`. Ranks 1–10 are rejected before score calculation; missing or stale rank data fails closed. The live CoinGecko adapter and base-asset-to-asset-ID mapping remain integration work.
 
-The normalized metrics dictionary contains:
+Order-book impact input contract: `max_side_impact_bps` must be the larger slippage from two independent simulations, each for exactly 1,000 USDT notional (one marketable buy and one marketable sell). The full 1,000 USDT must be fillable from the validated snapshot; otherwise the impact input is unavailable and the data-quality gate must fail. The scorer consumes the already-calculated worst-side basis-point value and does not simulate the book itself.\n\nThe normalized metrics dictionary contains:
 - `same_utc_slot_quote_volume_ratio`, `quote_volume_vs_median_ratio`
 - `taker_buy_ratio`, `taker_net_flow_quote_usdt`, `baseline_quote_volume_median_usdt`, `taker_buy_ratio_last_4`
 - `oi_change_1h_percent`, `oi_change_last_4_percent`, `price_change_1h_percent`, `price_change_4x15m_percent`
