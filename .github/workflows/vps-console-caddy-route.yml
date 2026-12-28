@@ -1,0 +1,77 @@
+name: Update Binance console Caddy route (fixed operation)
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vps-binance-console-deploy
+  cancel-in-progress: false
+
+jobs:
+  update-console-caddy-route:
+    if: ${{ github.ref == 'refs/heads/main' && github.event.issue.number == 189 && github.event.issue.pull_request == null && github.event.comment.user.id == 372262450 && github.event.comment.body == '/update-console-caddy-route' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: vps-console-deploy
+    steps:
+      - name: Validate exact route update request
+        shell: bash
+        run: |
+          set -euo pipefail
+          jq -e --argjson owner_id 372262450 '
+            .issue.number == 189 and
+            (.issue.pull_request == null) and
+            .comment.user.id == $owner_id and
+            .comment.body == "/update-console-caddy-route"
+          ' "$GITHUB_EVENT_PATH" >/dev/null
+          test "$GITHUB_REF" = "refs/heads/main"
+
+      - name: Verify protected forced-command receiver
+        shell: bash
+        env:
+          VPS_CONSOLE_HOST: ${{ secrets.VPS_CONSOLE_HOST }}
+          VPS_CONSOLE_USER: ${{ secrets.VPS_CONSOLE_USER }}
+          VPS_CONSOLE_SSH_KEY: ${{ secrets.VPS_CONSOLE_SSH_KEY }}
+          VPS_CONSOLE_KNOWN_HOSTS: ${{ secrets.VPS_CONSOLE_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test -n "$VPS_CONSOLE_HOST"
+          test "$VPS_CONSOLE_USER" = "vps-deploy"
+          test -n "$VPS_CONSOLE_SSH_KEY"
+          test -n "$VPS_CONSOLE_KNOWN_HOSTS"
+          [[ "$VPS_CONSOLE_HOST" =~ ^[A-Za-z0-9.-]+$ ]]
+          ssh_dir="$RUNNER_TEMP/console-caddy-ssh"
+          trap 'rm -rf "$ssh_dir"' EXIT
+          install -m 700 -d "$ssh_dir"
+          printf '%s\n' "$VPS_CONSOLE_SSH_KEY" > "$ssh_dir/id_ed25519"
+          printf '%s\n' "$VPS_CONSOLE_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          chmod 600 "$ssh_dir/id_ed25519" "$ssh_dir/known_hosts"
+          unset VPS_CONSOLE_SSH_KEY
+          ssh_args=(
+            -T -i "$ssh_dir/id_ed25519"
+            -o BatchMode=yes
+            -o IdentitiesOnly=yes
+            -o ForwardAgent=no
+            -o ClearAllForwardings=yes
+            -o StrictHostKeyChecking=yes
+            -o UserKnownHostsFile="$ssh_dir/known_hosts"
+            -o GlobalKnownHostsFile=/dev/null
+            -o ConnectTimeout=10
+            -o ServerAliveInterval=5
+            -o ServerAliveCountMax=2
+          )
+          probe_output="$RUNNER_TEMP/console-caddy-command-probe.log"
+          if ssh "${ssh_args[@]}" "$VPS_CONSOLE_USER@$VPS_CONSOLE_HOST" id > "$probe_output" 2>&1; then
+            echo "Forced-command restriction is not active." >&2
+            exit 1
+          fi
+          grep -Fxq "CONSOLE_DEPLOY_REJECTED" "$probe_output" || {
+            echo "SSH rejection probe did not reach the fixed receiver." >&2
+            exit 1
+          }
+          rm -f "$probe_output"
+          ssh "${ssh_args[@]}" "$VPS_CONSOLE_USER@$VPS_CONSOLE_HOST" update-console-caddy-route
