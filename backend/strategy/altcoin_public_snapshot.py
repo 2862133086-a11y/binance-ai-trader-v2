@@ -74,6 +74,11 @@ def build_public_snapshot(record):
             market = {}
         public_item = {
             "symbol": symbol,
+            "underlying_type": (
+                market.get("underlying_type")
+                if isinstance(market.get("underlying_type"), str)
+                else None
+            ),
             "status": item.get("status")
             if isinstance(item.get("status"), str)
             and item.get("status") in {"success", "error"}
@@ -114,7 +119,7 @@ def build_public_snapshot(record):
         return min(max(value, 0), 1000000)
 
     snapshot = {
-        "schema_version": 1,
+        "schema_version": 2,
         "scanned_at": scanned_at,
         "published_at": datetime.now(timezone.utc).isoformat(),
         "iteration": min(max(record.get("iteration", 0), 0), 1000000000)
