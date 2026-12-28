@@ -2348,7 +2348,7 @@ class PaperOrderStateStore:
                 db.commit()
                 return {
                     "account_key": key,
-                    "ledger_version": ledger["ledger_version"],
+                    "ledger_version": ledger_version,
                     "status": "reconciliation_required",
                     "updated_cursors": cursor_count,
                 }
