@@ -262,6 +262,62 @@ def test_public_snapshot_includes_aggregate_v2_diagnostics_before_top20_cap():
         "success": 24, "incomplete": 1, "missing": 0,
     }
 
+
+def test_public_snapshot_includes_aggregate_score_component_diagnostics_without_symbols():
+    record = sample_record()
+    record["result"]["results"] = [
+        {
+            "symbol": "ALPHAUSDT", "status": "success", "alert": True,
+            "market_context": {"underlying_type": "COIN"},
+            "anomaly_v2": {
+                "status": "success", "raw_score": 58.0, "final_score": 58.0,
+                "direction": "up",
+                "score_components": {
+                    "volume_anomaly": 7, "price_relative_strength": 5,
+                    "open_interest_change": 6, "taker_flow": 6.5,
+                    "order_book_depth_spread": 5, "volatility_breakout": 6,
+                    "ma_deviation": 5, "three_day_quote_volume_expansion": 17,
+                    "private_field": "must-not-leak",
+                },
+            },
+        },
+        {
+            "symbol": "BETAUSDT", "status": "success", "alert": False,
+            "market_context": {"underlying_type": "COIN"},
+            "anomaly_v2": {
+                "status": "success", "raw_score": 42.0, "final_score": 42.0,
+                "direction": "down",
+                "score_components": {
+                    "volume_anomaly": 0, "price_relative_strength": 2,
+                    "open_interest_change": 3, "taker_flow": 0,
+                    "order_book_depth_spread": 1, "volatility_breakout": 0,
+                    "ma_deviation": 2, "three_day_quote_volume_expansion": 10,
+                },
+            },
+        },
+    ]
+    snapshot = build_public_snapshot(record)
+    diagnostics = snapshot["diagnostics"]
+    assert diagnostics["raw_score_distribution"]["count"] == 2
+    assert diagnostics["raw_score_distribution"]["mean"] == 50
+    assert diagnostics["raw_score_distribution"]["buckets"]["40_59"] == 2
+    assert diagnostics["final_score_distribution"]["min"] == 42
+    assert diagnostics["score_component_stats"]["volume_anomaly"] == {
+        "weight": 14.0, "count": 2, "mean": 3.5,
+        "mean_percent_of_weight": 25.0, "min": 0.0, "max": 7.0,
+        "zero_score_count": 1, "full_score_count": 0,
+    }
+    assert diagnostics["direction_counts"] == {
+        "up": 1, "down": 1, "neutral": 0, "unknown": 0,
+    }
+    assert diagnostics["full_scan_alert_count"] == 1
+    encoded = json.dumps(diagnostics, ensure_ascii=False)
+    assert "ALPHAUSDT" not in encoded
+    assert "BETAUSDT" not in encoded
+    assert "private_field" not in encoded
+    assert "must-not-leak" not in encoded
+
+
 def test_public_snapshot_exposes_only_allowlisted_v2_score_and_liquidity():
     record = sample_record()
     record["result"]["results"][0].update({
