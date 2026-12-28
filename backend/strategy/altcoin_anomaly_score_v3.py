@@ -37,9 +37,10 @@ CORE_REQUIRED = (
     "taker_buy_ratio",
     "taker_net_flow_quote_usdt",
     "baseline_quote_volume_median_usdt",
-    "taker_flow_last_4",
+    "taker_buy_ratio_last_4",
     "oi_change_1h_percent",
     "price_change_1h_percent",
+    "price_change_4x15m_percent",
     "oi_change_last_4_percent",
     "relative_strength_vs_btc_percent",
     "relative_strength_vs_eth_percent",
@@ -178,12 +179,18 @@ def score_altcoin_anomaly_v3(
             raise ValueError("baseline_quote_volume_median_usdt must be positive")
         core["taker_net_flow"] = _linear(abs(net_flow) / baseline, 0.0, 1.0, 10.0)
 
-        flow_history = metrics["taker_flow_last_4"]
+        flow_history = metrics["taker_buy_ratio_last_4"]
         if not isinstance(flow_history, (list, tuple)) or len(flow_history) != 4:
-            raise ValueError("taker_flow_last_4 must contain exactly 4 values")
-        flow_values = [_number(v, "taker_flow_last_4") for v in flow_history]
+            raise ValueError("taker_buy_ratio_last_4 must contain exactly 4 values")
+        flow_values = [_number(v, "taker_buy_ratio_last_4") for v in flow_history]
+        if any(not 0.0 <= value <= 1.0 for value in flow_values):
+            raise ValueError("taker_buy_ratio_last_4 values must be between 0 and 1")
         dominant_sign = 1 if net_flow > 0 else (-1 if net_flow < 0 else 0)
-        persistence = sum(1 for value in flow_values if dominant_sign and value * dominant_sign > 0)
+        persistence = sum(
+            1 for value in flow_values
+            if (dominant_sign > 0 and value >= 0.55)
+            or (dominant_sign < 0 and value <= 0.45)
+        )
         core["taker_persistence"] = 5.0 * persistence / 4.0
 
         oi_change = _number(metrics["oi_change_1h_percent"], "oi_change_1h_percent")
@@ -202,7 +209,8 @@ def score_altcoin_anomaly_v3(
         oi_values = [_number(v, "oi_change_last_4_percent") for v in oi_history]
         core["oi_persistence"] = 5.0 * sum(1 for value in oi_values if value > 0) / 4.0
 
-        core["price_momentum"] = _linear(abs(price_change), 0.0, 4.0, 8.0)
+        price_change_4x15m = _number(metrics["price_change_4x15m_percent"], "price_change_4x15m_percent")
+        core["price_momentum"] = _linear(abs(price_change_4x15m), 0.0, 4.0, 8.0)
         rs_btc = _number(metrics["relative_strength_vs_btc_percent"], "relative_strength_vs_btc_percent")
         rs_eth = _number(metrics["relative_strength_vs_eth_percent"], "relative_strength_vs_eth_percent")
         core["relative_strength"] = _linear((abs(rs_btc) + abs(rs_eth)) / 2.0, 0.0, 3.0, 6.0)
@@ -215,7 +223,7 @@ def score_altcoin_anomaly_v3(
         imbalance = _number(metrics["order_book_imbalance"], "order_book_imbalance")
         if not -1.0 <= imbalance <= 1.0:
             raise ValueError("order_book_imbalance must be between -1 and 1")
-        core["order_book_imbalance"] = 4.0 * abs(imbalance)
+        core["order_book_imbalance"] = 4.0 * min(1.0, abs(imbalance) / 0.5)
         spread = _number(metrics["spread_bps"], "spread_bps")
         if spread < 0:
             raise ValueError("spread_bps cannot be negative")
