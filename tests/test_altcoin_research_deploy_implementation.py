@@ -21,7 +21,7 @@ def test_packager_and_installer_share_the_exact_approved_file_allowlist():
     packaged = set(assignment_values("deploy/package_altcoin_research_release.py", "FILES"))
     installed = assignment_values("deploy/binance_altcoin_research_installer.py", "EXPECTED")
     assert packaged == installed
-    assert len(packaged) == 15
+    assert len(packaged) == 16
     assert all(path.startswith("backend/") and path.endswith(".py") for path in packaged)
 
 
@@ -145,7 +145,7 @@ def test_signed_release_builder_emits_a_verifiable_bounded_exact_bundle(tmp_path
     assert manifest_bytes == (json.dumps(manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=True) + "\n").encode()
     assert manifest["schema"] == "altcoin-research-release-v1"
     assert manifest["workflow_run_id"] == 123
-    assert manifest["file_count"] == 15
+    assert manifest["file_count"] == 16
     subprocess.run(
         [
             "openssl", "pkeyutl", "-verify", "-pubin", "-inkey", str(public),
@@ -156,7 +156,7 @@ def test_signed_release_builder_emits_a_verifiable_bounded_exact_bundle(tmp_path
     )
     with tarfile.open(output / "research.tar.gz", "r:gz") as archive:
         members = archive.getmembers()
-        assert len(members) == 15
+        assert len(members) == 16
         assert all(member.isfile() and not member.issym() and not member.islnk() for member in members)
         assert {member.name for member in members} == {item["path"] for item in manifest["files"]}
 
