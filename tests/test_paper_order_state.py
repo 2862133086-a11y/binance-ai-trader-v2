@@ -3,15 +3,35 @@ import sqlite3
 import threading
 import time
 from datetime import datetime, timezone
+from decimal import Decimal
 
 import pytest
 
-from backend.trading.paper_order_state import PaperOrderStateStore
+from backend.trading.paper_order_state import (
+    PaperOrderStateStore,
+    _decimal_add_exact,
+    _decimal_multiply_exact,
+)
 from backend.trading.paper_trader import PaperTrader
 from backend.risk.unified_portfolio_risk import UnifiedPortfolioRiskManager
 from backend.trading.unified_portfolio_ledger import UnifiedPaperPortfolioLedger
 from backend.trading.unified_pyramid_ledger import UnifiedPortfolioPyramidLedger
 
+
+
+
+def test_funding_decimal_arithmetic_is_exact_beyond_default_context():
+    left = Decimal("123456789012345678901234567890.12345678901234567890")
+    right = Decimal("-123456789012345678901234567890.12345678901234567889")
+    assert _decimal_add_exact(left, right) == Decimal("0.00000000000000000001")
+
+    product = _decimal_multiply_exact(
+        Decimal("12345678901234567890.123456789"),
+        Decimal("98765432109876543210.987654321"),
+    )
+    assert product == Decimal(
+        "1219326311370217952261850327336229233322.374638011112635269"
+    )
 
 
 def _funding_account_state(balance, funding_timestamp_ms, cashflow=0.0):
@@ -2491,6 +2511,66 @@ def test_atomic_funding_settlement_updates_snapshot_event_and_cursor(tmp_path):
     assert replay["account_state"]["account_risk"]["last_equity"] == 999.8
     assert replay["account_state"]["account_risk"]["daily_net_pnl"] == -0.2
     assert store.load_account_snapshot("funding-ledger")["version"] == 2
+
+
+def test_funding_ledger_head_verification_checks_immutable_event_prefixes(tmp_path):
+    store = make_store(tmp_path)
+    store.save_account_snapshot(
+        "funding-head-check",
+        _funding_account_state(1000, 1_800_000_000_000 - 1000),
+        expected_version=0,
+    )
+    result = store.commit_funding_settlement(
+        "funding-head-check",
+        _funding_account_state(999.8, 1_800_000_000_000, -0.2),
+        expected_account_version=1,
+        symbol="BTCUSDT",
+        funding_timestamp_ms=1_800_000_000_000,
+        funding_rate="0.001",
+        mark_price="100",
+        signed_position_quantity="2",
+        expected_cursor_timestamp_ms=None,
+    )
+    verified = store.verify_funding_ledger_head("funding-head-check")
+    assert verified == {
+        "account_key": "funding-head-check",
+        "ledger_version": 1,
+        "cumulative_cashflow": "-0.200",
+        "status": "healthy",
+    }
+
+    with sqlite3.connect(store.database_path) as db:
+        trigger_names = [
+            row[0] for row in db.execute(
+                "SELECT name FROM sqlite_master WHERE type='trigger' "
+                "AND tbl_name='paper_funding_ledger_entries'"
+            )
+        ]
+        for trigger_name in trigger_names:
+            db.execute(f'DROP TRIGGER "{trigger_name}"')
+        db.execute(
+            "UPDATE paper_funding_ledger_entries SET cumulative_cashflow='-0.199' "
+            "WHERE account_key=? AND ledger_version=1",
+            ("funding-head-check",),
+        )
+
+    with pytest.raises(RuntimeError, match="前缀累计金额"):
+        store.verify_funding_ledger_head("funding-head-check")
+
+
+def test_funding_ledger_head_verification_rejects_orphan_events(tmp_path):
+    store = make_store(tmp_path)
+    with sqlite3.connect(store.database_path) as db:
+        db.execute(
+            "INSERT INTO paper_funding_events "
+            "(event_id, account_key, symbol, funding_timestamp_ms, funding_rate, "
+            "mark_price, signed_position_quantity, cashflow, payload_hash, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            ("orphan", "funding-orphan", "BTCUSDT", 1800000000000,
+             "0", "1", "0", "0", "hash", time.time()),
+        )
+    with pytest.raises(RuntimeError, match="head缺失"):
+        store.verify_funding_ledger_head("funding-orphan")
 
 
 def test_funding_settlement_rejects_payload_conflict_and_cursor_gap(tmp_path):

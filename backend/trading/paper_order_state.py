@@ -14,7 +14,7 @@ import sqlite3
 import tempfile
 import time
 import uuid
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, localcontext
 from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import Enum
@@ -22,6 +22,25 @@ from pathlib import Path
 from typing import Any
 
 from backend.security.sqlite_filesystem import assert_local_sqlite_filesystem
+
+
+def _decimal_add_exact(left: Decimal, right: Decimal) -> Decimal:
+    """Add finite Decimals without rounding under the process-wide context."""
+    exponent = min(left.as_tuple().exponent, right.as_tuple().exponent)
+    left_digits = len(left.as_tuple().digits) + left.as_tuple().exponent - exponent
+    right_digits = len(right.as_tuple().digits) + right.as_tuple().exponent - exponent
+    with localcontext() as context:
+        context.prec = max(1, left_digits, right_digits) + 1
+        return left + right
+
+
+def _decimal_multiply_exact(left: Decimal, right: Decimal) -> Decimal:
+    """Multiply finite Decimals without rounding under the process-wide context."""
+    with localcontext() as context:
+        context.prec = max(
+            1, len(left.as_tuple().digits) + len(right.as_tuple().digits)
+        )
+        return left * right
 
 
 class PaperTradingPausedError(RuntimeError):
@@ -1875,7 +1894,9 @@ class PaperOrderStateStore:
         rate = decimal_value(funding_rate, "funding_rate")
         price = decimal_value(mark_price, "mark_price", positive=True)
         quantity = decimal_value(signed_position_quantity, "signed_position_quantity")
-        cashflow = -(rate * price * quantity)
+        cashflow = _decimal_multiply_exact(
+            _decimal_multiply_exact(rate, price), quantity
+        ).copy_negate()
         if not cashflow.is_finite():
             raise ValueError("资金费现金流计算无效")
         event_id = f"paper:{key}:binance:futures:funding:{symbol}:{funding_timestamp_ms}"
@@ -1970,7 +1991,9 @@ class PaperOrderStateStore:
                     ):
                         raise RuntimeError("账户级资金费账本版本损坏，要求对账")
                 next_ledger_version = ledger_version + 1
-                next_cumulative_cashflow = cumulative_cashflow + cashflow
+                next_cumulative_cashflow = _decimal_add_exact(
+                    cumulative_cashflow, cashflow
+                )
                 if not next_cumulative_cashflow.is_finite():
                     raise RuntimeError("账户级累计资金费溢出，要求对账")
 
@@ -2142,6 +2165,100 @@ class PaperOrderStateStore:
                     "cursor_timestamp_ms": funding_timestamp_ms,
                     "ledger_version": next_ledger_version,
                     "cumulative_funding_cashflow": format(next_cumulative_cashflow, "f"),
+                }
+            except Exception:
+                db.rollback()
+                raise
+
+    def verify_funding_ledger_head(self, account_key: str) -> dict[str, Any]:
+        """Verify the account ledger head against every immutable event and prefix."""
+        from decimal import Decimal, InvalidOperation
+
+        key = self._account_key(account_key)
+        with self._connect() as db:
+            db.execute("BEGIN")
+            try:
+                head = db.execute(
+                    "SELECT ledger_version, cumulative_cashflow, status "
+                    "FROM paper_funding_ledger_accounts WHERE account_key=?",
+                    (key,),
+                ).fetchone()
+                event_count = db.execute(
+                    "SELECT COUNT(*) FROM paper_funding_events WHERE account_key=?",
+                    (key,),
+                ).fetchone()[0]
+                entry_count = db.execute(
+                    "SELECT COUNT(*) FROM paper_funding_ledger_entries WHERE account_key=?",
+                    (key,),
+                ).fetchone()[0]
+
+                if head is None:
+                    if event_count or entry_count:
+                        raise RuntimeError(
+                            "资金费事件或账本条目存在但账户账本head缺失，要求对账"
+                        )
+                    db.commit()
+                    return {
+                        "account_key": key,
+                        "ledger_version": 0,
+                        "cumulative_cashflow": "0",
+                        "status": "healthy",
+                    }
+
+                version = head["ledger_version"]
+                if isinstance(version, bool) or not isinstance(version, int) or version < 0:
+                    raise RuntimeError("资金费账本head版本无效，要求对账")
+                if head["status"] != "healthy":
+                    raise RuntimeError("资金费账本已暂停，要求对账")
+                if event_count != version or entry_count != version:
+                    raise RuntimeError("资金费账本head版本与事件/条目数量不一致，要求对账")
+
+                def amount(value, label):
+                    try:
+                        parsed = Decimal(str(value))
+                    except (InvalidOperation, TypeError, ValueError):
+                        raise RuntimeError(f"{label}不是有效十进制金额，要求对账") from None
+                    if not parsed.is_finite():
+                        raise RuntimeError(f"{label}不是有限金额，要求对账")
+                    return parsed
+
+                head_total = amount(head["cumulative_cashflow"], "资金费账本head累计金额")
+                running_total = Decimal("0")
+                rows = db.execute(
+                    """SELECT e.event_id, e.account_key, e.ledger_version,
+                              e.cumulative_cashflow, f.account_key AS event_account_key,
+                              f.cashflow
+                       FROM paper_funding_ledger_entries e
+                       LEFT JOIN paper_funding_events f ON f.event_id=e.event_id
+                       WHERE e.account_key=? ORDER BY e.ledger_version""",
+                    (key,),
+                ).fetchall()
+                seen_event_ids = set()
+                for expected_version, row in enumerate(rows, start=1):
+                    if (
+                        row["ledger_version"] != expected_version
+                        or row["event_account_key"] != key
+                        or row["event_id"] in seen_event_ids
+                    ):
+                        raise RuntimeError("资金费账本事件身份或版本序列不连续，要求对账")
+                    seen_event_ids.add(row["event_id"])
+                    running_total = _decimal_add_exact(
+                        running_total, amount(row["cashflow"], "资金费事件现金流")
+                    )
+                    entry_total = amount(
+                        row["cumulative_cashflow"], "资金费账本前缀累计金额"
+                    )
+                    if entry_total != running_total:
+                        raise RuntimeError("资金费账本前缀累计金额与不可变事件不一致，要求对账")
+
+                if running_total != head_total:
+                    raise RuntimeError("资金费账本head累计金额与事件前缀不一致，要求对账")
+                db.commit()
+                return {
+                    "account_key": key,
+                    "ledger_version": version,
+                    "cumulative_cashflow": format(head_total, "f"),
+                    "status": "healthy",
                 }
             except Exception:
                 db.rollback()
