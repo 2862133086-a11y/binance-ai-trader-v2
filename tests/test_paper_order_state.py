@@ -2,17 +2,36 @@ import json
 import sqlite3
 import threading
 import time
+from decimal import Decimal
 from datetime import datetime, timezone
 
 import pytest
 
-from backend.trading.paper_order_state import PaperOrderStateStore
+from backend.trading.paper_order_state import (
+    PaperOrderStateStore,
+    _decimal_add_exact,
+    _decimal_multiply_exact,
+)
 from backend.trading.paper_trader import PaperTrader
 from backend.risk.unified_portfolio_risk import UnifiedPortfolioRiskManager
 from backend.trading.unified_portfolio_ledger import UnifiedPaperPortfolioLedger
 from backend.trading.unified_pyramid_ledger import UnifiedPortfolioPyramidLedger
 
 
+
+
+def test_funding_decimal_arithmetic_is_exact_beyond_default_context():
+    left = Decimal("123456789012345678901234567890.12345678901234567890")
+    right = Decimal("-123456789012345678901234567890.12345678901234567889")
+    assert _decimal_add_exact(left, right) == Decimal("0.00000000000000000001")
+
+    product = _decimal_multiply_exact(
+        Decimal("12345678901234567890.123456789"),
+        Decimal("98765432109876543210.987654321"),
+    )
+    assert product == Decimal(
+        "1219326311370217952261850327336229233322374638.750190521"
+    )
 
 def _funding_account_state(balance, funding_timestamp_ms, cashflow=0.0):
     funding_day = datetime.fromtimestamp(
