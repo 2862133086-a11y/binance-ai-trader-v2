@@ -2307,6 +2307,279 @@ class PaperOrderStateStore:
                 db.rollback()
                 raise
 
+    def verify_funding_history_anchors(
+        self, account_key: str, account_state: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Verify persisted Paper trade anchors against immutable fills and ledger prefixes."""
+        from decimal import Decimal, InvalidOperation
+
+        key = self._account_key(account_key)
+        if not isinstance(account_state, dict):
+            raise ValueError("资金费历史锚点验证需要账户状态对象")
+        history = account_state.get("history")
+        position = account_state.get("position")
+        if not isinstance(history, list) or (
+            position is not None and not isinstance(position, dict)
+        ):
+            raise ValueError("资金费历史锚点验证收到无效持仓或历史")
+
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                ledger_row = db.execute(
+                    "SELECT status FROM paper_funding_ledger_accounts WHERE account_key=?",
+                    (key,),
+                ).fetchone()
+                if ledger_row is not None and ledger_row["status"] != "healthy":
+                    db.commit()
+                    return {
+                        "account_key": key,
+                        "status": "reconciliation_required",
+                        "reason": "funding_ledger_already_paused",
+                    }
+                try:
+                    head = self._verify_funding_ledger_head_in_transaction(db, key)
+                except RuntimeError:
+                    self._mark_funding_reconciliation_required_in_transaction(db, key)
+                    db.commit()
+                    return {
+                        "account_key": key,
+                        "status": "reconciliation_required",
+                        "reason": "funding_ledger_integrity_failed",
+                    }
+
+                entries = db.execute(
+                    """SELECT e.event_id, e.ledger_version, e.cumulative_cashflow,
+                              f.cashflow, f.funding_timestamp_ms, f.symbol
+                       FROM paper_funding_ledger_entries e
+                       JOIN paper_funding_events f ON f.event_id=e.event_id
+                       WHERE e.account_key=? ORDER BY e.ledger_version""",
+                    (key,),
+                ).fetchall()
+
+                def pause(reason):
+                    self._mark_funding_reconciliation_required_in_transaction(db, key)
+                    db.commit()
+                    return {
+                        "account_key": key,
+                        "status": "reconciliation_required",
+                        "reason": reason,
+                    }
+
+                def parse_amount(value, label):
+                    try:
+                        amount = Decimal(str(value))
+                    except (InvalidOperation, TypeError, ValueError):
+                        raise RuntimeError(f"{label}不是有效十进制金额") from None
+                    if not amount.is_finite():
+                        raise RuntimeError(f"{label}不是有限金额")
+                    return amount
+
+                def verify_prefix(version, cashflow, fill_timestamp, label):
+                    if (
+                        isinstance(version, bool)
+                        or not isinstance(version, int)
+                        or version < 0
+                        or version > head["ledger_version"]
+                        or isinstance(fill_timestamp, bool)
+                        or not isinstance(fill_timestamp, (int, float))
+                        or not math.isfinite(float(fill_timestamp))
+                        or fill_timestamp < 0
+                    ):
+                        return f"{label}_anchor_fields_invalid"
+                    try:
+                        anchor_amount = parse_amount(cashflow, label)
+                    except RuntimeError:
+                        return f"{label}_anchor_amount_invalid"
+                    fill_second = int(fill_timestamp)
+                    same_second = [
+                        row for row in entries
+                        if row["funding_timestamp_ms"] // 1000 == fill_second
+                    ]
+                    if same_second:
+                        return f"{label}_shares_unresolvable_funding_second"
+                    expected = [
+                        row for row in entries
+                        if row["funding_timestamp_ms"] // 1000 < fill_second
+                    ]
+                    actual = [
+                        row for row in entries
+                        if row["ledger_version"] <= version
+                    ]
+                    expected_ids = {row["event_id"] for row in expected}
+                    actual_ids = {row["event_id"] for row in actual}
+                    if version != len(expected) or expected_ids != actual_ids:
+                        return f"{label}_ledger_prefix_does_not_match_fill_time"
+                    expected_total = Decimal("0")
+                    for row in expected:
+                        expected_total = _decimal_add_exact(
+                            expected_total,
+                            parse_amount(row["cashflow"], "资金费事件现金流"),
+                        )
+                    if anchor_amount != expected_total:
+                        return f"{label}_cumulative_cashflow_mismatch"
+                    return None
+
+                def fetch_fill(order_id, symbol, *, event_id=None):
+                    query = """SELECT e.event_id, e.order_id, e.account_key,
+                                      e.fill_quantity, e.fill_price, e.fill_timestamp,
+                                      e.fill_time_basis, o.symbol,
+                                      o.quantity AS order_quantity,
+                                      o.filled_quantity, o.status AS order_status,
+                                      i.intent_type, i.payload_json AS intent_json,
+                                      ev.to_status, ev.created_at AS event_timestamp
+                               FROM paper_fill_evidence e
+                               JOIN paper_orders o ON o.order_id=e.order_id
+                               JOIN paper_order_intents i
+                                 ON i.order_id=o.order_id AND i.account_key=e.account_key
+                               JOIN paper_order_events ev
+                                 ON ev.event_id=e.event_id AND ev.order_id=o.order_id
+                               WHERE e.account_key=? AND e.order_id=? AND o.symbol=?"""
+                    params = [key, order_id, symbol]
+                    if event_id is not None:
+                        query += " AND e.event_id=?"
+                        params.append(event_id)
+                    query += " ORDER BY e.fill_timestamp, e.event_id"
+                    return db.execute(query, params).fetchall()
+
+                def validate_fill(row, expected_intent, *, final_close=False):
+                    if (
+                        row["intent_type"] != expected_intent
+                        or row["order_status"] != "FILLED"
+                        or row["to_status"] != "FILLED"
+                        or row["fill_time_basis"] != "paper_engine_event_time_seconds"
+                        or not math.isclose(
+                            row["fill_timestamp"], row["event_timestamp"],
+                            rel_tol=0, abs_tol=1e-9,
+                        )
+                        or not _number_is_finite(row["fill_timestamp"])
+                        or row["fill_timestamp"] < 0
+                        or not _number_is_finite(row["fill_quantity"])
+                        or row["fill_quantity"] <= 0
+                        or not math.isclose(
+                            row["filled_quantity"], row["order_quantity"],
+                            rel_tol=1e-9, abs_tol=1e-12,
+                        )
+                    ):
+                        return None
+                    if not final_close and not math.isclose(
+                        row["fill_quantity"], row["order_quantity"],
+                        rel_tol=1e-9, abs_tol=1e-12,
+                    ):
+                        return None
+                    try:
+                        intent = _load_strict_json(row["intent_json"])
+                    except (TypeError, ValueError):
+                        return None
+                    if (
+                        not isinstance(intent, dict)
+                        or intent.get("intent_type") != expected_intent
+                        or intent.get("symbol") != row["symbol"]
+                    ):
+                        return None
+                    return intent
+
+                for index, trade in enumerate(history):
+                    if not isinstance(trade, dict):
+                        return pause(f"history_{index}_not_mapping")
+                    open_version = trade.get("funding_ledger_version_at_open")
+                    open_cashflow = trade.get("cumulative_funding_cashflow_at_open")
+                    close_version = trade.get("funding_ledger_version_at_close")
+                    close_cashflow = trade.get("cumulative_funding_cashflow_at_close")
+                    close_event_id = trade.get("close_fill_event_id")
+                    close_time_basis = trade.get("close_fill_time_basis")
+                    entry_order_id = trade.get("entry_order_id")
+                    close_order_id = trade.get("close_order_id")
+                    position_id = trade.get("position_id")
+                    symbol = trade.get("symbol")
+                    if (
+                        open_version is None or open_cashflow is None
+                        or close_version is None or close_cashflow is None
+                        or not isinstance(entry_order_id, str) or not entry_order_id.strip()
+                        or not isinstance(close_order_id, str) or not close_order_id.strip()
+                        or not isinstance(position_id, str) or not position_id.strip()
+                        or not isinstance(symbol, str) or not symbol
+                        or not isinstance(close_event_id, str) or not close_event_id.strip()
+                        or close_time_basis != "paper_engine_event_time_seconds"
+                    ):
+                        return pause(f"history_{index}_missing_verified_anchor_or_fill_identity")
+
+                    open_rows = fetch_fill(entry_order_id, symbol)
+                    if len(open_rows) != 1:
+                        return pause(f"history_{index}_open_fill_evidence_not_unique")
+                    open_intent = validate_fill(open_rows[0], "OPEN")
+                    if open_intent is None:
+                        return pause(f"history_{index}_open_fill_evidence_invalid")
+                    open_time = open_rows[0]["fill_timestamp"]
+                    reason = verify_prefix(
+                        open_version, open_cashflow, open_time, f"history_{index}_open"
+                    )
+                    if reason:
+                        return pause(reason)
+
+                    close_rows = fetch_fill(
+                        close_order_id, symbol, event_id=close_event_id
+                    )
+                    if len(close_rows) != 1:
+                        return pause(f"history_{index}_close_fill_evidence_missing")
+                    close_intent = validate_fill(
+                        close_rows[0], "CLOSE", final_close=True
+                    )
+                    if (
+                        close_intent is None
+                        or close_intent.get("position_identity") != position_id
+                    ):
+                        return pause(f"history_{index}_close_fill_evidence_invalid")
+                    close_time = close_rows[0]["fill_timestamp"]
+                    if close_time < open_time:
+                        return pause(f"history_{index}_close_precedes_open")
+                    reason = verify_prefix(
+                        close_version, close_cashflow, close_time, f"history_{index}_close"
+                    )
+                    if reason:
+                        return pause(reason)
+                    if close_version < open_version:
+                        return pause(f"history_{index}_ledger_version_regressed")
+
+                if position is not None:
+                    open_version = position.get("funding_ledger_version_at_open")
+                    open_cashflow = position.get("cumulative_funding_cashflow_at_open")
+                    entry_order_id = position.get("entry_order_id")
+                    symbol = position.get("symbol")
+                    if (
+                        open_version is None or open_cashflow is None
+                        or not isinstance(entry_order_id, str) or not entry_order_id.strip()
+                        or not isinstance(symbol, str) or not symbol
+                    ):
+                        return pause("open_position_missing_verified_open_anchor")
+                    open_rows = fetch_fill(entry_order_id, symbol)
+                    if len(open_rows) != 1:
+                        return pause("open_position_open_fill_evidence_not_unique")
+                    open_intent = validate_fill(open_rows[0], "OPEN")
+                    if (
+                        open_intent is None
+                        or open_intent.get("side") != position.get("side")
+                    ):
+                        return pause("open_position_open_fill_evidence_invalid")
+                    reason = verify_prefix(
+                        open_version, open_cashflow, open_rows[0]["fill_timestamp"],
+                        "open_position",
+                    )
+                    if reason:
+                        return pause(reason)
+
+                db.commit()
+                return {
+                    "account_key": key,
+                    "status": "healthy",
+                    "ledger_version": head["ledger_version"],
+                    "verified_history_rows": len(history),
+                    "verified_open_position": position is not None,
+                }
+            except Exception:
+                db.rollback()
+                raise
+
     def get_funding_ledger_state(self, account_key: str) -> dict[str, Any] | None:
         """读取账户级资金费账本版本与累计现金流。"""
         key = self._account_key(account_key)
