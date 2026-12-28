@@ -5,6 +5,7 @@ from backend.strategy.altcoin_anomaly_score_v2 import (
     REQUIRED_TIMESTAMP_SOURCES,
     WEIGHTS,
     derive_price_volume_metrics,
+    derive_three_day_quote_volume_ratio,
     score_altcoin_anomaly_v2,
 )
 
@@ -170,3 +171,29 @@ def test_derive_price_volume_metrics_requires_taker_buy_volume():
     result = derive_price_volume_metrics(candles)
     assert result["status"] == "incomplete"
     assert result["missing_metrics"] == ["taker_buy_base_volume"]
+
+
+
+def test_three_day_quote_volume_ratio_uses_same_utc_hour_and_quote_asset_volume():
+    now = 1760000000000
+    candles = []
+    for index in range(876):
+        candles.append({
+            "quote_volume": 100.0,
+            "close_time": now - (875 - index) * 300000,
+        })
+    # Current 1h window = 1200 USDT; three prior matching windows = 600, 900, 1200.
+    for index in range(864, 876):
+        candles[index]["quote_volume"] = 100.0
+    for start, value in ((576, 50.0), (288, 75.0), (0, 100.0)):
+        for index in range(start, start + 12):
+            candles[index]["quote_volume"] = value
+    result = derive_three_day_quote_volume_ratio(candles)
+    assert result["status"] == "success"
+    assert result["current_window_quote_usdt"] == 1200.0
+    assert result["three_day_same_window_average_usdt"] == 900.0
+    assert result["ratio"] == pytest.approx(4 / 3)
+
+
+def test_three_day_quote_volume_ratio_fails_closed_for_missing_history():
+    assert derive_three_day_quote_volume_ratio([])["status"] == "incomplete"
