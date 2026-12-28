@@ -190,7 +190,7 @@ footer { margin-top: 26px; text-align: center; color: #61758e; font-size: 10px; 
 .altcoin-rank-main strong { font-size:11px; }.altcoin-rank-main small,.altcoin-rank-score small { color:#8196b0; font-size:9px; }
 .altcoin-rank-score { text-align:right; }.altcoin-rank-score strong { font:600 12px "DM Mono",monospace; color:#e8f0fa; }
 .altcoin-detail-heading { padding-bottom:12px; border-bottom:1px solid #203149; }
-.altcoin-score-layout { display:grid; grid-template-columns:1.2fr 1fr 1fr; gap:8px; margin:12px 0 17px; }
+.altcoin-score-layout { display:grid; grid-template-columns:1.2fr 1fr 1fr 1fr; gap:8px; margin:12px 0 17px; }
 .altcoin-score-card,.altcoin-signal-card { min-width:0; padding:11px; border:1px solid #293e57; border-radius:10px; background:#132238; }
 .altcoin-score-card > span,.altcoin-signal-card > span { display:block; color:#8da2bb; font-size:9px; }
 .altcoin-score-card > strong { display:block; margin:4px 0 2px; font:600 28px "DM Mono",monospace; color:#83e0c4; }
