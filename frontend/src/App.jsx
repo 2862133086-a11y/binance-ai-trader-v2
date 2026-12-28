@@ -538,7 +538,7 @@ export default function App() {
               <div>
                 <div className="altcoin-kicker">BINANCE PERPETUALS · COIN ONLY · RESEARCH</div>
                 <h3>市场异动雷达</h3>
-                <p>100分制七项模型 · 异动强度、方向与流动性独立评估</p>
+                <p>100分制八项 V2.2 模型 · 异动强度、均线方向与数据质量独立评估</p>
               </div>
               <div className="altcoin-live-state"><span className="live-dot" />公开行情只读</div>
             </div>
@@ -547,8 +547,8 @@ export default function App() {
                 <div className="altcoin-overview">
                   <div className="altcoin-overview-card"><span>本轮扫描</span><strong>{altcoinSnapshot.scanned ?? 0}</strong><small>个合约</small></div>
                   <div className="altcoin-overview-card"><span>候选池</span><strong>{altcoinSnapshot.candidate_count ?? 0}</strong><small>个 COIN 合约</small></div>
-                  <div className="altcoin-overview-card"><span>评分完整</span><strong>{completeAltcoinCount}<i> / {sortedAltcoinResults.length}</i></strong><small>七项数据齐全</small></div>
-                  <div className="altcoin-overview-card"><span>研究预警</span><strong>{altcoinSnapshot.alert_count ?? 0}</strong><small>旧版预警规则</small></div>
+                  <div className="altcoin-overview-card"><span>评分完整</span><strong>{completeAltcoinCount}<i> / {sortedAltcoinResults.length}</i></strong><small>八项评分数据齐全</small></div>
+                  <div className="altcoin-overview-card"><span>研究预警</span><strong>{altcoinSnapshot.alert_count ?? 0}</strong><small>研究预警</small></div>
                 </div>
                 <div className="altcoin-snapshot-meta">
                   <span>最近扫描：{altcoinSnapshot.scanned_at || "—"}</span>
@@ -620,16 +620,17 @@ export default function App() {
                             <small>独立于异动强度评分</small>
                           </div>
                         </div>
-                        <div className="altcoin-subsection-heading"><h5>七项评分拆解</h5><span>各项贡献分 / 权重上限</span></div>
+                        <div className="altcoin-subsection-heading"><h5>V2.2 八项评分拆解</h5><span>各项贡献分 / 权重上限</span></div>
                         <div className="altcoin-components">
                           {[
-                            ["price_volatility", "价格异动与波动率", 20],
-                            ["volume_anomaly", "成交量异动", 20],
-                            ["moving_average_deviation", "均线偏离", 15],
-                            ["open_interest_change", "持仓量变化（OI）", 20],
-                            ["taker_pressure", "主动买卖力量", 10],
-                            ["crowding_funding", "多空拥挤及资金费率", 5],
-                            ["order_book_liquidity_change", "订单簿流动性变化", 10],
+                            ["volume_anomaly", "多窗口成交量异动", 14],
+                            ["price_relative_strength", "价格异动与相对强度", 10],
+                            ["open_interest_change", "合约持仓量变化（OI）", 12],
+                            ["taker_flow", "主动买卖资金流", 13],
+                            ["order_book_depth_spread", "订单簿深度与价差", 10],
+                            ["volatility_breakout", "波动率与区间突破", 12],
+                            ["ma_deviation", "MA20 / MA50 偏离", 10],
+                            ["three_day_quote_volume_expansion", "三日同时间窗 USDT 成交额", 19],
                           ].map(([key, label, weight]) => {
                             const value = selectedAltcoin.anomaly_v2?.score_components?.[key];
                             const valid = typeof value === "number" && Number.isFinite(value);
