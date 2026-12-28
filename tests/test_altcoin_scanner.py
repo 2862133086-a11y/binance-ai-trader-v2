@@ -164,7 +164,7 @@ def test_scan_symbol_fetches_full_utc_day_15m_window_for_quote_volume_and_v2(mon
     assert any(call["interval"] == "5m" and call["limit"] == 877 for call in calls)
     assert any(call["interval"] == "15m" and call["limit"] == 481 for call in calls)
     assert result["research_price_metrics"]["status"] == "success"
-    assert result["three_day_quote_volume"]["status"] == "success"
+    assert result["three_day_quote_volume"]["status"] == "success", result["three_day_quote_volume"]
     assert result["three_day_quote_volume"]["candle_interval"] == "15m"
     assert result["short_executable"] is False
 
