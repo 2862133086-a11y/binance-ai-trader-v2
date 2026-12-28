@@ -307,6 +307,87 @@ def build_public_snapshot(record):
         )
         quote_volume_counts[quote_key] += 1
 
+    # Score diagnostics are aggregate-only and use the full scan result,
+    # never the top-20 public display list. Component values are bounded by
+    # the V2.2 weight table before inclusion.
+    component_weights = {
+        "volume_anomaly": 14.0,
+        "price_relative_strength": 10.0,
+        "open_interest_change": 12.0,
+        "taker_flow": 13.0,
+        "order_book_depth_spread": 10.0,
+        "volatility_breakout": 12.0,
+        "ma_deviation": 10.0,
+        "three_day_quote_volume_expansion": 19.0,
+    }
+    raw_scores = []
+    final_scores = []
+    component_samples = {key: [] for key in component_weights}
+    direction_counts = {"up": 0, "down": 0, "neutral": 0, "unknown": 0}
+    full_scan_alert_count = 0
+    for row in source_results:
+        if not isinstance(row, dict):
+            continue
+        full_scan_alert_count += int(row.get("status") == "success" and row.get("alert") is True)
+        v2 = row.get("anomaly_v2")
+        if not isinstance(v2, dict):
+            continue
+        direction = v2.get("direction")
+        direction_counts[direction if direction in {"up", "down", "neutral"} else "unknown"] += 1
+        if v2.get("status") != "success":
+            continue
+        raw_score = _finite_number(v2.get("raw_score"))
+        final_score = _finite_number(v2.get("final_score"))
+        if raw_score is not None and 0 <= raw_score <= 100:
+            raw_scores.append(float(raw_score))
+        if final_score is not None and 0 <= final_score <= 100:
+            final_scores.append(float(final_score))
+        components = v2.get("score_components")
+        if not isinstance(components, dict):
+            continue
+        for key, maximum in component_weights.items():
+            value = _finite_number(components.get(key))
+            if value is not None and 0 <= value <= maximum:
+                component_samples[key].append(float(value))
+
+    def score_summary(values):
+        ordered = sorted(values)
+        count = len(ordered)
+        if not count:
+            return {"count": 0, "mean": None, "median": None, "min": None, "max": None,
+                    "buckets": {"0_19": 0, "20_39": 0, "40_59": 0, "60_79": 0, "80_100": 0}}
+        middle = count // 2
+        median = ordered[middle] if count % 2 else (ordered[middle - 1] + ordered[middle]) / 2
+        buckets = {"0_19": 0, "20_39": 0, "40_59": 0, "60_79": 0, "80_100": 0}
+        for value in ordered:
+            bucket = "0_19" if value < 20 else "20_39" if value < 40 else (
+                "40_59" if value < 60 else "60_79" if value < 80 else "80_100"
+            )
+            buckets[bucket] += 1
+        return {
+            "count": count,
+            "mean": round(math.fsum(ordered) / count, 2),
+            "median": round(median, 2),
+            "min": round(ordered[0], 2),
+            "max": round(ordered[-1], 2),
+            "buckets": buckets,
+        }
+
+    component_stats = {}
+    for key, maximum in component_weights.items():
+        values = component_samples[key]
+        count = len(values)
+        component_stats[key] = {
+            "weight": maximum,
+            "count": count,
+            "mean": round(math.fsum(values) / count, 2) if count else None,
+            "mean_percent_of_weight": round(math.fsum(values) / count / maximum * 100, 2) if count else None,
+            "min": round(min(values), 2) if count else None,
+            "max": round(max(values), 2) if count else None,
+            "zero_score_count": sum(value <= 0.005 for value in values),
+            "full_score_count": sum(value >= maximum - 0.005 for value in values),
+        }
+
     snapshot = {
         "schema_version": 2,
         "scanned_at": scanned_at,
@@ -332,6 +413,11 @@ def build_public_snapshot(record):
             "overall_grade_counts": grade_counts,
             "data_quality_grade_counts": quality_counts,
             "three_day_quote_volume_status_counts": quote_volume_counts,
+            "raw_score_distribution": score_summary(raw_scores),
+            "final_score_distribution": score_summary(final_scores),
+            "score_component_stats": component_stats,
+            "direction_counts": direction_counts,
+            "full_scan_alert_count": full_scan_alert_count,
         },
         "results": public_results,
         "research_only": True,
