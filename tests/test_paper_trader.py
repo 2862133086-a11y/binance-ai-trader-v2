@@ -1485,6 +1485,7 @@ def test_funding_ledger_anchors_are_attached_to_atomic_open_and_final_close(tmp_
     )
     assert trader.position.funding_ledger_version_at_open == 0
     assert trader.position.cumulative_funding_cashflow_at_open == "0"
+    assert trader.funding_reconciliation_required is False
 
     close = store.register_order_with_intent(
         "anchor-close", "BTCUSDT", "SELL", 0.1,
@@ -1521,6 +1522,130 @@ def test_funding_ledger_anchors_are_attached_to_atomic_open_and_final_close(tmp_
     assert trade["close_fill_time_basis"] == "paper_engine_event_time_seconds"
     canonical = store.load_account_snapshot("funding-anchors")
     assert canonical["state"]["history"] == trader.history
+
+
+def test_funding_history_verifier_detects_late_backfilled_prefix_event(
+    monkeypatch, tmp_path
+):
+    from backend.trading.paper_order_state import PaperOrderStateStore
+
+    fixed_time = 1_800_000_000.5
+    monkeypatch.setattr("backend.trading.paper_order_state.time.time", lambda: fixed_time)
+    store = PaperOrderStateStore(tmp_path / "funding-late-backfill.sqlite3")
+    trader = PaperTrader(
+        initial_balance=200, fee_rate=0, slippage_rate=0,
+        state_store=store, account_key="funding-late-backfill",
+    )
+    store.register_order_with_intent(
+        "backfill-open", "BTCUSDT", "BUY", 0.1,
+        account_key="funding-late-backfill",
+        intent={
+            "intent_type": "OPEN", "symbol": "BTCUSDT", "side": "long",
+            "quantity": 0.1, "stop_loss": 95, "take_profit": None,
+            "is_altcoin": False, "short_approved": False,
+        },
+        created_at=fixed_time,
+    )
+    submitted = store.apply_event(
+        "backfill-open", event_id="backfill-open-submit",
+        status="SUBMITTED", expected_version=0,
+    )
+    trader.open_position(
+        "BTCUSDT", "long", 0.1, 100, 95,
+        paper_order_id="backfill-open",
+        paper_order_version=submitted.version,
+        paper_order_event_id="backfill-open-fill",
+    )
+    assert trader.funding_reconciliation_required is False
+
+    funding_timestamp_ms = 1_799_999_999_000
+    with store._connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute(
+            """INSERT INTO paper_funding_events
+               (event_id, account_key, symbol, funding_timestamp_ms, funding_rate,
+                mark_price, signed_position_quantity, cashflow, payload_hash, created_at)
+               VALUES (?, ?, 'BTCUSDT', ?, '0.001', '100', '1', '0.1', ?, ?)""",
+            ("late-backfill-event", "funding-late-backfill",
+             funding_timestamp_ms, "late-backfill-hash", fixed_time),
+        )
+        db.execute(
+            """INSERT INTO paper_funding_ledger_entries
+               (event_id, account_key, ledger_version, cumulative_cashflow, created_at)
+               VALUES (?, ?, 1, '0.1', ?)""",
+            ("late-backfill-event", "funding-late-backfill", fixed_time),
+        )
+        db.execute(
+            """INSERT INTO paper_funding_ledger_accounts
+               (account_key, ledger_version, cumulative_cashflow, status, updated_at)
+               VALUES (?, 1, '0.1', 'healthy', ?)""",
+            ("funding-late-backfill", fixed_time),
+        )
+        db.execute(
+            """INSERT INTO paper_funding_cursors
+               (account_key, symbol, last_funding_timestamp_ms, status, updated_at)
+               VALUES (?, 'BTCUSDT', ?, 'healthy', ?)""",
+            ("funding-late-backfill", funding_timestamp_ms, fixed_time),
+        )
+        db.commit()
+
+    refreshed = trader.refresh_from_store()
+    assert refreshed["funding_reconciliation_required"] is True
+    assert store.get_funding_ledger_state("funding-late-backfill")["status"] == (
+        "reconciliation_required"
+    )
+
+
+def test_funding_history_prefix_tampering_pauses_paper_account(tmp_path):
+    import json
+    from backend.trading.paper_order_state import PaperOrderStateStore
+
+    store = PaperOrderStateStore(tmp_path / "funding-anchor-tamper.sqlite3")
+    trader = PaperTrader(
+        initial_balance=200, fee_rate=0, slippage_rate=0,
+        state_store=store, account_key="funding-anchor-tamper",
+    )
+    store.register_order_with_intent(
+        "tamper-open", "BTCUSDT", "BUY", 0.1,
+        account_key="funding-anchor-tamper",
+        intent={
+            "intent_type": "OPEN", "symbol": "BTCUSDT", "side": "long",
+            "quantity": 0.1, "stop_loss": 95, "take_profit": None,
+            "is_altcoin": False, "short_approved": False,
+        },
+        created_at=time.time(),
+    )
+    submitted = store.apply_event(
+        "tamper-open", event_id="tamper-open-submit",
+        status="SUBMITTED", expected_version=0,
+    )
+    trader.open_position(
+        "BTCUSDT", "long", 0.1, 100, 95,
+        paper_order_id="tamper-open",
+        paper_order_version=submitted.version,
+        paper_order_event_id="tamper-open-fill",
+    )
+    assert trader.funding_reconciliation_required is False
+
+    with store._connect() as db:
+        snapshot = db.execute(
+            "SELECT payload_json FROM paper_account_snapshots WHERE account_key=?",
+            ("funding-anchor-tamper",),
+        ).fetchone()
+        payload = json.loads(snapshot["payload_json"])
+        payload["position"]["cumulative_funding_cashflow_at_open"] = "0.1"
+        db.execute(
+            "UPDATE paper_account_snapshots SET payload_json=? WHERE account_key=?",
+            (json.dumps(payload, sort_keys=True), "funding-anchor-tamper"),
+        )
+        db.commit()
+
+    refreshed = trader.refresh_from_store()
+    assert refreshed["funding_reconciliation_required"] is True
+    assert trader.funding_reconciliation_required is True
+    assert store.get_funding_ledger_state("funding-anchor-tamper")["status"] == (
+        "reconciliation_required"
+    )
 
 
 def test_funding_ledger_anchors_are_attached_to_atomic_full_close(tmp_path):
@@ -1580,6 +1705,7 @@ def test_funding_ledger_anchors_are_attached_to_atomic_full_close(tmp_path):
     assert canonical["state"]["history"][0]["funding_ledger_version_at_close"] == 0
     assert canonical["state"]["history"][0]["close_fill_event_id"] == "full-anchor-close-fill"
     assert trader.history == canonical["state"]["history"]
+    assert trader.funding_reconciliation_required is False
 
 
 def test_paper_trader_atomic_open_failure_does_not_mutate_account_or_order(tmp_path):
@@ -2332,6 +2458,13 @@ class _PyramidValidationStateStore:
             "account_key": account_key,
             "ledger_version": 0,
             "status": "reconciliation_required",
+        }
+
+    def verify_funding_history_anchors(self, account_key, account_state):
+        return {
+            "account_key": account_key,
+            "status": "reconciliation_required",
+            "reason": "test_state_store_has_no_database",
         }
 
     def commit_account_fill(self, *args, **kwargs):

@@ -141,6 +141,7 @@ class PaperTrader:
     account_risk_manager: AccountRiskManager = field(init=False)
     position: Position | None = field(default=None, init=False)
     history: list = field(default_factory=list, init=False)
+    funding_reconciliation_required: bool = field(default=False, init=False)
 
     def __post_init__(self):
         enforce_paper_only_mode()
@@ -365,6 +366,7 @@ class PaperTrader:
             if position_changed:
                 reconciliation_marker(self.account_key)
                 payload["funding_reconciliation_required"] = True
+                self.funding_reconciliation_required = True
 
         _validate_json_values(payload)
 
@@ -968,11 +970,37 @@ class PaperTrader:
         risk_state = payload.get("account_risk")
         self.account_risk_manager.restore(risk_state)
 
+        funding_reconciliation_required = False
+        if self.state_store is not None:
+            verifier = getattr(
+                self.state_store, "verify_funding_history_anchors", None
+            )
+            if not callable(verifier):
+                raise RuntimeError("Paper state_store缺少资金费历史锚点验证能力")
+            verification = verifier(
+                self.account_key,
+                {
+                    "history": history,
+                    "position": asdict(position) if position is not None else None,
+                },
+            )
+            if (
+                not isinstance(verification, dict)
+                or verification.get("status") not in {
+                    "healthy", "reconciliation_required",
+                }
+            ):
+                raise RuntimeError("Paper资金费历史锚点验证返回无效结果")
+            funding_reconciliation_required = (
+                verification["status"] == "reconciliation_required"
+            )
+
         self.last_stop_loss_timestamp = last_stop_loss_timestamp
         self.balance = balance
         self.bankrupt = bankrupt
         self.history = history
         self.position = position
+        self.funding_reconciliation_required = funding_reconciliation_required
 
     @_synchronized
     def refresh_from_store(self):
@@ -990,6 +1018,7 @@ class PaperTrader:
             "balance": self.balance,
             "position": self.position,
             "bankrupt": self.bankrupt,
+            "funding_reconciliation_required": self.funding_reconciliation_required,
         }
 
     @_synchronized
