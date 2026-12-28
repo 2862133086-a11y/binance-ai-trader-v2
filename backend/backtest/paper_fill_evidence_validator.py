@@ -175,13 +175,22 @@ def _validate_one(row: dict[str, Any]) -> dict[str, Any]:
         raise _EvidenceError("fill_timestamp_invalid")
 
     context = _strict_object(row.get("decision_context_json"))
-    for field in (
+    context_fields = (
         "decision_timestamp", "decision_timestamp_unit", "arrival_mid_price",
         "market_regime", "market_regime_version",
         "orderbook_snapshot_timestamp", "orderbook_snapshot_timestamp_unit",
         "orderbook_snapshot_age_ms", "spread_bps", "bid_depth_usdt",
         "ask_depth_usdt", "decision_context_version",
+    )
+    # CLOSE intents currently do not persist the decision-time market snapshot.
+    # Classify this known structural gap explicitly instead of counting it as a
+    # generic context mismatch or silently treating it as random missingness.
+    if intent_type == "CLOSE" and any(
+        field not in intent_payload or intent_payload.get(field) is None
+        for field in context_fields
     ):
+        raise _EvidenceError("close_context_missing")
+    for field in context_fields:
         if context.get(field) != intent_payload.get(field):
             raise _EvidenceError("decision_context_intent_mismatch")
     context_version = _integer(
@@ -273,7 +282,7 @@ def validate_paper_fill_evidence_rows(rows: list[dict[str, Any]]) -> dict[str, A
     rejected = []
     reasons = Counter()
     seen_event_ids = set()
-    seen_group_timestamps = set()
+    validated = []
     for index, row in enumerate(rows):
         try:
             if not isinstance(row, dict):
@@ -284,14 +293,7 @@ def validate_paper_fill_evidence_rows(rows: list[dict[str, Any]]) -> dict[str, A
                     raise _EvidenceError("duplicate_event_id")
                 seen_event_ids.add(candidate_event_id)
             sample = _validate_one(row)
-            group_timestamp = (
-                sample["symbol"], sample["regime"], sample["side"],
-                sample["timestamp_ms"],
-            )
-            if group_timestamp in seen_group_timestamps:
-                raise _EvidenceError("duplicate_calibration_timestamp")
-            seen_group_timestamps.add(group_timestamp)
-            accepted.append(sample)
+            validated.append((index, sample))
         except _EvidenceError as error:
             event_id = row.get("event_id") if isinstance(row, dict) else None
             rejected.append({
@@ -300,6 +302,35 @@ def validate_paper_fill_evidence_rows(rows: list[dict[str, Any]]) -> dict[str, A
                 "reason": error.reason,
             })
             reasons[error.reason] += 1
+
+    # A millisecond timestamp is not a unique fill identifier: multiple
+    # orders/partial fills can legitimately share it. Since the downstream
+    # calibrator currently requires strictly increasing timestamps and the
+    # evidence schema has no trustworthy sub-ms sequence key, quarantine the
+    # entire conflicting time bucket rather than keeping an arbitrary row.
+    buckets = {}
+    for index, sample in validated:
+        key = (
+            sample["symbol"], sample["regime"], sample["side"],
+            sample["timestamp_ms"],
+        )
+        buckets.setdefault(key, []).append((index, sample))
+    conflicted_indices = set()
+    for bucket in buckets.values():
+        if len(bucket) > 1:
+            for index, sample in bucket:
+                conflicted_indices.add(index)
+                rejected.append({
+                    "row_index": index,
+                    "event_id": sample["event_id"],
+                    "reason": "timestamp_collision_bucket",
+                })
+                reasons["timestamp_collision_bucket"] += 1
+    accepted = [
+        sample for index, sample in validated
+        if index not in conflicted_indices
+    ]
+    rejected.sort(key=lambda item: item["row_index"])
 
     return {
         "validator_schema_version": 1,
