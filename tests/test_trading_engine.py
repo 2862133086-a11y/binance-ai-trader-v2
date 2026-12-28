@@ -1421,3 +1421,45 @@ def test_execute_rechecks_market_events_after_analysis(monkeypatch):
     assert "高影响市场事件风险窗口" in result["reason"]
     assert result["market_event_risk"]["events"][0]["event_id"] == "exchange-halt"
     assert trader.position is None
+
+
+def test_paper_decision_timestamp_is_normalized_when_quote_uses_milliseconds():
+    trader = PaperTrader(fee_rate=0, slippage_rate=0)
+    engine = TradingEngine(paper_trader=trader)
+    analysis = {
+        "status": "success",
+        "symbol": "BTCUSDT",
+        "decision": "LONG",
+        "is_altcoin": False,
+        "short_approved": False,
+        "current_price": 100,
+        "atr": 1,
+        "stop_loss": 93.5,
+        "take_profit": 110,
+    }
+    registered = []
+    entry_timestamp_ms = int(time.time() * 1000)
+
+    def register(**kwargs):
+        registered.append(kwargs)
+        return {
+            "order_id": "timestamp-unit-test",
+            "version": 1,
+            "fill_event_id": "timestamp-unit-test:fill",
+        }
+
+    result = engine.execute(
+        engine._seal_analysis(analysis),
+        entry_price=100.05,
+        entry_timestamp=entry_timestamp_ms,
+        entry_symbol="BTCUSDT",
+        order_book=make_order_book(),
+        order_registered_callback=register,
+    )
+
+    assert result["status"] == "executed"
+    context = registered[0]["decision_context"]
+    assert context["decision_timestamp_unit"] == "s"
+    assert context["decision_timestamp"] == pytest.approx(
+        entry_timestamp_ms / 1000
+    )
