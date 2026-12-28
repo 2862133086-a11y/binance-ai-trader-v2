@@ -77,3 +77,15 @@ The first observation intentionally remains incomplete while the baseline is
 being accumulated. Public snapshots expose only allowlisted score components,
 direction and liquidity metrics; raw funding and account-level context remain
 private.
+
+
+## One-hour direction (MA20 slope)
+
+The dashboard direction is independent of the anomaly score and signed
+one-hour price change. It compares the current MA20 (20 closed five-minute
+candles) with the MA20 calculated from the 20 closed five-minute candles ending
+12 bars earlier. A higher current MA20 is \`up\`; a lower current MA20 is
+\`down\`; an exactly equal value is \`neutral\`. If the 100 closed-candle
+price/volume input is incomplete or invalid, the UI must show direction as
+unavailable rather than infer it from price change. This is a research display
+only and does not trigger orders.
