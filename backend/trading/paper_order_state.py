@@ -3379,6 +3379,10 @@ class PaperOrderStateStore:
         position = current_state.get("position") if isinstance(current_state, dict) else None
         if previous_position is not None or not isinstance(position, dict):
             raise RuntimeError("OPEN成交前后持仓快照不连续，拒绝写入资金费锚点")
+        if "position_id" not in position and "entry_order_id" not in position:
+            # Generic order-state clients may store a lightweight position payload.
+            # Only the full PaperTrader position model can carry a history anchor.
+            return None
         if (
             position.get("entry_order_id") != order_id
             or position.get("symbol") != symbol
