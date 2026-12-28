@@ -1212,10 +1212,12 @@ class PaperTradingService:
             context = decision_context if isinstance(decision_context, dict) else {}
             intent = {
                 "decision_timestamp": context.get("decision_timestamp"),
+                "decision_timestamp_unit": context.get("decision_timestamp_unit"),
                 "arrival_mid_price": context.get("arrival_mid_price"),
                 "market_regime": context.get("market_regime"),
                 "market_regime_version": context.get("market_regime_version"),
                 "orderbook_snapshot_timestamp": context.get("orderbook_snapshot_timestamp"),
+                "orderbook_snapshot_timestamp_unit": context.get("orderbook_snapshot_timestamp_unit"),
                 "orderbook_snapshot_age_ms": context.get("orderbook_snapshot_age_ms"),
                 "spread_bps": context.get("spread_bps"),
                 "bid_depth_usdt": context.get("bid_depth_usdt"),
