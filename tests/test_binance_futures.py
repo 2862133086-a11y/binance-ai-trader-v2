@@ -763,6 +763,67 @@ def test_get_futures_contract_metadata_rejects_unknown_symbol_and_bad_payload():
 
 
 
+
+def test_get_futures_contract_metadata_quarantines_malformed_rows():
+    server_time = 1_800_000_000_000
+    valid_coin = {
+        "symbol": "DOGEUSDT", "status": "TRADING",
+        "contractType": "PERPETUAL", "quoteAsset": "USDT",
+        "underlyingType": "COIN", "baseAsset": "DOGE", "marginAsset": "USDT",
+        "onboardDate": server_time - 10 * 86_400_000,
+        "deliveryDate": 0, "filters": [],
+    }
+    malformed = {
+        "symbol": "ODDUSDT", "status": "TRADING",
+        "contractType": "PERPETUAL", "quoteAsset": "USDT",
+        # 缺失 underlyingType：不得推断为加密资产，也不应使其他有效记录全部失效。
+        "onboardDate": server_time - 10 * 86_400_000,
+        "deliveryDate": 0, "filters": [],
+    }
+    equity = {
+        "symbol": "NVDAUSDT", "status": "TRADING",
+        "contractType": "PERPETUAL", "quoteAsset": "USDT",
+        "underlyingType": "EQUITY", "baseAsset": "NVDA", "marginAsset": "USDT",
+        "onboardDate": server_time - 10 * 86_400_000,
+        "deliveryDate": 0, "filters": [],
+    }
+    with patch(
+        "backend.market_data.binance_futures.urlopen",
+        return_value=FakeResponse({
+            "serverTime": server_time,
+            "symbols": [valid_coin, malformed, equity],
+        }),
+    ):
+        result = get_futures_contract_metadata()
+
+    assert result["status"] == "success"
+    assert result["rejected_count"] == 1
+    by_symbol = {item["symbol"]: item for item in result["data"]}
+    assert set(by_symbol) == {"DOGEUSDT", "NVDAUSDT"}
+    assert by_symbol["DOGEUSDT"]["tradable"] is True
+    assert by_symbol["NVDAUSDT"]["tradable"] is False
+
+
+def test_get_futures_contract_metadata_fails_closed_for_requested_malformed_symbol():
+    server_time = 1_800_000_000_000
+    malformed = {
+        "symbol": "ODDUSDT", "status": "TRADING",
+        "contractType": "PERPETUAL", "quoteAsset": "USDT",
+        "onboardDate": server_time - 10 * 86_400_000,
+        "deliveryDate": 0, "filters": [],
+    }
+    with patch(
+        "backend.market_data.binance_futures.urlopen",
+        return_value=FakeResponse({
+            "serverTime": server_time,
+            "symbols": [malformed],
+        }),
+    ):
+        result = get_futures_contract_metadata("ODDUSDT")
+
+    assert result["status"] == "error"
+    assert result["data"] == []
+
 def test_get_futures_price_preserves_exchange_timestamp_when_valid():
     exchange_time = int(time.time() * 1000) - 500
     response_data = {
