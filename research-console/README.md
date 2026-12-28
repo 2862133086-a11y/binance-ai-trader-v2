@@ -26,16 +26,11 @@ node --test research-console/app.test.js
 
 ## Deployment boundary
 
-This directory has an isolated signed-artifact workflow at
-`.github/workflows/research-console-release.yml`. It packages this directory
-as the artifact root (not `frontend/dist`) and runs the same strict archive,
-manifest, and Ed25519 signing checks used by the static installer.
+Two workflows are intentionally separate:
 
-The workflow's manual release mode uploads a signed artifact only. It does
-not connect to a server or activate a release. Configure the protected
-`research-console-release` GitHub Environment and its
-`CONSOLE_RELEASE_SIGNING_PRIVATE_KEY` secret before using that mode. Do not
-reuse the legacy `vps-console-deploy.yml` workflow or its `vps-deploy` identity
-until the live VPS account, receiver, installer, signing-key pin, and Caddy
-route have been independently reconciled and separately approved. No host
-configuration or trading service is changed by this workflow.
+- `.github/workflows/research-console-release.yml` creates a signed artifact for inspection only. Its `research-console-release` Environment key is not assumed to match the VPS trust anchor.
+- `.github/workflows/vps-research-console-deploy.yml` is the protected production release operation. It is triggered only by the repository owner commenting the exact `/deploy-research-console` command on issue 189, requires successful `trader.yml` CI for the exact main commit, and uses the existing protected `vps-console-deploy` Environment and its signing/SSH secrets.
+
+The deployment workflow stages exactly `index.html`, `app.js`, and `styles.css`, signs them with the existing console deployment key, and sends the bounded bundle through the existing fixed `deploy-console` receiver. It does not add an SSH command, account, sudoers rule, or root bootstrap. If the existing `vps-deploy` receiver/installer and signing trust anchor are not already installed and consistent, the preflight or signature verification fails closed.
+
+A successful release install activates `/var/www/binance-console/current`. **It does not change Caddy.** The page is not publicly reachable at `/console/` until the separate Caddy route updater is installed and explicitly invoked. That host-side updater remains in Draft pending its own review and approval. No Paper API, PaperTrader, scheduler, database, PaperHarbor root page, or trading mode is changed by these workflows.
