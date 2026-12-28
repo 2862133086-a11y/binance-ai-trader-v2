@@ -259,6 +259,75 @@ def test_final_partial_close_fill_uses_remaining_quantity_and_verifies_atomicall
     assert evidence["intent"]["position_identity"] == "position-partial-final-1"
 
 
+def test_final_partial_close_without_intent_rolls_back_atomic_fill(tmp_path):
+    store = make_store(tmp_path)
+    store.register_close_order_with_snapshot(
+        "missing-intent-close-order", "BTCUSDT", "SELL", 1.0,
+        account_key="missing-intent-close-account",
+        intent={
+            "intent_type": "CLOSE", "symbol": "BTCUSDT", "side": "long",
+            "quantity": 1.0, "reason": "manual",
+            "position_identity": "position-missing-intent-1",
+        },
+        account_state={
+            "balance": 200.0,
+            "position": {
+                "position_id": "position-missing-intent-1", "symbol": "BTCUSDT",
+                "side": "long", "close_order_id": "missing-intent-close-order",
+                "quantity": 1.0, "close_order_filled_quantity": 0.0,
+            },
+        },
+        expected_account_version=0,
+        created_at=10,
+    )
+    first = store.commit_account_partial_fill(
+        "missing-intent-close-account",
+        {"balance": 200.4, "position": {
+            "position_id": "position-missing-intent-1", "symbol": "BTCUSDT",
+            "side": "long", "close_order_id": "missing-intent-close-order",
+            "quantity": 0.6, "close_order_filled_quantity": 0.4,
+        }},
+        expected_account_version=1, order_id="missing-intent-close-order",
+        expected_order_version=1, fill_quantity=0.4, fill_price=101.0,
+        event_id="missing-intent-close-fill-a", event_time=11,
+    )
+    assert first["order"].status == "PARTIALLY_FILLED"
+
+    with store._connect() as db:
+        db.execute(
+            "UPDATE paper_order_intents SET payload_json=? WHERE order_id=? AND account_key=?",
+            ('{"intent_type":"OPEN","symbol":"BTCUSDT","side":"long"}',
+             "missing-intent-close-order", "missing-intent-close-account"),
+        )
+
+    with pytest.raises(RuntimeError, match="缺少有效CLOSE intent"):
+        store.commit_account_partial_fill(
+            "missing-intent-close-account", {"balance": 201.0, "position": None},
+            expected_account_version=2, order_id="missing-intent-close-order",
+            expected_order_version=2, fill_quantity=0.6, fill_price=102.0,
+            event_id="missing-intent-close-fill-b", event_time=12,
+        )
+
+    snapshot = store.load_account_snapshot("missing-intent-close-account")
+    assert snapshot["version"] == 2
+    assert snapshot["state"]["position"]["position_id"] == "position-missing-intent-1"
+    assert snapshot["state"]["position"]["quantity"] == pytest.approx(0.6)
+    order = store.get_order_for_account(
+        "missing-intent-close-account", "missing-intent-close-order"
+    )
+    assert order.status == "PARTIALLY_FILLED"
+    assert order.filled_quantity == pytest.approx(0.4)
+    with store._connect() as db:
+        assert db.execute(
+            "SELECT COUNT(*) FROM paper_order_events WHERE event_id=?",
+            ("missing-intent-close-fill-b",),
+        ).fetchone()[0] == 0
+        assert db.execute(
+            "SELECT COUNT(*) FROM paper_fill_evidence WHERE event_id=?",
+            ("missing-intent-close-fill-b",),
+        ).fetchone()[0] == 0
+
+
 def test_final_close_fill_identity_mismatch_rolls_back_atomic_fill(tmp_path):
     store = make_store(tmp_path)
     store.register_close_order_with_snapshot(
