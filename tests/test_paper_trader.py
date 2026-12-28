@@ -1423,6 +1423,19 @@ def test_atomic_open_pauses_funding_ledger_when_funding_event_shares_fill_second
         )
         db.commit()
 
+    seeded_snapshot = store.load_account_snapshot("funding-open-collision")
+    seeded_state = dict(seeded_snapshot["state"])
+    seeded_state["balance"] += 0.1
+    seeded_risk = dict(seeded_state["account_risk"])
+    seeded_risk["last_equity"] += 0.1
+    seeded_risk["daily_net_pnl"] += 0.1
+    seeded_state["account_risk"] = seeded_risk
+    store.save_account_snapshot(
+        "funding-open-collision", seeded_state,
+        expected_version=seeded_snapshot["version"],
+    )
+    trader.refresh_from_store()
+
     store.register_order_with_intent(
         "collision-open", "ETHUSDT", "BUY", 0.1,
         account_key="funding-open-collision",
@@ -1673,7 +1686,7 @@ def test_paper_balance_and_closed_history_include_verified_funding_cashflow(
         signed_position_quantity="0.1",
         expected_cursor_timestamp_ms=None,
     )
-    assert settled["status"] == "settled"
+    assert settled["status"] == "success"
     refreshed = trader.refresh_from_store()
     assert math.isclose(refreshed["balance"], 200.01, abs_tol=1e-9)
     assert refreshed["funding_reconciliation_required"] is False
