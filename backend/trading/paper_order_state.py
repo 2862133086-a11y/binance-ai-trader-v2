@@ -1964,7 +1964,10 @@ class PaperOrderStateStore:
                     (key, symbol, funding_timestamp_ms // 1000),
                 ).fetchone()
                 if same_second_fill is not None:
-                    self._mark_funding_reconciliation_required_in_transaction(db, key)
+                    self._mark_funding_reconciliation_required_in_transaction(
+                        db, key, symbol=symbol,
+                        cursor_timestamp_ms=funding_timestamp_ms,
+                    )
                     db.commit()
                     return {
                         "status": "reconciliation_required",
@@ -3313,7 +3316,9 @@ class PaperOrderStateStore:
             "has_more": has_more,
         }
 
-    def _mark_funding_reconciliation_required_in_transaction(self, db, account_key):
+    def _mark_funding_reconciliation_required_in_transaction(
+        self, db, account_key, *, symbol=None, cursor_timestamp_ms=None,
+    ):
         """Pause the account ledger and all cursors without opening a nested transaction."""
         key = self._account_key(account_key)
         now = time.time()
@@ -3346,6 +3351,26 @@ class PaperOrderStateStore:
             "WHERE account_key=?",
             (now, key),
         )
+        if symbol is not None or cursor_timestamp_ms is not None:
+            if (
+                not isinstance(symbol, str) or not symbol or symbol != symbol.upper()
+                or isinstance(cursor_timestamp_ms, bool)
+                or not isinstance(cursor_timestamp_ms, int)
+                or cursor_timestamp_ms <= 0
+            ):
+                raise RuntimeError("资金费同秒对账游标身份无效")
+            db.execute(
+                """INSERT INTO paper_funding_cursors
+                   (account_key, symbol, last_funding_timestamp_ms, status, updated_at)
+                   VALUES (?, ?, ?, 'reconciliation_required', ?)
+                   ON CONFLICT(account_key, symbol) DO UPDATE SET
+                     last_funding_timestamp_ms=MAX(
+                       paper_funding_cursors.last_funding_timestamp_ms,
+                       excluded.last_funding_timestamp_ms
+                     ),
+                     status='reconciliation_required', updated_at=excluded.updated_at""",
+                (key, symbol, cursor_timestamp_ms, now),
+            )
         return {
             "account_key": key,
             "ledger_version": ledger_version,
@@ -3359,12 +3384,12 @@ class PaperOrderStateStore:
             raise RuntimeError("Paper成交时间无效，无法判定资金费同秒边界")
         second = int(fill_timestamp)
         row = db.execute(
-            "SELECT event_id FROM paper_funding_events "
+            "SELECT event_id, funding_timestamp_ms FROM paper_funding_events "
             "WHERE account_key=? AND symbol=? AND CAST(funding_timestamp_ms / 1000 AS INTEGER)=? "
             "LIMIT 1",
             (self._account_key(account_key), symbol, second),
         ).fetchone()
-        return row is not None
+        return dict(row) if row is not None else None
 
     def _attach_open_funding_anchor_in_transaction(
         self, db, *, account_key, symbol, order_id, event_id,
@@ -3441,10 +3466,14 @@ class PaperOrderStateStore:
             or intent.get("side") != position.get("side")
         ):
             raise RuntimeError("OPEN成交intent与持仓不匹配，拒绝写入资金费锚点")
-        if self._has_funding_event_in_fill_second(
+        collision = self._has_funding_event_in_fill_second(
             db, key, symbol, row["fill_timestamp"]
-        ):
-            self._mark_funding_reconciliation_required_in_transaction(db, key)
+        )
+        if collision is not None:
+            self._mark_funding_reconciliation_required_in_transaction(
+                db, key, symbol=symbol,
+                cursor_timestamp_ms=collision["funding_timestamp_ms"],
+            )
             current_state["funding_reconciliation_required"] = True
             return None
         head = self._verify_funding_ledger_head_in_transaction(db, key)
@@ -3482,10 +3511,14 @@ class PaperOrderStateStore:
         if not opening_amount.is_finite():
             raise RuntimeError("原持仓资金费开仓金额非有限值，要求对账")
 
-        if self._has_funding_event_in_fill_second(
+        collision = self._has_funding_event_in_fill_second(
             db, key, position.get("symbol"), close_evidence.get("fill_timestamp")
-        ):
-            self._mark_funding_reconciliation_required_in_transaction(db, key)
+        )
+        if collision is not None:
+            self._mark_funding_reconciliation_required_in_transaction(
+                db, key, symbol=position.get("symbol"),
+                cursor_timestamp_ms=collision["funding_timestamp_ms"],
+            )
             current_state["funding_reconciliation_required"] = True
             return False
         ledger_row = db.execute(
