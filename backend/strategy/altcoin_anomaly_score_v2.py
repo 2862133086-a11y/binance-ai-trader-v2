@@ -6,39 +6,41 @@ import statistics
 import time
 
 WEIGHTS = {
-    "price_volatility": 20.0,
-    "volume_anomaly": 20.0,
-    "moving_average_deviation": 15.0,
-    "open_interest_change": 20.0,
-    "taker_pressure": 10.0,
-    "crowding_funding": 5.0,
-    "order_book_liquidity_change": 10.0,
+    "volume_anomaly": 14.0,
+    "price_relative_strength": 10.0,
+    "open_interest_change": 12.0,
+    "taker_flow": 13.0,
+    "order_book_depth_spread": 10.0,
+    "volatility_breakout": 12.0,
+    "ma_deviation": 10.0,
+    "three_day_quote_volume_expansion": 19.0,
 }
 REQUIRED_METRICS = (
-    "price_change_percent",
-    "realized_volatility_ratio",
     "volume_ratio",
-    "moving_average_deviation_percent",
+    "volume_change_ratio",
+    "price_change_percent",
+    "relative_strength_percent",
     "open_interest_change_percent",
     "taker_buy_ratio",
-    "funding_rate",
-    "long_short_ratio",
     "order_book_depth_change_percent",
     "spread_change_percent",
+    "realized_volatility_ratio",
+    "range_breakout_percent",
+    "ma20_deviation_percent",
+    "ma50_deviation_percent",
+    "three_day_quote_volume_ratio",
 )
 REQUIRED_TIMESTAMP_SOURCES = (
     "price_volume",
     "open_interest",
-    "funding",
-    "crowding",
     "order_book",
+    "quote_volume_3d",
 )
 MAX_AGE_MS = {
     "price_volume": 10 * 60 * 1000,
     "open_interest": 15 * 60 * 1000,
-    "funding": 24 * 60 * 60 * 1000,
-    "crowding": 15 * 60 * 1000,
     "order_book": 90 * 1000,
+    "quote_volume_3d": 10 * 60 * 1000,
 }
 
 
@@ -221,12 +223,22 @@ def derive_three_day_quote_volume_ratio(klines):
     }
 
 
-def score_altcoin_anomaly_v2(metrics, timestamps_ms=None, now_ms=None):
-    """Return a fresh-data-only 0-100 research score, direction and components.
+def _ma_distance_score(distance):
+    if distance <= 0.5:
+        return 10.0
+    if distance <= 1.0:
+        return 8.0
+    if distance <= 2.0:
+        return 6.0
+    if distance <= 3.0:
+        return 4.0
+    if distance <= 5.0:
+        return 2.0
+    return 0.0
 
-    Percent fields are percentage points (3 means 3%); funding_rate is a
-    decimal rate (0.0001 means 0.01%); taker_buy_ratio is in [0, 1].
-    """
+
+def score_altcoin_anomaly_v2(metrics, timestamps_ms=None, now_ms=None):
+    """Score the confirmed eight-factor V2.2 model; missing data fails closed."""
     if not isinstance(metrics, dict):
         raise ValueError("metrics必须是字典")
 
@@ -238,14 +250,10 @@ def score_altcoin_anomaly_v2(metrics, timestamps_ms=None, now_ms=None):
     components = {key: None for key in WEIGHTS}
     if missing or missing_timestamps:
         return {
-            "status": "incomplete",
-            "anomaly_score": None,
-            "score_components": components,
-            "missing_metrics": missing,
-            "missing_timestamps": missing_timestamps,
-            "direction": "unknown",
-            "short_executable": False,
-            "research_only": True,
+            "status": "incomplete", "model_version": "2.2",
+            "anomaly_score": None, "score_components": components,
+            "missing_metrics": missing, "missing_timestamps": missing_timestamps,
+            "direction": "unknown", "short_executable": False, "research_only": True,
         }
 
     invalid = [key for key in REQUIRED_METRICS if not _finite(metrics[key])]
@@ -257,21 +265,16 @@ def score_altcoin_anomaly_v2(metrics, timestamps_ms=None, now_ms=None):
     ]
     if invalid or invalid_timestamps:
         return {
-            "status": "invalid_data",
-            "anomaly_score": None,
-            "score_components": components,
-            "invalid_metrics": invalid,
-            "invalid_timestamps": invalid_timestamps,
-            "direction": "unknown",
-            "short_executable": False,
-            "research_only": True,
+            "status": "invalid_data", "model_version": "2.2",
+            "anomaly_score": None, "score_components": components,
+            "invalid_metrics": invalid, "invalid_timestamps": invalid_timestamps,
+            "direction": "unknown", "short_executable": False, "research_only": True,
         }
 
     now_ms = int(time.time() * 1000) if now_ms is None else now_ms
     if isinstance(now_ms, bool) or not isinstance(now_ms, int) or now_ms <= 0:
         raise ValueError("now_ms无效")
-    stale = []
-    future = []
+    stale, future = [], []
     for source in REQUIRED_TIMESTAMP_SOURCES:
         observed = timestamps_ms[source]
         if observed > now_ms + 60_000:
@@ -280,73 +283,74 @@ def score_altcoin_anomaly_v2(metrics, timestamps_ms=None, now_ms=None):
             stale.append(source)
     if stale or future:
         return {
-            "status": "stale_data",
-            "anomaly_score": None,
-            "score_components": components,
-            "stale_sources": stale,
-            "future_sources": future,
-            "direction": "unknown",
-            "short_executable": False,
-            "research_only": True,
+            "status": "stale_data", "model_version": "2.2",
+            "anomaly_score": None, "score_components": components,
+            "stale_sources": stale, "future_sources": future,
+            "direction": "unknown", "short_executable": False, "research_only": True,
         }
 
     m = {key: float(metrics[key]) for key in REQUIRED_METRICS}
     if (
-        m["realized_volatility_ratio"] < 0
-        or m["volume_ratio"] < 0
-        or m["taker_buy_ratio"] < 0
-        or m["taker_buy_ratio"] > 1
-        or m["long_short_ratio"] <= 0
+        m["volume_ratio"] < 0 or m["volume_change_ratio"] < 0
+        or m["taker_buy_ratio"] < 0 or m["taker_buy_ratio"] > 1
+        or m["realized_volatility_ratio"] < 0
+        or m["three_day_quote_volume_ratio"] < 0
         or m["order_book_depth_change_percent"] < -100
         or m["spread_change_percent"] < -100
+        or m["ma20_deviation_percent"] < 0 or m["ma50_deviation_percent"] < 0
+        or m["range_breakout_percent"] < 0
     ):
         return {
-            "status": "invalid_data",
-            "anomaly_score": None,
-            "score_components": components,
+            "status": "invalid_data", "model_version": "2.2",
+            "anomaly_score": None, "score_components": components,
             "invalid_metrics": ["metric_out_of_range"],
-            "direction": "unknown",
-            "short_executable": False,
-            "research_only": True,
+            "direction": "unknown", "short_executable": False, "research_only": True,
         }
 
-    # Initial calibration profile; not yet empirically validated.
-    price_part = _clamp_ratio(m["price_change_percent"], 20.0)
-    volatility_part = _clamp_ratio(m["realized_volatility_ratio"] - 1.0, 2.0)
-    volume_part = _clamp_ratio(m["volume_ratio"] - 1.0, 4.0)
-    ma_part = _clamp_ratio(m["moving_average_deviation_percent"], 15.0)
-    oi_part = _clamp_ratio(m["open_interest_change_percent"], 20.0)
-    taker_part = min(1.0, abs(m["taker_buy_ratio"] - 0.5) / 0.25)
-    funding_part = _clamp_ratio(m["funding_rate"], 0.001)
-    crowd_ratio_part = _clamp_ratio(m["long_short_ratio"] - 1.0, 1.5)
-    depth_part = _clamp_ratio(m["order_book_depth_change_percent"], 50.0)
-    spread_part = _clamp_ratio(m["spread_change_percent"], 100.0)
+    # Each sub-factor is independently capped at its documented weight.
+    volume_score = (
+        7.0 * _clamp_ratio(m["volume_ratio"] - 1.0, 4.0)
+        + 7.0 * _clamp_ratio(m["volume_change_ratio"] - 1.0, 4.0)
+    )
+    price_strength_score = (
+        5.0 * _clamp_ratio(m["price_change_percent"], 20.0)
+        + 5.0 * _clamp_ratio(m["relative_strength_percent"], 10.0)
+    )
+    oi_score = 12.0 * _clamp_ratio(m["open_interest_change_percent"], 20.0)
+    taker_score = 13.0 * min(1.0, abs(m["taker_buy_ratio"] - 0.5) / 0.25)
+    book_score = (
+        5.0 * _clamp_ratio(m["order_book_depth_change_percent"], 50.0)
+        + 5.0 * _clamp_ratio(m["spread_change_percent"], 100.0)
+    )
+    volatility_breakout_score = (
+        6.0 * _clamp_ratio(m["realized_volatility_ratio"] - 1.0, 2.0)
+        + 6.0 * _clamp_ratio(m["range_breakout_percent"], 3.0)
+    )
+    ma_score = (
+        _ma_distance_score(m["ma20_deviation_percent"])
+        + _ma_distance_score(m["ma50_deviation_percent"])
+    ) / 2.0
+    quote_ratio = m["three_day_quote_volume_ratio"]
+    quote_score = 0.0 if quote_ratio <= 1.0 else (
+        19.0 if quote_ratio >= 3.0 else 19.0 * (quote_ratio - 1.0) / 2.0
+    )
 
     components = {
-        "price_volatility": round((price_part + volatility_part) * 10.0, 2),
-        "volume_anomaly": round(volume_part * 20.0, 2),
-        "moving_average_deviation": round(ma_part * 15.0, 2),
-        "open_interest_change": round(oi_part * 20.0, 2),
-        "taker_pressure": round(taker_part * 10.0, 2),
-        "crowding_funding": round((funding_part + crowd_ratio_part) * 2.5, 2),
-        "order_book_liquidity_change": round((depth_part + spread_part) * 5.0, 2),
+        "volume_anomaly": round(volume_score, 2),
+        "price_relative_strength": round(price_strength_score, 2),
+        "open_interest_change": round(oi_score, 2),
+        "taker_flow": round(taker_score, 2),
+        "order_book_depth_spread": round(book_score, 2),
+        "volatility_breakout": round(volatility_breakout_score, 2),
+        "ma_deviation": round(ma_score, 2),
+        "three_day_quote_volume_expansion": round(quote_score, 2),
     }
     score = round(math.fsum(components.values()), 2)
-    direction = (
-        "up" if m["price_change_percent"] > 0
-        else "down" if m["price_change_percent"] < 0
-        else "neutral"
-    )
     return {
-        "status": "success",
-        "model_version": 2,
+        "status": "success", "model_version": "2.2",
         "anomaly_score": min(100.0, max(0.0, score)),
-        "score_components": components,
-        "direction": direction,
-        "source_timestamps_ms": {
-            key: timestamps_ms[key] for key in REQUIRED_TIMESTAMP_SOURCES
-        },
-        "short_executable": False,
-        "research_only": True,
-        "threshold_profile": "initial_v1",
+        "score_components": components, "direction": "unknown",
+        "source_timestamps_ms": {key: timestamps_ms[key] for key in REQUIRED_TIMESTAMP_SOURCES},
+        "short_executable": False, "research_only": True,
+        "threshold_profile": "v2.2_initial_calibration",
     }
