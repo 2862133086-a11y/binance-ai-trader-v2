@@ -35,23 +35,17 @@ for path in "$HELPER" "$WRAPPER" "$SUDOERS" "${RECEIVER}.new" "${RECEIVER}.rollb
   [[ ! -e "$path" && ! -L "$path" ]] || { echo "Refusing to overwrite existing path: $path" >&2; exit 1; }
 done
 
-git_blob_sha() {
-  python3 -I -S -c 'import hashlib,pathlib,sys; b=pathlib.Path(sys.argv[1]).read_bytes(); print(hashlib.sha1(b"blob "+str(len(b)).encode()+b"\0"+b).hexdigest())' "$1"
-}
-[[ "$(git_blob_sha "$HELPER_SOURCE")" == "$EXPECTED_HELPER_BLOB" ]] || { echo "Caddy helper does not match the reviewed repository blob." >&2; exit 1; }
-[[ "$(git_blob_sha "$RECEIVER_SOURCE")" == "$EXPECTED_RECEIVER_BLOB" ]] || { echo "Receiver does not match the reviewed repository blob." >&2; exit 1; }
-python3 -I -S -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); compile(p.read_text(encoding="utf-8"),str(p),"exec")' "$HELPER_SOURCE"
-python3 -I -S -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); compile(p.read_text(encoding="utf-8"),str(p),"exec")' "$RECEIVER_SOURCE"
-
-helper_tmp="$(mktemp /run/binance-console-caddy-helper.XXXXXX)"
-receiver_tmp="$(mktemp /run/binance-console-receiver.XXXXXX)"
-wrapper_tmp="$(mktemp /run/binance-console-caddy-wrapper.XXXXXX)"
-sudoers_tmp="$(mktemp /run/binance-console-caddy-sudoers.XXXXXX)"
+stage_dir="$(mktemp -d /run/binance-console-caddy-upgrade.XXXXXX)"
+chmod 0700 "$stage_dir"
+helper_tmp="${stage_dir}/helper.py"
+receiver_tmp="${stage_dir}/receiver.py"
+wrapper_tmp="${stage_dir}/wrapper"
+sudoers_tmp="${stage_dir}/sudoers"
 backup="${RECEIVER}.pre-caddy-route.$(date -u +%Y%m%dT%H%M%SZ).bak"
 installed=0
 cleanup() {
   rc=$?
-  rm -f "$helper_tmp" "$receiver_tmp" "$wrapper_tmp" "$sudoers_tmp" "${RECEIVER}.new" "${RECEIVER}.rollback"
+  rm -f "${RECEIVER}.new" "${RECEIVER}.rollback"
   if [[ $rc -ne 0 && $installed -eq 1 ]]; then
     if [[ -f "$backup" ]]; then
       install -o root -g root -m 0755 "$backup" "${RECEIVER}.rollback"
@@ -60,12 +54,22 @@ cleanup() {
     rm -f "$HELPER" "$WRAPPER" "$SUDOERS"
     echo "CONSOLE_CADDY_UPGRADE_ROLLBACK_ATTEMPTED" >&2
   fi
+  rm -rf -- "$stage_dir"
   exit "$rc"
 }
 trap cleanup EXIT
 
+# Copy once into a root-owned staging directory, then hash and compile those exact bytes.
 install -o root -g root -m 0600 "$HELPER_SOURCE" "$helper_tmp"
 install -o root -g root -m 0600 "$RECEIVER_SOURCE" "$receiver_tmp"
+git_blob_sha() {
+  python3 -I -S -c 'import hashlib,pathlib,sys; b=pathlib.Path(sys.argv[1]).read_bytes(); print(hashlib.sha1(b"blob "+str(len(b)).encode()+b"\0"+b).hexdigest())' "$1"
+}
+[[ "$(git_blob_sha "$helper_tmp")" == "$EXPECTED_HELPER_BLOB" ]] || { echo "Caddy helper does not match the reviewed repository blob." >&2; exit 1; }
+[[ "$(git_blob_sha "$receiver_tmp")" == "$EXPECTED_RECEIVER_BLOB" ]] || { echo "Receiver does not match the reviewed repository blob." >&2; exit 1; }
+python3 -I -S -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); compile(p.read_text(encoding="utf-8"),str(p),"exec")' "$helper_tmp"
+python3 -I -S -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); compile(p.read_text(encoding="utf-8"),str(p),"exec")' "$receiver_tmp"
+
 printf '%s\n' '#!/bin/sh' 'exec /usr/bin/python3 -I -S /usr/local/libexec/binance_console_caddy_route.py' > "$wrapper_tmp"
 printf '%s ALL=(root) NOPASSWD: %s ""\n' "$ACCOUNT" "$WRAPPER" > "$sudoers_tmp"
 chmod 0440 "$sudoers_tmp"
@@ -90,6 +94,6 @@ fi
 [[ "$(stat -c '%U:%G:%a' "$RECEIVER")" == "root:root:755" ]]
 installed=0
 trap - EXIT
-rm -f "$helper_tmp" "$receiver_tmp" "$wrapper_tmp" "$sudoers_tmp"
+rm -rf -- "$stage_dir"
 echo "CONSOLE_CADDY_ROUTE_UPGRADE_INSTALLED"
 echo "No Caddy configuration was changed or reloaded. Run the protected /update-console-caddy-route workflow only after this installation is reviewed."
