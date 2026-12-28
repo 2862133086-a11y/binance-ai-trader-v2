@@ -48,6 +48,11 @@ def test_all_factors_at_their_caps_produce_100_points():
     assert result["status"] == "success"
     assert result["model_version"] == "2.2"
     assert result["anomaly_score"] == 100.0
+    assert result["raw_score"] == 100.0
+    assert result["data_quality_deduction"] == 0
+    assert result["data_quality_grade"] == "A"
+    assert result["overall_grade"] == "S"
+    assert result["ranking_eligible"] is True
     assert sum(result["score_components"].values()) == 100.0
     assert list(result["score_components"].values()) == [14, 10, 12, 13, 10, 12, 10, 19]
     assert result["research_only"] is True
@@ -101,6 +106,9 @@ def test_missing_required_metric_fails_closed_without_zero_filling():
     assert result["status"] == "incomplete"
     assert result["anomaly_score"] is None
     assert result["missing_metrics"] == ["three_day_quote_volume_ratio"]
+    assert result["data_quality_deduction"] == 8
+    assert result["data_quality_grade"] == "D"
+    assert result["ranking_eligible"] is False
 
 
 @pytest.mark.parametrize("value", [True, float("nan"), float("inf"), "1"])
@@ -117,17 +125,12 @@ def test_invalid_metric_fails_closed(value):
 @pytest.mark.parametrize(
     ("key", "value"),
     [
-        ("taker_buy_ratio", 1.1),
-        ("taker_buy_ratio", -0.1),
-        ("realized_volatility_ratio", -1),
         ("order_book_depth_change_percent", -101),
         ("spread_change_percent", -101),
         ("three_day_quote_volume_ratio", -0.1),
-        ("ma20_deviation_percent", -0.1),
-        ("range_breakout_percent", -0.1),
     ],
 )
-def test_out_of_range_metric_fails_closed(key, value):
+def test_invalid_critical_metric_fails_closed(key, value):
     metrics = complete_metrics()
     metrics[key] = value
     result = score_altcoin_anomaly_v2(
@@ -135,7 +138,76 @@ def test_out_of_range_metric_fails_closed(key, value):
     )
     assert result["status"] == "invalid_data"
     assert result["anomaly_score"] is None
+    assert result["ranking_eligible"] is False
 
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("taker_buy_ratio", 1.1),
+        ("taker_buy_ratio", -0.1),
+        ("realized_volatility_ratio", -1),
+        ("ma20_deviation_percent", -0.1),
+        ("range_breakout_percent", -0.1),
+    ],
+)
+def test_invalid_noncritical_metric_is_penalized_without_reweighting(key, value):
+    metrics = complete_metrics()
+    metrics[key] = value
+    result = score_altcoin_anomaly_v2(
+        metrics, timestamps_ms=complete_timestamps(), now_ms=NOW
+    )
+    assert result["status"] == "success"
+    assert result["ranking_eligible"] is True
+    assert result["data_quality_deduction"] == 3
+    assert result["data_quality_grade"] == "B"
+
+
+
+def test_noncritical_missing_factor_keeps_fixed_weights_and_applies_quality_deduction():
+    metrics = complete_metrics()
+    metrics.pop("relative_strength_percent")
+    result = score_altcoin_anomaly_v2(
+        metrics, timestamps_ms=complete_timestamps(), now_ms=NOW
+    )
+    assert result["status"] == "success"
+    assert result["ranking_eligible"] is True
+    assert result["missing_metrics"] == ["relative_strength_percent"]
+    assert result["score_components"]["price_relative_strength"] == 5.0
+    assert result["data_quality_deduction"] == 3
+    assert result["final_score"] == result["raw_score"] - 3
+    assert result["data_quality_grade"] == "B"
+
+
+def test_multiple_noncritical_missing_metrics_downgrade_quality_to_c():
+    metrics = complete_metrics()
+    metrics.pop("relative_strength_percent")
+    metrics.pop("taker_buy_ratio")
+    result = score_altcoin_anomaly_v2(
+        metrics, timestamps_ms=complete_timestamps(), now_ms=NOW
+    )
+    assert result["status"] == "success"
+    assert result["ranking_eligible"] is True
+    assert result["data_quality_deduction"] == 5
+    assert result["data_quality_grade"] == "C"
+
+
+def test_duplicate_quality_flags_are_deducted_once_and_severe_flags_block_ranking():
+    result = score_altcoin_anomaly_v2(
+        complete_metrics(), timestamps_ms=complete_timestamps(),
+        now_ms=NOW, quality_flags=["non_core_delay", "non_core_delay"],
+    )
+    assert result["data_quality_deduction"] == 2
+    assert result["data_quality_grade"] == "B"
+
+    blocked = score_altcoin_anomaly_v2(
+        complete_metrics(), timestamps_ms=complete_timestamps(),
+        now_ms=NOW, quality_flags={"trade_kline_mismatch": 20},
+    )
+    assert blocked["status"] == "invalid_data"
+    assert blocked["ranking_eligible"] is False
+    assert blocked["data_quality_deduction"] == 20
+    assert blocked["data_quality_grade"] == "D"
 
 def test_score_rejects_stale_and_future_source_timestamps():
     timestamps = complete_timestamps()
