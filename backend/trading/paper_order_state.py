@@ -3050,6 +3050,81 @@ class PaperOrderStateStore:
             "has_more": has_more,
         }
 
+    def get_verified_final_close_fill_evidence(
+        self, account_key: str, symbol: str, order_id: str, event_id: str
+    ) -> dict[str, Any]:
+        """Return only a database-backed final CLOSE fill for this account/order.
+
+        The fill must be the event that moved the order to FILLED, the order
+        must be fully filled, and its immutable evidence must use the explicit
+        Paper-engine seconds time basis. This is a verification primitive; it
+        does not itself attach a funding-ledger anchor to trade history.
+        """
+        key = self._account_key(account_key)
+        for name, value in (("symbol", symbol), ("order_id", order_id), ("event_id", event_id)):
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{name}无效")
+        if symbol != symbol.upper():
+            raise ValueError("symbol必须是大写交易对")
+        with self._connect() as db:
+            row = db.execute(
+                """SELECT e.event_id, e.order_id, e.account_key, o.symbol, o.side,
+                          o.quantity AS order_quantity, o.filled_quantity,
+                          o.average_fill_price, o.status AS order_status,
+                          i.intent_type, i.payload_json AS intent_json,
+                          e.fill_quantity, e.fill_price, e.fee, e.fill_timestamp,
+                          e.fill_time_basis, ev.to_status
+                   FROM paper_fill_evidence e
+                   JOIN paper_orders o ON o.order_id=e.order_id
+                   JOIN paper_order_intents i ON i.order_id=o.order_id
+                   JOIN paper_order_events ev
+                     ON ev.event_id=e.event_id AND ev.order_id=o.order_id
+                   WHERE e.event_id=? AND e.order_id=? AND e.account_key=?
+                     AND o.symbol=? AND i.account_key=?""",
+                (event_id, order_id, key, symbol, key),
+            ).fetchone()
+            snapshot = db.execute(
+                "SELECT payload_json FROM paper_account_snapshots WHERE account_key=?",
+                (key,),
+            ).fetchone()
+        if row is None:
+            raise RuntimeError("最终平仓成交证据不存在或账户/交易对/订单归属不匹配，要求对账")
+        item = dict(row)
+        if (
+            item["intent_type"] != "CLOSE"
+            or item["order_status"] != "FILLED"
+            or item["to_status"] != "FILLED"
+            or not math.isclose(
+                item["filled_quantity"], item["order_quantity"],
+                rel_tol=1e-9, abs_tol=1e-12,
+            )
+            or item["fill_time_basis"] != "paper_engine_event_time_seconds"
+        ):
+            raise RuntimeError("成交证据不是可信的最终完整平仓成交，要求对账")
+        try:
+            intent = _load_strict_json(item.pop("intent_json"))
+        except (TypeError, ValueError) as error:
+            raise RuntimeError("最终平仓intent损坏，要求对账") from error
+        if not isinstance(intent, dict) or intent.get("intent_type") != "CLOSE":
+            raise RuntimeError("最终平仓intent格式无效，要求对账")
+        if snapshot is None:
+            raise RuntimeError("最终平仓成交缺少当前账户快照，要求对账")
+        try:
+            current_state = _load_strict_json(snapshot["payload_json"])
+        except (TypeError, ValueError) as error:
+            raise RuntimeError("最终平仓账户快照损坏，要求对账") from error
+        if not isinstance(current_state, dict):
+            raise RuntimeError("最终平仓账户快照格式无效，要求对账")
+        current_position = current_state.get("position")
+        if (
+            isinstance(current_position, dict)
+            and current_position.get("position_id") == intent.get("position_identity")
+        ):
+            raise RuntimeError("平仓订单已成交但对应持仓仍存在，不是最终平仓，要求对账")
+        item["intent"] = intent
+        item["fill_time_basis"] = "paper_engine_event_time_seconds"
+        return item
+
     def list_events(self, order_id: str) -> list[dict]:
         with self._connect() as db:
             rows = db.execute(

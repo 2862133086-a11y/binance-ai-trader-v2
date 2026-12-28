@@ -156,6 +156,134 @@ def register_account_open_order(
         lease_owner_id=lease_owner_id,
     )
 
+def test_verified_final_close_fill_evidence_is_account_scoped_and_complete(tmp_path):
+    store = make_store(tmp_path)
+    store.register_close_order_with_snapshot(
+        "verified-close-order", "BTCUSDT", "SELL", 1.0,
+        account_key="verified-close-account",
+        intent={
+            "intent_type": "CLOSE", "symbol": "BTCUSDT", "side": "long",
+            "quantity": 1.0, "reason": "take_profit",
+            "position_identity": "position-verified-1",
+        },
+        account_state={
+            "balance": 200.0,
+            "position": {
+                "position_id": "position-verified-1", "symbol": "BTCUSDT",
+                "side": "long", "close_order_id": "verified-close-order",
+                "quantity": 1.0,
+            },
+        },
+        expected_account_version=0,
+        created_at=10,
+    )
+    store.commit_account_fill(
+        "verified-close-account",
+        {"balance": 201.0, "position": None},
+        expected_account_version=1,
+        order_id="verified-close-order",
+        expected_order_version=1,
+        filled_quantity=1.0,
+        average_fill_price=101.0,
+        event_id="verified-final-close-fill",
+        event_time=12,
+    )
+
+    evidence = store.get_verified_final_close_fill_evidence(
+        "verified-close-account", "BTCUSDT",
+        "verified-close-order", "verified-final-close-fill",
+    )
+    assert evidence["event_id"] == "verified-final-close-fill"
+    assert evidence["intent"]["position_identity"] == "position-verified-1"
+    assert evidence["fill_time_basis"] == "paper_engine_event_time_seconds"
+    assert evidence["fill_quantity"] == pytest.approx(1.0)
+    assert evidence["order_status"] == "FILLED"
+
+    with pytest.raises(RuntimeError, match="归属不匹配"):
+        store.get_verified_final_close_fill_evidence(
+            "another-account", "BTCUSDT",
+            "verified-close-order", "verified-final-close-fill",
+        )
+    with pytest.raises(RuntimeError, match="归属不匹配"):
+        store.get_verified_final_close_fill_evidence(
+            "verified-close-account", "ETHUSDT",
+            "verified-close-order", "verified-final-close-fill",
+        )
+
+
+def test_verified_final_close_fill_rejects_filled_order_with_remaining_position(tmp_path):
+    store = make_store(tmp_path)
+    store.register_close_order_with_snapshot(
+        "reduce-close-order", "BTCUSDT", "SELL", 0.5,
+        account_key="reduce-close-account",
+        intent={
+            "intent_type": "CLOSE", "symbol": "BTCUSDT", "side": "long",
+            "quantity": 0.5, "reason": "risk_reduce",
+            "position_identity": "position-still-open",
+        },
+        account_state={
+            "balance": 200.0,
+            "position": {
+                "position_id": "position-still-open", "symbol": "BTCUSDT",
+                "side": "long", "close_order_id": "reduce-close-order",
+                "quantity": 1.0,
+            },
+        },
+        expected_account_version=0,
+        created_at=10,
+    )
+    store.commit_account_fill(
+        "reduce-close-account",
+        {"balance": 200.5, "position": {
+            "position_id": "position-still-open", "symbol": "BTCUSDT",
+            "side": "long", "quantity": 0.5,
+        }},
+        expected_account_version=1, order_id="reduce-close-order",
+        expected_order_version=1, filled_quantity=0.5,
+        average_fill_price=101.0, event_id="reduce-close-final-order-fill",
+        event_time=12,
+    )
+    with pytest.raises(RuntimeError, match="不是最终平仓"):
+        store.get_verified_final_close_fill_evidence(
+            "reduce-close-account", "BTCUSDT",
+            "reduce-close-order", "reduce-close-final-order-fill",
+        )
+
+
+def test_verified_final_close_fill_rejects_partial_fill_event(tmp_path):
+    store = make_store(tmp_path)
+    store.register_close_order_with_snapshot(
+        "partial-close-order", "ETHUSDT", "SELL", 1.0,
+        account_key="partial-close-account",
+        intent={
+            "intent_type": "CLOSE", "symbol": "ETHUSDT", "side": "long",
+            "quantity": 1.0, "reason": "manual",
+            "position_identity": "position-partial-1",
+        },
+        account_state={
+            "balance": 200.0,
+            "position": {
+                "position_id": "position-partial-1", "symbol": "ETHUSDT",
+                "side": "long", "close_order_id": "partial-close-order",
+                "quantity": 1.0,
+            },
+        },
+        expected_account_version=0,
+        created_at=10,
+    )
+    store.commit_account_partial_fill(
+        "partial-close-account", {"balance": 200.5, "position": {"quantity": 0.5}},
+        expected_account_version=1, order_id="partial-close-order",
+        expected_order_version=1, fill_quantity=0.5, fill_price=100.0,
+        event_id="partial-close-fill", event_time=12,
+    )
+    with pytest.raises(RuntimeError, match="最终完整平仓成交"):
+        store.get_verified_final_close_fill_evidence(
+            "partial-close-account", "ETHUSDT",
+            "partial-close-order", "partial-close-fill",
+        )
+
+
 def test_order_lifecycle_partial_fill_cancel_and_late_fill(tmp_path):
     store = make_store(tmp_path)
     order = store.register_order("o-1", "BTCUSDT", "BUY", 2, created_at=10)
