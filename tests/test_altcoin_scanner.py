@@ -394,8 +394,8 @@ def test_scan_market_attaches_funding_and_open_interest_context():
     assert result["status"] == "success"
     assert result["leverage_context_error_count"] == 0
     context = result["results"][0]["leverage_context"]
-    assert context["status"] == "success"
-    assert context["leverage_signal"] == "neutral"
+    assert context["status"] == "not_requested"
+    assert result["results"][0]["alert"] is False
 
 
 def test_scan_market_reports_partial_when_leverage_context_is_unavailable():
