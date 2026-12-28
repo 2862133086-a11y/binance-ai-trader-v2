@@ -2569,6 +2569,12 @@ class PaperOrderStateStore:
                     _load_strict_json(account["payload_json"])
                     if account is not None else {"position": None}
                 )
+                if (
+                    current_state.get("position") is None
+                    and previous_state.get("position") is not None
+                    and decoded_intent.get("intent_type") != "CLOSE"
+                ):
+                    raise RuntimeError("持仓被清空但缺少有效CLOSE intent，拒绝提交最终平仓")
                 if decoded_intent.get("intent_type") == "OPEN":
                     self._attach_open_funding_anchor_in_transaction(
                         db, account_key=key, symbol=old.symbol,
