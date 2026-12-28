@@ -8,7 +8,9 @@ from __future__ import annotations
 import math
 from typing import Any
 
-MARKET_IMPACT_NOTIONAL_USDT = 1000.0\n\nCORE_WEIGHTS = {
+MARKET_IMPACT_NOTIONAL_USDT = 1000.0
+
+CORE_WEIGHTS = {
     "volume_same_utc_slot": 15.0,
     "volume_vs_recent_median": 10.0,
     "taker_buy_imbalance": 10.0,
@@ -283,7 +285,8 @@ def score_altcoin_anomaly_v3(
         "auxiliary_score": auxiliary_score,
         "auxiliary_max_score": 20.0,
         "total_score": total_score,
-        "total_max_score": 120.0,\n        "market_impact_notional_usdt": MARKET_IMPACT_NOTIONAL_USDT,
+        "total_max_score": 120.0,
+        "market_impact_notional_usdt": MARKET_IMPACT_NOTIONAL_USDT,
         "grade": _grade(total_score) if total_score is not None else None,
         "core_admission": (
             "priority" if core_score is not None and core_score >= 75
