@@ -163,6 +163,68 @@ class DispatcherTests(unittest.TestCase):
             with self.subTest(command=command), self.assertRaises(ValueError):
                 dispatch(command)
 
+
+    def test_console_release_status_reports_only_fixed_release_metadata(self):
+        from scripts.vps_admin_dispatcher import console_release_status
+        release_id = "a" * 40 + "-12345"
+        root = "/var/www/binance-console"
+        release = root + "/releases/" + release_id
+        entries = {
+            root: (stat.S_IFDIR | 0o750, 0, 988),
+            root + "/releases": (stat.S_IFDIR | 0o750, 0, 988),
+            root + "/current": (stat.S_IFLNK | 0o777, 0, 988),
+            release: (stat.S_IFDIR | 0o750, 0, 988),
+            release + "/index.html": (stat.S_IFREG | 0o640, 0, 988),
+            release + "/app.js": (stat.S_IFREG | 0o640, 0, 988),
+            release + "/styles.css": (stat.S_IFREG | 0o640, 0, 988),
+            "/var/lib/binance-console/install.lock": None,
+        }
+        def fake_lstat(path):
+            item = entries.get(path, None)
+            if item is None:
+                raise FileNotFoundError(path)
+            mode, uid, gid = item
+            return SimpleNamespace(st_mode=mode, st_uid=uid, st_gid=gid)
+        with patch("scripts.vps_admin_dispatcher.os.lstat", side_effect=fake_lstat), patch(
+            "scripts.vps_admin_dispatcher.os.readlink", return_value="releases/" + release_id
+        ):
+            result = json.loads(console_release_status())
+        self.assertEqual(result["active_release_target"], "releases/" + release_id)
+        self.assertTrue(result["active_release"]["matches_expected_kind"])
+        self.assertEqual([x["path"].rsplit("/", 1)[-1] for x in result["static_files"]],
+                         ["index.html", "app.js", "styles.css"])
+        self.assertTrue(all(x["matches_expected_kind"] for x in result["static_files"]))
+        self.assertFalse(result["deploy_lock"]["exists"])
+
+    def test_console_release_status_rejects_unexpected_current_target(self):
+        from scripts.vps_admin_dispatcher import console_release_status
+        root = "/var/www/binance-console"
+        entries = {
+            root: (stat.S_IFDIR | 0o750, 0, 988),
+            root + "/releases": (stat.S_IFDIR | 0o750, 0, 988),
+            root + "/current": (stat.S_IFLNK | 0o777, 0, 988),
+            "/var/lib/binance-console/install.lock": None,
+        }
+        def fake_lstat(path):
+            item = entries.get(path)
+            if item is None:
+                raise FileNotFoundError(path)
+            mode, uid, gid = item
+            return SimpleNamespace(st_mode=mode, st_uid=uid, st_gid=gid)
+        with patch("scripts.vps_admin_dispatcher.os.lstat", side_effect=fake_lstat), patch(
+            "scripts.vps_admin_dispatcher.os.readlink", return_value="../../etc"
+        ):
+            result = json.loads(console_release_status())
+        self.assertEqual(result["active_release_error"], "target-not-allowlisted")
+        self.assertEqual(result["static_files"], [])
+
+    def test_exact_console_release_status_operation(self):
+        payload = json.dumps({"operation": "console-release-status"})
+        with patch("scripts.vps_admin_dispatcher.console_release_status", return_value=payload):
+            operation, output = dispatch("console-release-status")
+        self.assertEqual(operation, "console-release-status")
+        self.assertEqual(json.loads(output)["operation"], "console-release-status")
+
     def test_truncates_large_output(self):
         result = _limit_output("x" * 9000)
         self.assertLessEqual(len(result), 8020)
