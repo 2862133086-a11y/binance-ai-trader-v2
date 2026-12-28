@@ -121,10 +121,13 @@ def _build_open_v2_notional_evidence(
         f"{decision_context['market_regime_version'].strip()}"
     ) > 80:
         raise ValueError("OPEN v2校准分组键过长")
+    context_version = decision_context.get("decision_context_version")
     if (
         decision_context.get("decision_timestamp_unit") != "s"
         or decision_context.get("orderbook_snapshot_timestamp_unit") != "ms"
-        or decision_context.get("decision_context_version") != 1
+        or isinstance(context_version, bool)
+        or not isinstance(context_version, int)
+        or context_version != 1
     ):
         raise ValueError("OPEN v2决策上下文版本或时间单位无效")
 
@@ -184,6 +187,9 @@ def _build_open_v2_notional_evidence(
         or metadata.get("contractType") != "PERPETUAL"
         or metadata.get("quoteAsset") != "USDT"
         or not symbol.endswith("USDT")
+        or isinstance(metadata.get("verified_at_ms"), bool)
+        or not isinstance(metadata.get("verified_at_ms"), int)
+        or metadata.get("verified_at_ms") <= 0
     ):
         raise ValueError("Binance合约元数据不符合当前证据schema的USDT永续要求")
 
