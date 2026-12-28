@@ -79,8 +79,9 @@ def _matching_brace(text: str, opening: int) -> int:
 def _site_bounds(text: str) -> tuple[int, int, int]:
     pattern = re.compile(r"(?m)^[ \t]*" + re.escape(DOMAIN) + r"[ \t]*\{[ \t]*$")
     matches = list(pattern.finditer(text))
-    if len(matches) != 1:
-        raise RouteUpdateError("expected exactly one PaperHarbor site block")
+    mentions = [line for line in text.splitlines() if DOMAIN in line]
+    if len(matches) != 1 or len(mentions) != 1:
+        raise RouteUpdateError("expected exactly one unambiguous PaperHarbor site address")
     opening = text.find("{", matches[0].start(), matches[0].end())
     closing = _matching_brace(text, opening)
     return matches[0].start(), opening, closing
@@ -148,13 +149,15 @@ def render_config(original: str) -> str:
     site = original[opening + 1:closing]
     region = _route_region(site)
     lines = _line_bounds(site, 0, len(site))
+    default_hits = [i for i, (_, _, line) in enumerate(lines) if re.match(r"^[ \\t]*handle[ \\t]*\\{[ \\t]*$", line)]
+    if len(default_hits) != 1:
+        raise RouteUpdateError("expected exactly one default site handler")
+    default_start = lines[default_hits[0]][0]
     if region is None:
-        default_hits = [i for i, (_, _, line) in enumerate(lines) if re.match(r"^[ \\t]*handle[ \\t]*\\{[ \\t]*$", line)]
-        if len(default_hits) != 1:
-            raise RouteUpdateError("expected exactly one default handler for route insertion")
-        insert_at = lines[default_hits[0]][0]
-        new_site = site[:insert_at] + ROUTE + site[insert_at:]
+        new_site = site[:default_start] + ROUTE + site[default_start:]
     else:
+        if region[0] >= default_start or region[1] > default_start:
+            raise RouteUpdateError("console route must remain before the default SPA handler")
         new_site = site[:region[0]] + ROUTE + site[region[1]:]
     return original[:opening + 1] + new_site + original[closing:]
 
