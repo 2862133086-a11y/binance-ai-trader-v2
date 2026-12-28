@@ -37,6 +37,7 @@ def test_classifies_bullish_and_bearish_trends():
     assert bullish["regimes"][-1]["trend"] == "bullish"
     assert bearish["regimes"][-1]["trend"] == "bearish"
     assert bullish["lookahead_safe"] is True
+    assert bullish["classifier_version"] == "market_regime_v1"
 
 
 def test_classifies_sideways_market():
