@@ -287,11 +287,11 @@ def test_derive_price_volume_metrics_keeps_core_data_when_taker_buy_volume_missi
 
 def test_three_day_quote_volume_ratio_uses_same_utc_hour_and_quote_asset_volume():
     candles = [
-        {"quote_volume": 100.0, "close_time": NOW - (875 - index) * 300000}
-        for index in range(876)
+        {"quote_volume": 100.0, "close_time": NOW - (291 - index) * 900000}
+        for index in range(292)
     ]
-    for start, value in ((0, 50.0), (288, 75.0), (576, 100.0)):
-        for index in range(start, start + 12):
+    for start, value in ((0, 50.0), (96, 75.0), (192, 100.0)):
+        for index in range(start, start + 4):
             candles[index]["quote_volume"] = value
     result = derive_three_day_quote_volume_ratio(candles)
     assert result["status"] == "success"
@@ -303,8 +303,8 @@ def test_three_day_quote_volume_ratio_uses_same_utc_hour_and_quote_asset_volume(
 def test_three_day_quote_volume_ratio_rejects_gaps_and_missing_history():
     assert derive_three_day_quote_volume_ratio([])["status"] == "incomplete"
     candles = [
-        {"quote_volume": 100.0, "close_time": NOW - (875 - index) * 300000}
-        for index in range(876)
+        {"quote_volume": 100.0, "close_time": NOW - (291 - index) * 900000}
+        for index in range(292)
     ]
-    candles[100]["close_time"] += 300000
+    candles[100]["close_time"] += 900000
     assert derive_three_day_quote_volume_ratio(candles)["status"] == "invalid_data"
