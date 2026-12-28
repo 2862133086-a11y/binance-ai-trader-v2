@@ -1944,11 +1944,10 @@ class PaperOrderStateStore:
 
                 same_second_fill = db.execute(
                     """SELECT e.event_id FROM paper_fill_evidence e
-                       JOIN paper_orders o ON o.order_id=e.order_id
-                       WHERE e.account_key=? AND o.symbol=?
+                       WHERE e.account_key=?
                          AND CAST(e.fill_timestamp AS INTEGER)=?
                        LIMIT 1""",
-                    (key, symbol, funding_timestamp_ms // 1000),
+                    (key, funding_timestamp_ms // 1000),
                 ).fetchone()
                 if same_second_fill is not None:
                     self._mark_funding_reconciliation_required_in_transaction(
@@ -3393,17 +3392,17 @@ class PaperOrderStateStore:
             "status": "reconciliation_required",
         }
 
-    def _has_funding_event_in_fill_second(self, db, account_key, symbol, fill_timestamp):
+    def _has_funding_event_in_fill_second(self, db, account_key, fill_timestamp):
         if isinstance(fill_timestamp, bool) or not isinstance(fill_timestamp, (int, float)):
             raise RuntimeError("Paper成交时间无效，无法判定资金费同秒边界")
         if not math.isfinite(float(fill_timestamp)) or fill_timestamp < 0:
             raise RuntimeError("Paper成交时间无效，无法判定资金费同秒边界")
         second = int(fill_timestamp)
         row = db.execute(
-            "SELECT event_id, funding_timestamp_ms FROM paper_funding_events "
-            "WHERE account_key=? AND symbol=? AND CAST(funding_timestamp_ms / 1000 AS INTEGER)=? "
+            "SELECT event_id, symbol, funding_timestamp_ms FROM paper_funding_events "
+            "WHERE account_key=? AND CAST(funding_timestamp_ms / 1000 AS INTEGER)=? "
             "LIMIT 1",
-            (self._account_key(account_key), symbol, second),
+            (self._account_key(account_key), second),
         ).fetchone()
         return dict(row) if row is not None else None
 
@@ -3485,11 +3484,11 @@ class PaperOrderStateStore:
         ):
             raise RuntimeError("OPEN成交intent与持仓不匹配，拒绝写入资金费锚点")
         collision = self._has_funding_event_in_fill_second(
-            db, key, symbol, row["fill_timestamp"]
+            db, key, row["fill_timestamp"]
         )
         if collision is not None:
             self._mark_funding_reconciliation_required_in_transaction(
-                db, key, symbol=symbol,
+                db, key, symbol=collision["symbol"],
                 cursor_timestamp_ms=collision["funding_timestamp_ms"],
             )
             current_state["funding_reconciliation_required"] = True
@@ -3539,11 +3538,11 @@ class PaperOrderStateStore:
             raise RuntimeError("原持仓资金费开仓金额非有限值，要求对账")
 
         collision = self._has_funding_event_in_fill_second(
-            db, key, position.get("symbol"), close_evidence.get("fill_timestamp")
+            db, key, close_evidence.get("fill_timestamp")
         )
         if collision is not None:
             self._mark_funding_reconciliation_required_in_transaction(
-                db, key, symbol=position.get("symbol"),
+                db, key, symbol=collision["symbol"],
                 cursor_timestamp_ms=collision["funding_timestamp_ms"],
             )
             current_state["funding_reconciliation_required"] = True
