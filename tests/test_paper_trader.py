@@ -2334,6 +2334,13 @@ class _PyramidValidationStateStore:
             "status": "reconciliation_required",
         }
 
+    def verify_funding_history_anchors(self, account_key, account_state):
+        return {
+            "account_key": account_key,
+            "status": "reconciliation_required",
+            "reason": "test_state_store_has_no_database",
+        }
+
     def commit_account_fill(self, *args, **kwargs):
         raise AssertionError("validation must reject before any fill commit")
 
