@@ -68,7 +68,7 @@ jobs:
           public_key_file="$RUNNER_TEMP/research-console-signing-public.pem"
           bundle_file="$RUNNER_TEMP/research-console-release.tar"
           trap 'rm -f "$key_file" "$public_key_file" "$bundle_file"' EXIT
-          printf '%s\\n' "$CONSOLE_RELEASE_SIGNING_PRIVATE_KEY" > "$key_file"
+          printf '%s\n' "$CONSOLE_RELEASE_SIGNING_PRIVATE_KEY" > "$key_file"
           chmod 600 "$key_file"
           unset CONSOLE_RELEASE_SIGNING_PRIVATE_KEY
           openssl pkey -in "$key_file" -pubout -out "$public_key_file"
@@ -101,10 +101,10 @@ jobs:
           probe_output="$RUNNER_TEMP/research-console-command-probe.log"
           trap 'rm -rf "$ssh_dir"; rm -f "$bundle_file" "$probe_output"' EXIT
           install -m 700 -d "$ssh_dir"
-          printf '%s\\n' "$VPS_CONSOLE_SSH_KEY" > "$ssh_dir/id_ed25519"
-          printf '%s\\n' "$VPS_CONSOLE_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          printf '%s\n' "$VPS_CONSOLE_SSH_KEY" > "$ssh_dir/id_ed25519"
+          printf '%s\n' "$VPS_CONSOLE_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
           chmod 600 "$ssh_dir/id_ed25519" "$ssh_dir/known_hosts"
-          unset VPS_CONSOLE_SSH_KEY
+          unset VPS_CONSOLE_SSH_KEY VPS_CONSOLE_KNOWN_HOSTS
           ssh_args=(
             -T -i "$ssh_dir/id_ed25519"
             -o BatchMode=yes
@@ -127,7 +127,7 @@ jobs:
             exit 1
           }
           deploy_output="$(ssh "${ssh_args[@]}" "$VPS_CONSOLE_USER@$VPS_CONSOLE_HOST" deploy-console < "$bundle_file")"
-          printf '%s\\n' "$deploy_output"
+          printf '%s\n' "$deploy_output"
           grep -Eq '^BINANCE_CONSOLE_INSTALL_SUCCESS release=[0-9a-f]{40}-[0-9]+$' <<< "$deploy_output"
           echo "RESEARCH_CONSOLE_RELEASE_INSTALLED"
           echo "Caddy /console/ routing was not changed by this workflow; public URL activation is a separate protected operation."
