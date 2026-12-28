@@ -118,3 +118,20 @@ def test_altcoin_research_allowlist_contains_only_regular_python_source_files():
         assert path.suffix == ".py"
         assert not path.is_symlink(), f"Symlink is not allowed: {relative_path}"
         assert path.stat().st_size <= 512 * 1024, f"Source file exceeds size limit: {relative_path}"
+
+
+def test_signed_release_and_installer_allowlists_match_runtime_import_closure():
+    import ast
+
+    expected = set(ALLOWED_SOURCE_FILES)
+    packager = ast.parse((ROOT / "deploy/package_altcoin_research_release.py").read_text(encoding="utf-8"))
+    installer = ast.parse((ROOT / "deploy/binance_altcoin_research_installer.py").read_text(encoding="utf-8"))
+
+    def assigned_string_set(tree, name):
+        for node in tree.body:
+            if isinstance(node, ast.Assign) and any(isinstance(target, ast.Name) and target.id == name for target in node.targets):
+                return set(ast.literal_eval(node.value))
+        raise AssertionError(f"Missing {name} deployment allowlist")
+
+    assert assigned_string_set(packager, "FILES") == expected
+    assert assigned_string_set(installer, "EXPECTED") == expected
