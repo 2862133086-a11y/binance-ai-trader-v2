@@ -1,0 +1,133 @@
+name: Deploy isolated Binance research console (signed static release)
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: vps-binance-console-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy-research-console:
+    if: ${{ github.ref == 'refs/heads/main' && github.event.issue.number == 189 && github.event.issue.pull_request == null && github.event.comment.user.id == 372262450 && github.event.comment.body == '/deploy-research-console' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: vps-console-deploy
+    steps:
+      - name: Validate exact deployment request
+        shell: bash
+        run: |
+          set -euo pipefail
+          jq -e --argjson owner_id 372262450 '
+            .issue.number == 189 and
+            (.issue.pull_request == null) and
+            .comment.user.id == $owner_id and
+            .comment.body == "/deploy-research-console"
+          ' "$GITHUB_EVENT_PATH" >/dev/null
+          test "$GITHUB_REF" = "refs/heads/main"
+          test "$GITHUB_REPOSITORY" = "2862133086-a11y/binance-ai-trader-v2"
+
+      - name: Checkout exact protected main commit
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Require successful main CI for this exact commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "/repos/$GITHUB_REPOSITORY/actions/workflows/trader.yml/runs?head_sha=$GITHUB_SHA&event=push&per_page=20" \
+            | jq -e --arg sha "$GITHUB_SHA" '.workflow_runs | any(.head_sha == $sha and .status == "completed" and .conclusion == "success")' >/dev/null
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+
+      - name: Re-run isolated page and signed installer tests
+        run: |
+          node --test research-console/app.test.js
+          python -m unittest tests.test_binance_console_installer -v
+
+      - name: Build signed research-console-only bundle
+        env:
+          CONSOLE_RELEASE_SIGNING_PRIVATE_KEY: ${{ secrets.CONSOLE_RELEASE_SIGNING_PRIVATE_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$CONSOLE_RELEASE_SIGNING_PRIVATE_KEY"
+          key_file="$RUNNER_TEMP/research-console-signing.pem"
+          public_key_file="$RUNNER_TEMP/research-console-signing-public.pem"
+          bundle_file="$RUNNER_TEMP/research-console-release.tar"
+          trap 'rm -f "$key_file" "$public_key_file" "$bundle_file"' EXIT
+          printf '%s\\n' "$CONSOLE_RELEASE_SIGNING_PRIVATE_KEY" > "$key_file"
+          chmod 600 "$key_file"
+          unset CONSOLE_RELEASE_SIGNING_PRIVATE_KEY
+          openssl pkey -in "$key_file" -pubout -out "$public_key_file"
+          openssl pkey -pubin -in "$public_key_file" -text -noout 2>/dev/null | grep -q "ED25519"
+          python deploy/package_research_console_release.py \
+            --source research-console \
+            --output "$bundle_file" \
+            --commit "$GITHUB_SHA" \
+            --run-id "$GITHUB_RUN_ID" \
+            --signing-key "$key_file"
+          test -s "$bundle_file"
+          rm -f "$key_file" "$public_key_file"
+
+      - name: Transfer bundle through the existing restricted console receiver
+        env:
+          VPS_CONSOLE_HOST: ${{ secrets.VPS_CONSOLE_HOST }}
+          VPS_CONSOLE_USER: ${{ secrets.VPS_CONSOLE_USER }}
+          VPS_CONSOLE_SSH_KEY: ${{ secrets.VPS_CONSOLE_SSH_KEY }}
+          VPS_CONSOLE_KNOWN_HOSTS: ${{ secrets.VPS_CONSOLE_KNOWN_HOSTS }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$VPS_CONSOLE_HOST"
+          test "$VPS_CONSOLE_USER" = "vps-deploy"
+          test -n "$VPS_CONSOLE_SSH_KEY"
+          test -n "$VPS_CONSOLE_KNOWN_HOSTS"
+          [[ "$VPS_CONSOLE_HOST" =~ ^[A-Za-z0-9.-]+$ ]]
+          ssh_dir="$RUNNER_TEMP/research-console-ssh"
+          bundle_file="$RUNNER_TEMP/research-console-release.tar"
+          probe_output="$RUNNER_TEMP/research-console-command-probe.log"
+          trap 'rm -rf "$ssh_dir"; rm -f "$bundle_file" "$probe_output"' EXIT
+          install -m 700 -d "$ssh_dir"
+          printf '%s\\n' "$VPS_CONSOLE_SSH_KEY" > "$ssh_dir/id_ed25519"
+          printf '%s\\n' "$VPS_CONSOLE_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          chmod 600 "$ssh_dir/id_ed25519" "$ssh_dir/known_hosts"
+          unset VPS_CONSOLE_SSH_KEY
+          ssh_args=(
+            -T -i "$ssh_dir/id_ed25519"
+            -o BatchMode=yes
+            -o IdentitiesOnly=yes
+            -o ForwardAgent=no
+            -o ClearAllForwardings=yes
+            -o StrictHostKeyChecking=yes
+            -o UserKnownHostsFile="$ssh_dir/known_hosts"
+            -o GlobalKnownHostsFile=/dev/null
+            -o ConnectTimeout=10
+            -o ServerAliveInterval=5
+            -o ServerAliveCountMax=2
+          )
+          if ssh "${ssh_args[@]}" "$VPS_CONSOLE_USER@$VPS_CONSOLE_HOST" id > "$probe_output" 2>&1; then
+            echo "Forced-command restriction is not active." >&2
+            exit 1
+          fi
+          grep -Fxq "CONSOLE_DEPLOY_REJECTED" "$probe_output" || {
+            echo "SSH rejection probe did not reach the fixed console receiver." >&2
+            exit 1
+          }
+          deploy_output="$(ssh "${ssh_args[@]}" "$VPS_CONSOLE_USER@$VPS_CONSOLE_HOST" deploy-console < "$bundle_file")"
+          printf '%s\\n' "$deploy_output"
+          grep -Eq '^BINANCE_CONSOLE_INSTALL_SUCCESS release=[0-9a-f]{40}-[0-9]+$' <<< "$deploy_output"
+          echo "RESEARCH_CONSOLE_RELEASE_INSTALLED"
+          echo "Caddy /console/ routing was not changed by this workflow; public URL activation is a separate protected operation."
