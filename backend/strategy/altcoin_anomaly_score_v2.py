@@ -364,6 +364,9 @@ def score_altcoin_anomaly_v2(metrics, timestamps_ms=None, now_ms=None):
         "status": "success", "model_version": "2.2",
         "anomaly_score": min(100.0, max(0.0, score)),
         "score_components": components, "direction": "unknown",
+        "factor_metrics": {
+            key: m[key] for key in REQUIRED_METRICS
+        },
         "source_timestamps_ms": {key: timestamps_ms[key] for key in REQUIRED_TIMESTAMP_SOURCES},
         "short_executable": False, "research_only": True,
         "threshold_profile": "v2.2_initial_calibration",
