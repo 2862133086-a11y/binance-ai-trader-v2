@@ -121,9 +121,9 @@ function StatusPill({ value }) {
   return <span className={`pill ${kind}`} title={raw}>{translateStatus(raw)}</span>;
 }
 
-function Panel({ title, action, children, className = "" }) {
+function Panel({ title, action, children, className = "", id }) {
   return (
-    <section className={`panel ${className}`}>
+    <section id={id} className={`panel ${className}`}>
       <div className="panel-heading">
         <h2>{title}</h2>
         {action}
@@ -444,6 +444,19 @@ export default function App() {
         <div className="mode-tag"><span /> 模拟模式</div>
       </header>
 
+      <nav className="function-nav" aria-label="功能导航">
+        <a href="#overview"><span aria-hidden="true">▦</span>总览</a>
+        <a href="#market"><span aria-hidden="true">◫</span>行情</a>
+        <a href="#altcoin-research"><span aria-hidden="true">⌁</span>山寨币研究</a>
+        <a href="#ai-research"><span aria-hidden="true">✳</span>AI决策</a>
+        <a href="#paper-account"><span aria-hidden="true">▣</span>模拟交易</a>
+        <a href="#risk-control"><span aria-hidden="true">⬡</span>风险控制</a>
+        <a href="#strategy-scan"><span aria-hidden="true">☷</span>策略管理</a>
+        <a href="#funding-research"><span aria-hidden="true">▤</span>资金管理</a>
+        <a href="#trade-review"><span aria-hidden="true">▧</span>交易复盘</a>
+        <a href="#system-monitor"><span aria-hidden="true">⌁</span>系统监控</a>
+      </nav>
+
       <>
           <div className="toolbar">
             <div className="connection"><span className="live-dot" /> 控制 API 自动连接 · 每15秒刷新</div>
@@ -452,7 +465,7 @@ export default function App() {
             <p className="hint">控制 API 已连接；请确认模拟运行时状态。</p>
           )}
 
-          <div className="metric-grid">
+          <div className="metric-grid" id="overview">
             <div className="metric-card">
               <span>模拟账户余额</span>
               <strong>{account ? formatNumber(account.balance) : "—"} <small>USDT</small></strong>
@@ -475,7 +488,7 @@ export default function App() {
             </div>
           </div>
 
-          <Panel title="美股市场观察（只读行情）" className="review-panel">
+          <Panel id="market" title="市场行情观察（只读）" className="review-panel">
             {equityQuotes.length ? (
               <>
                 <div className="table-wrap">
@@ -520,7 +533,7 @@ export default function App() {
           </Panel>
 
 
-          <Panel title="山寨币异动研究 V2" className="review-panel altcoin-v2-panel">
+          <Panel id="altcoin-research" title="山寨币异动研究 V2" className="review-panel altcoin-v2-panel">
             <div className="altcoin-hero">
               <div>
                 <div className="altcoin-kicker">BINANCE PERPETUALS · COIN ONLY · RESEARCH</div>
@@ -599,7 +612,7 @@ export default function App() {
                             <strong className={selectedAltcoin.anomaly_v2?.direction === "up" ? "signal-up" : selectedAltcoin.anomaly_v2?.direction === "down" ? "signal-down" : ""}>
                               {selectedAltcoin.anomaly_v2?.direction === "up" ? "↑ 向上" : selectedAltcoin.anomaly_v2?.direction === "down" ? "↓ 向下" : selectedAltcoin.anomaly_v2?.direction === "neutral" ? "→ 中性" : "不可用"}
                             </strong>
-                            <small>根据最近12根已收盘5分钟K线</small>
+                            <small>按5分钟已收盘K线计算MA20，并比较与1小时前的均线值</small>
                           </div>
                           <div className="altcoin-signal-card">
                             <span>流动性质量</span>
@@ -654,7 +667,7 @@ export default function App() {
             <p className="altcoin-disclaimer">研究用途 · 仅公开行情只读 · 不提供可执行开仓/做空信号 · 不触发模拟订单或实盘订单。异动分不代表上涨概率；流动性等级未完成校准前保持“待校准”。</p>
           </Panel>
 
-          <Panel title="最近策略扫描" className="review-panel">
+          <Panel id="strategy-scan" title="最近策略扫描" className="review-panel">
             {scanResults.length ? (
               <div className="table-wrap">
                 <table>
@@ -682,7 +695,7 @@ export default function App() {
           </Panel>
 
           <div className="content-grid">
-            <Panel title="账户与持仓">
+            <Panel id="paper-account" title="账户与持仓">
               {accountPosition ? (
                 <dl className="details">
                   <div><dt>交易对</dt><dd>{accountPosition.symbol}</dd></div>
@@ -699,7 +712,7 @@ export default function App() {
               </div>
             </Panel>
 
-            <Panel title="行情健康">
+            <Panel id="system-monitor" title="行情健康">
               {marketSymbols.length ? (
                 <div className="symbol-list">
                   {marketSymbols.map(([symbol, data]) => (
@@ -725,7 +738,7 @@ export default function App() {
             </Panel>
           </div>
 
-          <Panel title="人工风险控制" className="admin-panel">
+          <Panel id="risk-control" title="人工风险控制" className="admin-panel">
             <div className="admin-controls">
               <p className="hint">人工操作已停用：尚未配置经批准的替代身份认证。</p>
               <div className="admin-buttons">
@@ -743,7 +756,7 @@ export default function App() {
             <p className="hint">暂停不会自动撤销已有订单或平仓。紧急平仓仅使用新鲜有效公开REST报价执行模拟平仓；行情无效、过期或不可用时拒绝操作。为防止未认证操作，暂停、恢复、紧急平仓和研究审批均暂时关闭。</p>
           </Panel>
 
-          <Panel title="AI研究作业人工审批（仅回测）" className="review-panel">
+          <Panel id="ai-research" title="AI研究作业人工审批（仅回测）" className="review-panel">
             <div className="research-toolbar">
               <p className="hint">研究审批接口暂时关闭。批准只会将任务放入回测队列，不会修改风控参数、晋级策略、部署或下单。</p>
               <button className="button-secondary" disabled={researchLoading} onClick={loadResearchJobs}>
@@ -812,7 +825,7 @@ export default function App() {
             )}
           </Panel>
 
-          <Panel title="证据化交易复盘" className="review-panel">
+          <Panel id="trade-review" title="证据化交易复盘" className="review-panel">
             <div className="review-summary">
               <div><span>已平仓交易</span><strong>{review?.total_trades ?? 0}</strong></div>
               <div><span>净盈亏</span><strong>{formatNumber(review?.summary?.net_pnl)} USDT</strong></div>
@@ -835,7 +848,7 @@ export default function App() {
             <p className="hint">报告只总结已平仓交易证据并提出待验证假设，不推断因果，也不会自动修改策略。</p>
           </Panel>
 
-          <Panel title="资金费率套利研究（只读）" className="review-panel">
+          <Panel id="funding-research" title="资金费率套利研究（只读）" className="review-panel">
             {fundingError ? (
               <p className="empty">研究数据暂不可用：{fundingError}</p>
             ) : fundingOpportunities.length ? (
@@ -864,7 +877,7 @@ export default function App() {
             <p className="hint">研究候选不等于可执行交易；该扫描器不创建模拟仓位，不执行双腿订单，也不接入实盘。</p>
           </Panel>
 
-          <Panel title="最近模拟订单">
+          <Panel id="paper-orders" title="最近模拟订单">
             {orders.length ? (
               <div className="table-wrap">
                 <table>
