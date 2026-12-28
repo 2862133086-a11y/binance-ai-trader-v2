@@ -71,7 +71,7 @@ def test_rejects_legacy_history_without_trusted_database_migration():
         replay([], [legacy], 1005)
     with pytest.raises(ValueError, match="必须先完成可信迁移对账"):
         replay([event(1, "1")], [legacy, anchored], 1008)
-    with pytest.raises(ValueError, match="必须先完成可信迁移对账"):
+    with pytest.raises(ValueError, match="顺序混杂"):
         replay([], [anchored, legacy], 1002)
 
 
