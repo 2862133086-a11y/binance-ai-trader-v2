@@ -2158,6 +2158,46 @@ class PaperOrderStateStore:
             ).fetchone()
         return dict(row) if row is not None else None
 
+
+    def mark_funding_ledger_reconciliation_required(
+        self, account_key: str
+    ) -> dict[str, Any]:
+        """Fail closed: pause an account funding ledger and all its cursors."""
+        key = self._account_key(account_key)
+        now = time.time()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                ledger = db.execute(
+                    "SELECT ledger_version, status FROM paper_funding_ledger_accounts "
+                    "WHERE account_key=?",
+                    (key,),
+                ).fetchone()
+                if ledger is None:
+                    raise RuntimeError("账户级资金费账本不存在，不能标记对账状态")
+                db.execute(
+                    "UPDATE paper_funding_ledger_accounts "
+                    "SET status='reconciliation_required', updated_at=? "
+                    "WHERE account_key=?",
+                    (now, key),
+                )
+                cursor_count = db.execute(
+                    "UPDATE paper_funding_cursors "
+                    "SET status='reconciliation_required', updated_at=? "
+                    "WHERE account_key=?",
+                    (now, key),
+                ).rowcount
+                db.commit()
+                return {
+                    "account_key": key,
+                    "ledger_version": ledger["ledger_version"],
+                    "status": "reconciliation_required",
+                    "updated_cursors": cursor_count,
+                }
+            except Exception:
+                db.rollback()
+                raise
+
     def list_funding_ledger_entries(self, account_key: str) -> list[dict[str, Any]]:
         """按严格递增账户账本版本读取不可变资金费事件锚点。"""
         key = self._account_key(account_key)

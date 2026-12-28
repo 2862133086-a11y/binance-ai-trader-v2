@@ -2467,3 +2467,65 @@ def test_funding_ledger_sequence_is_account_scoped_across_symbols(tmp_path):
     entries = store.list_funding_ledger_entries("funding-multi-symbol")
     assert [entry["ledger_version"] for entry in entries] == [1, 2]
     assert [entry["symbol"] for entry in entries] == ["BTCUSDT", "ETHUSDT"]
+
+
+
+def test_mark_funding_ledger_reconciliation_required_pauses_account_and_cursors(tmp_path):
+    store = make_store(tmp_path)
+    timestamp_ms = 1_800_000_000_000
+    store.save_account_snapshot(
+        "funding-reconcile", _funding_account_state(1000, timestamp_ms - 1000),
+        expected_version=0,
+    )
+    store.commit_funding_settlement(
+        "funding-reconcile", _funding_account_state(999.8, timestamp_ms, -0.2),
+        expected_account_version=1, symbol="BTCUSDT",
+        funding_timestamp_ms=timestamp_ms, funding_rate="0.001",
+        mark_price="100", signed_position_quantity="2",
+        expected_cursor_timestamp_ms=None,
+    )
+
+    result = store.mark_funding_ledger_reconciliation_required("funding-reconcile")
+
+    assert result["status"] == "reconciliation_required"
+    assert result["ledger_version"] == 1
+    assert result["updated_cursors"] == 1
+    assert store.get_funding_ledger_state("funding-reconcile")["status"] == "reconciliation_required"
+    assert store.get_funding_cursor("funding-reconcile", "BTCUSDT")["status"] == "reconciliation_required"
+    repeated = store.mark_funding_ledger_reconciliation_required("funding-reconcile")
+    assert repeated["status"] == "reconciliation_required"
+    assert repeated["ledger_version"] == 1
+
+
+def test_reconciliation_required_funding_ledger_rejects_new_settlement(tmp_path):
+    store = make_store(tmp_path)
+    first_timestamp = 1_800_000_000_000
+    store.save_account_snapshot(
+        "funding-reconcile-stop",
+        _funding_account_state(1000, first_timestamp - 1000),
+        expected_version=0,
+    )
+    store.commit_funding_settlement(
+        "funding-reconcile-stop",
+        _funding_account_state(999.8, first_timestamp, -0.2),
+        expected_account_version=1, symbol="BTCUSDT",
+        funding_timestamp_ms=first_timestamp, funding_rate="0.001",
+        mark_price="100", signed_position_quantity="2",
+        expected_cursor_timestamp_ms=None,
+    )
+    store.mark_funding_ledger_reconciliation_required("funding-reconcile-stop")
+
+    with pytest.raises(RuntimeError, match="对账"):
+        store.commit_funding_settlement(
+            "funding-reconcile-stop",
+            _funding_account_state(999.6, first_timestamp + 8 * 60 * 60 * 1000, -0.4),
+            expected_account_version=2, symbol="BTCUSDT",
+            funding_timestamp_ms=first_timestamp + 8 * 60 * 60 * 1000,
+            funding_rate="0.001", mark_price="100",
+            signed_position_quantity="2",
+            expected_cursor_timestamp_ms=first_timestamp,
+        )
+
+    assert store.get_funding_ledger_state("funding-reconcile-stop")["ledger_version"] == 1
+    assert store.load_account_snapshot("funding-reconcile-stop")["version"] == 2
+
