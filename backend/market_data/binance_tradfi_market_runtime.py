@@ -196,17 +196,19 @@ def collect_many_symbol_snapshots(symbols, *, opener=urlopen, clock_ms=None) -> 
     }
 
 
-def collect_all_listed_usdt_equity_perpetual_snapshots(
-    *, exchange_info_opener=urlopen, market_opener=urlopen, clock_ms=None,
+def collect_all_listed_equity_perpetual_snapshots(
+    *, settlement_assets=("USDT", "USDC"),
+    exchange_info_opener=urlopen, market_opener=urlopen, clock_ms=None,
 ) -> dict:
-    """Discover the current full eligible candidate set, then snapshot every symbol.
+    """Discover and snapshot supported USDT/USDC stock perps from exchangeInfo.
 
-    The symbol set is derived from Binance exchangeInfo on each call, never from
-    a hardcoded ticker list. Classification remains candidate-only until live
-    exchange taxonomy has been independently verified.
+    This is a public market-data collector only. Settlement currencies remain
+    separate metadata; no FX conversion, cash transfer, margin authorization,
+    or trading permission is created by this function.
     """
+    from collections import Counter
     from backend.market_data.binance_tradfi_equity_catalog import (
-        discover_usdt_individual_stock_perpetuals,
+        discover_usdm_individual_stock_perpetuals,
     )
     from backend.market_data.binance_tradfi_catalog_runtime import (
         EXCHANGE_INFO_PATH, _validate_full_exchange_info,
@@ -217,8 +219,14 @@ def collect_all_listed_usdt_equity_perpetual_snapshots(
         raise ValueError("clock_ms must return a positive integer")
     payload = _get(EXCHANGE_INFO_PATH, {}, opener=exchange_info_opener)
     _validate_full_exchange_info(payload)
-    contracts = discover_usdt_individual_stock_perpetuals(payload)
+    contracts = discover_usdm_individual_stock_perpetuals(
+        payload, settlement_assets=settlement_assets,
+    )
     symbols = [item.symbol for item in contracts]
+    contract_by_symbol = {item.symbol: item for item in contracts}
+    settlement_counts = dict(sorted(Counter(
+        item.settlement_asset for item in contracts
+    ).items()))
     if not symbols:
         return {
             "source": "binance_public_usdm_rest",
@@ -230,19 +238,35 @@ def collect_all_listed_usdt_equity_perpetual_snapshots(
             "error_count": 0,
             "snapshots": [],
             "errors": [],
+            "settlement_asset_counts": {},
             "classification_evidence": "candidate_only_live_value_unverified",
+            "fx_conversion_performed": False,
+            "trading_authorized": False,
             "automatic_trading_allowed": False,
             "paper_only": True,
         }
     result = collect_many_symbol_snapshots(
         symbols, opener=market_opener, clock_ms=lambda: now,
     )
+    snapshots = [
+        {
+            **snapshot,
+            "quote_asset": contract_by_symbol[snapshot["symbol"]].quote_asset,
+            "margin_asset": contract_by_symbol[snapshot["symbol"]].margin_asset,
+            "settlement_asset": contract_by_symbol[snapshot["symbol"]].settlement_asset,
+        }
+        for snapshot in result["snapshots"]
+    ]
     return {
         **result,
+        "snapshots": snapshots,
         "captured_at_ms": now,
         "discovery_source": "exchangeInfo",
         "candidate_count": len(contracts),
+        "settlement_asset_counts": settlement_counts,
         "classification_evidence": "candidate_only_live_value_unverified",
+        "fx_conversion_performed": False,
+        "trading_authorized": False,
         "contract_metadata": [
             {
                 "symbol": item.symbol,
@@ -262,3 +286,15 @@ def collect_all_listed_usdt_equity_perpetual_snapshots(
             for item in contracts
         ],
     }
+
+
+def collect_all_listed_usdt_equity_perpetual_snapshots(
+    *, exchange_info_opener=urlopen, market_opener=urlopen, clock_ms=None,
+) -> dict:
+    """Backward-compatible USDT-only discovery and public market snapshot."""
+    return collect_all_listed_equity_perpetual_snapshots(
+        settlement_assets=("USDT",),
+        exchange_info_opener=exchange_info_opener,
+        market_opener=market_opener,
+        clock_ms=clock_ms,
+    )

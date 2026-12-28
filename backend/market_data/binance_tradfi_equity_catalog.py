@@ -220,27 +220,58 @@ def build_catalog_snapshot(payload: dict[str, Any], *, observed_at_ms: int) -> d
     }
 
 
-def discover_usdt_individual_stock_perpetuals(payload: dict[str, Any]) -> tuple[EquityPerpetual, ...]:
-    """Extract Binance USDⓈ-M USDT-settled individual-equity perpetual candidates.
+def discover_usdm_individual_stock_perpetuals(
+    payload: dict[str, Any], *, settlement_assets: tuple[str, ...] = ("USDT", "USDC"),
+) -> tuple[EquityPerpetual, ...]:
+    """Discover individually classified USD-M stock perpetual candidates.
 
-    This is deliberately narrower than the TradFi catalog: it excludes USDC,
-    ETFs/funds, indices, commodities, FX and non-perpetual products. Public
-    exchangeInfo metadata is treated as candidate evidence, not proof that a
-    product is currently accessible to a particular account or region.
+    Settlement assets are kept explicit and segregated. A symbol suffix alone
+    never establishes quote, margin, or settlement currency; all three must
+    match the exchangeInfo record and the allowed currency set.
     """
+    if (
+        not isinstance(settlement_assets, (tuple, list, set))
+        or not settlement_assets
+        or any(
+            not isinstance(item, str) or item != item.strip().upper()
+            or item not in {"USDT", "USDC"}
+            for item in settlement_assets
+        )
+    ):
+        raise ValueError("settlement_assets must contain only USDT and/or USDC")
+    allowed_assets = set(settlement_assets)
     candidates = discover_listed_equity_perpetuals(payload)
     result = []
     for contract in candidates:
         if contract.contract_type not in {"TRADIFI_PERPETUAL", "PERPETUAL"}:
             continue
+        settlement = contract.settlement_asset
         if (
-            not contract.symbol.endswith("USDT")
-            or contract.quote_asset != "USDT"
-            or contract.margin_asset != "USDT"
-            or contract.settlement_asset != "USDT"
+            settlement not in allowed_assets
+            or contract.quote_asset != settlement
+            or contract.margin_asset != settlement
+            or not contract.symbol.endswith(settlement)
         ):
             continue
         if not contract.underlying_subtype:
             continue
         result.append(contract)
     return tuple(sorted(result, key=lambda item: item.symbol))
+
+
+def discover_usdt_individual_stock_perpetuals(
+    payload: dict[str, Any],
+) -> tuple[EquityPerpetual, ...]:
+    """Backward-compatible discovery of USDT-settled stock candidates only."""
+    return discover_usdm_individual_stock_perpetuals(
+        payload, settlement_assets=("USDT",),
+    )
+
+
+def discover_usdc_individual_stock_perpetuals(
+    payload: dict[str, Any],
+) -> tuple[EquityPerpetual, ...]:
+    """Discover USDC-settled stock candidates without converting USDT balances."""
+    return discover_usdm_individual_stock_perpetuals(
+        payload, settlement_assets=("USDC",),
+    )

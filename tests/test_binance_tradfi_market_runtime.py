@@ -7,6 +7,7 @@ import pytest
 from backend.market_data.binance_tradfi_market_runtime import (
     TradFiMarketDataError,
     collect_all_listed_usdt_equity_perpetual_snapshots,
+    collect_all_listed_equity_perpetual_snapshots,
     collect_many_symbol_snapshots,
     collect_symbol_snapshot,
 )
@@ -183,3 +184,54 @@ def test_http_451_is_reported_as_regional_access_unavailable_without_fallback():
         raise HTTPError(url, 451, "Unavailable For Legal Reasons", {}, None)
     with pytest.raises(TradFiMarketDataError, match="HTTP 451"):
         collect_symbol_snapshot("NVDAUSDT", opener=opener, clock_ms=lambda: NOW)
+
+
+def test_discovers_and_collects_usdc_stock_perpetuals_without_fx_or_order_authority():
+    payload = {
+        "serverTime": NOW,
+        "timezone": "UTC",
+        "rateLimits": [],
+        "exchangeFilters": [],
+        "assets": [],
+        "symbols": [
+            {"symbol": "NVDAUSDT", "pair": "NVDAUSDT", "contractType": "TRADIFI_PERPETUAL",
+             "status": "TRADING", "baseAsset": "NVDA", "quoteAsset": "USDT",
+             "marginAsset": "USDT", "underlyingType": "EQUITY",
+             "underlyingSubType": ["COMMON_STOCK"],
+             "filters": [{"filterType": "PRICE_FILTER", "tickSize": "0.01"}]},
+            {"symbol": "NVDAUSDC", "pair": "NVDAUSDC", "contractType": "TRADIFI_PERPETUAL",
+             "status": "TRADING", "baseAsset": "NVDA", "quoteAsset": "USDC",
+             "marginAsset": "USDC", "underlyingType": "EQUITY",
+             "underlyingSubType": ["COMMON_STOCK"],
+             "filters": [{"filterType": "PRICE_FILTER", "tickSize": "0.01"}]},
+        ],
+    }
+
+    class ExchangeInfoResponse:
+        def __enter__(self):
+            return self
+        def __exit__(self, *_):
+            return False
+        def read(self):
+            return json.dumps(payload).encode()
+
+    result = collect_all_listed_equity_perpetual_snapshots(
+        exchange_info_opener=lambda *_args, **_kwargs: ExchangeInfoResponse(),
+        market_opener=_opener_factory(),
+        clock_ms=lambda: NOW,
+    )
+    assert result["requested_symbols"] == ["NVDAUSDC", "NVDAUSDT"]
+    assert result["candidate_count"] == 2
+    assert result["success_count"] == 2
+    assert result["error_count"] == 0
+    assert result["settlement_asset_counts"] == {"USDC": 1, "USDT": 1}
+    metadata = {item["symbol"]: item for item in result["contract_metadata"]}
+    assert metadata["NVDAUSDC"]["margin_asset"] == "USDC"
+    assert metadata["NVDAUSDC"]["settlement_asset"] == "USDC"
+    snapshots = {item["symbol"]: item for item in result["snapshots"]}
+    assert snapshots["NVDAUSDC"]["settlement_asset"] == "USDC"
+    assert snapshots["NVDAUSDT"]["settlement_asset"] == "USDT"
+    assert result["fx_conversion_performed"] is False
+    assert result["trading_authorized"] is False
+    assert result["automatic_trading_allowed"] is False
+    assert result["paper_only"] is True

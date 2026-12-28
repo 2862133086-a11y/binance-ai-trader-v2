@@ -47,10 +47,10 @@ def build_live_probe_report(payload: dict, *, observed_at_ms: int) -> dict:
         if (
             item["classification_candidate"]
             and item["contract_type"] in {"TRADIFI_PERPETUAL", "PERPETUAL"}
-            and item["symbol"].endswith("USDT")
-            and item["quote_asset"] == "USDT"
-            and item["margin_asset"] == "USDT"
-            and item["settlement_asset"] == "USDT"
+            and item["settlement_asset"] in {"USDT", "USDC"}
+            and item["symbol"].endswith(item["settlement_asset"])
+            and item["quote_asset"] == item["settlement_asset"]
+            and item["margin_asset"] == item["settlement_asset"]
         )
     ]
     canonical = json.dumps(
@@ -71,6 +71,9 @@ def build_live_probe_report(payload: dict, *, observed_at_ms: int) -> dict:
         "non_coin_symbol_count": snapshot["count"],
         "equity_candidate_count": len(candidates),
         "underlying_subtype_counts": dict(sorted(subtype_counts.items())),
+        "settlement_asset_counts": dict(sorted(Counter(
+            item["settlement_asset"] for item in candidates
+        ).items())),
         "equity_candidates": candidates,
         "candidate_report_sha256": hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
         "classification_values_verified": False,
@@ -104,6 +107,7 @@ def capture_live_probe_report(*, opener=urlopen, clock_ms=None) -> dict:
             "non_coin_symbol_count": 0,
             "equity_candidate_count": 0,
             "underlying_subtype_counts": {},
+            "settlement_asset_counts": {},
             "equity_candidates": [],
             "candidate_report_sha256": hashlib.sha256(
                 empty_candidates.encode("utf-8")

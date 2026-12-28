@@ -394,3 +394,12 @@ python -m backend.market_data.binance_force_order_runtime
 `official_macro_calendar.py` 通过固定官方域名读取 Federal Reserve 统计日历 JSON、FOMC 会议日历、BLS ICS 和 BEA ICS。Fed 统计日历只纳入 Stat 类事件；FOMC 会议按第二天 14:00 美东时间估算政策声明时点，策略会议不作为利率决议；ICS 必须有明确时区和具体时分，只有日期的事件不进入交易风险窗口。所有时间均转换为 UTC 毫秒时间戳。
 
 `refresh_market_event_filter()` 只有在全部官方来源成功且快照通过风险过滤器校验时才替换事件快照；任一来源失败会清空旧快照，让现有过滤器按缺少新鲜事件数据的规则阻止新开仓。影响窗口仍是初始研究参数，需以历史市场波动/点差/成交量反应进行校准。官方日历只提供计划时间，不代表公布内容、市场预期或实际冲击。
+
+
+### Binance TradFi 个股永续公开行情（USDT / USDC）
+
+`binance_tradfi_equity_catalog.py`从完整USD-M `exchangeInfo`动态发现个股永续候选，支持USDT和USDC两种结算资产；要求quoteAsset、marginAsset、settlementAsset与合约符号后缀严格一致。旧的USDT-only发现/采集接口继续保留兼容。ETF、指数、商品、外汇及未知分类不进入个股候选集。
+
+`binance_tradfi_market_runtime.collect_all_listed_equity_perpetual_snapshots`对每个候选读取公开premiumIndex、bookTicker、depth、aggTrades、fundingRate和K线；`binance_tradfi_market_data.py`的只读WebSocket订阅计划及`binance_local_order_book.py`本地深度簿也支持显式白名单中的USDC合约。数据报告逐合约保留结算币种，并明确标记 `fx_conversion_performed=false`、`automatic_trading_allowed=false`。旧的 `collect_all_listed_usdt_equity_perpetual_snapshots`仍仅返回USDT合约。
+
+**资金隔离：** 统一模拟账户仍只有初始200 USDT。USDC不与USDT按1:1合并；只有独立记账的USDC余额才可满足USDC保证金/结算要求。仅有200 USDT时，现有币种隔离风控必须拒绝USDC合约保证金授权。该改动只扩展公开行情观察，不接通USDC模拟下单，也不启用任何交易。完整边界见`docs/BINANCE_TRADFI_USDC_MARKET_DATA.md`。

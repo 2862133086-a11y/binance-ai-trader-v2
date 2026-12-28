@@ -63,8 +63,8 @@ def _require_um(payload: dict) -> None:
 def _symbol(value: Any) -> str:
     if not isinstance(value, str) or not value or value != value.strip().upper():
         raise ValueError("symbol must be a normalized uppercase string")
-    if len(value) > 64 or not value.endswith("USDT"):
-        raise ValueError("only explicitly allowlisted USDT-margined symbols are supported")
+    if len(value) > 64 or not value.endswith(("USDT", "USDC")):
+        raise ValueError("only explicitly allowlisted USDT/USDC USD-M symbols are supported")
     return value
 
 
