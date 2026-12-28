@@ -30,8 +30,9 @@ def setup_integrated_pyramid_order(tmp_path):
     database_path = tmp_path / "shared-paper-portfolio.sqlite3"
     now_ms = int((time.time() + 5) * 1000)
     event_time = now_ms / 1000
-    store = PaperOrderStateStore(database_path)
+    # The unified ledger owns schema initialization before legacy order-state tables are added.
     ledger = UnifiedPaperPortfolioLedger(database_path, clock_ms=lambda: now_ms)
+    store = PaperOrderStateStore(database_path)
     pyramid = UnifiedPortfolioPyramidLedger(
         ledger, feature_enabled=True,
         risk_manager=UnifiedPortfolioRiskManager(), clock_ms=lambda: now_ms,
