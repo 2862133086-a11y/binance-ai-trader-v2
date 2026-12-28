@@ -5,6 +5,7 @@
 """
 
 import math
+from decimal import Decimal, InvalidOperation
 import os
 import threading
 import time
@@ -16,6 +17,7 @@ from backend.market_data.binance_websocket import BinanceFuturesWebSocket
 from backend.market_data.binance_futures import (
     get_futures_order_book,
     get_futures_price,
+    get_verified_futures_contract_metadata,
 )
 from backend.market_data.kline_provider import BinanceKlineProvider
 from backend.market_data.market_data_monitor import MarketDataMonitor
@@ -80,6 +82,129 @@ def _valid_nonnegative_timestamp(value):
         return False
 
 
+def _decimal_evidence_value(value, field, *, positive=False):
+    if isinstance(value, bool) or value is None:
+        raise ValueError(f"{field}无效")
+    try:
+        number = Decimal(str(value))
+    except (InvalidOperation, TypeError, ValueError):
+        raise ValueError(f"{field}无效") from None
+    if not number.is_finite() or (number <= 0 if positive else number < 0):
+        raise ValueError(f"{field}必须是有限的{'正数' if positive else '非负数'}")
+    return number
+
+
+def _canonical_decimal(value):
+    rendered = format(value.normalize(), "f")
+    return rendered if rendered not in {"-0", ""} else "0"
+
+
+def _build_open_v2_notional_evidence(
+    symbol, quantity, decision_context, contract_metadata_source,
+    *, max_book_age_ms,
+):
+    """Build immutable OPEN notional fields only from verified decision-time inputs."""
+    if not isinstance(symbol, str) or not symbol or symbol != symbol.upper():
+        raise ValueError("OPEN v2交易对无效")
+    if not callable(contract_metadata_source):
+        raise ValueError("可信合约元数据来源不可用")
+    if not isinstance(decision_context, dict):
+        raise ValueError("OPEN v2决策上下文缺失")
+
+    required_text = ("market_regime", "market_regime_version")
+    for field in required_text:
+        value = decision_context.get(field)
+        if not isinstance(value, str) or not value.strip() or len(value.strip()) > 80:
+            raise ValueError(f"OPEN v2决策上下文字段{field}无效")
+    if len(
+        f"{decision_context['market_regime'].strip()}@"
+        f"{decision_context['market_regime_version'].strip()}"
+    ) > 80:
+        raise ValueError("OPEN v2校准分组键过长")
+    context_version = decision_context.get("decision_context_version")
+    if (
+        decision_context.get("decision_timestamp_unit") != "s"
+        or decision_context.get("orderbook_snapshot_timestamp_unit") != "ms"
+        or isinstance(context_version, bool)
+        or not isinstance(context_version, int)
+        or context_version != 1
+    ):
+        raise ValueError("OPEN v2决策上下文版本或时间单位无效")
+
+    decision_seconds = _decimal_evidence_value(
+        decision_context.get("decision_timestamp"), "decision_timestamp", positive=True
+    )
+    decision_ms_decimal = decision_seconds * Decimal(1000)
+    if decision_ms_decimal != decision_ms_decimal.to_integral_value():
+        raise ValueError("OPEN v2决策时间戳必须精确到毫秒")
+    decision_ms = int(decision_ms_decimal)
+    if decision_ms > 4_102_444_800_000:
+        raise ValueError("OPEN v2决策时间戳超出范围")
+
+    arrival_mid = _decimal_evidence_value(
+        decision_context.get("arrival_mid_price"), "arrival_mid_price", positive=True
+    )
+    orderbook_timestamp = decision_context.get("orderbook_snapshot_timestamp")
+    book_age = decision_context.get("orderbook_snapshot_age_ms")
+    if (
+        isinstance(orderbook_timestamp, bool)
+        or not isinstance(orderbook_timestamp, int)
+        or orderbook_timestamp <= 0
+        or orderbook_timestamp > 4_102_444_800_000
+        or isinstance(book_age, bool)
+        or not isinstance(book_age, int)
+        or book_age < 0
+        or book_age > max_book_age_ms
+    ):
+        raise ValueError("OPEN v2订单簿快照时间或新鲜度无效")
+    expected_age = max(0, decision_ms - orderbook_timestamp)
+    if abs(expected_age - book_age) > 2:
+        raise ValueError("OPEN v2订单簿快照年龄与时间戳不一致")
+
+    _decimal_evidence_value(decision_context.get("spread_bps"), "spread_bps")
+    _decimal_evidence_value(decision_context.get("bid_depth_usdt"), "bid_depth_usdt")
+    _decimal_evidence_value(decision_context.get("ask_depth_usdt"), "ask_depth_usdt")
+    order_quantity = _decimal_evidence_value(quantity, "order_quantity", positive=True)
+    target_notional = order_quantity * arrival_mid
+    if not target_notional.is_finite() or target_notional <= 0:
+        raise ValueError("OPEN v2目标名义金额计算无效")
+
+    metadata_result = contract_metadata_source(symbol)
+    if (
+        not isinstance(metadata_result, dict)
+        or metadata_result.get("status") != "success"
+        or metadata_result.get("symbol") != symbol
+        or not isinstance(metadata_result.get("data"), list)
+        or len(metadata_result["data"]) != 1
+    ):
+        raise ValueError("无法取得唯一、可信的Binance合约元数据")
+    metadata = metadata_result["data"][0]
+    if (
+        not isinstance(metadata, dict)
+        or metadata.get("source") != "binance_live_exchange_info_verified"
+        or metadata.get("symbol") != symbol
+        or metadata.get("status") != "TRADING"
+        or metadata.get("contractType") != "PERPETUAL"
+        or metadata.get("quoteAsset") != "USDT"
+        or not symbol.endswith("USDT")
+        or isinstance(metadata.get("verified_at_ms"), bool)
+        or not isinstance(metadata.get("verified_at_ms"), int)
+        or metadata.get("verified_at_ms") <= 0
+    ):
+        raise ValueError("Binance合约元数据不符合当前证据schema的USDT永续要求")
+
+    return {
+        "intent_schema_version": 2,
+        "target_notional_quote": _canonical_decimal(target_notional),
+        "notional_quote_asset": metadata["quoteAsset"],
+        "notional_reference_price": _canonical_decimal(arrival_mid),
+        "notional_reference_price_kind": "arrival_mid",
+        "notional_reference_timestamp_ms": decision_ms,
+        "notional_calculation_version": 1,
+    }
+
+
+
 class PaperTradingService:
     """执行一次行情扫描、策略分析和可选模拟开仓。"""
 
@@ -105,6 +230,7 @@ class PaperTradingService:
         cross_source_price_guard=None,
         market_stress_guard=None,
         unified_portfolio_ledger=None,
+        contract_metadata_source=None,
     ):
         if (
             market_event_filter is not None
@@ -293,6 +419,13 @@ class PaperTradingService:
             order_book_source
             if order_book_source is not None
             else get_futures_order_book
+        )
+        if contract_metadata_source is not None and not callable(contract_metadata_source):
+            raise ValueError("contract_metadata_source必须可调用")
+        self.contract_metadata_source = (
+            contract_metadata_source
+            if contract_metadata_source is not None
+            else get_verified_futures_contract_metadata
         )
         if depth_websocket is not None and not callable(getattr(depth_websocket, "get_book", None)):
             raise ValueError("depth_websocket 必须提供 get_book(symbol, max_age_ms=...) 方法")
@@ -1210,7 +1343,15 @@ class PaperTradingService:
             order_id = uuid.uuid4().hex
             created_at = time.time()
             context = decision_context if isinstance(decision_context, dict) else {}
+            v2_evidence = _build_open_v2_notional_evidence(
+                symbol,
+                quantity,
+                context,
+                self.contract_metadata_source,
+                max_book_age_ms=self.max_depth_book_age_ms,
+            )
             intent = {
+                **v2_evidence,
                 "decision_timestamp": context.get("decision_timestamp"),
                 "decision_timestamp_unit": context.get("decision_timestamp_unit"),
                 "arrival_mid_price": context.get("arrival_mid_price"),
