@@ -115,6 +115,8 @@ class Position:
     close_order_id: str | None = None
     close_order_filled_quantity: float = 0.0
     position_id: str = field(default_factory=lambda: uuid.uuid4().hex)
+    funding_ledger_version_at_open: int | None = None
+    cumulative_funding_cashflow_at_open: str | None = None
 
 
 @dataclass
@@ -584,6 +586,24 @@ class PaperTrader:
                 )
             ):
                 raise ValueError("持久化持仓信息无效")
+
+            anchor_version = position.funding_ledger_version_at_open
+            anchor_cashflow = position.cumulative_funding_cashflow_at_open
+            if (anchor_version is None) != (anchor_cashflow is None):
+                raise ValueError("持久化持仓资金费开仓锚点不完整")
+            if anchor_version is not None:
+                try:
+                    anchor_amount = float(anchor_cashflow)
+                except (TypeError, ValueError, OverflowError):
+                    raise ValueError("持久化持仓资金费开仓金额无效") from None
+                if (
+                    isinstance(anchor_version, bool)
+                    or not isinstance(anchor_version, int)
+                    or anchor_version < 0
+                    or not isinstance(anchor_cashflow, str)
+                    or not math.isfinite(anchor_amount)
+                ):
+                    raise ValueError("持久化持仓资金费开仓锚点无效")
 
             numeric_values = (
                 position.quantity,
@@ -1499,6 +1519,8 @@ class PaperTrader:
                 "position_id": p.position_id,
                 "entry_order_id": p.entry_order_id,
                 "close_order_id": p.close_order_id,
+                "funding_ledger_version_at_open": p.funding_ledger_version_at_open,
+                "cumulative_funding_cashflow_at_open": p.cumulative_funding_cashflow_at_open,
                 "symbol": p.symbol,
                 "side": p.side,
                 "quantity": p.quantity + p.realized_quantity,
@@ -2119,6 +2141,8 @@ class PaperTrader:
             "position_id": p.position_id,
             "entry_order_id": p.entry_order_id,
             "close_order_id": paper_order_id or p.close_order_id,
+            "funding_ledger_version_at_open": p.funding_ledger_version_at_open,
+            "cumulative_funding_cashflow_at_open": p.cumulative_funding_cashflow_at_open,
             "symbol": p.symbol,
             "side": p.side,
             "quantity": p.quantity,
