@@ -203,14 +203,23 @@ class ConsoleCaddyRouteTests(unittest.TestCase):
             probe.assert_called_once()
 
     def test_rejects_console_route_after_default_spa_handler(self):
-        unsafe = EXISTING_UNMANAGED.replace(
-            "    @consoleRoot path /console\\n    redir @consoleRoot /console/ 308\\n    handle_path /console/* {\\n        root * /var/www/binance-console/current\\n        try_files {path} /index.html\\n        file_server\\n    }\\n",
-            "",
-        )
-        unsafe = unsafe.replace(
-            "    handle {\\n        try_files {path} /index.html\\n        file_server\\n    }\\n",
-            "    handle {\\n        try_files {path} /index.html\\n        file_server\\n    }\\n    @consoleRoot path /console\\n    redir @consoleRoot /console/ 308\\n    handle_path /console/* {\\n        root * /var/www/binance-console/current\\n        try_files {path} /index.html\\n        file_server\\n    }\\n",
-        )
+        route_block = "\n".join((
+            "    @consoleRoot path /console",
+            "    redir @consoleRoot /console/ 308",
+            "    handle_path /console/* {",
+            "        root * /var/www/binance-console/current",
+            "        try_files {path} /index.html",
+            "        file_server",
+            "    }",
+        )) + "\n"
+        default_block = "\n".join((
+            "    handle {",
+            "        try_files {path} /index.html",
+            "        file_server",
+            "    }",
+        )) + "\n"
+        unsafe = EXISTING_UNMANAGED.replace(route_block, "")
+        unsafe = unsafe.replace(default_block, default_block + route_block)
         with self.assertRaises(route.RouteUpdateError):
             route.render_config(unsafe)
 
