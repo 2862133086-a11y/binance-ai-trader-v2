@@ -120,8 +120,13 @@ def make_scanner(monkeypatch=None, results=None):
 
 
 
-def test_scan_symbol_fetches_full_utc_day_15m_window_for_quote_volume_and_v2():
+def test_scan_symbol_fetches_full_utc_day_15m_window_for_quote_volume_and_v2(monkeypatch):
     now = int(time.time() * 1000)
+    # Keep the scorer's UTC-day boundary fixed to the fixture's reference time.
+    monkeypatch.setattr(
+        "backend.strategy.altcoin_anomaly_score_v2.time.time",
+        lambda: now / 1000,
+    )
     day_ms = 86400000
     candle_ms = 900000
     first_day = (now // day_ms) * day_ms - 4 * day_ms
