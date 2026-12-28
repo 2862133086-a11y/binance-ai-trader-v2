@@ -70,7 +70,7 @@ def test_legacy_history_must_be_verified_and_precede_anchored_history():
     with pytest.raises(ValueError, match="基准未经对账"):
         replay([], [legacy], 1005)
     result = replay(
-        [event(1, "1")], [legacy, anchored], 1006,
+        [event(1, "1")], [legacy, anchored], 1008,
         legacy_history_baseline_verified=True,
     )
     assert result["legacy_history_count"] == 1
