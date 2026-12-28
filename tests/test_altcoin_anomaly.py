@@ -99,7 +99,7 @@ def test_detects_exhaustion_and_confirms_reversal_for_research_only():
     assert result["pump_detected"] is True
     assert result["exhaustion_signal"] is True
     assert result["reversal_confirmed"] is True
-    assert result["anomaly_score"] == 90
+    assert result["anomaly_score"] == 100
     assert result["score_components"] == {
         "price": 20.0,
         "short_term_volume": 20.0,
@@ -107,6 +107,7 @@ def test_detects_exhaustion_and_confirms_reversal_for_research_only():
         "early": 0.0,
         "exhaustion": 15.0,
         "reversal": 15.0,
+        "moving_average_deviation": result["score_components"]["moving_average_deviation"],
     }
     assert result["short_executable"] is False
     assert "做空专项审核" in result["warning"]
@@ -285,6 +286,28 @@ def test_rolling_volume_multiple_reaches_full_score_at_three_x():
     assert at_three["score_components"]["rolling_24h_volume"] == 20.0
     assert above_three["score_components"]["rolling_24h_volume"] == 20.0
     assert at_three["rolling_volume_change_ratio"] == 3.0
+
+
+def test_moving_average_deviation_score_increases_with_absolute_distance():
+    near = make_klines(
+        recent_closes=[100.2 + index * 0.05 for index in range(12)],
+        recent_volume=100,
+    )
+    far = make_klines(
+        recent_closes=[105 + index * 0.5 for index in range(12)],
+        recent_volume=100,
+    )
+
+    near_result = analyze_altcoin_anomaly(near)
+    far_result = analyze_altcoin_anomaly(far)
+
+    near_factor = near_result["score_components"]["moving_average_deviation"]
+    far_factor = far_result["score_components"]["moving_average_deviation"]
+    assert 0 <= near_factor <= 15
+    assert far_factor > near_factor
+    assert far_result["moving_average_deviation"]["max_score"] == 15
+    assert "MA20" in far_result["moving_average_deviation"]["averages"]
+    assert far_result["short_executable"] is False
 
 
 def test_missing_rolling_volume_data_adds_no_points():
