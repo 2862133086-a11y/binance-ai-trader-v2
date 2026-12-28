@@ -63,7 +63,7 @@ jobs:
           bash -n scripts/bootstrap-vps-console-deploy.sh
           bash -n scripts/bootstrap-vps-altcoin-research-deploy.sh
           python -m py_compile deploy/package_altcoin_research_release.py deploy/binance_altcoin_research_installer.py scripts/binance_altcoin_research_receiver.py
-          ruby -e 'require "yaml"; YAML.parse_file(".github/workflows/vps-console-deploy.yml"); YAML.parse_file(".github/workflows/vps-research-console-deploy.yml"); YAML.parse_file(".github/workflows/vps-altcoin-research-deploy.yml")'
+          ruby -e 'require "yaml"; YAML.parse_file(".github/workflows/vps-console-deploy.yml"); YAML.parse_file(".github/workflows/vps-altcoin-research-deploy.yml")'
           python -m compileall -q deploy/binance_console_installer.py deploy/package_console_release.py scripts/binance_console_receiver.py
       - name: 验证控制台部署 helper 固定 SHA-256
         run: |
