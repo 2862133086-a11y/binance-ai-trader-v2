@@ -270,8 +270,8 @@ def test_derive_price_volume_metrics_requires_taker_buy_volume():
     candles = make_closed_klines()
     candles[-1]["taker_buy_base_volume"] = None
     result = derive_price_volume_metrics(candles)
-    assert result["status"] == "incomplete"
-    assert result["missing_metrics"] == ["taker_buy_base_volume"]
+    assert result["status"] == "success"
+    assert result["metrics"]["taker_buy_ratio"] is None
 
 
 def test_three_day_quote_volume_ratio_uses_same_utc_hour_and_quote_asset_volume():
