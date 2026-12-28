@@ -1903,9 +1903,10 @@ class PaperTrader:
             raise
 
         self.balance = new_balance
-        self.position = position
+        if not (self.state_store is not None and paper_order_id is not None):
+            self.position = position
 
-        return position
+        return self.position
 
     @_synchronized
     def add_trend_position(
