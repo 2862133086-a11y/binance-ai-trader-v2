@@ -65,3 +65,19 @@ test("reads response streams with a strict byte limit", async () => {
   const tooLarge = new Response(encoder.encode("x".repeat(32)));
   await assert.rejects(() => readBoundedResponse(tooLarge, 16), /大小限制/);
 });
+
+test("rejects oversized declared content-length before reading the body", async () => {
+  const { readBoundedResponse } = await import("./app.js");
+  const oversized = new Response("small", {
+    headers: { "content-length": "32" },
+  });
+  await assert.rejects(() => readBoundedResponse(oversized, 16), /大小限制/);
+});
+
+test("accepts a numeric content-length within the configured limit", async () => {
+  const { readBoundedResponse } = await import("./app.js");
+  const response = new Response('{"ok":true}', {
+    headers: { "content-length": "11" },
+  });
+  assert.equal(await readBoundedResponse(response, 16), '{"ok":true}');
+});
