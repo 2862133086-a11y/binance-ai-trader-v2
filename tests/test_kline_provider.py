@@ -140,8 +140,10 @@ def test_parse_kline_rejects_invalid_taker_buy_volume():
     above_total[9] = "1001"
     non_finite = make_raw_kline()
     non_finite[9] = "nan"
+    boolean_value = make_raw_kline()
+    boolean_value[9] = True
 
-    for raw in (negative, above_total, non_finite):
+    for raw in (negative, above_total, non_finite, boolean_value):
         assert BinanceKlineProvider._parse_kline(raw) is None
 
 
