@@ -127,10 +127,17 @@ class AltcoinAnomalyScanner:
         """扫描单个交易对；异常、缺失或过期行情均不会生成预警。"""
         try:
             symbol = self._validate_symbol(symbol)
+            # Binance commonly includes the currently forming candle in the
+            # requested limit. The provider correctly removes that candle, so
+            # requesting exactly 100 can leave only 99 closed bars. Fetch one
+            # extra 5m candle for v2's 100-closed-bar feature window.
+            fetch_limit = limit
+            if interval == "5m" and isinstance(limit, int) and not isinstance(limit, bool) and limit >= 100:
+                fetch_limit = min(limit + 1, 1500)
             result = self.kline_provider.fetch_and_cache(
                 symbol=symbol,
                 interval=interval,
-                limit=limit,
+                limit=fetch_limit,
             )
         except Exception as error:
             return {
@@ -162,8 +169,15 @@ class AltcoinAnomalyScanner:
             }
 
         try:
+            # Preserve the legacy analyzer's requested lookback while allowing
+            # the v2 feature derivation to use the extra closed candle.
+            analysis_klines = (
+                result["data"][-limit:]
+                if isinstance(limit, int) and not isinstance(limit, bool) and limit > 0
+                else result["data"]
+            )
             analysis = analyze_altcoin_anomaly(
-                result["data"],
+                analysis_klines,
                 rolling_volume_change_ratio=rolling_volume_change_ratio,
                 **analyzer_options,
             )
