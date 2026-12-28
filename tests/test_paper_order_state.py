@@ -30,7 +30,7 @@ def test_funding_decimal_arithmetic_is_exact_beyond_default_context():
         Decimal("98765432109876543210.987654321"),
     )
     assert product == Decimal(
-        "1219326311370217952261850327336229233322374638.750190521"
+        "1219326311370217952261850327336229233322.374638011112635269"
     )
 
 def _funding_account_state(balance, funding_timestamp_ms, cashflow=0.0):
