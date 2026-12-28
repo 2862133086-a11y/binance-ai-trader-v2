@@ -846,6 +846,10 @@ def test_fill_evidence_query_is_account_symbol_scoped_and_stably_paginated(tmp_p
     assert [item["event_id"] for item in second["items"]] == ["a-fill-2"]
     assert all(item["account_key"] == "funding-account-a" for item in first["items"] + second["items"])
     assert all(item["symbol"] == "BTCUSDT" for item in first["items"] + second["items"])
+    assert all(
+        item["fill_time_basis"] == "paper_engine_event_time_seconds"
+        for item in first["items"] + second["items"]
+    )
     assert store.list_fill_evidence_for_account(
         "funding-account-a", "BTCUSDT", start_timestamp=11, end_timestamp=11,
     )["items"][0]["event_id"] == "a-fill-0"
@@ -855,6 +859,41 @@ def test_fill_evidence_query_is_account_symbol_scoped_and_stably_paginated(tmp_p
     assert store.list_fill_evidence_for_account(
         "funding-account-b", "BTCUSDT",
     )["items"][0]["event_id"] == "b-fill-0"
+
+
+def test_legacy_fill_evidence_migrates_as_unclassified_time_basis(tmp_path):
+    path = tmp_path / "legacy-fill-evidence.sqlite3"
+    with sqlite3.connect(path) as db:
+        db.execute(
+            """CREATE TABLE paper_fill_evidence (
+                event_id TEXT PRIMARY KEY,
+                order_id TEXT NOT NULL,
+                account_key TEXT NOT NULL,
+                fill_quantity REAL NOT NULL,
+                fill_price REAL NOT NULL,
+                fee REAL,
+                fill_timestamp REAL NOT NULL,
+                decision_context_json TEXT NOT NULL,
+                evidence_schema_version INTEGER NOT NULL DEFAULT 1,
+                created_at REAL NOT NULL
+            )"""
+        )
+        db.execute(
+            """INSERT INTO paper_fill_evidence (
+                event_id, order_id, account_key, fill_quantity, fill_price,
+                fee, fill_timestamp, decision_context_json, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            ("legacy-event", "legacy-order", "legacy-account", 1, 100, 0, 10,
+             "{}", 11),
+        )
+
+    PaperOrderStateStore(path)
+    with sqlite3.connect(path) as db:
+        row = db.execute(
+            "SELECT fill_time_basis FROM paper_fill_evidence WHERE event_id=?",
+            ("legacy-event",),
+        ).fetchone()
+    assert row == ("legacy_unclassified",)
 
 
 @pytest.mark.parametrize(
