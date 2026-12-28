@@ -257,17 +257,32 @@ def validate_paper_fill_evidence_rows(rows: list[dict[str, Any]]) -> dict[str, A
     account-scoped and its payload hash is re-verified. The fee is
     interpreted as quote-currency fee (USDT for current supported markets).
     """
-    if not isinstance(rows, list) or not rows or len(rows) > MAX_EVIDENCE_ROWS:
-        raise ValueError("rows must be a non-empty bounded list")
+    if not isinstance(rows, list) or len(rows) > MAX_EVIDENCE_ROWS:
+        raise ValueError("rows must be a bounded list")
 
     accepted = []
     rejected = []
     reasons = Counter()
+    seen_event_ids = set()
+    seen_group_timestamps = set()
     for index, row in enumerate(rows):
         try:
             if not isinstance(row, dict):
                 raise _EvidenceError("row_not_object")
-            accepted.append(_validate_one(row))
+            candidate_event_id = row.get("event_id")
+            if isinstance(candidate_event_id, str):
+                if candidate_event_id in seen_event_ids:
+                    raise _EvidenceError("duplicate_event_id")
+                seen_event_ids.add(candidate_event_id)
+            sample = _validate_one(row)
+            group_timestamp = (
+                sample["symbol"], sample["regime"], sample["side"],
+                sample["timestamp_ms"],
+            )
+            if group_timestamp in seen_group_timestamps:
+                raise _EvidenceError("duplicate_calibration_timestamp")
+            seen_group_timestamps.add(group_timestamp)
+            accepted.append(sample)
         except _EvidenceError as error:
             event_id = row.get("event_id") if isinstance(row, dict) else None
             rejected.append({
