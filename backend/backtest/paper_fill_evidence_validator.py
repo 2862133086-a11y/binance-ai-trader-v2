@@ -98,7 +98,7 @@ def _validate_one(row: dict[str, Any]) -> dict[str, Any]:
     if account_key != intent_account_key:
         raise _EvidenceError("intent_account_mismatch")
     symbol = _required_text(row.get("symbol"), "symbol", max_length=40).upper()
-    if not symbol.isalnum():
+    if not symbol.isascii() or not symbol.isalnum():
         raise _EvidenceError("symbol_invalid")
     side = row.get("side")
     if side not in ("BUY", "SELL"):
@@ -116,6 +116,8 @@ def _validate_one(row: dict[str, Any]) -> dict[str, Any]:
     fill_price = _number(row.get("fill_price"), "fill_price", positive=True)
     fee = _number(row.get("fee"), "fee", nonnegative=True)
     fill_timestamp_s = _number(row.get("fill_timestamp"), "fill_timestamp", positive=True)
+    if fill_timestamp_s > Decimal("4102444800"):
+        raise _EvidenceError("fill_timestamp_out_of_range")
     fill_timestamp_ms_decimal = fill_timestamp_s * Decimal(1000)
     # SQLite stores epoch seconds as REAL; normalize sub-millisecond precision
     # rather than rejecting ordinary time.time() values.
@@ -124,7 +126,10 @@ def _validate_one(row: dict[str, Any]) -> dict[str, Any]:
         raise _EvidenceError("fill_timestamp_invalid")
 
     context = _strict_object(row.get("decision_context_json"))
-    if context.get("decision_context_version") != 1:
+    context_version = _integer(
+        context.get("decision_context_version"), "decision_context_version", positive=True
+    )
+    if context_version != 1:
         raise _EvidenceError("unsupported_decision_context_version")
     if context.get("decision_timestamp_unit") != "s":
         raise _EvidenceError("decision_timestamp_unit_invalid")
@@ -134,6 +139,8 @@ def _validate_one(row: dict[str, Any]) -> dict[str, Any]:
     decision_s = _number(
         context.get("decision_timestamp"), "decision_timestamp", positive=True
     )
+    if decision_s > Decimal("4102444800"):
+        raise _EvidenceError("decision_timestamp_out_of_range")
     arrival_mid = _number(
         context.get("arrival_mid_price"), "arrival_mid_price", positive=True
     )
@@ -146,6 +153,8 @@ def _validate_one(row: dict[str, Any]) -> dict[str, Any]:
         "orderbook_snapshot_timestamp",
         positive=True,
     )
+    if book_timestamp_ms > 4_102_444_800_000:
+        raise _EvidenceError("orderbook_snapshot_timestamp_out_of_range")
     book_age_ms = _integer(
         context.get("orderbook_snapshot_age_ms"),
         "orderbook_snapshot_age_ms",
