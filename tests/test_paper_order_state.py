@@ -2153,6 +2153,9 @@ def test_atomic_funding_settlement_updates_snapshot_event_and_cursor(tmp_path):
     assert result["cashflow"] == "-0.200"
     assert result["account_version"] == 2
     assert result["account_state"]["balance"] == 999.8
+    assert result["account_state"]["account_risk"]["last_equity"] == 999.8
+    assert result["account_state"]["account_risk"]["daily_net_pnl"] == -0.2
+    assert result["account_state"]["account_risk"]["consecutive_losses"] == 1
     event_id = "paper:funding-ledger:binance:futures:funding:BTCUSDT:1800000000000"
     event = store.get_funding_event(event_id)
     assert event["cashflow"] == "-0.200"
@@ -2173,6 +2176,8 @@ def test_atomic_funding_settlement_updates_snapshot_event_and_cursor(tmp_path):
     assert replay["status"] == "duplicate"
     assert replay["account_version"] == 2
     assert replay["account_state"]["balance"] == 999.8
+    assert replay["account_state"]["account_risk"]["last_equity"] == 999.8
+    assert replay["account_state"]["account_risk"]["daily_net_pnl"] == -0.2
     assert store.load_account_snapshot("funding-ledger")["version"] == 2
 
 
@@ -2223,7 +2228,7 @@ def test_funding_settlement_balance_mismatch_rolls_back_everything(tmp_path):
 
 def test_funding_settlement_short_position_receives_positive_funding_cashflow(tmp_path):
     store = make_store(tmp_path)
-    store.save_account_snapshot("funding-short", {"balance": 1000}, expected_version=0)
+    store.save_account_snapshot("funding-short", _funding_account_state(1000, 1_800_000_000_000 - 1000), expected_version=0)
     result = store.commit_funding_settlement(
         "funding-short", _funding_account_state(1000.2, 1_800_000_000_000, 0.2),
         expected_account_version=1, symbol="BTCUSDT",
@@ -2233,3 +2238,62 @@ def test_funding_settlement_short_position_receives_positive_funding_cashflow(tm
     )
     assert result["cashflow"] == "0.200"
     assert result["account_state"]["balance"] == 1000.2
+    assert result["account_state"]["account_risk"]["last_equity"] == 1000.2
+    assert result["account_state"]["account_risk"]["daily_net_pnl"] == 0.2
+
+
+def test_funding_settlement_rejects_missing_or_inconsistent_risk_snapshot(tmp_path):
+    store = make_store(tmp_path)
+    timestamp_ms = 1_800_000_000_000
+    store.save_account_snapshot(
+        "funding-risk-invalid",
+        _funding_account_state(1000, timestamp_ms - 1000),
+        expected_version=0,
+    )
+    args = dict(
+        account_key="funding-risk-invalid",
+        expected_account_version=1,
+        symbol="BTCUSDT",
+        funding_timestamp_ms=timestamp_ms,
+        funding_rate="0.001",
+        mark_price="100",
+        signed_position_quantity="2",
+        expected_cursor_timestamp_ms=None,
+    )
+    with pytest.raises(RuntimeError, match="风险快照缺失"):
+        store.commit_funding_settlement(
+            **args, account_state={"balance": 999.8}
+        )
+    invalid = _funding_account_state(999.8, timestamp_ms, -0.1)
+    with pytest.raises(ValueError, match="风险权益或日内盈亏"):
+        store.commit_funding_settlement(**args, account_state=invalid)
+    assert store.load_account_snapshot("funding-risk-invalid")["version"] == 1
+    assert store.get_funding_event(
+        "paper:funding-risk-invalid:binance:futures:funding:BTCUSDT:1800000000000"
+    ) is None
+    assert store.get_funding_cursor("funding-risk-invalid", "BTCUSDT") is None
+
+
+def test_funding_settlement_rejects_risk_day_and_loss_streak_mutation(tmp_path):
+    store = make_store(tmp_path)
+    timestamp_ms = 1_800_000_000_000
+    store.save_account_snapshot(
+        "funding-risk-mutation",
+        _funding_account_state(1000, timestamp_ms - 1000),
+        expected_version=0,
+    )
+    invalid = _funding_account_state(999.8, timestamp_ms, -0.2)
+    invalid["account_risk"]["consecutive_losses"] = 0
+    with pytest.raises(RuntimeError, match="亏损计数被改变"):
+        store.commit_funding_settlement(
+            "funding-risk-mutation", invalid,
+            expected_account_version=1, symbol="BTCUSDT",
+            funding_timestamp_ms=timestamp_ms, funding_rate="0.001",
+            mark_price="100", signed_position_quantity="2",
+            expected_cursor_timestamp_ms=None,
+        )
+    assert store.load_account_snapshot("funding-risk-mutation")["version"] == 1
+    assert store.get_funding_event(
+        "paper:funding-risk-mutation:binance:futures:funding:BTCUSDT:1800000000000"
+    ) is None
+
