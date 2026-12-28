@@ -342,6 +342,15 @@ def _data_quality_result(
         # Avoid charging twice for the same incomplete/delayed non-core input.
         deductions.pop("noncritical_metric_incomplete", None)
         issues = [issue for issue in issues if issue != "noncritical_metric_incomplete"]
+    if severe_flags & set(flags):
+        # A specific severe finding supersedes the generic missing/stale-source
+        # deduction when both describe the same underlying source problem.
+        deductions.pop("critical_source_anomaly", None)
+        deductions.pop("critical_metric_missing", None)
+        issues = [
+            issue for issue in issues
+            if issue not in {"critical_source_anomaly", "critical_metric_missing"}
+        ]
     for flag in sorted(set(flags)):
         if flag == "suspected_manipulation":
             supplied = flags[flag]
