@@ -792,7 +792,12 @@ def test_fill_evidence_query_is_account_symbol_scoped_and_stably_paginated(tmp_p
     store = make_store(tmp_path)
 
     def add_account_fills(account, prefix, symbol, base_time):
-        store.save_account_snapshot(account, {"balance": 200}, expected_version=0)
+        snapshot = store.load_account_snapshot(account)
+        if snapshot is None:
+            store.save_account_snapshot(account, {"balance": 200}, expected_version=0)
+            account_version = 1
+        else:
+            account_version = snapshot["version"]
         order = store.register_order_with_intent(
             f"{prefix}-order", symbol, "BUY", 3,
             account_key=account,
@@ -807,7 +812,6 @@ def test_fill_evidence_query_is_account_symbol_scoped_and_stably_paginated(tmp_p
             order.order_id, event_id=f"{prefix}-submit",
             status="SUBMITTED", event_time=base_time + 0.1,
         )
-        account_version = 1
         order_version = submitted.version
         for index, timestamp in enumerate((base_time + 1, base_time + 1, base_time + 2)):
             result = store.commit_account_partial_fill(
