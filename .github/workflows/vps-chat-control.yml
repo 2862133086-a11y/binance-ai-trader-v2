@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   readonly-preflight:
-    if: ${{ github.ref == 'refs/heads/main' && github.event.issue.number == 189 && github.event.issue.pull_request == null && github.event.comment.user.id == 372262450 && (github.event.comment.body == '/vps-status' || github.event.comment.body == '/vps-disk' || github.event.comment.body == '/vps-services' || github.event.comment.body == '/vps-paths' || github.event.comment.body == '/vps-caddy-info' || github.event.comment.body == '/vps-backend-info' || github.event.comment.body == '/vps-backend-security') }}
+    if: ${{ github.ref == 'refs/heads/main' && github.event.issue.number == 189 && github.event.issue.pull_request == null && github.event.comment.user.id == 372262450 && (github.event.comment.body == '/vps-status' || github.event.comment.body == '/vps-disk' || github.event.comment.body == '/vps-services' || github.event.comment.body == '/vps-paths' || github.event.comment.body == '/vps-caddy-info' || github.event.comment.body == '/vps-backend-info' || github.event.comment.body == '/vps-backend-security' || github.event.comment.body == '/vps-research-diagnostics') }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
     environment: vps-admin-readonly
@@ -27,7 +27,7 @@ jobs:
             .issue.number == 189 and
             (.issue.pull_request == null) and
             .comment.user.id == $owner_id and
-            (.comment.body as $body | (["/vps-status", "/vps-disk", "/vps-services", "/vps-paths", "/vps-caddy-info", "/vps-backend-info", "/vps-backend-security"] | index($body)) != null)
+            (.comment.body as $body | (["/vps-status", "/vps-disk", "/vps-services", "/vps-paths", "/vps-caddy-info", "/vps-backend-info", "/vps-backend-security", "/vps-research-diagnostics"] | index($body)) != null)
           ' "$GITHUB_EVENT_PATH" >/dev/null
           test "$GITHUB_REF" = "refs/heads/main"
           body="$(jq -r '.comment.body' "$GITHUB_EVENT_PATH")"
@@ -39,6 +39,7 @@ jobs:
             /vps-caddy-info) operation=caddy-info ;;
             /vps-backend-info) operation=backend-info ;;
             /vps-backend-security) operation=backend-runtime-security ;;
+            /vps-research-diagnostics) operation=research-snapshot-diagnostics ;;
             *) echo "Rejected operation"; exit 2 ;;
           esac
           printf 'operation=%s\n' "$operation" >> "$GITHUB_OUTPUT"
@@ -59,7 +60,7 @@ jobs:
           [[ "$VPS_ADMIN_HOST" =~ ^[A-Za-z0-9.-]+$ ]]
           [[ "$VPS_ADMIN_USER" =~ ^[a-z_][a-z0-9_-]*[$]?$ ]]
           case "$REQUESTED_OPERATION" in
-            health-summary|disk-check|service-status|path-metadata|caddy-info|backend-info|backend-runtime-security) operation="$REQUESTED_OPERATION" ;;
+            health-summary|disk-check|service-status|path-metadata|caddy-info|backend-info|backend-runtime-security|research-snapshot-diagnostics) operation="$REQUESTED_OPERATION" ;;
             *) echo "Rejected operation"; exit 2 ;;
           esac
           install -m 700 -d "$RUNNER_TEMP/ssh"
