@@ -381,7 +381,7 @@ def test_scan_market_filters_and_prioritizes_liquid_altcoins():
     assert result["candidate_count"] == 3
     assert result["scanned"] == 2
     assert result["selected_symbols"] == ["DOGEUSDT", "ADAUSDT"]
-    assert [symbol for symbol, interval in calls if interval != "1h"] == ["DOGEUSDT", "ADAUSDT"]
+    assert [symbol for symbol, interval in calls if interval == "5m"] == ["DOGEUSDT", "ADAUSDT"]
     assert all(
         item["short_executable"] is False
         for item in result["results"]
@@ -676,7 +676,7 @@ def test_scan_market_excludes_equity_and_commodity_underlyings():
     provider = BinanceKlineProvider()
     calls = []
     provider.fetch_and_cache = lambda symbol, **kwargs: (
-        calls.append(symbol) or {
+        calls.append((symbol, kwargs.get("interval"))) or {
             "status": "success", "symbol": symbol, "data": make_pump_klines(),
         }
     )
@@ -718,7 +718,7 @@ def test_scan_market_excludes_equity_and_commodity_underlyings():
 
     assert result["status"] == "success"
     assert result["selected_symbols"] == ["DOGEUSDT"]
-    assert calls == ["DOGEUSDT"]
+    assert [symbol for symbol, interval in calls if interval == "5m"] == ["DOGEUSDT"]
 
 
 def test_scan_market_fails_closed_when_contract_metadata_is_unavailable():
@@ -856,6 +856,19 @@ def test_scan_market_builds_v2_score_when_all_fresh_sources_are_available():
     provider = BinanceKlineProvider()
 
     def candles(symbol, **kwargs):
+        if kwargs.get("interval") == "15m":
+            day_ms = 86400000
+            candle_ms = 900000
+            current_day = (now // day_ms) * day_ms
+            first_day = current_day - 4 * day_ms
+            return {"status": "success", "symbol": symbol, "data": [
+                {"open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0,
+                 "volume": 100.0, "quote_volume": 1000.0,
+                 "taker_buy_base_volume": 60.0,
+                 "open_time": first_day + index * candle_ms,
+                 "close_time": first_day + (index + 1) * candle_ms - 1}
+                for index in range(384)
+            ]}
         rows = []
         for index in range(877):
             close = 100 + index * 0.002 + (index % 5) * 0.001
