@@ -76,7 +76,7 @@ def load_observations(paths):
                         symbol = item.get("symbol")
                         if (
                             not isinstance(market, dict)
-                            or item.get("underlying_type") != "COIN"
+                            or market.get("underlying_type") != "COIN"
                             or not isinstance(symbol, str)
                             or not symbol.endswith("USDT")
                             or not isinstance(score, dict)
