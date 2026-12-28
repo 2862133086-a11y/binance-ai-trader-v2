@@ -124,14 +124,6 @@ def derive_price_volume_metrics(klines):
             "timestamp_ms": timestamp,
             "missing_metrics": ["nonzero_volatility_or_volume_baseline"],
         }
-    if any(value is None for value in taker_volumes[-12:]):
-        return {
-            "status": "incomplete",
-            "metrics": {},
-            "timestamp_ms": timestamp,
-            "missing_metrics": ["taker_buy_base_volume"],
-        }
-
     current_close = closes[-1]
     ma_averages = {
         period: math.fsum(closes[-period:]) / period
@@ -163,7 +155,7 @@ def derive_price_volume_metrics(klines):
             "timestamp_ms": timestamp,
             "missing_metrics": ["nonzero_recent_volume"],
         }
-    taker_ratio = math.fsum(taker_volumes[-12:]) / total_recent_volume
+    taker_ratio = (\n        math.fsum(taker_volumes[-12:]) / total_recent_volume\n        if all(value is not None for value in taker_volumes[-12:]) else None\n    )
     metrics = {
         "price_change_percent": (current_close / closes[-13] - 1.0) * 100.0,
         "realized_volatility_ratio": recent_rv / baseline_rv,
@@ -174,7 +166,7 @@ def derive_price_volume_metrics(klines):
         "range_breakout_percent": range_breakout_percent,
         "taker_buy_ratio": taker_ratio,
     }
-    if not all(_finite(value) for value in metrics.values()):
+    if not all(_finite(value) for value in metrics.values() if value is not None):
         return {"status": "invalid_data", "metrics": {}, "timestamp_ms": timestamp}
     return {
         "status": "success",
