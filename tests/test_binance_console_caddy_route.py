@@ -228,14 +228,7 @@ class ConsoleCaddyRouteTests(unittest.TestCase):
         from unittest.mock import patch
         import subprocess
 
-        actual_index_html = b\'''<!doctype html>
-<html lang="zh-CN">
-<head>
-  <link rel="stylesheet" href="./styles.css">
-  <script type="module" src="./app.js"></script>
-</head>
-<body><main id="app"></main></body>
-</html>\'''
+        actual_index_html = Path("research-console/index.html").read_bytes()
         calls = []
 
         def command(argv, **kwargs):
