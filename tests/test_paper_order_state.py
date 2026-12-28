@@ -786,6 +786,91 @@ def test_paper_fill_evidence_is_atomic_immutable_and_idempotent(tmp_path):
         store.commit_account_partial_fill(**{**kwargs, "fill_fee": 0.06})
 
 
+
+
+def test_fill_evidence_query_is_account_symbol_scoped_and_stably_paginated(tmp_path):
+    store = make_store(tmp_path)
+
+    def add_account_fills(account, prefix, symbol, base_time):
+        store.save_account_snapshot(account, {"balance": 200}, expected_version=0)
+        order = store.register_order_with_intent(
+            f"{prefix}-order", symbol, "BUY", 3,
+            account_key=account,
+            intent={
+                "intent_type": "OPEN", "symbol": symbol, "side": "long",
+                "quantity": 3, "stop_loss": 90, "take_profit": None,
+                "is_altcoin": False, "short_approved": False,
+            },
+            created_at=base_time,
+        )
+        submitted = store.apply_event(
+            order.order_id, event_id=f"{prefix}-submit",
+            status="SUBMITTED", event_time=base_time + 0.1,
+        )
+        account_version = 1
+        order_version = submitted.version
+        for index, timestamp in enumerate((base_time + 1, base_time + 1, base_time + 2)):
+            result = store.commit_account_partial_fill(
+                account, {"balance": 199 - index},
+                expected_account_version=account_version,
+                order_id=order.order_id, expected_order_version=order_version,
+                fill_quantity=1, fill_price=100 + index,
+                event_id=f"{prefix}-fill-{index}", event_time=timestamp,
+            )
+            account_version = result["account_version"]
+            order_version = result["order"].version
+
+    add_account_fills("funding-account-a", "a", "BTCUSDT", 10)
+    add_account_fills("funding-account-b", "b", "BTCUSDT", 20)
+    add_account_fills("funding-account-a", "a-eth", "ETHUSDT", 30)
+
+    first = store.list_fill_evidence_for_account(
+        "funding-account-a", "BTCUSDT", limit=2,
+    )
+    assert first["has_more"] is True
+    assert [item["event_id"] for item in first["items"]] == [
+        "a-fill-0", "a-fill-1",
+    ]
+    assert first["next_cursor"] == {
+        "fill_timestamp": 11.0, "event_id": "a-fill-1",
+    }
+
+    second = store.list_fill_evidence_for_account(
+        "funding-account-a", "BTCUSDT", after=first["next_cursor"], limit=2,
+    )
+    assert second["has_more"] is False
+    assert [item["event_id"] for item in second["items"]] == ["a-fill-2"]
+    assert all(item["account_key"] == "funding-account-a" for item in first["items"] + second["items"])
+    assert all(item["symbol"] == "BTCUSDT" for item in first["items"] + second["items"])
+    assert store.list_fill_evidence_for_account(
+        "funding-account-a", "BTCUSDT", start_timestamp=11, end_timestamp=11,
+    )["items"][0]["event_id"] == "a-fill-0"
+    assert store.list_fill_evidence_for_account(
+        "funding-account-a", "ETHUSDT",
+    )["items"][0]["event_id"] == "a-eth-fill-0"
+    assert store.list_fill_evidence_for_account(
+        "funding-account-b", "BTCUSDT",
+    )["items"][0]["event_id"] == "b-fill-0"
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"symbol": "btcusdt"},
+        {"symbol": "BTCUSDT", "limit": 0},
+        {"symbol": "BTCUSDT", "limit": True},
+        {"symbol": "BTCUSDT", "start_timestamp": 5, "end_timestamp": 4},
+        {"symbol": "BTCUSDT", "after": {"fill_timestamp": 1}},
+    ],
+)
+def test_fill_evidence_query_rejects_invalid_pagination_arguments(tmp_path, kwargs):
+    store = make_store(tmp_path)
+    symbol = kwargs.pop("symbol")
+    with pytest.raises(ValueError):
+        store.list_fill_evidence_for_account("paper-main", symbol, **kwargs)
+
+
+
 def test_atomic_account_partial_fill_rolls_back_snapshot_on_order_cas_conflict(tmp_path):
     store = make_store(tmp_path)
     store.save_account_snapshot("partial-rollback", {"balance": 200}, expected_version=0)
