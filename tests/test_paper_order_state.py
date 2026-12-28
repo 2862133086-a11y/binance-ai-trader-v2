@@ -211,6 +211,107 @@ def test_verified_final_close_fill_evidence_is_account_scoped_and_complete(tmp_p
         )
 
 
+def test_final_partial_close_fill_uses_remaining_quantity_and_verifies_atomically(tmp_path):
+    store = make_store(tmp_path)
+    store.register_close_order_with_snapshot(
+        "partial-final-close-order", "BTCUSDT", "SELL", 1.0,
+        account_key="partial-final-close-account",
+        intent={
+            "intent_type": "CLOSE", "symbol": "BTCUSDT", "side": "long",
+            "quantity": 1.0, "reason": "manual",
+            "position_identity": "position-partial-final-1",
+        },
+        account_state={
+            "balance": 200.0,
+            "position": {
+                "position_id": "position-partial-final-1", "symbol": "BTCUSDT",
+                "side": "long", "close_order_id": "partial-final-close-order",
+                "quantity": 1.0, "close_order_filled_quantity": 0.0,
+            },
+        },
+        expected_account_version=0,
+        created_at=10,
+    )
+    first = store.commit_account_partial_fill(
+        "partial-final-close-account",
+        {"balance": 200.4, "position": {
+            "position_id": "position-partial-final-1", "symbol": "BTCUSDT",
+            "side": "long", "close_order_id": "partial-final-close-order",
+            "quantity": 0.6, "close_order_filled_quantity": 0.4,
+        }},
+        expected_account_version=1, order_id="partial-final-close-order",
+        expected_order_version=1, fill_quantity=0.4, fill_price=101.0,
+        event_id="partial-final-close-fill-a", event_time=11,
+    )
+    assert first["order"].status == "PARTIALLY_FILLED"
+    final = store.commit_account_partial_fill(
+        "partial-final-close-account", {"balance": 201.0, "position": None},
+        expected_account_version=2, order_id="partial-final-close-order",
+        expected_order_version=2, fill_quantity=0.6, fill_price=102.0,
+        event_id="partial-final-close-fill-b", event_time=12,
+    )
+    assert final["order"].status == "FILLED"
+    evidence = store.get_verified_final_close_fill_evidence(
+        "partial-final-close-account", "BTCUSDT",
+        "partial-final-close-order", "partial-final-close-fill-b",
+    )
+    assert evidence["fill_quantity"] == pytest.approx(0.6)
+    assert evidence["intent"]["position_identity"] == "position-partial-final-1"
+
+
+def test_final_close_fill_identity_mismatch_rolls_back_atomic_fill(tmp_path):
+    store = make_store(tmp_path)
+    store.register_close_order_with_snapshot(
+        "identity-close-order", "BTCUSDT", "SELL", 1.0,
+        account_key="identity-close-account",
+        intent={
+            "intent_type": "CLOSE", "symbol": "BTCUSDT", "side": "long",
+            "quantity": 1.0, "reason": "manual",
+            "position_identity": "position-identity-1",
+        },
+        account_state={
+            "balance": 200.0,
+            "position": {
+                "position_id": "position-identity-1", "symbol": "BTCUSDT",
+                "side": "long", "close_order_id": "identity-close-order",
+                "quantity": 1.0,
+            },
+        },
+        expected_account_version=0,
+        created_at=10,
+    )
+    with store._connect() as db:
+        db.execute(
+            "UPDATE paper_order_intents SET payload_json=? WHERE order_id=?",
+            ('{"intent_type":"CLOSE","symbol":"BTCUSDT","side":"long",'
+             '"quantity":1.0,"reason":"manual",'
+             '"position_identity":"forged-position-identity"}',
+             "identity-close-order"),
+        )
+    with pytest.raises(RuntimeError, match="原持仓身份/数量不匹配"):
+        store.commit_account_fill(
+            "identity-close-account", {"balance": 201.0, "position": None},
+            expected_account_version=1, order_id="identity-close-order",
+            expected_order_version=1, filled_quantity=1.0,
+            average_fill_price=101.0, event_id="identity-close-fill",
+            event_time=12,
+        )
+    snapshot = store.load_account_snapshot("identity-close-account")
+    assert snapshot["version"] == 1
+    assert snapshot["state"]["position"]["position_id"] == "position-identity-1"
+    order = store.get_order_for_account("identity-close-account", "identity-close-order")
+    assert order.status == "SUBMITTED"
+    with store._connect() as db:
+        assert db.execute(
+            "SELECT COUNT(*) FROM paper_order_events WHERE event_id=?",
+            ("identity-close-fill",),
+        ).fetchone()[0] == 0
+        assert db.execute(
+            "SELECT COUNT(*) FROM paper_fill_evidence WHERE event_id=?",
+            ("identity-close-fill",),
+        ).fetchone()[0] == 0
+
+
 def test_verified_final_close_fill_rejects_filled_order_with_remaining_position(tmp_path):
     store = make_store(tmp_path)
     store.register_close_order_with_snapshot(
