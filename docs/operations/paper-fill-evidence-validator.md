@@ -14,6 +14,8 @@
 SELECT
     e.event_id,
     e.order_id,
+    pe.order_id AS event_order_id,
+    pe.created_at AS event_timestamp,
     e.account_key,
     i.account_key AS intent_account_key,
     i.schema_version AS intent_schema_version,
@@ -30,6 +32,8 @@ SELECT
     e.evidence_schema_version,
     e.decision_context_json
 FROM paper_fill_evidence AS e
+LEFT JOIN paper_order_events AS pe
+  ON pe.event_id = e.event_id
 LEFT JOIN paper_orders AS o
   ON o.order_id = e.order_id
 LEFT JOIN paper_order_intents AS i
@@ -44,7 +48,7 @@ ORDER BY e.fill_timestamp, e.event_id;
 ## 准入规则
 
 - 必须匹配 evidence 与 intent schema version 1；缺少费用、成交时间、订单/账户归属或 intent join 的记录拒绝。
-- 重新计算 intent payload SHA-256，并核对 intent 类型、交易对、方向、原始订单数量与订单表一致；证据内的决策上下文必须与不可变 intent 中的对应字段一致。
+- 核对成交事件与订单的绑定、成交时间与不可变事件时间一致；重新计算 intent payload SHA-256，并核对 intent 类型、交易对、方向、原始订单数量与订单表一致；证据内的决策上下文必须与不可变 intent 中的对应字段一致。
 - 必须有正数成交量、成交价、arrival mid；费用、spread、盘口深度和盘口年龄必须是有限且非负数。
 - 决策时间单位必须为秒，盘口快照时间单位必须为毫秒；成交时间按数据库现有秒单位解释。
 - 决策时间不能晚于成交时间；盘口快照时间与记录的盘口年龄必须在 2ms 容差内一致。
