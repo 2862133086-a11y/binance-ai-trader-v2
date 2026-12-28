@@ -1601,10 +1601,19 @@ def test_paper_balance_and_closed_history_include_verified_funding_cashflow(
 ):
     from backend.trading.paper_order_state import PaperOrderStateStore
 
+    from datetime import datetime, timezone
+
     clock = {"now": time.time()}
+
+    class ClockDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls.fromtimestamp(clock["now"], tz or timezone.utc)
+
     monkeypatch.setattr(
         "backend.trading.paper_order_state.time.time", lambda: clock["now"]
     )
+    monkeypatch.setattr("backend.risk.account_risk.datetime", ClockDateTime)
     store = PaperOrderStateStore(tmp_path / "funding-balance.sqlite3")
     trader = PaperTrader(
         initial_balance=200, fee_rate=0, slippage_rate=0,
