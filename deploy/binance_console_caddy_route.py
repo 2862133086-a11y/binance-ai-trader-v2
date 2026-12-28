@@ -109,7 +109,10 @@ def _route_region(site_text: str) -> tuple[int, int] | None:
         start = lines[begin_hits[0]][0]
         finish = lines[end_hits[0]][1]
         managed = site_text[start:finish]
-        if "handle_path /console/*" not in managed or "root * " + ROOT not in managed:
+        required = ("@consoleRoot path /console", "redir @consoleRoot /console/ 308",
+                    "handle_path /console/*", "root * " + ROOT,
+                    "try_files {path} /index.html", "file_server")
+        if any(item not in managed for item in required):
             raise RouteUpdateError("managed console route does not match the fixed route contract")
         return start, finish
 
@@ -127,7 +130,8 @@ def _route_region(site_text: str) -> tuple[int, int] | None:
         if route_end < len(site_text) and site_text[route_end:route_end + 1] == "\n":
             route_end += 1
         block = site_text[lines[route_index][0]:route_end]
-        required = ("root * " + ROOT, "try_files {path} /index.html", "file_server")
+        required = ("@consoleRoot path /console", "redir @consoleRoot /console/ 308",
+                    "root * " + ROOT, "try_files {path} /index.html", "file_server")
         if any(item not in block for item in required):
             raise RouteUpdateError("existing /console route differs from the expected static-only contract")
         return lines[route_start][0], route_end
@@ -221,7 +225,10 @@ def _atomic_restore(backup: Path, config: Path, mode: int, uid: int, gid: int) -
             os.fsync(dir_fd)
         finally:
             os.close(dir_fd)
-        _run(["/usr/bin/systemctl", "reload", "caddy"], timeout=30, capture=True)
+        reloaded = _run(["/usr/bin/systemctl", "reload", "caddy"], timeout=30, capture=True)
+        active = _run(["/usr/bin/systemctl", "is-active", "--quiet", "caddy"], timeout=10)
+        if reloaded.returncode != 0 or active.returncode != 0:
+            raise RouteUpdateError("Caddy rollback reload or active-state check failed")
     finally:
         temp.unlink(missing_ok=True)
 
