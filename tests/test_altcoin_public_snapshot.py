@@ -267,3 +267,35 @@ def test_public_snapshot_exposes_only_allowlisted_v2_score_and_liquidity():
     assert "private_field" not in encoded
     assert "must-not-leak" not in encoded
     assert "funding_rate" not in encoded
+
+
+def test_public_snapshot_exposes_only_bounded_liquidity_impact_fields():
+    record = sample_record()
+    record["result"]["results"][0]["liquidity_impact"] = {
+        "status": "success",
+        "quality": "good",
+        "snapshot_age_ms": 1200,
+        "impact_by_notional": [{
+            "notional_usdt": 500,
+            "buy": {
+                "complete": True, "slippage_bps": 8.2,
+                "filled_quote_usdt": 500, "unfilled_quote_usdt": 0,
+                "private_field": "must-not-leak",
+            },
+            "sell": {
+                "complete": False, "slippage_bps": None,
+                "filled_quote_usdt": 300, "unfilled_quote_usdt": 200,
+            },
+            "raw_order_book": "must-not-leak",
+        }],
+        "api_key": "must-not-leak",
+    }
+    snapshot = build_public_snapshot(record)
+    impact = snapshot["results"][0]["liquidity"]["impact"]
+    assert impact["status"] == "success"
+    assert impact["quality"] == "unrated"
+    assert impact["impact_by_notional"][0]["buy"]["slippage_bps"] == 8.2
+    assert impact["impact_by_notional"][0]["sell"]["complete"] is False
+    encoded = json.dumps(snapshot, ensure_ascii=False)
+    assert "must-not-leak" not in encoded
+    assert "raw_order_book" not in encoded
