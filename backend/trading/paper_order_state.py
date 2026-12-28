@@ -2672,15 +2672,31 @@ class PaperOrderStateStore:
                     ),
                 )
                 current_state = _load_strict_json(payload)
-                if intent_row is not None and isinstance(decoded_intent, dict) and decoded_intent.get("intent_type") == "CLOSE" and current_state.get("position") is None:
-                    if account is None:
-                        raise RuntimeError("最终平仓缺少原账户快照，要求对账")
+                if current_state.get("position") is None and account is not None:
                     previous_state = _load_strict_json(account["payload_json"])
-                    self._verify_final_close_fill_evidence_in_transaction(
-                        db, account_key=key, symbol=old.symbol,
-                        order_id=order_id, event_id=event_id,
-                        previous_state=previous_state, current_state=current_state,
-                    )
+                    if not isinstance(previous_state, dict):
+                        raise RuntimeError("最终平仓前原账户快照格式无效，要求对账")
+                    if previous_state.get("position") is not None:
+                        if (
+                            intent_row is None
+                            or not isinstance(decoded_intent, dict)
+                            or decoded_intent.get("intent_type") != "CLOSE"
+                        ):
+                            raise RuntimeError(
+                                "持仓被清空但缺少有效CLOSE intent，拒绝提交最终平仓"
+                            )
+                        self._verify_final_close_fill_evidence_in_transaction(
+                            db, account_key=key, symbol=old.symbol,
+                            order_id=order_id, event_id=event_id,
+                            previous_state=previous_state, current_state=current_state,
+                        )
+                elif (
+                    current_state.get("position") is None
+                    and intent_row is not None
+                    and isinstance(decoded_intent, dict)
+                    and decoded_intent.get("intent_type") == "CLOSE"
+                ):
+                    raise RuntimeError("最终平仓缺少原账户快照，要求对账")
                 updated = db.execute(
                     "SELECT * FROM paper_orders WHERE order_id=?", (order_id,)
                 ).fetchone()
