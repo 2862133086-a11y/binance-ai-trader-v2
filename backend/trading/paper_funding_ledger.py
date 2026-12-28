@@ -46,7 +46,6 @@ def replay_funding_ledger(
     funding_events,
     trade_history,
     current_balance,
-    legacy_history_baseline_verified=False,
     open_position_cash_adjustment=0,
 ):
     """Validate account ledger versions, history anchors, and current cash.
@@ -57,14 +56,15 @@ def replay_funding_ledger(
     """
     if not isinstance(account_key, str) or not account_key.strip():
         raise ValueError("account_key无效，要求对账")
-    if not isinstance(legacy_history_baseline_verified, bool):
-        raise ValueError("legacy基准确认标记必须是布尔值")
-
     initial = _decimal(initial_balance, "initial_balance")
     actual_balance = _decimal(current_balance, "current_balance")
     open_adjustment = _decimal(
         open_position_cash_adjustment, "open_position_cash_adjustment"
     )
+    if open_adjustment != 0:
+        raise ValueError(
+            "未平仓现金调整尚未由可信成交证据重建，要求对账"
+        )
     if initial <= 0:
         raise ValueError("initial_balance必须大于零，要求对账")
     if not isinstance(funding_events, list) or not isinstance(trade_history, list):
@@ -122,10 +122,9 @@ def replay_funding_ledger(
         if not anchor_presence:
             if anchored_history_started:
                 raise ValueError("新旧交易历史顺序混杂，要求对账")
-            if not legacy_history_baseline_verified:
-                raise ValueError("旧交易历史资金费基准未经对账，要求对账")
-            legacy_count += 1
-            cumulative_funding = Decimal("0")
+            raise ValueError(
+                "旧交易历史缺少资金费锚点，必须先完成可信迁移对账"
+            )
         else:
             anchored_history_started = True
             version = _positive_int(
