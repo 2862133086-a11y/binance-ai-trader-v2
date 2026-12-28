@@ -221,8 +221,8 @@ def test_service_runs_full_binance_to_paper_execution_pipeline(monkeypatch):
     assert intent["payload"]["notional_reference_price_kind"] == "arrival_mid"
     assert intent["payload"]["notional_calculation_version"] == 1
     assert intent["payload"]["target_notional_quote"] == str(
-        __import__("decimal").Decimal(str(intent["quantity"]))
-        * __import__("decimal").Decimal(str(intent["arrival_mid_price"]))
+        __import__("decimal").Decimal(str(intent["payload"]["quantity"]))
+        * __import__("decimal").Decimal(str(intent["payload"]["arrival_mid_price"]))
     )
     assert intent["payload"]["stop_loss"] == trader.position.stop_loss
     assert intent["payload"]["take_profit"] == trader.position.take_profit
