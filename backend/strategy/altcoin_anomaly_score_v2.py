@@ -70,20 +70,26 @@ def derive_price_volume_metrics(klines):
             "missing_metrics": ["at_least_100_closed_klines"],
         }
     candles = klines[-100:]
-    closes, volumes, taker_volumes = [], [], []
+    closes, highs, lows, volumes, taker_volumes = [], [], [], [], []
     for index, candle in enumerate(candles):
         if not isinstance(candle, dict):
             return {"status": "invalid_data", "metrics": {}, "timestamp_ms": None}
         close = candle.get("close")
+        high = candle.get("high")
+        low = candle.get("low")
         volume = candle.get("volume")
         taker = candle.get("taker_buy_base_volume")
-        if not _finite(close) or not _finite(volume) or close <= 0 or volume < 0:
+        if (not _finite(close) or not _finite(high) or not _finite(low)
+                or not _finite(volume) or close <= 0 or low <= 0 or high < low
+                or close < low or close > high or volume < 0):
             return {"status": "invalid_data", "metrics": {}, "timestamp_ms": None}
         if taker is not None and (
             not _finite(taker) or taker < 0 or taker > volume
         ):
             return {"status": "invalid_data", "metrics": {}, "timestamp_ms": None}
         closes.append(float(close))
+        highs.append(float(high))
+        lows.append(float(low))
         volumes.append(float(volume))
         taker_volumes.append(None if taker is None else float(taker))
 
@@ -136,6 +142,13 @@ def derive_price_volume_metrics(klines):
         for period, average in ma_averages.items()
     }
     current_ma20 = ma_averages[20]
+    prior_high = max(highs[-49:-1])
+    prior_low = min(lows[-49:-1])
+    range_breakout_percent = (
+        (current_close / prior_high - 1.0) * 100.0 if current_close > prior_high
+        else (prior_low / current_close - 1.0) * 100.0 if current_close < prior_low
+        else 0.0
+    )
     prior_ma20 = math.fsum(closes[-32:-12]) / 20
     ma20_direction = (
         "up" if current_ma20 > prior_ma20
@@ -158,6 +171,7 @@ def derive_price_volume_metrics(klines):
         "moving_average_deviation_percent": max(ma_distances.values()),
         "ma20_deviation_percent": ma_distances[20],
         "ma50_deviation_percent": ma_distances[50],
+        "range_breakout_percent": range_breakout_percent,
         "taker_buy_ratio": taker_ratio,
     }
     if not all(_finite(value) for value in metrics.values()):
