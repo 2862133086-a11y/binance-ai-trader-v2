@@ -49,7 +49,7 @@ def test_replays_positive_and_negative_funding_between_trades():
     events = [event(1, "-2"), event(2, "3")]
     history = [
         trade("10", "1008", version=1, cumulative="-2", event_id="close-a"),
-        trade("-4", "1005", version=2, cumulative="1", event_id="close-b"),
+        trade("-4", "1007", version=2, cumulative="1", event_id="close-b"),
     ]
     result = replay(events, history, 1007)
     assert result["funding_ledger_version"] == 2
@@ -89,7 +89,7 @@ def test_rejects_legacy_history_after_anchored_history():
     [
         ([event(2, "1")], [], 1001, "版本缺失"),
         ([event(1, "1"), event(2, "2", event_id="funding-1")], [], 1003, "重复"),
-        ([event(1, "1", symbol="ETHUSDT")], [], 1001, "symbol"),
+        ([event(1, "1", symbol="ethusdt")], [], 1001, "symbol"),
         ([event(1, "1")], [trade("1", "1001", version=1, cumulative="0")], 1001, "锚点"),
         ([event(1, "1")], [trade("1", "1001", version=2, cumulative="1")], 1002, "不存在"),
     ],
