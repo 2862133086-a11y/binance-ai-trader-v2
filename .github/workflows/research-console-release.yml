@@ -6,6 +6,7 @@ on:
       - "research-console/**"
       - "deploy/package_console_release.py"
       - "deploy/package_research_console_release.py"
+      - "deploy/package_research_console_release.py"
       - "tests/test_binance_console_installer.py"
       - ".github/workflows/research-console-release.yml"
   push:
@@ -13,6 +14,7 @@ on:
     paths:
       - "research-console/**"
       - "deploy/package_console_release.py"
+      - "deploy/package_research_console_release.py"
       - "tests/test_binance_console_installer.py"
       - ".github/workflows/research-console-release.yml"
   workflow_dispatch:
@@ -100,8 +102,8 @@ jobs:
           unset CONSOLE_RELEASE_SIGNING_PRIVATE_KEY
           openssl pkey -in "$key_file" -pubout -out "$RUNNER_TEMP/research-console-signing-public.pem"
           openssl pkey -pubin -in "$RUNNER_TEMP/research-console-signing-public.pem" -text -noout 2>/dev/null | grep -q "ED25519"
-          python deploy/package_console_release.py \
-            --dist research-console \
+          python deploy/package_research_console_release.py \
+            --source research-console \
             --output "$bundle_file" \
             --commit "$GITHUB_SHA" \
             --run-id "$GITHUB_RUN_ID" \
