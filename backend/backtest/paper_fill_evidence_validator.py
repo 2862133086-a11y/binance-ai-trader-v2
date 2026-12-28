@@ -90,6 +90,13 @@ def _required_text(value: Any, field: str, *, max_length: int = 128) -> str:
 
 def _validate_one(row: dict[str, Any]) -> dict[str, Any]:
     event_id = _required_text(row.get("event_id"), "event_id")
+    _required_text(row.get("order_id"), "order_id")
+    account_key = _required_text(row.get("account_key"), "account_key")
+    intent_account_key = _required_text(
+        row.get("intent_account_key"), "intent_account_key"
+    )
+    if account_key != intent_account_key:
+        raise _EvidenceError("intent_account_mismatch")
     symbol = _required_text(row.get("symbol"), "symbol", max_length=40).upper()
     if not symbol.isalnum():
         raise _EvidenceError("symbol_invalid")
@@ -98,7 +105,7 @@ def _validate_one(row: dict[str, Any]) -> dict[str, Any]:
         raise _EvidenceError("side_invalid")
 
     schema_version = _integer(
-        row.get("evidence_schema_version", SUPPORTED_EVIDENCE_SCHEMA_VERSION),
+        row.get("evidence_schema_version"),
         "evidence_schema_version",
         positive=True,
     )
@@ -185,9 +192,9 @@ def _validate_one(row: dict[str, Any]) -> dict[str, Any]:
 def validate_paper_fill_evidence_rows(rows: list[dict[str, Any]]) -> dict[str, Any]:
     """Validate joined evidence rows without modifying or exporting source data.
 
-    Required row fields are event_id, symbol, side, fill_quantity, fill_price,
-    fee, fill_timestamp, decision_context_json, and evidence_schema_version.
-    symbol/side must come from the same-account paper_orders join. The fee is
+    Required row fields include event_id/order_id, account_key and matching
+    intent_account_key, symbol/side from paper_orders, fill fields, context,
+    and evidence_schema_version. The intent join must be account-scoped. The fee is
     interpreted as quote-currency fee (USDT for current supported markets).
     """
     if not isinstance(rows, list) or not rows or len(rows) > MAX_EVIDENCE_ROWS:
