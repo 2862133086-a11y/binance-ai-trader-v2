@@ -260,6 +260,7 @@ class PaperTrader:
         paper_order_event_id=None,
         paper_order_fill_quantity=None,
         paper_order_fill_price=None,
+        paper_order_fill_fee=None,
         paper_order_partial_fill_quantity=None,
         paper_order_partial_fill_price=None,
         paper_order_partial_fill_fee=None,
@@ -406,6 +407,7 @@ class PaperTrader:
                         expected_order_version=paper_order_version,
                         filled_quantity=paper_order_fill_quantity,
                         average_fill_price=paper_order_fill_price,
+                        fill_fee=paper_order_fill_fee,
                         event_id=paper_order_event_id,
                         event_time=time.time(),
                         lease_owner_id=self.account_lease_owner_id,
@@ -1873,6 +1875,7 @@ class PaperTrader:
                 paper_order_event_id=paper_order_event_id,
                 paper_order_fill_quantity=quantity if paper_order_id is not None else None,
                 paper_order_fill_price=execution_price if paper_order_id is not None else None,
+                paper_order_fill_fee=entry_fee if paper_order_id is not None else None,
             )
         except (ValueError, RuntimeError):
             self.account_risk_manager.restore(previous_risk_state)
@@ -2027,6 +2030,7 @@ class PaperTrader:
                 paper_order_event_id=paper_order_event_id,
                 paper_order_fill_quantity=quantity if paper_order_id is not None else None,
                 paper_order_fill_price=execution_price if paper_order_id is not None else None,
+                paper_order_fill_fee=new_entry_fee if paper_order_id is not None else None,
             )
         except (ValueError, RuntimeError):
             self.account_risk_manager.restore(previous_risk_state)
@@ -2179,6 +2183,9 @@ class PaperTrader:
                 ),
                 paper_order_fill_price=(
                     execution_price if paper_order_id is not None else None
+                ),
+                paper_order_fill_fee=(
+                    exit_fee if paper_order_id is not None else None
                 ),
             )
         except (ValueError, RuntimeError):
