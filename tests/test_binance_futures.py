@@ -690,7 +690,7 @@ def test_get_futures_contract_metadata_filters_and_listing_age():
             {
                 "symbol": "BTCUSDT", "status": "TRADING",
                 "contractType": "PERPETUAL", "quoteAsset": "USDT",
-                "baseAsset": "BTC", "marginAsset": "USDT",
+                "underlyingType": "COIN", "baseAsset": "BTC", "marginAsset": "USDT",
                 "onboardDate": server_time - 10 * 86_400_000,
                 "deliveryDate": 0,
                 "filters": [
@@ -701,7 +701,7 @@ def test_get_futures_contract_metadata_filters_and_listing_age():
             {
                 "symbol": "OLDUSDT", "status": "SETTLING",
                 "contractType": "PERPETUAL", "quoteAsset": "USDT",
-                "baseAsset": "OLD", "marginAsset": "USDT",
+                "underlyingType": "COIN", "baseAsset": "OLD", "marginAsset": "USDT",
                 "onboardDate": server_time - 100 * 86_400_000,
                 "deliveryDate": server_time + 86_400_000,
                 "filters": [],
