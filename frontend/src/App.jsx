@@ -158,7 +158,7 @@ export default function App() {
   const [researchBusyJob, setResearchBusyJob] = useState("");
   const [altcoinSnapshot, setAltcoinSnapshot] = useState(null);
   const [altcoinSnapshotError, setAltcoinSnapshotError] = useState("");
-  const [altcoinSort, setAltcoinSort] = useState({ key: "anomaly_score", direction: "desc" });
+  const [altcoinSort, setAltcoinSort] = useState({ key: "anomaly_score_v2", direction: "desc" });
 
   const loadDashboard = useCallback(async (signal) => {
     const headers = signal ? { signal } : {};
@@ -268,7 +268,7 @@ export default function App() {
     const valueFor = (item) => {
       if (altcoinSort.key === "volume_change_ratio") return item?.market?.volume_change_ratio;
       if (altcoinSort.key === "price_change_percent") return item?.market?.price_change_percent;
-      return item?.anomaly_score;
+      return item?.anomaly_v2?.anomaly_score;
     };
     return [...altcoinSnapshot.results].sort((left, right) => {
       const leftValue = valueFor(left);
@@ -526,23 +526,31 @@ export default function App() {
                   <div><span>候选币数量</span><strong>{altcoinSnapshot.candidate_count ?? 0}</strong></div>
                   <div><span>研究预警</span><strong>{altcoinSnapshot.alert_count ?? 0}</strong></div>
                 </div>
-                <p className="hint">成交量倍数 = 最近24根已收盘1小时K线成交量 ÷ 前24根已收盘1小时K线成交量（约48小时对比，1小时粒度）；涨幅为币安滚动24小时涨跌幅。点击评分、成交量倍数或涨幅列标题可切换升降序，默认评分从高到低。</p>
+                <p className="hint">新版异动强度采用100分制七项模型；方向独立显示。缺少、过期或尚未形成订单簿基准的数据不会补零，评分会显示“采集中”或“数据过期”。流动性等级需经过币种级校准，校准前显示“待校准”。成交量倍数为最近24根已收盘1小时K线与此前24根的成交量比值。</p>
                 <p className="hint">最近扫描：{altcoinSnapshot.scanned_at || "—"} · 错误数量：{altcoinSnapshot.error_count ?? 0} · 数据状态：{Number.isFinite(Date.parse(altcoinSnapshot.scanned_at)) && Date.now() - Date.parse(altcoinSnapshot.scanned_at) > 600_000 ? "过期（超过10分钟）" : "时间有效"} · 自动刷新间隔30秒</p>
                 <div className="table-wrap">
                   <table>
-                    <thead><tr><th>交易对</th><th>阶段</th><th><button type="button" className="table-sort-button" onClick={() => toggleAltcoinSort("anomaly_score")}>异动评分{altcoinSort.key === "anomaly_score" ? (altcoinSort.direction === "desc" ? " ↓" : " ↑") : ""}</button></th><th>预警</th><th><button type="button" className="table-sort-button" onClick={() => toggleAltcoinSort("volume_change_ratio")}>成交量倍数{altcoinSort.key === "volume_change_ratio" ? (altcoinSort.direction === "desc" ? " ↓" : " ↑") : ""}</button></th><th><button type="button" className="table-sort-button" onClick={() => toggleAltcoinSort("price_change_percent")}>24小时涨幅{altcoinSort.key === "price_change_percent" ? (altcoinSort.direction === "desc" ? " ↓" : " ↑") : ""}</button></th><th>最新价格</th></tr></thead>
+                    <thead><tr><th>交易对</th><th><button type="button" className="table-sort-button" onClick={() => toggleAltcoinSort("anomaly_score_v2")}>异动强度{altcoinSort.key === "anomaly_score_v2" ? (altcoinSort.direction === "desc" ? " ↓" : " ↑") : ""}</button></th><th>方向</th><th>流动性</th><th>阶段</th><th>预警</th><th><button type="button" className="table-sort-button" onClick={() => toggleAltcoinSort("volume_change_ratio")}>成交量倍数{altcoinSort.key === "volume_change_ratio" ? (altcoinSort.direction === "desc" ? " ↓" : " ↑") : ""}</button></th><th><button type="button" className="table-sort-button" onClick={() => toggleAltcoinSort("price_change_percent")}>24小时涨幅{altcoinSort.key === "price_change_percent" ? (altcoinSort.direction === "desc" ? " ↓" : " ↑") : ""}</button></th><th>最新价格</th></tr></thead>
                     <tbody>
-                      {sortedAltcoinResults.map((item) => (
-                        <tr key={item.symbol}>
-                          <td>{item.symbol}</td>
-                          <td>{item.stage || "—"}</td>
-                          <td>{formatNumber(item.anomaly_score, 2)}</td>
-                          <td><StatusPill value={item.alert ? "alert" : item.status === "success" ? "observe_only" : "error"} /></td>
-                          <td>{item.market?.volume_change_ratio == null ? "—" : `${formatNumber(item.market.volume_change_ratio, 2)}x`}</td>
-                          <td>{item.market?.price_change_percent == null ? "—" : `${formatNumber(item.market.price_change_percent, 2)}%`}</td>
-                          <td>{formatNumber(item.market?.last_price, 6)}</td>
-                        </tr>
-                      ))}
+                      {sortedAltcoinResults.map((item) => {
+                        const score = item.anomaly_v2?.anomaly_score;
+                        const scoreStatus = item.anomaly_v2?.status;
+                        const direction = item.anomaly_v2?.direction;
+                        const liquidity = item.liquidity?.quality;
+                        return (
+                          <tr key={item.symbol}>
+                            <td>{item.symbol}</td>
+                            <td>{scoreStatus === "success" ? formatNumber(score, 2) : scoreStatus === "stale_data" ? "数据过期" : "采集中"}</td>
+                            <td>{direction === "up" ? "向上" : direction === "down" ? "向下" : direction === "neutral" ? "中性" : "—"}</td>
+                            <td>{liquidity === "good" ? "良好" : liquidity === "fair" ? "一般" : liquidity === "poor" ? "很差" : "待校准"}</td>
+                            <td>{item.stage || "—"}</td>
+                            <td><StatusPill value={item.alert ? "alert" : item.status === "success" ? "observe_only" : "error"} /></td>
+                            <td>{item.market?.volume_change_ratio == null ? "—" : `${formatNumber(item.market.volume_change_ratio, 2)}x`}</td>
+                            <td>{item.market?.price_change_percent == null ? "—" : `${formatNumber(item.market.price_change_percent, 2)}%`}</td>
+                            <td>{formatNumber(item.market?.last_price, 6)}</td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
