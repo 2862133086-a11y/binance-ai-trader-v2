@@ -17,8 +17,12 @@ import tempfile
 TARGET = Path("/usr/local/sbin/binance-altcoin-research-install")
 SOURCE = Path(__file__).resolve().parents[1] / "deploy/binance_altcoin_research_installer.py"
 BACKUP_DIR = Path("/var/backups")
-OLD_GIT_BLOB = "f8f3508165d85adf2211c0b69d0fcf52e44c25db"
-NEW_GIT_BLOB = "d319c87ee54d14c27e350008fa95e7f546191f9b"
+# Accepted prior installer versions: original bootstrap and the PR #235 upgrade.
+OLD_GIT_BLOBS = (
+    "f8f3508165d85adf2211c0b69d0fcf52e44c25db",
+    "d319c87ee54d14c27e350008fa95e7f546191f9b",
+)
+NEW_GIT_BLOB = "53ee9bc1ae286c2588cd1e61ed850f5c6a01a333"
 EXPECTED_MODE = 0o755
 
 
@@ -111,7 +115,7 @@ def main() -> int:
     if current_hash == NEW_GIT_BLOB:
         print("安装器已是目标版本；无需修改。")
         return 0
-    if current_hash != OLD_GIT_BLOB:
+    if current_hash not in OLD_GIT_BLOBS:
         raise RuntimeError(f"现场安装器 SHA 不在允许升级范围内（{current_hash}）；拒绝覆盖。")
 
     backup_info = os.lstat(BACKUP_DIR)
@@ -127,7 +131,7 @@ def main() -> int:
     require_root_owned_file(current_info, TARGET)
     if (current_info.st_dev, current_info.st_ino) != (target_info.st_dev, target_info.st_ino):
         raise RuntimeError("目标文件在检查后发生变化；拒绝升级。")
-    if git_blob_sha(current_data) != OLD_GIT_BLOB:
+    if git_blob_sha(current_data) not in OLD_GIT_BLOBS:
         raise RuntimeError("目标文件内容在检查后发生变化；拒绝升级。")
 
     fd, backup_name = tempfile.mkstemp(prefix="binance-altcoin-research-install.", suffix=".bak", dir=BACKUP_DIR)
@@ -150,7 +154,7 @@ def main() -> int:
         atomic_install(backup_data, TARGET)
         raise
 
-    print(f"升级成功：{OLD_GIT_BLOB} -> {NEW_GIT_BLOB}")
+    print(f"升级成功：{current_hash} -> {NEW_GIT_BLOB}")
     print(f"root-only 备份：{backup}")
     print("仅替换了 /usr/local/sbin/binance-altcoin-research-install；未重启服务或修改其他配置。")
     return 0
