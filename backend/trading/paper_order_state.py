@@ -237,6 +237,39 @@ class PaperOrderStateStore:
                     payload_json TEXT NOT NULL,
                     updated_at REAL NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS paper_funding_events (
+                    event_id TEXT PRIMARY KEY,
+                    account_key TEXT NOT NULL,
+                    symbol TEXT NOT NULL,
+                    funding_timestamp_ms INTEGER NOT NULL CHECK(funding_timestamp_ms > 0),
+                    funding_rate TEXT NOT NULL,
+                    mark_price TEXT NOT NULL,
+                    signed_position_quantity TEXT NOT NULL,
+                    cashflow TEXT NOT NULL,
+                    payload_hash TEXT NOT NULL,
+                    created_at REAL NOT NULL,
+                    UNIQUE(account_key, symbol, funding_timestamp_ms)
+                );
+                CREATE INDEX IF NOT EXISTS idx_paper_funding_events_account_time
+                    ON paper_funding_events(account_key, funding_timestamp_ms, symbol);
+                CREATE TRIGGER IF NOT EXISTS paper_funding_events_no_update
+                BEFORE UPDATE ON paper_funding_events
+                BEGIN
+                    SELECT RAISE(ABORT, 'paper funding events are immutable');
+                END;
+                CREATE TRIGGER IF NOT EXISTS paper_funding_events_no_delete
+                BEFORE DELETE ON paper_funding_events
+                BEGIN
+                    SELECT RAISE(ABORT, 'paper funding events are immutable');
+                END;
+                CREATE TABLE IF NOT EXISTS paper_funding_cursors (
+                    account_key TEXT NOT NULL,
+                    symbol TEXT NOT NULL,
+                    last_funding_timestamp_ms INTEGER NOT NULL CHECK(last_funding_timestamp_ms > 0),
+                    status TEXT NOT NULL CHECK(status IN ('healthy', 'reconciliation_required')),
+                    updated_at REAL NOT NULL,
+                    PRIMARY KEY(account_key, symbol)
+                );
                 CREATE TABLE IF NOT EXISTS paper_order_intents (
                     order_id TEXT PRIMARY KEY REFERENCES paper_orders(order_id),
                     account_key TEXT NOT NULL,
@@ -1767,6 +1800,193 @@ class PaperOrderStateStore:
             )
         return {"status": result["status"],
                 "risk_snapshot_hash": result.get("risk_snapshot_hash")}
+    def commit_funding_settlement(
+        self,
+        account_key: str,
+        account_state: dict[str, Any],
+        *,
+        expected_account_version: int,
+        symbol: str,
+        funding_timestamp_ms: int,
+        funding_rate: str | int | float,
+        mark_price: str | int | float,
+        signed_position_quantity: str | int | float,
+        expected_cursor_timestamp_ms: int | None,
+        lease_owner_id: str | None = None,
+    ) -> dict[str, Any]:
+        """原子提交普通永续Paper资金费、账户快照与账户/交易对游标。"""
+        from decimal import Decimal, InvalidOperation
+
+        key = self._account_key(account_key)
+        if not isinstance(symbol, str) or not symbol or symbol != symbol.upper():
+            raise ValueError("资金费symbol必须是大写交易对")
+        if (isinstance(funding_timestamp_ms, bool)
+                or not isinstance(funding_timestamp_ms, int)
+                or funding_timestamp_ms <= 0):
+            raise ValueError("资金费结算时间必须是正整数毫秒")
+        if (expected_cursor_timestamp_ms is not None and
+                (isinstance(expected_cursor_timestamp_ms, bool)
+                 or not isinstance(expected_cursor_timestamp_ms, int)
+                 or expected_cursor_timestamp_ms < 0)):
+            raise ValueError("资金费游标版本无效")
+        if (isinstance(expected_account_version, bool)
+                or not isinstance(expected_account_version, int)
+                or expected_account_version < 0):
+            raise ValueError("账户快照版本号无效")
+
+        def decimal_value(value, field, *, positive=False):
+            if isinstance(value, bool) or value is None:
+                raise ValueError(f"{field}无效")
+            try:
+                number = Decimal(str(value))
+            except (InvalidOperation, TypeError, ValueError):
+                raise ValueError(f"{field}无效") from None
+            if not number.is_finite() or (number <= 0 if positive else False):
+                raise ValueError(f"{field}必须是有限的{'正数' if positive else '数值'}")
+            return number
+
+        rate = decimal_value(funding_rate, "funding_rate")
+        price = decimal_value(mark_price, "mark_price", positive=True)
+        quantity = decimal_value(signed_position_quantity, "signed_position_quantity")
+        cashflow = -(rate * price * quantity)
+        if not cashflow.is_finite():
+            raise ValueError("资金费现金流计算无效")
+        event_id = f"paper:{key}:binance:futures:funding:{symbol}:{funding_timestamp_ms}"
+        normalized = {
+            "account_key": key, "symbol": symbol,
+            "funding_timestamp_ms": funding_timestamp_ms,
+            "funding_rate": format(rate, "f"),
+            "mark_price": format(price, "f"),
+            "signed_position_quantity": format(quantity, "f"),
+            "cashflow": format(cashflow, "f"),
+        }
+        payload_hash = hashlib.sha256(
+            json.dumps(normalized, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+        payload = self._account_payload(account_state)
+        parsed_state = _load_strict_json(payload)
+        if not isinstance(parsed_state, dict) or "balance" not in parsed_state:
+            raise ValueError("资金费账户快照缺少balance")
+
+        now = time.time()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                self._assert_account_lease(db, key, lease_owner_id, now)
+                existing = db.execute(
+                    "SELECT payload_hash, cashflow FROM paper_funding_events WHERE event_id=?",
+                    (event_id,),
+                ).fetchone()
+                if existing is not None:
+                    if existing["payload_hash"] != payload_hash:
+                        raise RuntimeError("资金费事件ID内容冲突，要求对账")
+                    snapshot = db.execute(
+                        "SELECT version, payload_json FROM paper_account_snapshots WHERE account_key=?",
+                        (key,),
+                    ).fetchone()
+                    if snapshot is None:
+                        raise RuntimeError("资金费幂等事件存在但账户快照缺失，要求对账")
+                    db.commit()
+                    return {
+                        "status": "duplicate", "event_id": event_id,
+                        "cashflow": existing["cashflow"],
+                        "account_version": snapshot["version"],
+                        "account_state": _load_strict_json(snapshot["payload_json"]),
+                    }
+
+                cursor = db.execute(
+                    "SELECT last_funding_timestamp_ms, status FROM paper_funding_cursors "
+                    "WHERE account_key=? AND symbol=?",
+                    (key, symbol),
+                ).fetchone()
+                actual_cursor = cursor["last_funding_timestamp_ms"] if cursor else None
+                if cursor is not None and cursor["status"] != "healthy":
+                    raise RuntimeError("资金费账户游标要求对账，停止结算")
+                if actual_cursor != expected_cursor_timestamp_ms:
+                    raise RuntimeError("资金费游标版本冲突，拒绝跳过或覆盖事件")
+                if actual_cursor is not None and funding_timestamp_ms <= actual_cursor:
+                    raise RuntimeError("资金费结算时间倒退或重复，要求对账")
+
+                snapshot = db.execute(
+                    "SELECT version, payload_json FROM paper_account_snapshots WHERE account_key=?",
+                    (key,),
+                ).fetchone()
+                actual_version = snapshot["version"] if snapshot else 0
+                if actual_version != expected_account_version:
+                    raise RuntimeError("模拟账户版本冲突，拒绝覆盖资金费")
+                old_state = _load_strict_json(snapshot["payload_json"]) if snapshot else None
+                if not isinstance(old_state, dict) or "balance" not in old_state:
+                    raise RuntimeError("资金费入账前账户快照缺失或损坏，要求对账")
+                old_balance = decimal_value(old_state["balance"], "previous_balance")
+                new_balance = decimal_value(parsed_state["balance"], "new_balance")
+                expected_balance = old_balance + cashflow
+                if abs(new_balance - expected_balance) > Decimal("0.00000001"):
+                    raise ValueError("新账户余额与资金费现金流不一致")
+                new_version = actual_version + 1
+                db.execute(
+                    "INSERT INTO paper_funding_events "
+                    "(event_id, account_key, symbol, funding_timestamp_ms, funding_rate, mark_price, "
+                    "signed_position_quantity, cashflow, payload_hash, created_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (event_id, key, symbol, funding_timestamp_ms, normalized["funding_rate"],
+                     normalized["mark_price"], normalized["signed_position_quantity"],
+                     normalized["cashflow"], payload_hash, now),
+                )
+                if snapshot is None:
+                    db.execute(
+                        "INSERT INTO paper_account_snapshots(account_key, version, payload_json, updated_at) "
+                        "VALUES (?, ?, ?, ?)", (key, new_version, payload, now),
+                    )
+                else:
+                    db.execute(
+                        "UPDATE paper_account_snapshots SET version=?, payload_json=?, updated_at=? "
+                        "WHERE account_key=? AND version=?",
+                        (new_version, payload, now, key, actual_version),
+                    )
+                db.execute(
+                    "INSERT INTO paper_funding_cursors "
+                    "(account_key, symbol, last_funding_timestamp_ms, status, updated_at) "
+                    "VALUES (?, ?, ?, 'healthy', ?) "
+                    "ON CONFLICT(account_key, symbol) DO UPDATE SET "
+                    "last_funding_timestamp_ms=excluded.last_funding_timestamp_ms, "
+                    "status='healthy', updated_at=excluded.updated_at",
+                    (key, symbol, funding_timestamp_ms, now),
+                )
+                db.commit()
+                return {
+                    "status": "success", "event_id": event_id,
+                    "cashflow": normalized["cashflow"],
+                    "account_version": new_version, "account_state": parsed_state,
+                    "cursor_timestamp_ms": funding_timestamp_ms,
+                }
+            except Exception:
+                db.rollback()
+                raise
+
+    def get_funding_cursor(self, account_key: str, symbol: str) -> dict[str, Any] | None:
+        key = self._account_key(account_key)
+        if not isinstance(symbol, str) or not symbol or symbol != symbol.upper():
+            raise ValueError("资金费symbol必须是大写交易对")
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT last_funding_timestamp_ms, status, updated_at "
+                "FROM paper_funding_cursors WHERE account_key=? AND symbol=?",
+                (key, symbol),
+            ).fetchone()
+        return dict(row) if row is not None else None
+
+    def get_funding_event(self, event_id: str) -> dict[str, Any] | None:
+        if not isinstance(event_id, str) or not event_id.strip():
+            raise ValueError("资金费event_id无效")
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT event_id, account_key, symbol, funding_timestamp_ms, funding_rate, "
+                "mark_price, signed_position_quantity, cashflow, created_at "
+                "FROM paper_funding_events WHERE event_id=?",
+                (event_id,),
+            ).fetchone()
+        return dict(row) if row is not None else None
+
     def commit_account_fill(
         self,
         account_key: str,
