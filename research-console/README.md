@@ -26,8 +26,16 @@ node --test research-console/app.test.js
 
 ## Deployment boundary
 
-This directory is not yet wired to a production release workflow. Do not
-deploy it through the existing `vps-console-deploy.yml` workflow until its
-legacy issue trigger, `vps-deploy` account, signing-key pin, host bootstrap,
-and Caddy route have been reconciled with the current VPS state. No host
-configuration or trading service is changed by this source directory.
+This directory has an isolated signed-artifact workflow at
+`.github/workflows/research-console-release.yml`. It packages this directory
+as the artifact root (not `frontend/dist`) and runs the same strict archive,
+manifest, and Ed25519 signing checks used by the static installer.
+
+The workflow's manual release mode uploads a signed artifact only. It does
+not connect to a server or activate a release. Configure the protected
+`research-console-release` GitHub Environment and its
+`CONSOLE_RELEASE_SIGNING_PRIVATE_KEY` secret before using that mode. Do not
+reuse the legacy `vps-console-deploy.yml` workflow or its `vps-deploy` identity
+until the live VPS account, receiver, installer, signing-key pin, and Caddy
+route have been independently reconciled and separately approved. No host
+configuration or trading service is changed by this workflow.
