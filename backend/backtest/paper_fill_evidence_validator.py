@@ -215,6 +215,11 @@ def _validate_one(row: dict[str, Any]) -> dict[str, Any]:
     regime_version = _required_text(
         context.get("market_regime_version"), "market_regime_version", max_length=80
     )
+    # The downstream calibrator limits its grouping key to 80 characters.
+    # Fail closed rather than truncate or mix classifier versions.
+    calibration_regime = f"{regime}@{regime_version}"
+    if len(calibration_regime) > 80:
+        raise _EvidenceError("calibration_regime_key_too_long")
     book_timestamp_ms = _integer(
         context.get("orderbook_snapshot_timestamp"),
         "orderbook_snapshot_timestamp",
@@ -240,10 +245,7 @@ def _validate_one(row: dict[str, Any]) -> dict[str, Any]:
     if abs(expected_book_age - book_age_ms) > 2:
         raise _EvidenceError("orderbook_age_mismatch")
 
-    # The current calibrator groups by the regime string only. Include the
-    # source regime version in that key so distinct classifier versions never
-    # silently share a calibration bucket; retain both original fields too.
-    calibration_regime = f"{regime}@{regime_version}"
+    # The source regime version is part of the bounded calibration key.
     return {
         "event_id": event_id,
         "symbol": symbol,
