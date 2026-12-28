@@ -34,7 +34,31 @@ The three-day quote-volume factor has no below-baseline deduction: R<=1 contribu
 
 ## Data quality and eligibility
 
-The raw anomaly score remains 0–100. Data-quality deductions and ranking eligibility are separate controls; they must not be mixed into factor weights or used to disguise missing data. Missing/stale critical market inputs make the candidate ineligible rather than assigning a low score. Liquidity quality is also displayed separately from anomaly strength.
+The raw anomaly score remains 0–100. The final score is
+max(0, raw_score - data_quality_deduction); the deduction is capped at 30
+and never changes the eight factor weights.
+
+| Data-quality issue | Deduction |
+|---|---:|
+| One non-core metric slightly delayed | 2 |
+| One metric incomplete | 3 |
+| Multiple metrics delayed | 5 |
+| One critical metric/source missing | 8 |
+| Multiple critical metrics/sources missing | 12 |
+| Obvious market-data anomaly or critical source stale/invalid | 15 |
+| Severe trade-data / Kline inconsistency | 20 |
+| Data source cannot be verified | 20 |
+| Suspected price/volume manipulation | 20–30 |
+
+The same root issue is counted once; total deductions never exceed 30. Real
+market sell pressure is a market signal, not a data-quality defect.
+
+Quality grades: A means complete, fresh and reliable (normal ranking); B means
+a slight delay or one non-core omission (eligible); C means multiple non-core
+incompletions (eligible with lower confidence); D means abnormal or critical
+data unavailable (excluded from ranking). Missing real-time price or quote
+volume, or a critical market-source anomaly, cancels ranking until data recovers.
+Liquidity quality is displayed separately from anomaly strength.
 
 ## Safety and validation
 
