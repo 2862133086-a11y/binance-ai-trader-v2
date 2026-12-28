@@ -2194,7 +2194,7 @@ class PaperOrderStateStore:
                 raise RuntimeError(
                     "资金费事件或账本条目存在但账户账本head缺失，要求对账"
                 )
-                return {
+            return {
                 "account_key": key,
                 "ledger_version": 0,
                 "cumulative_cashflow": "0",
