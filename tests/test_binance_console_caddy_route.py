@@ -255,10 +255,10 @@ class ConsoleCaddyRouteTests(unittest.TestCase):
         from unittest.mock import patch
         import subprocess
 
-        page = b\'''<!doctype html><html><head>
+        page = b"""<!doctype html><html><head>
 <link rel="stylesheet" href="./styles.css">
 <script type="module" src="./missing.js"></script>
-</head></html>\'''
+</head></html>"""
         calls = []
 
         def command(argv, **kwargs):
