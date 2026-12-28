@@ -56,3 +56,24 @@ added before this scorer can produce production dashboard rows.
 
 This package is research-only. It does not submit orders or change Paper/Live
 execution settings.
+
+
+## Data freshness gates
+
+A total score is emitted only when all five source timestamps are present and
+fresh: price/volume (10 minutes), open interest (15 minutes), funding (24 hours),
+global long/short account ratio (15 minutes), and order book (90 seconds).
+Timestamps more than 60 seconds in the future are rejected. Missing fields yield
+an incomplete score; stale or future observations yield stale_data. Weights are
+never redistributed.
+
+## Integrated collection path
+
+The scheduled read-only monitor now provisions a private SQLite database beside
+its private JSONL scan log. For each selected contract it records a top-20
+order-book snapshot and requests OI/funding plus public global long/short ratio.
+After a five-minute baseline is available, the scanner assembles the v2 score.
+The first observation intentionally remains incomplete while the baseline is
+being accumulated. Public snapshots expose only allowlisted score components,
+direction and liquidity metrics; raw funding and account-level context remain
+private.
