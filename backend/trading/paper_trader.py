@@ -353,7 +353,8 @@ class PaperTrader:
                 "realized_gross_pnl", "realized_quantity", "realized_entry_fee",
                 "realized_exit_fee", "realized_entry_slippage",
                 "realized_exit_slippage", "entry_order_id",
-                "close_order_filled_quantity",
+                "close_order_filled_quantity", "funding_ledger_version_at_open",
+                "cumulative_funding_cashflow_at_open",
             )
             position_changed = (previous_position is None) != (next_position is None)
             if previous_position is not None and next_position is not None:
