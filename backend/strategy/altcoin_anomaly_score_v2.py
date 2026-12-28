@@ -130,6 +130,13 @@ def derive_price_volume_metrics(klines):
         average = math.fsum(closes[-period:]) / period
         ma_distances.append(abs(current_close / average - 1.0) * 100.0)
     total_recent_volume = math.fsum(volumes[-12:])
+    if total_recent_volume <= 0:
+        return {
+            "status": "incomplete",
+            "metrics": {},
+            "timestamp_ms": timestamp,
+            "missing_metrics": ["nonzero_recent_volume"],
+        }
     taker_ratio = math.fsum(taker_volumes[-12:]) / total_recent_volume
     metrics = {
         "price_change_percent": (current_close / closes[-13] - 1.0) * 100.0,
