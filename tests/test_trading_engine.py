@@ -1235,7 +1235,9 @@ def test_analysis_includes_current_lookahead_safe_market_regime(monkeypatch):
     )
     result = TradingEngine().analyze("BTCUSDT", make_klines())
     assert result["status"] == "success"
-    assert result["market_regime"] == expected
+    assert result["market_regime"] == "bullish_normal"
+    assert result["market_regime_version"] == "market_regime_v1"
+    assert result["market_regime_evidence"] == expected
 
 
 def test_apply_strategy_parameters_cannot_change_account_risk_controls():
