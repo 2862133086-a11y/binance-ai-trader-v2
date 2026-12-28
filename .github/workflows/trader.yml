@@ -62,9 +62,10 @@ jobs:
           bash -n scripts/bootstrap-vps-admin-readonly.sh
           bash -n scripts/bootstrap-vps-console-deploy.sh
           bash -n scripts/bootstrap-vps-altcoin-research-deploy.sh
-          python -m py_compile deploy/package_altcoin_research_release.py deploy/binance_altcoin_research_installer.py scripts/binance_altcoin_research_receiver.py
-          ruby -e 'require "yaml"; YAML.parse_file(".github/workflows/vps-console-deploy.yml"); YAML.parse_file(".github/workflows/vps-altcoin-research-deploy.yml")'
-          python -m compileall -q deploy/binance_console_installer.py deploy/package_console_release.py scripts/binance_console_receiver.py
+          bash -n scripts/upgrade-vps-console-caddy-route.sh
+          python -m py_compile deploy/package_altcoin_research_release.py deploy/binance_altcoin_research_installer.py scripts/binance_altcoin_research_receiver.py deploy/binance_console_caddy_route.py
+          ruby -e 'require "yaml"; YAML.parse_file(".github/workflows/vps-console-deploy.yml"); YAML.parse_file(".github/workflows/vps-altcoin-research-deploy.yml"); YAML.parse_file(".github/workflows/vps-console-caddy-route.yml")'
+          python -m compileall -q deploy/binance_console_installer.py deploy/package_console_release.py deploy/binance_console_caddy_route.py scripts/binance_console_receiver.py
       - name: 验证控制台部署 helper 固定 SHA-256
         run: |
           python - <<'PY'
@@ -108,6 +109,29 @@ jobs:
               if actual != match.group(1):
                   raise SystemExit(f"Git blob ID mismatch for {filename}: pinned={match.group(1)} actual={actual}")
               print(f"Pinned Git blob ID verified: {filename}")
+          PY
+
+      - name: 验证控制台 Caddy 路由更新器固定Git对象ID
+        run: |
+          python - <<'PY'
+          import hashlib
+          import re
+          from pathlib import Path
+
+          upgrade = Path("scripts/upgrade-vps-console-caddy-route.sh").read_text(encoding="utf-8")
+          expected = {
+              "deploy/binance_console_caddy_route.py": "EXPECTED_HELPER_BLOB",
+              "scripts/binance_console_receiver.py": "EXPECTED_RECEIVER_BLOB",
+          }
+          for filename, constant in expected.items():
+              match = re.search(rf'{constant}="([a-f0-9]{{40}})"', upgrade)
+              if match is None:
+                  raise SystemExit(f"Missing or malformed {constant}")
+              data = Path(filename).read_bytes()
+              actual = hashlib.sha1(b"blob " + str(len(data)).encode() + bytes([0]) + data).hexdigest()
+              if actual != match.group(1):
+                  raise SystemExit(f"Git blob mismatch for {filename}: pinned={match.group(1)} actual={actual}")
+              print(f"Pinned Git blob verified: {filename}")
           PY
 
       - name: 验证 OpenSSL 随机密码哈希功能

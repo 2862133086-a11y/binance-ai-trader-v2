@@ -69,6 +69,33 @@ class ConsoleReceiverTests(unittest.TestCase):
             self.assertFalse(bundle.exists())
             self.assertFalse(partial.exists())
 
+    def test_fixed_caddy_route_command_invokes_only_dedicated_wrapper(self):
+        output = SimpleNamespace(buffer=io.BytesIO())
+        with (
+            patch.object(receiver.os, "geteuid", return_value=1234),
+            patch.object(receiver.pwd, "getpwnam", return_value=SimpleNamespace(pw_uid=1234)),
+            patch.object(receiver, "_audit"),
+            patch.dict(receiver.os.environ, {"SSH_ORIGINAL_COMMAND": "update-console-caddy-route"}),
+            patch.object(receiver.subprocess, "run", return_value=subprocess.CompletedProcess(args=[], returncode=0, stdout=b"BINANCE_CONSOLE_CADDY_ROUTE_SUCCESS\\n")) as run,
+            patch.object(receiver.sys, "stdout", output),
+        ):
+            self.assertEqual(receiver.main(), 0)
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[0], ["/usr/bin/sudo", "-n", receiver.CADDY_ROUTE_UPDATER])
+        self.assertIs(run.call_args.kwargs["stdin"], subprocess.DEVNULL)
+        self.assertEqual(run.call_args.kwargs["env"], {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C"})
+
+    def test_rejects_unlisted_receiver_command(self):
+        with (
+            patch.object(receiver.os, "geteuid", return_value=1234),
+            patch.object(receiver.pwd, "getpwnam", return_value=SimpleNamespace(pw_uid=1234)),
+            patch.object(receiver, "_audit"),
+            patch.dict(receiver.os.environ, {"SSH_ORIGINAL_COMMAND": "sh -c id"}),
+            patch.object(receiver.subprocess, "run") as run,
+        ):
+            self.assertEqual(receiver.main(), 1)
+        run.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

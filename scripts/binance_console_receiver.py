@@ -16,6 +16,7 @@ PARTIAL = INCOMING / "bundle.tar.part"
 MAX_BUNDLE = 64 * 1024 * 1024
 EXPECTED_COMMAND = "deploy-console"
 INSTALLER = "/usr/local/sbin/binance-console-install"
+CADDY_ROUTE_UPDATER = "/usr/local/sbin/binance-console-caddy-route"
 
 
 def _audit(result: str) -> None:
@@ -75,10 +76,32 @@ def main() -> int:
         _audit("rejected")
         print("CONSOLE_DEPLOY_REJECTED", file=sys.stderr)
         return 1
-    if os.environ.get("SSH_ORIGINAL_COMMAND", "") != EXPECTED_COMMAND:
+    original_command = os.environ.get("SSH_ORIGINAL_COMMAND", "")
+    if original_command not in (EXPECTED_COMMAND, "update-console-caddy-route"):
         _audit("rejected")
         print("CONSOLE_DEPLOY_REJECTED", file=sys.stderr)
         return 1
+    if original_command == "update-console-caddy-route":
+        try:
+            result = subprocess.run(
+                ["/usr/bin/sudo", "-n", CADDY_ROUTE_UPDATER],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                timeout=90,
+                check=False,
+                env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C"},
+            )
+            if result.returncode != 0:
+                raise RuntimeError("console-only Caddy route update failed")
+            sys.stdout.buffer.write(result.stdout[:4096])
+            sys.stdout.buffer.flush()
+            _audit("caddy_route_success")
+            return 0
+        except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
+            _audit(type(exc).__name__)
+            print("CONSOLE_CADDY_ROUTE_FAILED", file=sys.stderr)
+            return 1
     try:
         result = receive(sys.stdin.buffer)
         _audit("success")

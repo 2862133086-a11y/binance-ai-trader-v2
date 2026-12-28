@@ -65,6 +65,37 @@ Before enabling that workflow, configure the GitHub Environment with required re
 
 Neither private key is committed, sent to ChatGPT, or installed on the VPS. The VPS receives only the SSH public key and signing public key. Do not add secrets until the Environment protection rules are in place.
 
+## Dedicated /console/ Caddy route updater
+
+This is a separate, fixed operation. It does not accept Caddyfile text, paths, shell fragments, service names, or command arguments from GitHub Actions or SSH. The only remote operation string is exactly `update-console-caddy-route`.
+
+`deploy/binance_console_caddy_route.py` is installed root-owned at `/usr/local/libexec/binance_console_caddy_route.py`; the only sudo wrapper is `/usr/local/sbin/binance-console-caddy-route`. A separate sudoers drop-in permits only this exact no-argument wrapper for `vps-deploy`. It does not grant shell, general sudo, arbitrary systemctl, Caddy CLI, file editing, or access to other services. The existing forced-command receiver accepts the existing `deploy-console` operation plus this one additional exact operation; all other SSH commands remain rejected. SSH global configuration, authorized-key forwarding restrictions, and the existing read-only VPS dispatcher are not changed.
+
+The updater:
+1. Requires root and a root-owned single-link regular `/etc/caddy/Caddyfile`; refuses symlinked or group/world-writable config directories.
+2. Parses exactly one `paperharbor.duckdns.org` site block and refuses ambiguous, duplicated, or malformed route markers/handlers.
+3. Manages only the marked `/console/` block. It can safely adopt the known existing unmarked static route, then uses fixed directives pointing at `/var/www/binance-console/current`; it inserts before the site's default SPA handler.
+4. Creates a unique root-owned mode-0600 backup, writes a same-directory candidate, and runs `caddy validate` against that candidate before replacing the live Caddyfile. Validation failure never reloads Caddy.
+5. Atomically replaces the Caddyfile, runs only `systemctl reload caddy`, checks Caddy active state, and probes the console HTML/JS, existing homepage, and public research endpoint through local HTTPS.
+6. On reload or post-reload probe failure, atomically restores the backup, validates it, and reloads the restored configuration. It emits syslog audit records and serializes concurrent invocations with a root-owned lock.
+
+The updater never edits the `:80` site, PaperHarbor's root, API deny rules, research/health routes, any trading configuration, database, or trading service. Backups are intentionally retained for manual audit and recovery.
+
+### One-time host-side installation
+
+After this PR is merged and reviewed, the receiver/helper upgrade is a separate one-time host operation. It does not modify Caddy configuration or reload Caddy. It:
+- verifies both source files against pinned Git blob identities;
+- atomically backs up and replaces only the existing root-owned console receiver;
+- installs the root-owned helper and fixed wrapper;
+- adds one separate sudoers drop-in for the exact wrapper and validates it with `visudo`;
+- verifies the deploy account has no privileged group membership and no broad sudo grant.
+
+Use the files from the merged protected `main` branch, not an unreviewed working tree. Because the VPS repository may contain local-only commits or files, do not pull, reset, clean, or overwrite that checkout. Stage the exact reviewed files separately, then run the upgrade script with those two file paths. The upgrade script prints `CONSOLE_CADDY_ROUTE_UPGRADE_INSTALLED` only after its checks pass. If the script fails, it attempts to restore the previous receiver and removes the new wrapper, helper, and sudoers drop-in. Inspect the backup and audit output before retrying.
+
+After the one-time installation, the repository-owner can trigger the protected GitHub Environment workflow by commenting exactly `/update-console-caddy-route` on issue #189. The workflow requires the existing `vps-console-deploy` Environment approval, uses the existing dedicated `vps-deploy` SSH identity with strict host-key checking, probes that arbitrary SSH commands remain rejected, and sends only the fixed operation string. The workflow shares the console deployment concurrency group so it cannot race a signed static release.
+
+Do not run the route workflow until the host-side upgrade has completed and has been independently checked. No SSH key or signing key is created, copied, or exposed by this feature. No new GitHub secret is required.
+
 ## Remaining validation
 
 1. Confirm the pinned helper SHA-256 values continue to match in CI.
