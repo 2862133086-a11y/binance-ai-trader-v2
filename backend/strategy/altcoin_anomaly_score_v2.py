@@ -156,7 +156,10 @@ def derive_price_volume_metrics(klines):
             "timestamp_ms": timestamp,
             "missing_metrics": ["nonzero_recent_volume"],
         }
-    taker_ratio = (\n        math.fsum(taker_volumes[-12:]) / total_recent_volume\n        if all(value is not None for value in taker_volumes[-12:]) else None\n    )
+    taker_ratio = (
+        math.fsum(taker_volumes[-12:]) / total_recent_volume
+        if all(value is not None for value in taker_volumes[-12:]) else None
+    )
     metrics = {
         "price_change_percent": (current_close / closes[-13] - 1.0) * 100.0,
         "realized_volatility_ratio": recent_rv / baseline_rv,
