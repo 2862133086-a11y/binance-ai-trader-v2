@@ -1537,6 +1537,7 @@ class PaperTradingService:
             )
             replay = self.order_state_store.get_fill_event_replay(
                 self.account_key, order_id, fill_quantity, replay_price, event_id,
+                fill_fee=(replay_price * float(fill_quantity) * trader.fee_rate),
             )
         except ValueError as error:
             return {"status": "rejected", "reason": str(error), "order_id": order_id}
@@ -1973,6 +1974,7 @@ class PaperTradingService:
             )
             replay = self.order_state_store.get_fill_event_replay(
                 self.account_key, order_id, fill_quantity, replay_price, event_id,
+                fill_fee=(replay_price * float(fill_quantity) * trader.fee_rate),
             )
         except ValueError as error:
             return {"status": "rejected", "reason": str(error), "order_id": order_id}
