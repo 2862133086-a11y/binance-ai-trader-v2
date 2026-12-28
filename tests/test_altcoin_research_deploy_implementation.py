@@ -183,15 +183,15 @@ def test_installer_atomic_backend_exchange_and_snapshot_gate(tmp_path):
 
     snapshot = tmp_path / "snapshot.json"
     valid = {
-        "schema_version": 1,
+        "schema_version": 2,
         "research_only": True,
         "trading_enabled": False,
         "status": "success",
-        "scanned": 2,
+        "scanned": 3,
         "results": [
-            {"symbol": "AAAUSDT", "anomaly_score": 90},
-            {"symbol": "BBBUSDT", "anomaly_score": 50},
-            {"symbol": "CCCUSDT", "anomaly_score": None},
+            {"symbol": "AAAUSDT", "underlying_type": "COIN", "anomaly_score": 90},
+            {"symbol": "BBBUSDT", "underlying_type": "COIN", "anomaly_score": 50},
+            {"symbol": "CCCUSDT", "underlying_type": "COIN", "anomaly_score": None},
         ],
     }
     snapshot.write_text(json.dumps(valid), encoding="utf-8")
@@ -201,6 +201,32 @@ def test_installer_atomic_backend_exchange_and_snapshot_gate(tmp_path):
     assert module.valid_snapshot(snapshot, now - 1)
     valid["results"].reverse()
     snapshot.write_text(json.dumps(valid), encoding="utf-8")
+    os.utime(snapshot, (now, now))
+    assert not module.valid_snapshot(snapshot, now - 1)
+
+
+def test_snapshot_validator_rejects_non_coin_and_missing_underlying_type(tmp_path):
+    import importlib.util
+    import json
+    import os
+    import time
+
+    path = ROOT / "deploy/binance_altcoin_research_installer.py"
+    spec = importlib.util.spec_from_file_location("altcoin_deploy_coin_gate_test", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    snapshot = tmp_path / "snapshot.json"
+    base = {
+        "schema_version": 2, "research_only": True, "trading_enabled": False,
+        "status": "success", "scanned": 1,
+        "results": [{"symbol": "MSTRUSDT", "underlying_type": "EQUITY", "anomaly_score": 90}],
+    }
+    snapshot.write_text(json.dumps(base), encoding="utf-8")
+    now = time.time()
+    os.utime(snapshot, (now, now))
+    assert not module.valid_snapshot(snapshot, now - 1)
+    base["results"][0].pop("underlying_type")
+    snapshot.write_text(json.dumps(base), encoding="utf-8")
     os.utime(snapshot, (now, now))
     assert not module.valid_snapshot(snapshot, now - 1)
 
@@ -217,8 +243,9 @@ def test_snapshot_validator_rejects_symlink_without_following_target(tmp_path):
     spec.loader.exec_module(module)
     target = tmp_path / "target.json"
     target.write_text(json.dumps({
-        "schema_version": 1, "research_only": True, "trading_enabled": False,
-        "status": "success", "scanned": 1, "results": [],
+        "schema_version": 2, "research_only": True, "trading_enabled": False,
+        "status": "success", "scanned": 1,
+        "results": [{"symbol": "DOGEUSDT", "underlying_type": "COIN", "anomaly_score": 1}],
     }), encoding="utf-8")
     link = tmp_path / "snapshot.json"
     link.symlink_to(target)
@@ -241,8 +268,9 @@ def test_snapshot_validator_reads_a_bounded_regular_file(tmp_path):
     spec.loader.exec_module(module)
     snapshot = tmp_path / "snapshot.json"
     snapshot.write_text(json.dumps({
-        "schema_version": 1, "research_only": True, "trading_enabled": False,
-        "status": "success", "scanned": 1, "results": [],
+        "schema_version": 2, "research_only": True, "trading_enabled": False,
+        "status": "success", "scanned": 1,
+        "results": [{"symbol": "DOGEUSDT", "underlying_type": "COIN", "anomaly_score": 1}],
     }), encoding="utf-8")
     now = time.time()
     os.utime(snapshot, (now, now))

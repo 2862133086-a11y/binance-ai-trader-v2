@@ -10,6 +10,7 @@ import io
 import json
 import math
 import os
+import re
 from pathlib import Path, PurePosixPath
 import pwd
 import grp
@@ -54,8 +55,12 @@ EXPECTED = {
 SECRET_PARTS = ("secret", "credential", "private", "token", "password", ".env", "key")
 
 
+class DeploymentFailure(RuntimeError):
+    pass
+
+
 def fail(message: str) -> None:
-    raise RuntimeError(message)
+    raise DeploymentFailure(message)
 
 
 def regular_file(path: Path, maximum: int) -> bytes:
@@ -185,7 +190,7 @@ def valid_snapshot(snapshot: Path, activated_at: float) -> bool:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_size > 2 * 1024 * 1024:
             return False
-        if info.st_mtime < activated_at or time.time() - info.st_mtime > 900:
+        if info.st_mtime < activated_at or time.time() - info.st_mtime > 1800:
             return False
         chunks = []
         while True:
@@ -198,19 +203,28 @@ def valid_snapshot(snapshot: Path, activated_at: float) -> bool:
         data = json.loads(b"".join(chunks).decode("utf-8"))
     finally:
         os.close(fd)
-    if not isinstance(data, dict) or data.get("schema_version") != 1:
+    if not isinstance(data, dict) or data.get("schema_version") != 2:
         return False
     if data.get("research_only") is not True or data.get("trading_enabled") is not False:
         return False
     if data.get("status") not in {"success", "partial"} or isinstance(data.get("scanned"), bool) or not isinstance(data.get("scanned"), int) or data.get("scanned") <= 0:
         return False
     results = data.get("results")
-    if not isinstance(results, list) or len(results) > 20:
+    if not isinstance(results, list) or not 1 <= len(results) <= 20:
         return False
+    if len(results) != data["scanned"]:
+        return False
+    seen_symbols = set()
     previous = None
     for item in results:
-        if not isinstance(item, dict) or not isinstance(item.get("symbol"), str):
+        if (not isinstance(item, dict)
+                or not isinstance(item.get("symbol"), str)
+                or not item["symbol"].endswith("USDT")
+                or not item["symbol"][:-4].isalnum()
+                or item.get("underlying_type") != "COIN"
+                or item["symbol"] in seen_symbols):
             return False
+        seen_symbols.add(item["symbol"])
         score = item.get("anomaly_score")
         if score is not None and (isinstance(score, bool) or not isinstance(score, (int, float)) or not math.isfinite(score)):
             return False
@@ -324,8 +338,15 @@ def main() -> int:
         stopped = False
         subprocess.run(["/usr/bin/systemctl", "is-active", "--quiet", SERVICE], check=True, timeout=10)
         snapshot = Path("/var/www/paperharbor/research/altcoin-research.json")
-        deadline = time.monotonic() + 90
+        deadline = time.monotonic() + 1500
         while time.monotonic() < deadline:
+            service_state = subprocess.run(
+                ["/usr/bin/systemctl", "is-active", "--quiet", SERVICE],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, timeout=10, check=False,
+            )
+            if service_state.returncode != 0:
+                fail("research service became inactive before publishing a valid COIN snapshot")
             try:
                 if valid_snapshot(snapshot, activated_at):
                     break
@@ -333,7 +354,7 @@ def main() -> int:
                 pass
             time.sleep(3)
         else:
-            fail("public research snapshot did not refresh with valid sorted paper-only data")
+            fail("public research snapshot did not refresh with valid sorted COIN-only paper-only data")
         state_fd, state_tmp_name = tempfile.mkstemp(prefix="last-run-id.", dir=STATE_DIR)
         state_tmp = Path(state_tmp_name)
         try:
@@ -380,6 +401,13 @@ def main() -> int:
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
-    except Exception:
-        print("ALTCOIN_RESEARCH_DEPLOY_FAILED", file=sys.stderr)
+    except DeploymentFailure as error:
+        detail = re.sub(r"[^A-Za-z0-9 _.-]", "_", str(error))[:160]
+        print(f"ALTCOIN_RESEARCH_DEPLOY_FAILED: {detail}", file=sys.stderr)
+        raise SystemExit(1)
+    except Exception as error:
+        print(
+            f"ALTCOIN_RESEARCH_DEPLOY_FAILED: unexpected_{type(error).__name__}",
+            file=sys.stderr,
+        )
         raise SystemExit(1)

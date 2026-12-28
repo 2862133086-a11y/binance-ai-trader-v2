@@ -40,6 +40,7 @@ def sample_record():
                         "price_change_percent": 2.3,
                         "quote_volume": 100000000,
                         "contract_status": "TRADING",
+                        "underlying_type": "COIN",
                     },
                     "leverage_context": {
                         "funding_rate": 0.01,
@@ -62,7 +63,7 @@ def sample_record():
 def test_public_snapshot_uses_strict_allowlist_and_safe_flags():
     snapshot = build_public_snapshot(sample_record())
 
-    assert snapshot["schema_version"] == 1
+    assert snapshot["schema_version"] == 2
     assert snapshot["status"] == "partial"
     assert snapshot["scanned"] == 2
     assert snapshot["alert_count"] == 1
@@ -174,7 +175,7 @@ def test_public_snapshot_ranks_all_valid_results_before_twenty_item_cap():
             "status": "success",
             "stage": "normal",
             "anomaly_score": float(index),
-            "market_context": {},
+            "market_context": {"underlying_type": "COIN"},
         }
         for index in range(25)
     ]

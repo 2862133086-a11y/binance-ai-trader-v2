@@ -603,6 +603,7 @@ def test_scan_market_filters_nontrading_and_newly_listed_contracts():
     assert result["candidate_count"] == 1
     assert result["selected_symbols"] == ["DOGEUSDT"]
     assert result["results"][0]["market_context"]["listing_age_days"] == 100
+    assert result["results"][0]["market_context"]["underlying_type"] == "COIN"
 
 
 def test_scan_market_excludes_equity_and_commodity_underlyings():

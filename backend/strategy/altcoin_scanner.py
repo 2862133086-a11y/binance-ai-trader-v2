@@ -421,6 +421,9 @@ class AltcoinAnomalyScanner:
                 "contract_type": (
                     contract.get("contract_type") if contract is not None else None
                 ),
+                "underlying_type": (
+                    contract.get("underlying_type") if contract is not None else None
+                ),
             })
 
         candidates.sort(
