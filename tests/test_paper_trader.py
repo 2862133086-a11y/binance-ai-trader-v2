@@ -1419,7 +1419,7 @@ def test_atomic_open_pauses_funding_ledger_when_funding_event_shares_fill_second
                (event_id, account_key, symbol, funding_timestamp_ms, funding_rate,
                 mark_price, signed_position_quantity, cashflow, payload_hash, created_at)
                VALUES (?, ?, 'BTCUSDT', ?, '0.001', '100', '0', '0', ?, ?)""",
-            ("seed-funding-event", "funding-open-collision",
+            (f"paper:funding-open-collision:binance:futures:funding:BTCUSDT:{funding_timestamp_ms}", "funding-open-collision",
              funding_timestamp_ms, _funding_event_payload_hash(
                   "funding-open-collision", "BTCUSDT", funding_timestamp_ms,
                   "0.001", "100", "0", "0",
@@ -1588,7 +1588,7 @@ def test_funding_history_verifier_detects_late_backfilled_prefix_event(
                (event_id, account_key, symbol, funding_timestamp_ms, funding_rate,
                 mark_price, signed_position_quantity, cashflow, payload_hash, created_at)
                VALUES (?, ?, 'BTCUSDT', ?, '0.001', '100', '1', '0.1', ?, ?)""",
-            ("late-backfill-event", "funding-late-backfill",
+            (f"paper:funding-late-backfill:binance:futures:funding:BTCUSDT:{funding_timestamp_ms}", "funding-late-backfill",
              funding_timestamp_ms, _funding_event_payload_hash(
                   "funding-late-backfill", "BTCUSDT", funding_timestamp_ms,
                   "0.001", "100", "1", "0.1",
@@ -1753,7 +1753,7 @@ def test_nonzero_funding_event_without_trade_history_pauses_account(tmp_path):
                (event_id, account_key, symbol, funding_timestamp_ms, funding_rate,
                 mark_price, signed_position_quantity, cashflow, payload_hash, created_at)
                VALUES (?, ?, 'BTCUSDT', ?, '0.001', '100', '1', '0.1', ?, ?)""",
-            ("orphan-funding-event", "funding-without-history",
+            (f"paper:funding-without-history:binance:futures:funding:BTCUSDT:{funding_timestamp_ms}", "funding-without-history",
              funding_timestamp_ms, _funding_event_payload_hash(
                   "funding-without-history", "BTCUSDT", funding_timestamp_ms,
                   "0.001", "100", "1", "0.1",
