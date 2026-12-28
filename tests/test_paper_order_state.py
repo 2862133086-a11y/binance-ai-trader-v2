@@ -2513,6 +2513,23 @@ def test_atomic_funding_settlement_updates_snapshot_event_and_cursor(tmp_path):
     assert store.load_account_snapshot("funding-ledger")["version"] == 2
 
 
+def test_funding_ledger_transaction_verifier_keeps_caller_transaction_open(tmp_path):
+    store = make_store(tmp_path)
+    with store._connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        verified = store._verify_funding_ledger_head_in_transaction(
+            db, "funding-transaction-check"
+        )
+        assert db.in_transaction
+        assert verified == {
+            "account_key": "funding-transaction-check",
+            "ledger_version": 0,
+            "cumulative_cashflow": "0",
+            "status": "healthy",
+        }
+        db.rollback()
+
+
 def test_funding_ledger_head_verification_checks_immutable_event_prefixes(tmp_path):
     store = make_store(tmp_path)
     store.save_account_snapshot(
