@@ -160,8 +160,30 @@ def build_public_snapshot(record):
                 "model_version": "2.2" if v2.get("model_version") == "2.2" else None,
                 "anomaly_score": (
                     _finite_number(v2.get("anomaly_score"))
-                    if v2_status == "success" else None
+                    if v2_status == "success" and v2.get("ranking_eligible") is True else None
                 ),
+                "raw_score": _finite_number(v2.get("raw_score")),
+                "final_score": _finite_number(v2.get("final_score")),
+                "overall_grade": (
+                    v2.get("overall_grade")
+                    if v2.get("overall_grade") in {"S", "A", "B", "C", "D"} else None
+                ),
+                "data_quality_deduction": _finite_number(v2.get("data_quality_deduction")),
+                "data_quality_grade": (
+                    v2.get("data_quality_grade")
+                    if v2.get("data_quality_grade") in {"A", "B", "C", "D"} else "D"
+                ),
+                "ranking_eligible": v2.get("ranking_eligible") is True,
+                "data_quality_issues": [
+                    issue for issue in v2.get("data_quality_issues", [])
+                    if issue in {
+                        "critical_source_anomaly", "critical_metric_missing",
+                        "noncritical_metric_incomplete", "non_core_delay",
+                        "multiple_non_core_delays", "market_anomaly",
+                        "trade_kline_mismatch", "source_unverified",
+                        "suspected_manipulation",
+                    }
+                ] if isinstance(v2.get("data_quality_issues"), list) else [],
                 "direction": (
                     v2.get("direction")
                     if v2.get("direction") in {"up", "down", "neutral"}
