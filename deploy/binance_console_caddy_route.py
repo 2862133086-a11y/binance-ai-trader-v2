@@ -182,22 +182,24 @@ def _probe() -> None:
     resolve = f"{DOMAIN}:443:127.0.0.1"
     base = ["--fail", "--silent", "--show-error", "--max-time", "12", "--resolve", resolve]
     page = _run(["/usr/bin/curl", *base, f"https://{DOMAIN}/console/"])
-    if page.returncode != 0 or b"/console/assets/" not in page.stdout:
-        raise RouteUpdateError("console HTML or asset references failed the local HTTPS probe")
-    match = re.search(rb'src="(/console/assets/[^"]+\.js)"', page.stdout)
-    if not match:
-        raise RouteUpdateError("console JavaScript asset reference is missing")
-    asset = match.group(1).decode("ascii")
-    js = _run(["/usr/bin/curl", *base, f"https://{DOMAIN}{asset}"])
+    if page.returncode != 0:
+        raise RouteUpdateError("console HTML failed the local HTTPS probe")
+    if not re.search(rb'href=["\\']\\./styles\\.css["\\']', page.stdout, re.IGNORECASE):
+        raise RouteUpdateError("console stylesheet reference ./styles.css is missing")
+    if not re.search(rb'src=["\\']\\./app\\.js["\\']', page.stdout, re.IGNORECASE):
+        raise RouteUpdateError("console module script reference ./app.js is missing")
+    js = _run(["/usr/bin/curl", *base, f"https://{DOMAIN}/console/app.js"])
     if js.returncode != 0 or not js.stdout:
         raise RouteUpdateError("console JavaScript asset failed the local HTTPS probe")
+    css = _run(["/usr/bin/curl", *base, f"https://{DOMAIN}/console/styles.css"])
+    if css.returncode != 0 or not css.stdout:
+        raise RouteUpdateError("console stylesheet failed the local HTTPS probe")
     home = _run(["/usr/bin/curl", *base, "-o", "/dev/null", f"https://{DOMAIN}/"])
     if home.returncode != 0:
         raise RouteUpdateError("existing PaperHarbor homepage probe failed")
     research = _run(["/usr/bin/curl", *base, "-o", "/dev/null", f"https://{DOMAIN}/research/altcoin-research.json"])
     if research.returncode != 0:
         raise RouteUpdateError("existing public research endpoint probe failed")
-
 
 def _write_exclusive(path: Path, data: bytes, mode: int, uid: int, gid: int) -> None:
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, mode)
