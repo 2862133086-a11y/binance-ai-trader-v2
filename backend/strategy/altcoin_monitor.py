@@ -12,7 +12,10 @@ from pathlib import Path
 import signal
 import threading
 
-from backend.market_data.binance_futures import get_futures_contract_metadata
+from backend.market_data.binance_futures import (
+    get_futures_contract_metadata,
+    get_futures_global_long_short_ratio,
+)
 from backend.market_data.order_book_history import OrderBookHistoryStore
 from backend.strategy.altcoin_scanner import AltcoinAnomalyScanner
 from backend.strategy.altcoin_public_snapshot import write_public_snapshot
@@ -46,6 +49,10 @@ def run_monitor(
         scanner = AltcoinAnomalyScanner(
             contract_metadata_source=get_futures_contract_metadata,
             order_book_history_store=order_book_history_store,
+            global_long_short_ratio_source=(
+                get_futures_global_long_short_ratio
+                if order_book_history_store is not None else None
+            ),
         )
     if not isinstance(scanner, AltcoinAnomalyScanner):
         raise ValueError("scanner必须是AltcoinAnomalyScanner实例")
