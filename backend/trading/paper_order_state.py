@@ -3405,8 +3405,10 @@ class PaperOrderStateStore:
         if previous_position is not None or not isinstance(position, dict):
             raise RuntimeError("OPEN成交前后持仓快照不连续，拒绝写入资金费锚点")
         if "position_id" not in position and "entry_order_id" not in position:
-            # Generic order-state clients may store a lightweight position payload.
-            # Only the full PaperTrader position model can carry a history anchor.
+            # Generic order-state clients may store a lightweight position payload,
+            # but such a payload cannot prove a PaperTrader funding history anchor.
+            self._mark_funding_reconciliation_required_in_transaction(db, key)
+            current_state["funding_reconciliation_required"] = True
             return None
         if (
             position.get("entry_order_id") != order_id
