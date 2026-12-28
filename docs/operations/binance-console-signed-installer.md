@@ -87,12 +87,19 @@ The production trading configuration remains paper-only. No backend, database, t
 
 
 
-## Isolated research-console signed artifact pipeline
 
-The separate workflow `.github/workflows/research-console-release.yml` validates the browser page and package tests on pull requests and main pushes. Its manual release mode is restricted to `main`, requires a successful `trader.yml` push run for the exact commit, and uses the protected `research-console-release` GitHub Environment.
 
-The dedicated `deploy/package_research_console_release.py` packager scans the complete `research-console/` tree for symlinks, special files, source maps, and secret-like files, then stages exactly three allowlisted files: `index.html`, `app.js`, and `styles.css`. It passes that staging directory to the existing bounded package/signature implementation. README files, browser tests, and all other repository files are excluded. Tests inspect the generated gzip tar and assert the exact three-file payload, plus rejection of symlinks, source maps, and secret-like files.
+## Isolated research-console signed release and deployment
 
-The protected Environment requires `CONSOLE_RELEASE_SIGNING_PRIVATE_KEY` (Ed25519 PEM). The workflow uploads the signed bundle as a seven-day GitHub Actions artifact. **It does not SSH to the VPS, call any receiver, run a root installer, or activate a release.**
+The static page has two distinct release paths:
 
-This is intentionally not a deployment workflow yet. The current console bootstrap creates `vps-deploy`, while the altcoin research deployment uses `altcoin-deploy`; the live VPS state and installed receiver/installer identities have not been verified as suitable for this page. Caddy routing remains separate and the Draft route updater is not activated. Any host bootstrap, account/key/sudoers changes, release activation, or Caddy update requires a separate exact-scope approval. PaperHarbor root page, research JSON endpoint, Paper API, PaperTrader, scheduler, database, and trading mode remain untouched.
+- `.github/workflows/research-console-release.yml` is a build-only workflow. Its manual mode signs and uploads an artifact using the separate `research-console-release` Environment; it never connects to the VPS.
+- `.github/workflows/vps-research-console-deploy.yml` is the protected deployment workflow. It listens only for the repository owner’s exact `/deploy-research-console` comment on issue #189, requires successful `trader.yml` push CI for the exact commit, and uses the existing protected `vps-console-deploy` Environment and existing `vps-deploy` receiver.
+
+The deploy workflow signs with the existing console deployment key, which must match the public key already trusted by the VPS installer. It stages exactly `index.html`, `app.js`, and `styles.css` through the dedicated allowlist packager, then transfers the bounded signed bundle using strict SSH host-key checking and the existing fixed `deploy-console` command. It does not add SSH commands, accounts, sudoers rules, or run bootstrap operations.
+
+The workflow fails closed if the existing `vps-deploy` receiver/installer, host-key pin, protected Environment secrets, or signing trust anchor are missing or inconsistent. It activates the signed release at `/var/www/binance-console/current` only after the protected Environment gate has been satisfied.
+
+**This deployment workflow does not modify Caddy.** A successful release installation alone does not make the page reachable at `/console/`. The separate Caddy route updater remains Draft and requires its own review, one-time root host upgrade, and explicit operation approval. No PaperHarbor root page, existing research JSON route, Paper API, PaperTrader, scheduler, database, or trading mode is changed by the static release workflow.
+
+Before production use, verify the live `vps-deploy` account/receiver/installer and trusted signing public key through the existing read-only or approved host verification path. Do not run the one-time bootstrap or route-upgrade script merely because these workflows have merged. Never send private keys in chat or commit them to the repository.
