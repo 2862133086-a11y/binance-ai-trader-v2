@@ -291,8 +291,8 @@ class ConsoleCaddyRouteTests(unittest.TestCase):
         urls = [argv[-1] for argv in calls]
         self.assertEqual(urls[:3], [
             f"https://{route.DOMAIN}/console/",
-            f"https://{route.DOMAIN}/console/assets/index-d4e5f6.js",
             f"https://{route.DOMAIN}/console/assets/index-a1b2c3.css",
+            f"https://{route.DOMAIN}/console/assets/index-d4e5f6.js",
         ])
 
     def test_probe_rejects_external_or_traversal_console_assets(self):
