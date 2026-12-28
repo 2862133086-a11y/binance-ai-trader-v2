@@ -61,7 +61,7 @@ class V3PriceMetricsTests(unittest.TestCase):
         target = candles(21)
         target[8]["open_time"] += 1
         result = derive_v3_price_metrics(target, candles(5), candles(5), now_ms=NOW)
-        self.assertEqual(result["status"], "invalid_data")
+        self.assertEqual(result["status"], "incomplete")
 
     def test_intrabar_wick_without_close_break_is_not_confirmation(self):
         target = candles(21)
