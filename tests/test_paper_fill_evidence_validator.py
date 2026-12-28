@@ -11,6 +11,9 @@ from backend.backtest.paper_fill_evidence_validator import (
 def _row(**changes):
     row = {
         "event_id": "paper-fill-001",
+        "order_id": "paper-order-001",
+        "account_key": "paper-main",
+        "intent_account_key": "paper-main",
         "symbol": "BTCUSDT",
         "side": "BUY",
         "fill_quantity": 0.25,
@@ -69,6 +72,8 @@ def test_valid_evidence_becomes_calibration_sample_without_mutating_source():
     ({"evidence_schema_version": 2}, "unsupported_evidence_schema_version"),
     ({"side": "SHORT"}, "side_invalid"),
     ({"symbol": "BTC/USDT"}, "symbol_invalid"),
+    ({"evidence_schema_version": None}, "evidence_schema_version_missing_or_invalid"),
+    ({"intent_account_key": "paper-other"}, "intent_account_mismatch"),
 ])
 def test_invalid_row_is_rejected_with_reason(changes, reason):
     report = validate_paper_fill_evidence_rows([_row(**changes)])
