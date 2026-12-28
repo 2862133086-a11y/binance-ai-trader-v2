@@ -36,7 +36,7 @@ for path in "$HELPER" "$WRAPPER" "$SUDOERS"; do
 done
 
 git_blob_sha() {
-  python3 -I -S -c 'import hashlib,pathlib,sys; b=pathlib.Path(sys.argv[1]).read_bytes(); print(hashlib.sha1(b"blob "+str(len(b)).encode()+b"\\0"+b).hexdigest())' "$1"
+  python3 -I -S -c 'import hashlib,pathlib,sys; b=pathlib.Path(sys.argv[1]).read_bytes(); print(hashlib.sha1(b"blob "+str(len(b)).encode()+b"\0"+b).hexdigest())' "$1"
 }
 [[ "$(git_blob_sha "$HELPER_SOURCE")" == "$EXPECTED_HELPER_BLOB" ]] || { echo "Caddy helper does not match the reviewed repository blob." >&2; exit 1; }
 [[ "$(git_blob_sha "$RECEIVER_SOURCE")" == "$EXPECTED_RECEIVER_BLOB" ]] || { echo "Receiver does not match the reviewed repository blob." >&2; exit 1; }
@@ -63,8 +63,8 @@ trap cleanup EXIT
 
 install -o root -g root -m 0600 "$HELPER_SOURCE" "$helper_tmp"
 install -o root -g root -m 0600 "$RECEIVER_SOURCE" "$receiver_tmp"
-printf '%s\\n' '#!/bin/sh' 'exec /usr/bin/python3 -I -S /usr/local/libexec/binance_console_caddy_route.py' > "$wrapper_tmp"
-printf '%s ALL=(root) NOPASSWD: %s ""\\n' "$ACCOUNT" "$WRAPPER" > "$sudoers_tmp"
+printf '%s\n' '#!/bin/sh' 'exec /usr/bin/python3 -I -S /usr/local/libexec/binance_console_caddy_route.py' > "$wrapper_tmp"
+printf '%s\n' '#!/bin/sh' 'exec /usr/bin/python3 -I -S /usr/local/libexec/binance_console_caddy_route.py' > "$wrapper_tmp"
 chmod 0440 "$sudoers_tmp"
 visudo -cf "$sudoers_tmp" >/dev/null
 [[ ! -e "$backup" && ! -L "$backup" ]] || { echo "Backup path already exists; refusing overwrite." >&2; exit 1; }
