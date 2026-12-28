@@ -1554,10 +1554,11 @@ def test_partial_close_fill_replay_after_restart_does_not_double_count(tmp_path)
     trader._persist_state(position=position)
     trader.position = position
 
+    fill_event_time = max(time.time(), submitted.updated_at + 0.001)
     first = trader.apply_partial_close_fill(
         order.order_id, 0.04, 110,
         expected_order_version=submitted.version,
-        event_id="close-replay-fill", event_time=3,
+        event_id="close-replay-fill", event_time=fill_event_time,
     )
     assert first["status"] == "partially_closed"
     balance_after_fill = trader.balance
@@ -1571,7 +1572,7 @@ def test_partial_close_fill_replay_after_restart_does_not_double_count(tmp_path)
     replay = recovered.apply_partial_close_fill(
         order.order_id, 0.04, 110,
         expected_order_version=submitted.version,
-        event_id="close-replay-fill", event_time=4,
+        event_id="close-replay-fill", event_time=fill_event_time,
     )
     assert replay["status"] == "duplicate"
     assert recovered.balance == pytest.approx(balance_after_fill)
