@@ -118,13 +118,14 @@ def build_public_snapshot(record):
         if v2_status not in {"success", "incomplete", "stale_data", "invalid_data"}:
             v2_status = "incomplete"
         allowed_components = {
-            "price_volatility",
             "volume_anomaly",
-            "moving_average_deviation",
+            "price_relative_strength",
             "open_interest_change",
-            "taker_pressure",
-            "crowding_funding",
-            "order_book_liquidity_change",
+            "taker_flow",
+            "order_book_depth_spread",
+            "volatility_breakout",
+            "ma_deviation",
+            "three_day_quote_volume_expansion",
         }
         raw_components = v2.get("score_components")
         score_components = {
@@ -156,7 +157,7 @@ def build_public_snapshot(record):
             "anomaly_score": _finite_number(item.get("anomaly_score")),
             "anomaly_v2": {
                 "status": v2_status,
-                "model_version": 2 if v2.get("model_version") == 2 else None,
+                "model_version": "2.2" if v2.get("model_version") == "2.2" else None,
                 "anomaly_score": (
                     _finite_number(v2.get("anomaly_score"))
                     if v2_status == "success" else None
@@ -171,17 +172,18 @@ def build_public_snapshot(record):
                     key for key in v2.get("missing_metrics", [])
                     if isinstance(key, str) and key in {
                         "price_change_percent", "realized_volatility_ratio",
-                        "volume_ratio", "moving_average_deviation_percent",
+                        "volume_ratio", "volume_change_ratio", "relative_strength_percent",
                         "open_interest_change_percent", "taker_buy_ratio",
-                        "funding_rate", "long_short_ratio",
                         "order_book_depth_change_percent", "spread_change_percent",
+                        "ma20_deviation_percent", "ma50_deviation_percent",
+                        "range_breakout_percent", "three_day_quote_volume_ratio",
                         "taker_buy_base_volume", "price_volume_timestamp",
                         "nonzero_volatility_or_volume_baseline",
                     }
                 ] if isinstance(v2.get("missing_metrics"), list) else [],
                 "missing_timestamps": [
                     key for key in v2.get("missing_timestamps", [])
-                    if key in {"price_volume", "open_interest", "funding", "crowding", "order_book"}
+                    if key in {"price_volume", "open_interest", "order_book", "quote_volume_3d"}
                 ] if isinstance(v2.get("missing_timestamps"), list) else [],
             },
             "liquidity": {
