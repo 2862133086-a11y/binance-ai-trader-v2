@@ -2108,3 +2108,103 @@ def test_v2_open_intent_requires_complete_consistent_decision_evidence(
                 account_key="paper-v2-invalid", intent=intent,
                 expected_account_version=0, created_at=10,
             )
+
+
+def test_atomic_funding_settlement_updates_snapshot_event_and_cursor(tmp_path):
+    store = make_store(tmp_path)
+    store.save_account_snapshot("funding-ledger", {"balance": 1000}, expected_version=0)
+
+    result = store.commit_funding_settlement(
+        "funding-ledger",
+        {"balance": 999.8},
+        expected_account_version=1,
+        symbol="BTCUSDT",
+        funding_timestamp_ms=1_800_000_000_000,
+        funding_rate="0.001",
+        mark_price="100",
+        signed_position_quantity="2",
+        expected_cursor_timestamp_ms=None,
+    )
+
+    assert result["status"] == "success"
+    assert result["cashflow"] == "-0.200"
+    assert result["account_version"] == 2
+    assert result["account_state"]["balance"] == 999.8
+    event_id = "binance:futures:funding:BTCUSDT:1800000000000"
+    event = store.get_funding_event(event_id)
+    assert event["cashflow"] == "-0.200"
+    assert event["signed_position_quantity"] == "2"
+    assert store.get_funding_cursor("funding-ledger", "BTCUSDT")["last_funding_timestamp_ms"] == 1_800_000_000_000
+
+    replay = store.commit_funding_settlement(
+        "funding-ledger",
+        {"balance": 999.6},
+        expected_account_version=2,
+        symbol="BTCUSDT",
+        funding_timestamp_ms=1_800_000_000_000,
+        funding_rate="0.001",
+        mark_price="100",
+        signed_position_quantity="2",
+        expected_cursor_timestamp_ms=1_800_000_000_000,
+    )
+    assert replay["status"] == "duplicate"
+    assert replay["account_version"] == 2
+    assert replay["account_state"]["balance"] == 999.8
+    assert store.load_account_snapshot("funding-ledger")["version"] == 2
+
+
+def test_funding_settlement_rejects_payload_conflict_and_cursor_gap(tmp_path):
+    store = make_store(tmp_path)
+    store.save_account_snapshot("funding-conflict", {"balance": 1000}, expected_version=0)
+    args = dict(
+        account_key="funding-conflict",
+        account_state={"balance": 999.8},
+        expected_account_version=1,
+        symbol="ETHUSDT",
+        funding_timestamp_ms=1_800_000_000_000,
+        funding_rate="0.001",
+        mark_price="100",
+        signed_position_quantity="2",
+        expected_cursor_timestamp_ms=None,
+    )
+    store.commit_funding_settlement(**args)
+    with pytest.raises(RuntimeError, match="内容冲突"):
+        store.commit_funding_settlement(
+            **{**args, "funding_rate": "0.002", "account_state": {"balance": 999.6}}
+        )
+    with pytest.raises(RuntimeError, match="游标版本冲突"):
+        store.commit_funding_settlement(
+            **{**args, "funding_timestamp_ms": 1_800_000_008_000,
+               "expected_cursor_timestamp_ms": None, "account_state": {"balance": 999.6}}
+        )
+    assert store.load_account_snapshot("funding-conflict")["version"] == 2
+
+
+def test_funding_settlement_balance_mismatch_rolls_back_everything(tmp_path):
+    store = make_store(tmp_path)
+    store.save_account_snapshot("funding-rollback", {"balance": 1000}, expected_version=0)
+    with pytest.raises(ValueError, match="余额与资金费现金流不一致"):
+        store.commit_funding_settlement(
+            "funding-rollback", {"balance": 999},
+            expected_account_version=1, symbol="BTCUSDT",
+            funding_timestamp_ms=1_800_000_000_000,
+            funding_rate="0.001", mark_price="100",
+            signed_position_quantity="2", expected_cursor_timestamp_ms=None,
+        )
+    assert store.load_account_snapshot("funding-rollback")["version"] == 1
+    assert store.get_funding_event("binance:futures:funding:BTCUSDT:1800000000000") is None
+    assert store.get_funding_cursor("funding-rollback", "BTCUSDT") is None
+
+
+def test_funding_settlement_short_position_receives_positive_funding_cashflow(tmp_path):
+    store = make_store(tmp_path)
+    store.save_account_snapshot("funding-short", {"balance": 1000}, expected_version=0)
+    result = store.commit_funding_settlement(
+        "funding-short", {"balance": 1000.2},
+        expected_account_version=1, symbol="BTCUSDT",
+        funding_timestamp_ms=1_800_000_000_000,
+        funding_rate="0.001", mark_price="100",
+        signed_position_quantity="-2", expected_cursor_timestamp_ms=None,
+    )
+    assert result["cashflow"] == "0.200"
+    assert result["account_state"]["balance"] == 1000.2
