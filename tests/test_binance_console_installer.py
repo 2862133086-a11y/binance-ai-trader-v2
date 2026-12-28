@@ -11,6 +11,7 @@ import subprocess
 from unittest.mock import patch
 
 from deploy.package_console_release import package
+from deploy.package_research_console_release import package_research_console
 import deploy.binance_console_installer as installer
 
 from deploy.binance_console_installer import (
@@ -227,16 +228,18 @@ if __name__ == "__main__":
             )
             key.chmod(0o600)
             bundle_path = root / "research-console-release.tar"
-            package(source, bundle_path, "d" * 40, 789, key)
+            package_research_console(source, bundle_path, "d" * 40, 789, key)
             manifest_bytes, signature, artifact = _bundle_parts(bundle_path.read_bytes())
             manifest = _validate_manifest(manifest_bytes, artifact)
-            self.assertEqual(manifest["file_count"], 5)
+            self.assertEqual(manifest["file_count"], 3)
             with tarfile.open(fileobj=io.BytesIO(artifact), mode="r:gz") as archive:
                 names = sorted(member.name for member in archive.getmembers() if member.isfile())
             self.assertEqual(
                 names,
-                ["README.md", "app.js", "frontend-dist-marker.txt", "index.html", "styles.css"],
+                ["app.js", "index.html", "styles.css"],
             )
+            self.assertNotIn("README.md", names)
+            self.assertNotIn("app.test.js", names)
             self.assertNotIn("frontend/dist/index.html", names)
             self.assertEqual(len(signature), 64)
 
@@ -257,7 +260,7 @@ if __name__ == "__main__":
                 )
                 key.chmod(0o600)
                 with self.assertRaises(ValueError):
-                    package(source, root / "bundle.tar", "e" * 40, 1, key)
+                    package_research_console(source, root / "bundle.tar", "e" * 40, 1, key)
 
 
 if __name__ == "__main__":
