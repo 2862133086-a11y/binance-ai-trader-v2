@@ -81,7 +81,7 @@ mv -fT "${RECEIVER}.new" "$RECEIVER"
 visudo -cf "$SUDOERS" >/dev/null
 sudo_listing="$(sudo -l -U "$ACCOUNT" 2>/dev/null)"
 grep -F "$WRAPPER" <<< "$sudo_listing" >/dev/null || { echo "Exact Caddy wrapper sudo rule is missing." >&2; exit 1; }
-if grep -qE 'NOPASSWD:[[:space:]]*ALL|ALL=[[:space:]]*\(ALL\)' <<< "$sudo_listing"; then
+if grep -Eq '(^|[[:space:]])ALL([[:space:]]|$)' <<< "$sudo_listing"; then
   echo "Unexpected broad sudo permission detected." >&2
   exit 1
 fi
