@@ -1399,20 +1399,20 @@ def test_atomic_open_pauses_funding_ledger_when_funding_event_shares_fill_second
             """INSERT INTO paper_funding_events
                (event_id, account_key, symbol, funding_timestamp_ms, funding_rate,
                 mark_price, signed_position_quantity, cashflow, payload_hash, created_at)
-               VALUES (?, ?, 'BTCUSDT', ?, '0.001', '100', '1', '0.1', ?, ?)""",
+               VALUES (?, ?, 'BTCUSDT', ?, '0.001', '100', '0', '0', ?, ?)""",
             ("seed-funding-event", "funding-open-collision",
              funding_timestamp_ms, "seed-hash", fixed_time),
         )
         db.execute(
             """INSERT INTO paper_funding_ledger_entries
                (event_id, account_key, ledger_version, cumulative_cashflow, created_at)
-               VALUES (?, ?, 1, '0.1', ?)""",
+               VALUES (?, ?, 1, '0', ?)""",
             ("seed-funding-event", "funding-open-collision", fixed_time),
         )
         db.execute(
             """INSERT INTO paper_funding_ledger_accounts
                (account_key, ledger_version, cumulative_cashflow, status, updated_at)
-               VALUES (?, 1, '0.1', 'healthy', ?)""",
+               VALUES (?, 1, '0', 'healthy', ?)""",
             ("funding-open-collision", fixed_time),
         )
         db.execute(
@@ -1587,11 +1587,177 @@ def test_funding_history_verifier_detects_late_backfilled_prefix_event(
                VALUES (?, 'BTCUSDT', ?, 'healthy', ?)""",
             ("funding-late-backfill", funding_timestamp_ms, fixed_time),
         )
+        snapshot = db.execute(
+            "SELECT payload_json FROM paper_account_snapshots WHERE account_key=?",
+            ("funding-late-backfill",),
+        ).fetchone()
+        payload = json.loads(snapshot["payload_json"])
+        payload["balance"] += 0.1
+        payload["account_risk"]["last_equity"] += 0.1
+        payload["account_risk"]["daily_net_pnl"] += 0.1
+        db.execute(
+            "UPDATE paper_account_snapshots SET payload_json=? WHERE account_key=?",
+            (json.dumps(payload, sort_keys=True), "funding-late-backfill"),
+        )
         db.commit()
 
     refreshed = trader.refresh_from_store()
     assert refreshed["funding_reconciliation_required"] is True
     assert store.get_funding_ledger_state("funding-late-backfill")["status"] == (
+        "reconciliation_required"
+    )
+
+
+def test_paper_balance_and_closed_history_include_verified_funding_cashflow(
+    monkeypatch, tmp_path
+):
+    from datetime import datetime, timezone
+
+    from backend.trading.paper_order_state import PaperOrderStateStore
+
+    clock = {"now": time.time()}
+
+    class ClockDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls.fromtimestamp(clock["now"], tz or timezone.utc)
+
+    monkeypatch.setattr(
+        "backend.trading.paper_order_state.time.time", lambda: clock["now"]
+    )
+    monkeypatch.setattr("backend.risk.account_risk.datetime", ClockDateTime)
+    store = PaperOrderStateStore(tmp_path / "funding-balance.sqlite3")
+    trader = PaperTrader(
+        initial_balance=200, fee_rate=0, slippage_rate=0,
+        state_store=store, account_key="funding-balance",
+    )
+    store.register_order_with_intent(
+        "balance-open", "BTCUSDT", "BUY", 0.1,
+        account_key="funding-balance",
+        intent={
+            "intent_type": "OPEN", "symbol": "BTCUSDT", "side": "long",
+            "quantity": 0.1, "stop_loss": 95, "take_profit": None,
+            "is_altcoin": False, "short_approved": False,
+        },
+        created_at=clock["now"],
+    )
+    submitted_open = store.apply_event(
+        "balance-open", event_id="balance-open-submit",
+        status="SUBMITTED", expected_version=0,
+    )
+    trader.open_position(
+        "BTCUSDT", "long", 0.1, 100, 95,
+        paper_order_id="balance-open",
+        paper_order_version=submitted_open.version,
+        paper_order_event_id="balance-open-fill",
+    )
+
+    funding_timestamp_ms = int(clock["now"] * 1000) + 60_000
+    snapshot = store.load_account_snapshot("funding-balance")
+    funding_state = dict(snapshot["state"])
+    cashflow = 0.01
+    risk_state = dict(funding_state["account_risk"])
+    risk_state["last_equity"] += cashflow
+    risk_state["daily_net_pnl"] += cashflow
+    risk_state["last_equity_timestamp_ms"] = funding_timestamp_ms
+    funding_state["balance"] += cashflow
+    funding_state["account_risk"] = risk_state
+    settled = store.commit_funding_settlement(
+        "funding-balance",
+        funding_state,
+        expected_account_version=snapshot["version"],
+        symbol="BTCUSDT",
+        funding_timestamp_ms=funding_timestamp_ms,
+        funding_rate="-0.001",
+        mark_price="100",
+        signed_position_quantity="0.1",
+        expected_cursor_timestamp_ms=None,
+    )
+    assert settled["status"] == "success"
+    clock["now"] = funding_timestamp_ms / 1000
+    refreshed = trader.refresh_from_store()
+    assert math.isclose(refreshed["balance"], 200.01, abs_tol=1e-9)
+    assert refreshed["funding_reconciliation_required"] is False
+
+    clock["now"] = funding_timestamp_ms / 1000 + 1
+    close = store.register_order_with_intent(
+        "balance-close", "BTCUSDT", "SELL", 0.1,
+        account_key="funding-balance",
+        intent={
+            "intent_type": "CLOSE", "symbol": "BTCUSDT", "side": "long",
+            "quantity": 0.1, "reason": "manual",
+            "position_identity": trader.position.position_id,
+        },
+        created_at=clock["now"],
+    )
+    submitted_close = store.apply_event(
+        close.order_id, event_id="balance-close-submit",
+        status="SUBMITTED", expected_version=close.version,
+    )
+    position = Position(
+        **{**asdict(trader.position), "close_order_id": close.order_id}
+    )
+    trader._persist_state(position=position)
+    trader.position = position
+    trader.close_position(
+        110, paper_order_id=close.order_id,
+        paper_order_version=submitted_close.version,
+        paper_order_event_id="balance-close-fill",
+    )
+    assert math.isclose(trader.balance, 201.01, abs_tol=1e-9)
+    assert trader.history[0]["cumulative_funding_cashflow_at_close"] == "0.0100"
+    assert math.isclose(trader.history[0]["balance"], 201.01, abs_tol=1e-9)
+    assert trader.funding_reconciliation_required is False
+
+
+def test_nonzero_funding_event_without_trade_history_pauses_account(tmp_path):
+    import json
+
+    from backend.trading.paper_order_state import PaperOrderStateStore
+
+    store = PaperOrderStateStore(tmp_path / "funding-without-history.sqlite3")
+    trader = PaperTrader(
+        initial_balance=200, fee_rate=0, slippage_rate=0,
+        state_store=store, account_key="funding-without-history",
+    )
+    funding_timestamp_ms = int(time.time() * 1000) - 1000
+    with store._connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute(
+            """INSERT INTO paper_funding_events
+               (event_id, account_key, symbol, funding_timestamp_ms, funding_rate,
+                mark_price, signed_position_quantity, cashflow, payload_hash, created_at)
+               VALUES (?, ?, 'BTCUSDT', ?, '0.001', '100', '1', '0.1', ?, ?)""",
+            ("orphan-funding-event", "funding-without-history",
+             funding_timestamp_ms, "orphan-hash", time.time()),
+        )
+        db.execute(
+            """INSERT INTO paper_funding_ledger_entries
+               (event_id, account_key, ledger_version, cumulative_cashflow, created_at)
+               VALUES (?, ?, 1, '0.1', ?)""",
+            ("orphan-funding-event", "funding-without-history", time.time()),
+        )
+        db.execute(
+            """INSERT INTO paper_funding_ledger_accounts
+               (account_key, ledger_version, cumulative_cashflow, status, updated_at)
+               VALUES (?, 1, '0.1', 'healthy', ?)""",
+            ("funding-without-history", time.time()),
+        )
+        snapshot = db.execute(
+            "SELECT payload_json FROM paper_account_snapshots WHERE account_key=?",
+            ("funding-without-history",),
+        ).fetchone()
+        payload = json.loads(snapshot["payload_json"])
+        payload["balance"] += 0.1
+        db.execute(
+            "UPDATE paper_account_snapshots SET payload_json=? WHERE account_key=?",
+            (json.dumps(payload, sort_keys=True), "funding-without-history"),
+        )
+        db.commit()
+
+    refreshed = trader.refresh_from_store()
+    assert refreshed["funding_reconciliation_required"] is True
+    assert store.get_funding_ledger_state("funding-without-history")["status"] == (
         "reconciliation_required"
     )
 
@@ -2465,6 +2631,8 @@ class _PyramidValidationStateStore:
             "account_key": account_key,
             "status": "reconciliation_required",
             "reason": "test_state_store_has_no_database",
+            "ledger_version": 0,
+            "cumulative_cashflow": "0",
         }
 
     def commit_account_fill(self, *args, **kwargs):

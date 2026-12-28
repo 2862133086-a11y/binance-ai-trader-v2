@@ -815,8 +815,40 @@ class PaperTrader:
             ):
                 raise ValueError("持久化持仓超过单笔风险上限")
 
+        funding_reconciliation_required = False
+        funding_cashflow_total = 0.0
+        if self.state_store is not None:
+            verifier = getattr(
+                self.state_store, "verify_funding_history_anchors", None
+            )
+            if not callable(verifier):
+                raise RuntimeError("Paper state_store缺少资金费历史锚点验证能力")
+            verification = verifier(
+                self.account_key,
+                {
+                    "history": history,
+                    "position": asdict(position) if position is not None else None,
+                },
+            )
+            if (
+                not isinstance(verification, dict)
+                or verification.get("status") not in {
+                    "healthy", "reconciliation_required",
+                }
+            ):
+                raise RuntimeError("Paper资金费历史锚点验证返回无效结果")
+            funding_reconciliation_required = (
+                verification["status"] == "reconciliation_required"
+            )
+            try:
+                funding_cashflow_total = float(verification["cumulative_cashflow"])
+            except (KeyError, TypeError, ValueError, OverflowError):
+                raise RuntimeError("无法验证Paper账户累计资金费现金流") from None
+            if not math.isfinite(funding_cashflow_total):
+                raise RuntimeError("Paper账户累计资金费现金流非有限值")
+
         # 交易历史、账户余额和当前持仓必须能相互核对。
-        # 防止合法JSON中的余额被意外篡改后抬高后续仓位与风险额度。
+        # 资金费按账户级账本前缀纳入余额公式；未对账历史不用于推断单笔余额。
         cumulative_net_pnl = 0.0
         history_tolerance = max(
             1e-6,
@@ -919,16 +951,22 @@ class PaperTrader:
             except (OverflowError, ValueError):
                 raise ValueError("持久化交易历史累计盈亏异常") from None
 
+            trade_funding_cashflow = (
+                float(close_cashflow) if close_version is not None else 0.0
+            )
             expected_trade_balance = (
-                self.initial_balance + cumulative_net_pnl
+                self.initial_balance + cumulative_net_pnl + trade_funding_cashflow
             )
             if (
                 not _valid_number(expected_trade_balance)
-                or not math.isclose(
-                    recorded_balance,
-                    expected_trade_balance,
-                    rel_tol=1e-8,
-                    abs_tol=history_tolerance,
+                or (
+                    not funding_reconciliation_required
+                    and not math.isclose(
+                        recorded_balance,
+                        expected_trade_balance,
+                        rel_tol=1e-8,
+                        abs_tol=history_tolerance,
+                    )
                 )
             ):
                 raise ValueError(
@@ -938,6 +976,7 @@ class PaperTrader:
         expected_account_balance = (
             self.initial_balance
             + cumulative_net_pnl
+            + funding_cashflow_total
             + (position.realized_gross_pnl if position is not None else 0.0)
             - (position.realized_exit_fee if position is not None else 0.0)
             - (position.realized_entry_fee if position is not None else 0.0)
@@ -969,31 +1008,6 @@ class PaperTrader:
 
         risk_state = payload.get("account_risk")
         self.account_risk_manager.restore(risk_state)
-
-        funding_reconciliation_required = False
-        if self.state_store is not None:
-            verifier = getattr(
-                self.state_store, "verify_funding_history_anchors", None
-            )
-            if not callable(verifier):
-                raise RuntimeError("Paper state_store缺少资金费历史锚点验证能力")
-            verification = verifier(
-                self.account_key,
-                {
-                    "history": history,
-                    "position": asdict(position) if position is not None else None,
-                },
-            )
-            if (
-                not isinstance(verification, dict)
-                or verification.get("status") not in {
-                    "healthy", "reconciliation_required",
-                }
-            ):
-                raise RuntimeError("Paper资金费历史锚点验证返回无效结果")
-            funding_reconciliation_required = (
-                verification["status"] == "reconciliation_required"
-            )
 
         self.last_stop_loss_timestamp = last_stop_loss_timestamp
         self.balance = balance

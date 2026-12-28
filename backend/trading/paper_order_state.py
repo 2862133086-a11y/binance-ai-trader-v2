@@ -2208,7 +2208,9 @@ class PaperOrderStateStore:
                 db.rollback()
                 raise
 
-    def _verify_funding_ledger_head_in_transaction(self, db, account_key: str) -> dict[str, Any]:
+    def _verify_funding_ledger_head_in_transaction(
+        self, db, account_key: str, *, allow_reconciliation_required: bool = False
+    ) -> dict[str, Any]:
         """Verify a funding ledger using the caller's active SQLite transaction."""
         from decimal import Decimal, InvalidOperation
 
@@ -2242,7 +2244,13 @@ class PaperOrderStateStore:
         version = head["ledger_version"]
         if isinstance(version, bool) or not isinstance(version, int) or version < 0:
             raise RuntimeError("资金费账本head版本无效，要求对账")
-        if head["status"] != "healthy":
+        if (
+            head["status"] != "healthy"
+            and not (
+                allow_reconciliation_required
+                and head["status"] == "reconciliation_required"
+            )
+        ):
             raise RuntimeError("资金费账本已暂停，要求对账")
         if event_count != version or entry_count != version:
             raise RuntimeError("资金费账本head版本与事件/条目数量不一致，要求对账")
@@ -2291,7 +2299,7 @@ class PaperOrderStateStore:
             "account_key": key,
             "ledger_version": version,
             "cumulative_cashflow": format(head_total, "f"),
-            "status": "healthy",
+            "status": head["status"],
         }
 
     def verify_funding_ledger_head(self, account_key: str) -> dict[str, Any]:
@@ -2326,19 +2334,10 @@ class PaperOrderStateStore:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
-                ledger_row = db.execute(
-                    "SELECT status FROM paper_funding_ledger_accounts WHERE account_key=?",
-                    (key,),
-                ).fetchone()
-                if ledger_row is not None and ledger_row["status"] != "healthy":
-                    db.commit()
-                    return {
-                        "account_key": key,
-                        "status": "reconciliation_required",
-                        "reason": "funding_ledger_already_paused",
-                    }
                 try:
-                    head = self._verify_funding_ledger_head_in_transaction(db, key)
+                    head = self._verify_funding_ledger_head_in_transaction(
+                        db, key, allow_reconciliation_required=True
+                    )
                 except RuntimeError:
                     self._mark_funding_reconciliation_required_in_transaction(db, key)
                     db.commit()
@@ -2348,9 +2347,20 @@ class PaperOrderStateStore:
                         "reason": "funding_ledger_integrity_failed",
                     }
 
+                if head["status"] == "reconciliation_required":
+                    db.commit()
+                    return {
+                        "account_key": key,
+                        "status": "reconciliation_required",
+                        "reason": "funding_ledger_already_paused",
+                        "ledger_version": head["ledger_version"],
+                        "cumulative_cashflow": head["cumulative_cashflow"],
+                    }
+
                 entries = db.execute(
                     """SELECT e.event_id, e.ledger_version, e.cumulative_cashflow,
-                              f.cashflow, f.funding_timestamp_ms, f.symbol
+                              f.cashflow, f.funding_timestamp_ms, f.symbol,
+                              f.signed_position_quantity
                        FROM paper_funding_ledger_entries e
                        JOIN paper_funding_events f ON f.event_id=e.event_id
                        WHERE e.account_key=? ORDER BY e.ledger_version""",
@@ -2364,6 +2374,8 @@ class PaperOrderStateStore:
                         "account_key": key,
                         "status": "reconciliation_required",
                         "reason": reason,
+                        "ledger_version": head["ledger_version"],
+                        "cumulative_cashflow": head["cumulative_cashflow"],
                     }
 
                 def parse_amount(value, label):
@@ -2374,6 +2386,18 @@ class PaperOrderStateStore:
                     if not amount.is_finite():
                         raise RuntimeError(f"{label}不是有限金额")
                     return amount
+
+                if not history and position is None:
+                    for row in entries:
+                        try:
+                            signed_quantity = parse_amount(
+                                row["signed_position_quantity"],
+                                "资金费事件持仓数量",
+                            )
+                        except RuntimeError:
+                            return pause("funding_event_position_quantity_invalid")
+                        if signed_quantity != 0:
+                            return pause("nonzero_funding_event_without_trade_history")
 
                 def verify_prefix(version, cashflow, fill_timestamp, label):
                     if (
@@ -2588,6 +2612,7 @@ class PaperOrderStateStore:
                     "account_key": key,
                     "status": "healthy",
                     "ledger_version": head["ledger_version"],
+                    "cumulative_cashflow": head["cumulative_cashflow"],
                     "verified_history_rows": len(history),
                     "verified_open_position": position is not None,
                 }
