@@ -17,9 +17,8 @@ def _record(scanned_at, symbol="AAAUSDT", price=100, score=25, direction="up",
             "status": "success",
             "results": [{
                 "symbol": symbol,
-                "underlying_type": underlying_type,
                 "status": status,
-                "market_context": {"last_price": price},
+                "market_context": {"last_price": price, "underlying_type": underlying_type},
                 "anomaly_v2": {
                     "status": "success",
                     "model_version": 2,
