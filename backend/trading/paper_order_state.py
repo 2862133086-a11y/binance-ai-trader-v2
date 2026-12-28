@@ -14,6 +14,7 @@ import sqlite3
 import tempfile
 import time
 import uuid
+from decimal import Decimal, InvalidOperation
 from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import Enum
@@ -429,6 +430,91 @@ class PaperOrderStateStore:
                 raise ValueError("CLOSE intent必须绑定position_identity")
         return key, kind
 
+    @staticmethod
+    def _validate_open_v2_intent(intent: dict[str, Any]) -> None:
+        """Enforce the complete decision-time evidence contract at persistence boundaries."""
+        def decimal_field(name: str, *, positive: bool) -> Decimal:
+            value = intent.get(name)
+            if isinstance(value, bool) or value is None:
+                raise ValueError(f"OPEN v2字段{name}无效")
+            try:
+                number = Decimal(str(value))
+            except (InvalidOperation, TypeError, ValueError):
+                raise ValueError(f"OPEN v2字段{name}无效") from None
+            if not number.is_finite() or (number <= 0 if positive else number < 0):
+                raise ValueError(f"OPEN v2字段{name}数值范围无效")
+            return number
+
+        for field in ("market_regime", "market_regime_version"):
+            value = intent.get(field)
+            if not isinstance(value, str) or not value.strip() or len(value.strip()) > 80:
+                raise ValueError(f"OPEN v2字段{field}缺失或无效")
+        if len(
+            f"{intent['market_regime'].strip()}@"
+            f"{intent['market_regime_version'].strip()}"
+        ) > 80:
+            raise ValueError("OPEN v2市场环境分组键过长")
+
+        if (
+            intent.get("decision_timestamp_unit") != "s"
+            or intent.get("orderbook_snapshot_timestamp_unit") != "ms"
+            or isinstance(intent.get("decision_context_version"), bool)
+            or not isinstance(intent.get("decision_context_version"), int)
+            or intent.get("decision_context_version") != 1
+        ):
+            raise ValueError("OPEN v2决策上下文版本或时间单位无效")
+
+        decision_ms_decimal = decimal_field(
+            "decision_timestamp", positive=True
+        ) * Decimal(1000)
+        if decision_ms_decimal != decision_ms_decimal.to_integral_value():
+            raise ValueError("OPEN v2决策时间戳必须精确到毫秒")
+        decision_ms = int(decision_ms_decimal)
+
+        arrival_mid = decimal_field("arrival_mid_price", positive=True)
+        reference_price = decimal_field(
+            "notional_reference_price", positive=True
+        )
+        target_notional = decimal_field("target_notional_quote", positive=True)
+        quantity = decimal_field("quantity", positive=True)
+        if reference_price != arrival_mid or target_notional != quantity * arrival_mid:
+            raise ValueError("OPEN v2名义价值必须严格使用quantity乘arrival_mid计算")
+        if intent.get("notional_quote_asset") != "USDT":
+            raise ValueError("OPEN v2报价资产必须是USDT")
+        if intent.get("notional_reference_price_kind") != "arrival_mid":
+            raise ValueError("OPEN v2名义价值参考价格必须是arrival_mid")
+        if (
+            isinstance(intent.get("notional_calculation_version"), bool)
+            or not isinstance(intent.get("notional_calculation_version"), int)
+            or intent.get("notional_calculation_version") != 1
+        ):
+            raise ValueError("OPEN v2名义价值计算版本无效")
+
+        reference_timestamp = intent.get("notional_reference_timestamp_ms")
+        book_timestamp = intent.get("orderbook_snapshot_timestamp")
+        book_age = intent.get("orderbook_snapshot_age_ms")
+        for field, value in (
+            ("notional_reference_timestamp_ms", reference_timestamp),
+            ("orderbook_snapshot_timestamp", book_timestamp),
+            ("orderbook_snapshot_age_ms", book_age),
+        ):
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise ValueError(f"OPEN v2字段{field}必须是整数")
+        if (
+            decision_ms > 4_102_444_800_000
+            or reference_timestamp != decision_ms
+            or book_timestamp <= 0
+            or book_timestamp > 4_102_444_800_000
+            or book_age < 0
+            or book_age > 60_000
+            or abs(max(0, decision_ms - book_timestamp) - book_age) > 2
+        ):
+            raise ValueError("OPEN v2订单簿时间、新鲜度或参考时间戳不一致")
+
+        decimal_field("spread_bps", positive=False)
+        decimal_field("bid_depth_usdt", positive=False)
+        decimal_field("ask_depth_usdt", positive=False)
+
     def register_order_with_intent(
         self, order_id: str, symbol: str, side: str, quantity: float,
         *, account_key: str, intent: dict[str, Any], created_at: float | None = None,
@@ -445,6 +531,8 @@ class PaperOrderStateStore:
             raise ValueError("订单intent schema版本无效")
         if schema_version == 2 and kind != "OPEN":
             raise ValueError("当前仅允许OPEN intent使用schema v2")
+        if schema_version == 2:
+            self._validate_open_v2_intent(intent)
         qty = _number(quantity, "quantity")
         if not isinstance(order_id, str) or not order_id.strip():
             raise ValueError("order_id不能为空")
@@ -508,6 +596,8 @@ class PaperOrderStateStore:
             or schema_version not in {1, 2}
         ):
             raise ValueError("订单intent schema版本无效")
+        if schema_version == 2:
+            self._validate_open_v2_intent(intent)
         qty = _number(quantity, "quantity")
         if not isinstance(order_id, str) or not order_id.strip():
             raise ValueError("order_id不能为空")
