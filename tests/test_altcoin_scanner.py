@@ -727,3 +727,59 @@ def test_scan_market_passes_rolling_volume_ratio_into_anomaly_score():
     result = scanner.scan_market(max_symbols=1, min_quote_volume=0)
     assert captured["rolling_volume_change_ratios"] == {"TESTUSDT": 2.0}
     assert result["results"][0]["market_context"]["volume_change_ratio"] == 2.0
+
+
+def test_scan_market_collects_order_book_history_for_successful_candidates():
+    class FakeOrderBookStore:
+        def __init__(self):
+            self.symbols = []
+
+        def record(self, payload):
+            self.symbols.append(payload["symbol"])
+            return {
+                "status": "baseline_pending",
+                "symbol": payload["symbol"],
+                "metrics": None,
+            }
+
+    scanner = make_scanner()
+    store = FakeOrderBookStore()
+    scanner.order_book_history_store = store
+    scanner.order_book_source = lambda symbol, limit: {
+        "status": "success",
+        "symbol": symbol,
+        "timestamp": 1760000000000,
+        "last_update_id": 123,
+        "bids": [["0.1", "100"]],
+        "asks": [["0.11", "100"]],
+    }
+
+    result = scanner.scan_market(max_symbols=2)
+
+    assert result["status"] == "success"
+    assert store.symbols == ["DOGEUSDT", "BADUSDT"]
+    assert all(
+        item["order_book_context"]["status"] == "baseline_pending"
+        for item in result["results"]
+    )
+    assert result["order_book_context_error_count"] == 0
+
+
+def test_scan_market_marks_order_book_failure_as_partial():
+    scanner = make_scanner()
+    scanner.order_book_history_store = type(
+        "Store",
+        (),
+        {"record": lambda self, payload: {"status": "baseline_pending"}},
+    )()
+    scanner.order_book_source = lambda symbol, limit: {
+        "status": "error",
+        "symbol": symbol,
+        "message": "depth unavailable",
+    }
+
+    result = scanner.scan_market(max_symbols=1)
+
+    assert result["status"] == "partial"
+    assert result["order_book_context_error_count"] == 1
+    assert result["results"][0]["order_book_context"]["status"] == "error"
