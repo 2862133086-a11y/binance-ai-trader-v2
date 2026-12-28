@@ -1530,6 +1530,56 @@ def test_partial_close_fill_allocates_entry_costs_and_records_trade_only_at_fina
     assert math.isclose(restored.balance, trader.balance)
 
 
+def test_partial_close_fill_replay_after_restart_does_not_double_count(tmp_path):
+    store = PaperOrderStateStore(tmp_path / "partial-close-replay.sqlite3")
+    trader = PaperTrader(
+        initial_balance=200, fee_rate=0.001, slippage_rate=0.001,
+        state_store=store, account_key="partial-close-replay",
+    )
+    trader.open_position("BTCUSDT", "long", 0.1, 100, 90)
+    order = store.register_order_with_intent(
+        "close-replay", "BTCUSDT", "SELL", 0.1,
+        account_key="partial-close-replay",
+        intent={
+            "intent_type": "CLOSE", "symbol": "BTCUSDT", "side": "long",
+            "quantity": 0.1, "reason": "manual",
+            "position_identity": trader.position.position_id,
+        },
+    )
+    submitted = store.apply_event(
+        order.order_id, event_id="close-replay-submit", status="SUBMITTED",
+        expected_version=order.version,
+    )
+    position = Position(**{**asdict(trader.position), "close_order_id": order.order_id})
+    trader._persist_state(position=position)
+    trader.position = position
+
+    first = trader.apply_partial_close_fill(
+        order.order_id, 0.04, 110,
+        expected_order_version=submitted.version,
+        event_id="close-replay-fill", event_time=3,
+    )
+    assert first["status"] == "partially_closed"
+    balance_after_fill = trader.balance
+    remaining_after_fill = trader.position.quantity
+    filled_after_fill = store.get_order(order.order_id).filled_quantity
+
+    recovered = PaperTrader(
+        initial_balance=200, fee_rate=0.001, slippage_rate=0.001,
+        state_store=store, account_key="partial-close-replay",
+    )
+    replay = recovered.apply_partial_close_fill(
+        order.order_id, 0.04, 110,
+        expected_order_version=submitted.version,
+        event_id="close-replay-fill", event_time=4,
+    )
+    assert replay["status"] == "duplicate"
+    assert recovered.balance == pytest.approx(balance_after_fill)
+    assert recovered.position.quantity == pytest.approx(remaining_after_fill)
+    assert store.get_order(order.order_id).filled_quantity == pytest.approx(filled_after_fill)
+    assert recovered.position.realized_quantity == pytest.approx(0.04)
+
+
 def test_partial_close_database_failure_keeps_position_and_balance_unchanged(tmp_path, monkeypatch):
     store = PaperOrderStateStore(tmp_path / "partial-close-failure.sqlite3")
     trader = PaperTrader(
