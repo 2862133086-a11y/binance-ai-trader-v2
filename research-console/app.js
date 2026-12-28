@@ -16,6 +16,9 @@ export function validateSnapshot(snapshot) {
   if (typeof snapshot.scanned_at !== "string" || !Number.isFinite(Date.parse(snapshot.scanned_at))) {
     throw new Error("扫描时间无效");
   }
+  if (Date.parse(snapshot.scanned_at) > Date.now() + 60_000) {
+    throw new Error("扫描时间在未来，已拒绝不可信快照");
+  }
   for (const item of snapshot.results) {
     if (!item || typeof item !== "object" || Array.isArray(item)
       || typeof item.symbol !== "string" || !SYMBOL_PATTERN.test(item.symbol)
@@ -107,6 +110,40 @@ function render(snapshot) {
   }
 }
 
+export async function readBoundedResponse(response, limit = MAX_BYTES) {
+  const declaredLength = response.headers?.get?.("content-length");
+  if (declaredLength && /^\\d+$/.test(declaredLength) && Number(declaredLength) > limit) {
+    throw new Error("快照超过大小限制");
+  }
+  if (!response.body?.getReader) {
+    throw new Error("浏览器不支持安全的流式快照读取");
+  }
+  const reader = response.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > limit) {
+        await reader.cancel();
+        throw new Error("快照超过大小限制");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+}
+
 async function refresh() {
   const button = document.querySelector("#refresh");
   const message = document.querySelector("#message");
@@ -119,8 +156,7 @@ async function refresh() {
       headers: { Accept: "application/json" },
     });
     if (!response.ok) throw new Error(`研究快照暂不可用（HTTP ${response.status}）`);
-    const text = await response.text();
-    if (new TextEncoder().encode(text).byteLength > MAX_BYTES) throw new Error("快照超过大小限制");
+    const text = await readBoundedResponse(response);
     const snapshot = validateSnapshot(JSON.parse(text));
     render(snapshot);
   } catch (error) {
