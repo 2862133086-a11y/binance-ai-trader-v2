@@ -270,6 +270,33 @@ class PaperOrderStateStore:
                     updated_at REAL NOT NULL,
                     PRIMARY KEY(account_key, symbol)
                 );
+                CREATE TABLE IF NOT EXISTS paper_funding_ledger_accounts (
+                    account_key TEXT PRIMARY KEY,
+                    ledger_version INTEGER NOT NULL CHECK(ledger_version >= 0),
+                    cumulative_cashflow TEXT NOT NULL,
+                    status TEXT NOT NULL CHECK(status IN ('healthy', 'reconciliation_required')),
+                    updated_at REAL NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS paper_funding_ledger_entries (
+                    event_id TEXT PRIMARY KEY REFERENCES paper_funding_events(event_id),
+                    account_key TEXT NOT NULL,
+                    ledger_version INTEGER NOT NULL CHECK(ledger_version > 0),
+                    cumulative_cashflow TEXT NOT NULL,
+                    created_at REAL NOT NULL,
+                    UNIQUE(account_key, ledger_version)
+                );
+                CREATE INDEX IF NOT EXISTS idx_paper_funding_ledger_entries_account
+                    ON paper_funding_ledger_entries(account_key, ledger_version);
+                CREATE TRIGGER IF NOT EXISTS paper_funding_ledger_entries_no_update
+                BEFORE UPDATE ON paper_funding_ledger_entries
+                BEGIN
+                    SELECT RAISE(ABORT, 'paper funding ledger entries are immutable');
+                END;
+                CREATE TRIGGER IF NOT EXISTS paper_funding_ledger_entries_no_delete
+                BEFORE DELETE ON paper_funding_ledger_entries
+                BEGIN
+                    SELECT RAISE(ABORT, 'paper funding ledger entries are immutable');
+                END;
                 CREATE TABLE IF NOT EXISTS paper_order_intents (
                     order_id TEXT PRIMARY KEY REFERENCES paper_orders(order_id),
                     account_key TEXT NOT NULL,
@@ -1907,6 +1934,46 @@ class PaperOrderStateStore:
                 if actual_cursor is not None and funding_timestamp_ms <= actual_cursor:
                     raise RuntimeError("资金费结算时间倒退或重复，要求对账")
 
+                ledger = db.execute(
+                    "SELECT ledger_version, cumulative_cashflow, status "
+                    "FROM paper_funding_ledger_accounts WHERE account_key=?",
+                    (key,),
+                ).fetchone()
+                if ledger is None:
+                    prior_event_count = db.execute(
+                        "SELECT COUNT(*) FROM paper_funding_events WHERE account_key=?",
+                        (key,),
+                    ).fetchone()[0]
+                    if prior_event_count:
+                        raise RuntimeError(
+                            "账户存在未纳入版本账本的历史资金费事件，必须先完成迁移对账"
+                        )
+                    db.execute(
+                        "INSERT INTO paper_funding_ledger_accounts "
+                        "(account_key, ledger_version, cumulative_cashflow, status, updated_at) "
+                        "VALUES (?, 0, '0', 'healthy', ?)",
+                        (key, now),
+                    )
+                    ledger_version = 0
+                    cumulative_cashflow = Decimal("0")
+                else:
+                    if ledger["status"] != "healthy":
+                        raise RuntimeError("账户级资金费账本要求对账，停止结算")
+                    ledger_version = ledger["ledger_version"]
+                    cumulative_cashflow = decimal_value(
+                        ledger["cumulative_cashflow"], "累计资金费账本"
+                    )
+                    if (
+                        isinstance(ledger_version, bool)
+                        or not isinstance(ledger_version, int)
+                        or ledger_version < 0
+                    ):
+                        raise RuntimeError("账户级资金费账本版本损坏，要求对账")
+                next_ledger_version = ledger_version + 1
+                next_cumulative_cashflow = cumulative_cashflow + cashflow
+                if not next_cumulative_cashflow.is_finite():
+                    raise RuntimeError("账户级累计资金费溢出，要求对账")
+
                 snapshot = db.execute(
                     "SELECT version, payload_json FROM paper_account_snapshots WHERE account_key=?",
                     (key,),
@@ -2027,6 +2094,26 @@ class PaperOrderStateStore:
                      normalized["mark_price"], normalized["signed_position_quantity"],
                      normalized["cashflow"], payload_hash, now),
                 )
+                db.execute(
+                    "INSERT INTO paper_funding_ledger_entries "
+                    "(event_id, account_key, ledger_version, cumulative_cashflow, created_at) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (
+                        event_id, key, next_ledger_version,
+                        format(next_cumulative_cashflow, "f"), now,
+                    ),
+                )
+                updated_ledger = db.execute(
+                    "UPDATE paper_funding_ledger_accounts SET ledger_version=?, "
+                    "cumulative_cashflow=?, updated_at=? "
+                    "WHERE account_key=? AND ledger_version=? AND status='healthy'",
+                    (
+                        next_ledger_version, format(next_cumulative_cashflow, "f"),
+                        now, key, ledger_version,
+                    ),
+                ).rowcount
+                if updated_ledger != 1:
+                    raise RuntimeError("账户级资金费账本CAS冲突，事务回滚")
                 if snapshot is None:
                     db.execute(
                         "INSERT INTO paper_account_snapshots(account_key, version, payload_json, updated_at) "
@@ -2053,10 +2140,37 @@ class PaperOrderStateStore:
                     "cashflow": normalized["cashflow"],
                     "account_version": new_version, "account_state": parsed_state,
                     "cursor_timestamp_ms": funding_timestamp_ms,
+                    "ledger_version": next_ledger_version,
+                    "cumulative_funding_cashflow": format(next_cumulative_cashflow, "f"),
                 }
             except Exception:
                 db.rollback()
                 raise
+
+    def get_funding_ledger_state(self, account_key: str) -> dict[str, Any] | None:
+        """读取账户级资金费账本版本与累计现金流。"""
+        key = self._account_key(account_key)
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT account_key, ledger_version, cumulative_cashflow, status, updated_at "
+                "FROM paper_funding_ledger_accounts WHERE account_key=?",
+                (key,),
+            ).fetchone()
+        return dict(row) if row is not None else None
+
+    def list_funding_ledger_entries(self, account_key: str) -> list[dict[str, Any]]:
+        """按严格递增账户账本版本读取不可变资金费事件锚点。"""
+        key = self._account_key(account_key)
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT e.event_id, e.account_key, e.ledger_version, "
+                "e.cumulative_cashflow, f.symbol, f.funding_timestamp_ms, "
+                "f.cashflow FROM paper_funding_ledger_entries e "
+                "JOIN paper_funding_events f ON f.event_id=e.event_id "
+                "WHERE e.account_key=? ORDER BY e.ledger_version",
+                (key,),
+            ).fetchall()
+        return [dict(row) for row in rows]
 
     def get_funding_cursor(self, account_key: str, symbol: str) -> dict[str, Any] | None:
         key = self._account_key(account_key)
