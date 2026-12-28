@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import os
 from pathlib import Path
+import fcntl
 import re
 import shutil
 import stat
@@ -19,6 +20,7 @@ ROOT = "/var/www/binance-console/current"
 BEGIN = "# BEGIN MANAGED BINANCE CONSOLE ROUTE"
 END = "# END MANAGED BINANCE CONSOLE ROUTE"
 BACKUP_PREFIX = "Caddyfile.pre-console-route."
+LOCK_PATH = Path("/run/lock/binance-console-caddy-route.lock")
 ROUTE = (
     "\t" + BEGIN + "\n"
     "\t@consoleRoot path /console\n"
@@ -237,8 +239,11 @@ def update(config: Path = CONFIG) -> str:
     if os.geteuid() != 0:
         raise RouteUpdateError("route updater must run as root")
     info = os.lstat(config)
-    if not stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode) or info.st_uid != 0 or info.st_gid != 0:
-        raise RouteUpdateError("Caddyfile must be a root-owned regular file")
+    parent_info = os.lstat(config.parent)
+    if not stat.S_ISDIR(parent_info.st_mode) or stat.S_ISLNK(parent_info.st_mode) or (parent_info.st_mode & 0o022):
+        raise RouteUpdateError("Caddy config directory must be a real non-writable-by-others directory")
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_gid != 0 or info.st_nlink != 1:
+        raise RouteUpdateError("Caddyfile must be a root-owned, single-link regular file")
     original_bytes = config.read_bytes()
     try:
         original = original_bytes.decode("utf-8")
@@ -289,7 +294,15 @@ def update(config: Path = CONFIG) -> str:
 
 
 def main() -> int:
+    lock_fd = None
     try:
+        if os.geteuid() != 0:
+            raise RouteUpdateError("route updater must run as root")
+        lock_fd = os.open(LOCK_PATH, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        lock_info = os.fstat(lock_fd)
+        if not stat.S_ISREG(lock_info.st_mode) or lock_info.st_uid != 0 or stat.S_IMODE(lock_info.st_mode) != 0o600:
+            raise RouteUpdateError("route updater lock file is unsafe")
+        fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         result = update()
         _audit("success")
         print(result)
@@ -298,6 +311,9 @@ def main() -> int:
         _audit(type(exc).__name__)
         print("BINANCE_CONSOLE_CADDY_ROUTE_FAILED", file=sys.stderr)
         return 1
+    finally:
+        if lock_fd is not None:
+            os.close(lock_fd)
 
 
 if __name__ == "__main__":
