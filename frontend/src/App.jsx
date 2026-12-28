@@ -550,7 +550,7 @@ export default function App() {
                 <div className="altcoin-overview">
                   <div className="altcoin-overview-card"><span>本轮扫描</span><strong>{altcoinSnapshot.scanned ?? 0}</strong><small>个合约</small></div>
                   <div className="altcoin-overview-card"><span>候选池</span><strong>{altcoinSnapshot.candidate_count ?? 0}</strong><small>个 COIN 合约</small></div>
-                  <div className="altcoin-overview-card"><span>评分完整</span><strong>{completeAltcoinCount}<i> / {sortedAltcoinResults.length}</i></strong><small>八项评分数据齐全</small></div>
+                  <div className="altcoin-overview-card"><span>可排名候选</span><strong>{completeAltcoinCount}<i> / {sortedAltcoinResults.length}</i></strong><small>数据质量通过排名门槛</small></div>
                   <div className="altcoin-overview-card"><span>研究预警</span><strong>{altcoinSnapshot.alert_count ?? 0}</strong><small>研究预警</small></div>
                 </div>
                 <div className="altcoin-snapshot-meta">
