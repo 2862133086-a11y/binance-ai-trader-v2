@@ -29,7 +29,7 @@ def test_impact_estimates_buy_and_sell_from_displayed_levels():
 
 def test_notional_beyond_displayed_depth_is_not_extrapolated():
     result = evaluate_order_book_impact(
-        book(bid_qty="0.01", ask_qty="0.01"),
+        book(bid_qty="0.01", ask_qty="0.01").copy(),
         notionals=[5000], now_ms=100000,
     )
     row = result["impact_by_notional"][0]
