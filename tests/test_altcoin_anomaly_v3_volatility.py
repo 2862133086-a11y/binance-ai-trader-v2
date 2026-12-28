@@ -43,7 +43,13 @@ class V3VolatilityMetricsTests(unittest.TestCase):
 
     def test_real_15m_gap_fails_closed(self):
         history = candles()
-        history.pop(10)
+        first = history[0]
+        history.insert(0, {
+            "open_time": first["open_time"] - INTERVAL_MS,
+            "close_time": first["open_time"] - 1,
+            "close": first["close"],
+        })
+        history.pop(11)
         result = derive_v3_volatility_metrics(history, now_ms=NOW)
         self.assertEqual(result["status"], "incomplete")
         self.assertEqual(result["reason"], "volatility_15m_history_gap")
