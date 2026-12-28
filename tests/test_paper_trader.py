@@ -1591,6 +1591,11 @@ def test_sqlite_fill_commit_reloads_canonical_account_snapshot(monkeypatch, tmp_
     assert trader.position is None
     assert len(trader.history) == 1
     assert trader.history == canonical["state"]["history"]
+    assert trader.history[0]["funding_ledger_version_at_open"] == 0
+    assert trader.history[0]["cumulative_funding_cashflow_at_open"] == "0"
+    assert trader.history[0]["funding_ledger_version_at_close"] == 0
+    assert trader.history[0]["cumulative_funding_cashflow_at_close"] == "0"
+    assert trader.history[0]["close_fill_event_id"] == "canonical-close-fill"
     assert trader._state_version == canonical["version"]
 
 
