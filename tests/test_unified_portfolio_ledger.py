@@ -687,7 +687,7 @@ def test_versioned_but_incomplete_ledger_schema_fails_closed(tmp_path):
 def test_versioned_ledger_with_missing_required_column_fails_closed(tmp_path):
     import sqlite3
 
-    account = ledger(tmp_path)
+    ledger(tmp_path)
     path = tmp_path / "portfolio.sqlite3"
     with sqlite3.connect(path) as db:
         db.execute(
@@ -696,7 +696,13 @@ def test_versioned_ledger_with_missing_required_column_fails_closed(tmp_path):
 
     with pytest.raises(RuntimeError, match="incompatible tables"):
         UnifiedPaperPortfolioLedger(path)
-    assert account.snapshot()["account_id"] == "paper-main"
+
+    with sqlite3.connect(path) as db:
+        columns = {
+            row[1] for row in db.execute("PRAGMA table_info(portfolio_cash)")
+        }
+        assert "legacy_reserved" in columns
+        assert "reserved" not in columns
 
 
 def test_incompatible_schema_metadata_columns_fail_closed(tmp_path):
