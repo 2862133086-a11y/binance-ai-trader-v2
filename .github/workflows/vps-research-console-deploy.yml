@@ -73,6 +73,13 @@ jobs:
           unset CONSOLE_RELEASE_SIGNING_PRIVATE_KEY
           openssl pkey -in "$key_file" -pubout -out "$public_key_file"
           openssl pkey -pubin -in "$public_key_file" -text -noout 2>/dev/null | grep -q "ED25519"
+          actual_fingerprint="$(openssl pkey -pubin -in "$public_key_file" -outform DER | sha256sum | awk '{print $1}')"
+          expected_fingerprint="baa18c5f7e9a482162e734f5916779956629bf39c81da87fb1b27413333b2cc2"
+          if [[ "$actual_fingerprint" != "$expected_fingerprint" ]]; then
+            echo "Signing public-key fingerprint does not match the VPS-installed key; refusing to build a deployable bundle." >&2
+            exit 1
+          fi
+          echo "VPS signing public-key fingerprint preflight passed."
           python deploy/package_research_console_release.py \
             --source research-console \
             --output "$bundle_file" \
