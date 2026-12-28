@@ -505,6 +505,7 @@ class PaperOrderStateStore:
             or reference_timestamp != decision_ms
             or book_timestamp <= 0
             or book_timestamp > 4_102_444_800_000
+            or abs(decision_ms - book_timestamp) > 2
             or book_age < 0
             or book_age > 60_000
             or abs(max(0, decision_ms - book_timestamp) - book_age) > 2
