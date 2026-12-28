@@ -1611,9 +1611,9 @@ def test_funding_history_verifier_detects_late_backfilled_prefix_event(
 def test_paper_balance_and_closed_history_include_verified_funding_cashflow(
     monkeypatch, tmp_path
 ):
-    from backend.trading.paper_order_state import PaperOrderStateStore
-
     from datetime import datetime, timezone
+
+    from backend.trading.paper_order_state import PaperOrderStateStore
 
     clock = {"now": time.time()}
 
