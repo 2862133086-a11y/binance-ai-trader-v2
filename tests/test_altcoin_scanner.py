@@ -832,18 +832,19 @@ def test_scan_market_builds_v2_score_when_all_fresh_sources_are_available():
 
     def candles(symbol, **kwargs):
         rows = []
-        for index in range(100):
-            close = 100 + index * 0.02 + (index % 5) * 0.01
-            volume = 200 if index >= 88 else 100
+        for index in range(877):
+            close = 100 + index * 0.002 + (index % 5) * 0.001
+            volume = 200 if index >= 865 else 100
             rows.append({
                 "open": close - 0.01,
                 "high": close + 0.02,
                 "low": close - 0.02,
                 "close": close,
                 "volume": volume,
+                "quote_volume": close * volume,
                 "taker_buy_base_volume": volume * 0.6,
-                "open_time": now - (99 - index) * 300000 - 299999,
-                "close_time": now - (99 - index) * 300000,
+                "open_time": now - (876 - index) * 300000 - 299999,
+                "close_time": now - (876 - index) * 300000,
             })
         return {"status": "success", "symbol": symbol, "data": rows}
 
