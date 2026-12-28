@@ -159,6 +159,8 @@ class DispatcherTests(unittest.TestCase):
             "backend-info --help",
             "backend-runtime-security; id",
             "backend-runtime-security --help",
+            "console-release-status; id",
+            "console-release-status --help",
         ):
             with self.subTest(command=command), self.assertRaises(ValueError):
                 dispatch(command)
@@ -177,6 +179,8 @@ class DispatcherTests(unittest.TestCase):
             release + "/index.html": (stat.S_IFREG | 0o640, 0, 988),
             release + "/app.js": (stat.S_IFREG | 0o640, 0, 988),
             release + "/styles.css": (stat.S_IFREG | 0o640, 0, 988),
+            "/var/lib/binance-console": (stat.S_IFDIR | 0o711, 0, 0),
+            "/var/lib/binance-console": (stat.S_IFDIR | 0o711, 0, 0),
             "/var/lib/binance-console/install.lock": None,
         }
         def fake_lstat(path):
