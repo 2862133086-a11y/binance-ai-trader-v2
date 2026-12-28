@@ -295,11 +295,12 @@ def test_final_partial_close_without_intent_rolls_back_atomic_fill(tmp_path):
 
     with store._connect() as db:
         db.execute(
-            "DELETE FROM paper_order_intents WHERE order_id=? AND account_key=?",
-            ("missing-intent-close-order", "missing-intent-close-account"),
+            "UPDATE paper_order_intents SET payload_json=? WHERE order_id=? AND account_key=?",
+            ('{"intent_type":"OPEN","symbol":"BTCUSDT","side":"long"}',
+             "missing-intent-close-order", "missing-intent-close-account"),
         )
 
-    with pytest.raises(RuntimeError, match="缺少有效账户intent"):
+    with pytest.raises(RuntimeError, match="缺少有效CLOSE intent"):
         store.commit_account_partial_fill(
             "missing-intent-close-account", {"balance": 201.0, "position": None},
             expected_account_version=2, order_id="missing-intent-close-order",
