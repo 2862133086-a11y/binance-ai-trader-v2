@@ -201,7 +201,6 @@ def test_mixed_valid_and_invalid_rows_return_counts_and_reasons():
     }
 
 
-@pytest.mark.parametrize("rows", [[], None, "not rows"])
 def test_duplicate_event_ids_and_calibration_timestamps_are_rejected():
     duplicate_event = _row(event_id="paper-fill-001")
     duplicate_timestamp = _row(event_id="paper-fill-002")
