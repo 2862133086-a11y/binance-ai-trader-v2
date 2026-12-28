@@ -291,6 +291,15 @@ export default function App() {
 
   const selectedAltcoin = sortedAltcoinResults.find((item) => item.symbol === selectedAltcoinSymbol) || sortedAltcoinResults[0] || null;
   const completeAltcoinCount = sortedAltcoinResults.filter((item) => item?.anomaly_v2?.ranking_eligible === true).length;
+  const accountNetPnl = account
+    && typeof account.balance === "number"
+    && typeof account.initial_balance === "number"
+    ? account.balance - account.initial_balance
+    : null;
+  const homeHotspots = sortedAltcoinResults
+    .filter((item) => item?.anomaly_v2?.ranking_eligible === true)
+    .slice(0, 3);
+
   const toggleAltcoinSort = (key) => {
     setAltcoinSort((current) => ({
       key,
@@ -449,9 +458,53 @@ export default function App() {
       </header>
 
       {activeFeature === "home" ? (
-        <section className="feature-home" aria-label="功能首页">
+        <section className="feature-home" aria-label="控制台首页">
+          <div className="home-financial-overview">
+            <div className="home-funds-card">
+              <div>
+                <span className="home-section-kicker">PAPER ACCOUNT · USDT</span>
+                <p>账户资金</p>
+                <strong>{account ? formatNumber(account.balance) : "—"} <small>USDT</small></strong>
+                <em>{account ? `初始资金 ${formatNumber(account.initial_balance ?? 200)} USDT` : "等待模拟账户连接"}</em>
+              </div>
+              <span className="home-paper-badge"><i />模拟账户</span>
+            </div>
+            <div className="home-summary-grid">
+              <article className="home-summary-card">
+                <span>净盈亏</span>
+                <strong className={accountNetPnl === null ? "" : accountNetPnl >= 0 ? "pnl-positive" : "pnl-negative"}>
+                  {accountNetPnl === null ? "—" : `${accountNetPnl >= 0 ? "+" : ""}${formatNumber(accountNetPnl)}`}
+                  <small> USDT</small>
+                </strong>
+                <em>余额相对初始资金变化 · 不含未实现盈亏</em>
+              </article>
+              <article className="home-summary-card">
+                <span>当前持仓</span>
+                <strong className="home-position-value">{account ? (accountPosition ? accountPosition.symbol : "空仓") : "—"}</strong>
+                <em>{accountPosition ? `${accountPosition.side === "long" ? "做多" : "做空"} · 数量 ${formatNumber(accountPosition.quantity, 6)}` : account ? "当前没有模拟持仓" : "等待账户连接"}</em>
+              </article>
+              <article className="home-summary-card home-wind-card">
+                <span>风口状态</span>
+                <strong>{altcoinSnapshot ? (homeHotspots.length ? "发现异动" : "暂未发现强异动") : "数据加载中"}</strong>
+                <em>{altcoinSnapshot ? `可排名 ${completeAltcoinCount} 个 · 告警 ${altcoinSnapshot.alert_count ?? 0} 个` : (altcoinSnapshotError || "等待山寨币异动扫描")}</em>
+                {homeHotspots.length > 0 && (
+                  <div className="home-hotspot-list">
+                    {homeHotspots.map((item, index) => (
+                      <div key={item.symbol}>
+                        <span>{index + 1}. {item.symbol}</span>
+                        <strong>{formatNumber(item.anomaly_v2?.anomaly_score, 1)} 分</strong>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <button type="button" className="home-wind-link" onClick={() => setActiveFeature("altcoin")}>
+                  查看异动排行 <span aria-hidden="true">›</span>
+                </button>
+              </article>
+            </div>
+          </div>
           <div className="feature-home-heading">
-            <div><p className="eyebrow">WORKSPACE</p><h2>功能中心</h2><p>选择一个功能进入独立工作页面</p></div>
+            <div><p className="eyebrow">WORKSPACE</p><h2>功能入口</h2><p>点击功能卡片，直接进入对应页面</p></div>
             <span className="feature-home-status"><i />模拟模式 · 只读研究与 Paper</span>
           </div>
           <div className="feature-card-grid">
