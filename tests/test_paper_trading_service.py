@@ -4659,18 +4659,19 @@ def test_open_v2_notional_evidence_uses_arrival_mid_and_exact_decimal():
         "ask_depth_usdt": 9000.25,
         "decision_context_version": 1,
     }
-    metadata = lambda symbol: {
-        "status": "success",
-        "symbol": symbol,
-        "data": [{
-            "source": "binance_live_exchange_info_verified",
+    def metadata(symbol):
+        return {
+            "status": "success",
             "symbol": symbol,
-            "quoteAsset": "USDT",
-            "status": "TRADING",
-            "contractType": "PERPETUAL",
-            "verified_at_ms": decision_ms,
-        }],
-    }
+            "data": [{
+                "source": "binance_live_exchange_info_verified",
+                "symbol": symbol,
+                "quoteAsset": "USDT",
+                "status": "TRADING",
+                "contractType": "PERPETUAL",
+                "verified_at_ms": decision_ms,
+            }],
+        }
 
     result = _build_open_v2_notional_evidence(
         "BTCUSDT", 0.125, context, metadata, max_book_age_ms=5000,
@@ -4707,14 +4708,15 @@ def test_open_v2_notional_evidence_rejects_missing_or_invalid_market_context(bad
         "decision_context_version": 1,
     }
     context.update(bad_context)
-    source = lambda symbol: {
-        "status": "success", "symbol": symbol,
-        "data": [{
-            "source": "binance_live_exchange_info_verified",
-            "symbol": symbol, "quoteAsset": "USDT",
-            "status": "TRADING", "contractType": "PERPETUAL",
-        }],
-    }
+    def source(symbol):
+        return {
+            "status": "success", "symbol": symbol,
+            "data": [{
+                "source": "binance_live_exchange_info_verified",
+                "symbol": symbol, "quoteAsset": "USDT",
+                "status": "TRADING", "contractType": "PERPETUAL",
+            }],
+        }
 
     with pytest.raises(ValueError):
         _build_open_v2_notional_evidence(
@@ -4757,7 +4759,8 @@ def test_open_v2_notional_evidence_fails_closed_on_unverified_contract_metadata(
         "ask_depth_usdt": 1000.0,
         "decision_context_version": 1,
     }
-    source = lambda symbol: metadata
+    def source(symbol):
+        return metadata
 
     with pytest.raises(ValueError):
         _build_open_v2_notional_evidence(
