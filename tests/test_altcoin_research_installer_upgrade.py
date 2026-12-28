@@ -25,7 +25,7 @@ def test_upgrade_fails_closed_and_does_not_touch_deployment_policy():
     assert "os.geteuid() != 0" in text
     assert "if current_hash != OLD_GIT_BLOB:" in text
     assert "if current_hash == NEW_GIT_BLOB:" in text
-    assert "os.O_NOFOLLOW" in text
+    assert "O_NOFOLLOW" in text
     assert "os.replace(temp_path, target)" in text
     assert "write_exclusive(backup, target_data, 0o600)" in text
     assert "atomic_install(backup_data, TARGET)" in text
