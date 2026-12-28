@@ -612,7 +612,7 @@ export default function App() {
                             <strong className={selectedAltcoin.anomaly_v2?.direction === "up" ? "signal-up" : selectedAltcoin.anomaly_v2?.direction === "down" ? "signal-down" : ""}>
                               {selectedAltcoin.anomaly_v2?.direction === "up" ? "↑ 向上" : selectedAltcoin.anomaly_v2?.direction === "down" ? "↓ 向下" : selectedAltcoin.anomaly_v2?.direction === "neutral" ? "→ 中性" : "不可用"}
                             </strong>
-                            <small>根据最近12根已收盘5分钟K线</small>
+                            <small>按5分钟已收盘K线计算MA20，并比较与1小时前的均线值</small>
                           </div>
                           <div className="altcoin-signal-card">
                             <span>流动性质量</span>
