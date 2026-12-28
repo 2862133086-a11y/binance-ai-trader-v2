@@ -2316,13 +2316,29 @@ class PaperOrderStateStore:
                     (key,),
                 ).fetchone()
                 if ledger is None:
-                    raise RuntimeError("账户级资金费账本不存在，不能标记对账状态")
-                db.execute(
-                    "UPDATE paper_funding_ledger_accounts "
-                    "SET status='reconciliation_required', updated_at=? "
-                    "WHERE account_key=?",
-                    (now, key),
-                )
+                    prior_event_count = db.execute(
+                        "SELECT COUNT(*) FROM paper_funding_events WHERE account_key=?",
+                        (key,),
+                    ).fetchone()[0]
+                    if prior_event_count:
+                        raise RuntimeError(
+                            "账户存在资金费事件但账本head缺失，不能安全标记对账状态"
+                        )
+                    db.execute(
+                        "INSERT INTO paper_funding_ledger_accounts "
+                        "(account_key, ledger_version, cumulative_cashflow, status, updated_at) "
+                        "VALUES (?, 0, '0', 'reconciliation_required', ?)",
+                        (key, now),
+                    )
+                    ledger_version = 0
+                else:
+                    ledger_version = ledger["ledger_version"]
+                    db.execute(
+                        "UPDATE paper_funding_ledger_accounts "
+                        "SET status='reconciliation_required', updated_at=? "
+                        "WHERE account_key=?",
+                        (now, key),
+                    )
                 cursor_count = db.execute(
                     "UPDATE paper_funding_cursors "
                     "SET status='reconciliation_required', updated_at=? "
