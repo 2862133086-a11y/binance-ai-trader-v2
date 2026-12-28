@@ -101,23 +101,27 @@ def replay_funding_ledger(
         except (InvalidOperation, OverflowError):
             raise ValueError("资金费累计现金流溢出，要求对账") from None
 
-    cumulative_trade_net = Decimal("0")
+    # Classify the entire history's anchor layout before validating monetary
+    # fields. Otherwise an invalid balance in an anchored row can mask a
+    # later legacy row and hide the more important mixed-order condition.
     anchored_history_started = False
-    legacy_count = 0
     for index, trade in enumerate(trade_history, start=1):
         if not isinstance(trade, dict):
             raise ValueError(f"第{index}笔交易历史结构无效，要求对账")
         anchor_presence = _HISTORY_ANCHOR_FIELDS.intersection(trade)
         if anchor_presence and anchor_presence != _HISTORY_ANCHOR_FIELDS:
             raise ValueError(f"第{index}笔交易资金费锚点字段不完整，要求对账")
-
         if not anchor_presence:
             if anchored_history_started:
                 raise ValueError("新旧交易历史顺序混杂，要求对账")
             raise ValueError(
                 "旧交易历史缺少资金费锚点，必须先完成可信迁移对账"
             )
+        anchored_history_started = True
 
+    cumulative_trade_net = Decimal("0")
+    legacy_count = 0
+    for index, trade in enumerate(trade_history, start=1):
         gross = _decimal(trade.get("gross_pnl"), "gross_pnl")
         fees = _decimal(trade.get("fees"), "fees")
         net = _decimal(trade.get("net_pnl"), "net_pnl")
@@ -126,7 +130,6 @@ def replay_funding_ledger(
             raise ValueError(f"第{index}笔交易盈亏或费用不一致，要求对账")
         cumulative_trade_net += net
 
-        anchored_history_started = True
         version = _positive_int(
             trade.get("funding_ledger_version_at_close"),
             "funding_ledger_version_at_close",
