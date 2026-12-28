@@ -50,9 +50,9 @@ def replay_funding_ledger(
 ):
     """Validate account ledger versions, history anchors, and current cash.
 
-    Legacy history is accepted only as a prefix and only when the caller
-    explicitly confirms that the pre-ledger baseline was reconciled. Each
-    anchored history row must reference an exact event-ledger prefix.
+    Legacy history is rejected until a trusted database-backed migration
+    establishes its baseline. Each anchored history row must reference an
+    exact event-ledger prefix.
     """
     if not isinstance(account_key, str) or not account_key.strip():
         raise ValueError("account_key无效，要求对账")
@@ -111,6 +111,13 @@ def replay_funding_ledger(
         if anchor_presence and anchor_presence != _HISTORY_ANCHOR_FIELDS:
             raise ValueError(f"第{index}笔交易资金费锚点字段不完整，要求对账")
 
+        if not anchor_presence:
+            if anchored_history_started:
+                raise ValueError("新旧交易历史顺序混杂，要求对账")
+            raise ValueError(
+                "旧交易历史缺少资金费锚点，必须先完成可信迁移对账"
+            )
+
         gross = _decimal(trade.get("gross_pnl"), "gross_pnl")
         fees = _decimal(trade.get("fees"), "fees")
         net = _decimal(trade.get("net_pnl"), "net_pnl")
@@ -119,32 +126,25 @@ def replay_funding_ledger(
             raise ValueError(f"第{index}笔交易盈亏或费用不一致，要求对账")
         cumulative_trade_net += net
 
-        if not anchor_presence:
-            if anchored_history_started:
-                raise ValueError("新旧交易历史顺序混杂，要求对账")
-            raise ValueError(
-                "旧交易历史缺少资金费锚点，必须先完成可信迁移对账"
-            )
-        else:
-            anchored_history_started = True
-            version = _positive_int(
-                trade.get("funding_ledger_version_at_close"),
-                "funding_ledger_version_at_close",
-                allow_zero=True,
-            )
-            if version >= len(prefix):
-                raise ValueError("交易历史引用了不存在的资金费账本版本，要求对账")
-            cumulative_funding = _decimal(
-                trade.get("cumulative_funding_cashflow_at_close"),
-                "cumulative_funding_cashflow_at_close",
-            )
-            if cumulative_funding != prefix[version]:
-                raise ValueError("交易历史资金费累计锚点与事件账本不一致，要求对账")
-            close_event_id = trade.get("close_fill_event_id")
-            if not isinstance(close_event_id, str) or not close_event_id.strip():
-                raise ValueError("最终平仓成交事件ID缺失，要求对账")
-            if trade.get("close_fill_time_basis") != PAPER_CLOSE_FILL_TIME_BASIS:
-                raise ValueError("最终平仓成交时间来源不受支持，要求对账")
+        anchored_history_started = True
+        version = _positive_int(
+            trade.get("funding_ledger_version_at_close"),
+            "funding_ledger_version_at_close",
+            allow_zero=True,
+        )
+        if version >= len(prefix):
+            raise ValueError("交易历史引用了不存在的资金费账本版本，要求对账")
+        cumulative_funding = _decimal(
+            trade.get("cumulative_funding_cashflow_at_close"),
+            "cumulative_funding_cashflow_at_close",
+        )
+        if cumulative_funding != prefix[version]:
+            raise ValueError("交易历史资金费累计锚点与事件账本不一致，要求对账")
+        close_event_id = trade.get("close_fill_event_id")
+        if not isinstance(close_event_id, str) or not close_event_id.strip():
+            raise ValueError("最终平仓成交事件ID缺失，要求对账")
+        if trade.get("close_fill_time_basis") != PAPER_CLOSE_FILL_TIME_BASIS:
+            raise ValueError("最终平仓成交时间来源不受支持，要求对账")
 
         expected_trade_balance = initial + cumulative_trade_net + cumulative_funding
         if not _matches(recorded_balance, expected_trade_balance, tolerance):
