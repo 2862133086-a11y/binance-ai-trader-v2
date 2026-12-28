@@ -22,6 +22,7 @@ from backend.strategy.altcoin_liquidity_impact import evaluate_order_book_impact
 from backend.strategy.altcoin_anomaly_score_v2 import (
     derive_price_volume_metrics,
     score_altcoin_anomaly_v2,
+    derive_three_day_quote_volume_ratio,
 )
 
 
@@ -134,7 +135,7 @@ class AltcoinAnomalyScanner:
             # extra 5m candle for v2's 100-closed-bar feature window.
             fetch_limit = limit
             if interval == "5m" and isinstance(limit, int) and not isinstance(limit, bool) and limit >= 100:
-                fetch_limit = min(limit + 1, 1500)
+                fetch_limit = min(max(limit + 1, 876), 1500)
             result = self.kline_provider.fetch_and_cache(
                 symbol=symbol,
                 interval=interval,
@@ -193,6 +194,9 @@ class AltcoinAnomalyScanner:
 
         analysis["symbol"] = symbol
         analysis["research_price_metrics"] = derive_price_volume_metrics(
+            result["data"]
+        )
+        analysis["three_day_quote_volume"] = derive_three_day_quote_volume_ratio(
             result["data"]
         )
         analysis["alert"] = (
@@ -689,6 +693,10 @@ class AltcoinAnomalyScanner:
             timestamps = {}
             if isinstance(price_context, dict) and price_context.get("timestamp_ms"):
                 timestamps["price_volume"] = price_context["timestamp_ms"]
+            quote_volume_context = item.get("three_day_quote_volume")
+            if isinstance(quote_volume_context, dict) and quote_volume_context.get("status") == "success":
+                metrics["three_day_quote_volume_ratio"] = quote_volume_context.get("ratio")
+                timestamps["quote_volume_3d"] = quote_volume_context.get("window_close_time_ms")
 
             leverage = item.get("leverage_context")
             if isinstance(leverage, dict) and leverage.get("status") == "success":
