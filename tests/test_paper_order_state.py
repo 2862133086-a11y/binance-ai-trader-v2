@@ -459,12 +459,19 @@ def test_account_and_order_fill_commit_atomically_and_is_idempotent(tmp_path):
         expected_order_version=1,
         filled_quantity=0.5,
         average_fill_price=100.0,
+        fill_fee=0.05,
         event_id="atomic-1:atomic-fill",
         event_time=12,
     )
     assert result["account_version"] == 2
     assert result["order"].status == "FILLED"
     assert result["idempotent_replay"] is False
+    with store._connect() as db:
+        evidence = db.execute(
+            "SELECT fill_quantity, fill_price, fee, fill_timestamp FROM paper_fill_evidence WHERE event_id=?",
+            ("atomic-1:atomic-fill",),
+        ).fetchone()
+        assert tuple(evidence) == pytest.approx((0.5, 100.0, 0.05, 12.0))
     replay = store.commit_account_fill(
         "paper-main",
         {"balance": 199.95, "position": {"symbol": "BTCUSDT", "quantity": 0.5}},
@@ -473,6 +480,7 @@ def test_account_and_order_fill_commit_atomically_and_is_idempotent(tmp_path):
         expected_order_version=1,
         filled_quantity=0.5,
         average_fill_price=100.0,
+        fill_fee=0.05,
         event_id="atomic-1:atomic-fill",
         event_time=12,
     )
@@ -482,6 +490,15 @@ def test_account_and_order_fill_commit_atomically_and_is_idempotent(tmp_path):
         "balance": 199.95, "position": {"symbol": "BTCUSDT", "quantity": 0.5}
     }
     assert store.load_account_snapshot("paper-main")["state"]["balance"] == 199.95
+    with pytest.raises(ValueError, match="event_id"):
+        store.commit_account_fill(
+            "paper-main",
+            {"balance": 199.95, "position": {"symbol": "BTCUSDT", "quantity": 0.5}},
+            expected_account_version=1, order_id="atomic-1",
+            expected_order_version=1, filled_quantity=0.5,
+            average_fill_price=100.0, fill_fee=0.06,
+            event_id="atomic-1:atomic-fill", event_time=12,
+        )
     assert [event["to_status"] for event in store.list_events("atomic-1")] == [
         "SUBMITTED", "FILLED"
     ]
@@ -1765,3 +1782,38 @@ def test_concurrent_paper_pyramid_fills_allow_only_one_atomic_commit(tmp_path):
     assert float(ledger.snapshot()["cash"]["USDT"]["reserved"]) == pytest.approx(105.5)
     with ledger._connect() as db:
         assert db.execute("SELECT COUNT(*) FROM portfolio_trend_pyramid_fills").fetchone()[0] == 1
+
+
+def test_atomic_full_fill_rolls_back_snapshot_order_event_and_evidence_on_evidence_failure(tmp_path):
+    store = make_store(tmp_path)
+    store.save_account_snapshot("full-rollback", {"balance": 200}, expected_version=0)
+    register_account_open_order(
+        store, "full-rollback-order", "BTCUSDT", 1, "full-rollback", created_at=1,
+    )
+    store.apply_event(
+        "full-rollback-order", event_id="full-rollback-submit",
+        status="SUBMITTED", event_time=2,
+    )
+    with store._connect() as db:
+        db.execute(
+            """CREATE TRIGGER fail_full_fill_evidence
+               BEFORE INSERT ON paper_fill_evidence
+               WHEN NEW.event_id='full-evidence-fail'
+               BEGIN SELECT RAISE(ABORT, 'injected full evidence failure'); END"""
+        )
+    with pytest.raises(sqlite3.IntegrityError, match="injected full evidence failure"):
+        store.commit_account_fill(
+            "full-rollback", {"balance": 199},
+            expected_account_version=1,
+            order_id="full-rollback-order", expected_order_version=1,
+            filled_quantity=1, average_fill_price=100,
+            fill_fee=0.1, event_id="full-evidence-fail", event_time=3,
+        )
+    assert store.load_account_snapshot("full-rollback")["version"] == 1
+    assert store.load_account_snapshot("full-rollback")["state"] == {"balance": 200}
+    assert store.get_order("full-rollback-order").status == "SUBMITTED"
+    assert len(store.list_events("full-rollback-order")) == 1
+    with store._connect() as db:
+        assert db.execute(
+            "SELECT COUNT(*) FROM paper_fill_evidence WHERE event_id='full-evidence-fail'"
+        ).fetchone()[0] == 0

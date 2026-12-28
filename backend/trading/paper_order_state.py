@@ -1619,10 +1619,11 @@ class PaperOrderStateStore:
         event_id: str,
         event_time: float | None = None,
         lease_owner_id: str | None = None,
+        fill_fee: float | None = None,
         unified_pyramid_ledger=None,
         unified_pyramid_fill: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """同一SQLite事务内提交账户/订单与统一组合金字塔成交。"""
+        """同一SQLite事务内提交账户/订单、逐笔证据与统一组合金字塔成交。"""
         key = self._account_key(account_key)
         payload = self._account_payload(account_state)
         if not isinstance(order_id, str) or not order_id.strip():
@@ -1635,6 +1636,7 @@ class PaperOrderStateStore:
         fill_qty = _number(filled_quantity, "filled_quantity")
         fill_price = _number(average_fill_price, "average_fill_price")
         timestamp = time.time() if event_time is None else _number(event_time, "event_time", allow_zero=True)
+        fee_value = None if fill_fee is None else _number(fill_fee, "fill_fee", allow_zero=True)
         if (unified_pyramid_ledger is None) != (unified_pyramid_fill is None):
             raise ValueError("unified_pyramid_ledger and unified_pyramid_fill must be provided together")
         if unified_pyramid_fill is not None:
@@ -1666,6 +1668,8 @@ class PaperOrderStateStore:
                 if unified_pyramid_fill is not None else None
             ),
         }
+        if fee_value is not None:
+            digest_payload["fill_fee"] = fee_value
         digest = hashlib.sha256(
             json.dumps(digest_payload, sort_keys=True, separators=(",", ":")).encode()
         ).hexdigest()
@@ -1757,6 +1761,38 @@ class PaperOrderStateStore:
                        (event_id, order_id, payload_hash, from_status, to_status, created_at)
                        VALUES (?, ?, ?, 'SUBMITTED', 'FILLED', ?)""",
                     (event_id, order_id, digest, timestamp),
+                )
+                intent_row = db.execute(
+                    "SELECT payload_json FROM paper_order_intents WHERE order_id=? AND account_key=?",
+                    (order_id, key),
+                ).fetchone()
+                if intent_row is None:
+                    raise RuntimeError("完整成交对应的订单intent不存在，拒绝写入证据")
+                decoded_intent = _load_strict_json(intent_row["payload_json"])
+                if not isinstance(decoded_intent, dict):
+                    raise RuntimeError("完整成交对应的订单intent损坏，拒绝写入证据")
+                decision_context = {
+                    name: decoded_intent.get(name)
+                    for name in (
+                        "decision_timestamp", "decision_timestamp_unit",
+                        "arrival_mid_price", "market_regime", "market_regime_version",
+                        "orderbook_snapshot_timestamp", "orderbook_snapshot_timestamp_unit",
+                        "orderbook_snapshot_age_ms", "spread_bps",
+                        "bid_depth_usdt", "ask_depth_usdt",
+                        "decision_context_version",
+                    )
+                }
+                db.execute(
+                    """INSERT INTO paper_fill_evidence
+                       (event_id, order_id, account_key, fill_quantity, fill_price,
+                        fee, fill_timestamp, decision_context_json, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        event_id, order_id, key, fill_qty, fill_price, fee_value,
+                        timestamp,
+                        json.dumps(decision_context, sort_keys=True, separators=(",", ":"), allow_nan=False),
+                        time.time(),
+                    ),
                 )
                 updated_order = db.execute(
                     "SELECT * FROM paper_orders WHERE order_id=?", (order_id,)
