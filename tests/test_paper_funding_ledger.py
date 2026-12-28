@@ -64,24 +64,15 @@ def test_funding_after_last_trade_is_in_current_balance():
     assert result["expected_current_balance"] == "1012"
 
 
-def test_legacy_history_must_be_verified_and_precede_anchored_history():
+def test_rejects_legacy_history_without_trusted_database_migration():
     legacy = trade("5", "1005")
     anchored = trade("2", "1007", version=0, cumulative="0")
-    with pytest.raises(ValueError, match="基准未经对账"):
+    with pytest.raises(ValueError, match="必须先完成可信迁移对账"):
         replay([], [legacy], 1005)
-    result = replay(
-        [event(1, "1")], [legacy, anchored], 1008,
-        legacy_history_baseline_verified=True,
-    )
-    assert result["legacy_history_count"] == 1
-    assert result["anchored_history_count"] == 1
-
-
-def test_rejects_legacy_history_after_anchored_history():
-    anchored = trade("1", "1001", version=0, cumulative="0")
-    legacy = trade("1", "1002")
+    with pytest.raises(ValueError, match="必须先完成可信迁移对账"):
+        replay([event(1, "1")], [legacy, anchored], 1008)
     with pytest.raises(ValueError, match="顺序混杂"):
-        replay([], [anchored, legacy], 1002, legacy_history_baseline_verified=True)
+        replay([], [anchored, legacy], 1002)
 
 
 @pytest.mark.parametrize(
@@ -111,11 +102,13 @@ def test_rejects_partial_anchor_and_unsupported_close_time_basis():
         replay([], [bad_basis], 1001)
 
 
-def test_rejects_balance_mismatch_and_invalid_open_position_adjustment():
+def test_rejects_unverified_open_position_cash_adjustment():
     with pytest.raises(ValueError, match="当前账户余额"):
         replay([event(1, "-1")], [], 1000)
-    result = replay([], [], 1005, open_position_cash_adjustment="5")
-    assert result["expected_current_balance"] == "1005"
+    with pytest.raises(ValueError, match="尚未由可信成交证据重建"):
+        replay([], [], 1005, open_position_cash_adjustment="5")
+    result = replay([], [], 1000)
+    assert result["expected_current_balance"] == "1000"
 
 
 def test_rejects_cross_account_duplicate_id_and_non_monotonic_timestamps():
