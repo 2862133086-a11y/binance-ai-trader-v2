@@ -230,6 +230,13 @@ def test_public_snapshot_exposes_only_allowlisted_v2_score_and_liquidity():
             "status": "success",
             "model_version": "2.2",
             "anomaly_score": 87.5,
+            "raw_score": 90.5,
+            "final_score": 87.5,
+            "overall_grade": "A",
+            "data_quality_deduction": 3,
+            "data_quality_grade": "B",
+            "ranking_eligible": True,
+            "data_quality_issues": ["noncritical_metric_incomplete"],
             "direction": "down",
             "score_components": {
                 "volume_anomaly": 12,
@@ -268,6 +275,10 @@ def test_public_snapshot_exposes_only_allowlisted_v2_score_and_liquidity():
     item = snapshot["results"][0]
 
     assert item["anomaly_v2"]["anomaly_score"] == 87.5
+    assert item["anomaly_v2"]["raw_score"] == 90.5
+    assert item["anomaly_v2"]["data_quality_deduction"] == 3
+    assert item["anomaly_v2"]["data_quality_grade"] == "B"
+    assert item["anomaly_v2"]["ranking_eligible"] is True
     assert item["anomaly_v2"]["direction"] == "down"
     assert item["anomaly_v2"]["model_version"] == "2.2"
     assert item["anomaly_v2"]["factor_metrics"]["ma20_deviation_percent"] == 0.4
