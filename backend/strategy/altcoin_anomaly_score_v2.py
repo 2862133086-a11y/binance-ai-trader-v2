@@ -247,9 +247,13 @@ def derive_three_day_quote_volume_ratio(klines, now_ms=None):
     ratio = target_day / baseline
     if not math.isfinite(ratio):
         return {"status": "invalid_data", "ratio": None}
+    score = 0.0 if ratio <= 1.0 else (
+        19.0 if ratio >= 3.0 else 19.0 * (ratio - 1.0) / 2.0
+    )
     return {
         "status": "success",
         "ratio": ratio,
+        "score": round(score, 2),
         "current_day_quote_usdt": target_day,
         "three_day_average_quote_usdt": baseline,
         "prior_three_day_quote_usdt": baseline_days,
