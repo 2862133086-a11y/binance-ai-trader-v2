@@ -14,7 +14,7 @@ def test_upgrade_is_pinned_to_the_known_old_and_current_installer_blobs():
         if isinstance(node, ast.Assign):
             for target in node.targets:
                 if isinstance(target, ast.Name) and target.id in {"OLD_GIT_BLOB", "NEW_GIT_BLOB", "TARGET"}:
-                    values[target.id] = ast.literal_eval(node.value)
+                    values[target.id] = ast.literal_eval(node.value.args[0]) if target.id == "TARGET" else ast.literal_eval(node.value)
     assert values["OLD_GIT_BLOB"] == "f8f3508165d85adf2211c0b69d0fcf52e44c25db"
     assert values["NEW_GIT_BLOB"] == "d319c87ee54d14c27e350008fa95e7f546191f9b"
     assert values["TARGET"] == "/usr/local/sbin/binance-altcoin-research-install"
