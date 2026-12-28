@@ -2268,6 +2268,7 @@ class PaperOrderStateStore:
             except Exception:
                 db.rollback()
                 raise
+
     def get_funding_ledger_state(self, account_key: str) -> dict[str, Any] | None:
         """读取账户级资金费账本版本与累计现金流。"""
         key = self._account_key(account_key)
