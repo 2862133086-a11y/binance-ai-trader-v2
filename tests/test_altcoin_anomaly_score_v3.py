@@ -101,6 +101,25 @@ class AltcoinAnomalyScoreV3Tests(unittest.TestCase):
         self.assertFalse(result["ranking_eligible"])
         self.assertIn("funding_rate", result["missing_auxiliary_metrics"])
 
+    def test_flow_persistence_uses_effective_imbalance_thresholds(self):
+        metrics = complete_metrics()
+        metrics["taker_buy_ratio_last_4"] = [0.54, 0.55, 0.45, 0.46]
+        result = score_altcoin_anomaly_v3(metrics)
+        self.assertEqual(result["component_scores"]["core"]["taker_persistence"], 1.25)
+
+    def test_depth_imbalance_saturates_at_half_imbalance(self):
+        metrics = complete_metrics()
+        metrics["order_book_imbalance"] = 0.25
+        result = score_altcoin_anomaly_v3(metrics)
+        self.assertEqual(result["component_scores"]["core"]["order_book_imbalance"], 2.0)
+
+    def test_price_momentum_uses_four_closed_15m_bars(self):
+        metrics = complete_metrics()
+        metrics["price_change_1h_percent"] = 0.0
+        metrics["price_change_4x15m_percent"] = 2.0
+        result = score_altcoin_anomaly_v3(metrics)
+        self.assertEqual(result["component_scores"]["core"]["price_momentum"], 4.0)
+
     def test_quality_gate_is_mandatory(self):
         result = score_altcoin_anomaly_v3(complete_metrics(), data_quality_passed=False)
         self.assertEqual(result["core_score"], 100.0)
