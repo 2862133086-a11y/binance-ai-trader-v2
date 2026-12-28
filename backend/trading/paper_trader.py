@@ -324,6 +324,47 @@ class PaperTrader:
             "account_risk": selected_risk_state,
         }
 
+        if (
+            self.state_store is not None
+            and paper_order_id is None
+            and paper_order_registration is None
+        ):
+            snapshot_loader = getattr(self.state_store, "load_account_snapshot", None)
+            reconciliation_marker = getattr(
+                self.state_store, "mark_funding_ledger_reconciliation_required", None
+            )
+            if not callable(snapshot_loader) or not callable(reconciliation_marker):
+                raise RuntimeError(
+                    "无订单成交证据的Paper持仓变更要求支持资金费账本对账标记"
+                )
+            previous_snapshot = snapshot_loader(self.account_key)
+            previous_state = (
+                previous_snapshot.get("state")
+                if isinstance(previous_snapshot, dict) else None
+            )
+            previous_position = (
+                previous_state.get("position")
+                if isinstance(previous_state, dict) else None
+            )
+            next_position = payload["position"]
+            lifecycle_fields = (
+                "position_id", "symbol", "side", "quantity", "entry_price",
+                "entry_fee", "entry_reference_price", "entry_slippage",
+                "realized_gross_pnl", "realized_quantity", "realized_entry_fee",
+                "realized_exit_fee", "realized_entry_slippage",
+                "realized_exit_slippage", "entry_order_id",
+                "close_order_filled_quantity",
+            )
+            position_changed = (previous_position is None) != (next_position is None)
+            if previous_position is not None and next_position is not None:
+                position_changed = any(
+                    previous_position.get(field) != next_position.get(field)
+                    for field in lifecycle_fields
+                )
+            if position_changed:
+                reconciliation_marker(self.account_key)
+                payload["funding_reconciliation_required"] = True
+
         _validate_json_values(payload)
 
         def sync_committed_fill_state(result, label):
