@@ -7,6 +7,7 @@ Only exact operation identifiers are accepted; no shell or user arguments run.
 from __future__ import annotations
 
 import http.client
+from datetime import datetime, timezone
 import json
 import os
 import shutil
@@ -17,6 +18,9 @@ import syslog
 
 MAX_OUTPUT = 8_000
 TIMEOUT_SECONDS = 8
+MAX_SNAPSHOT_BYTES = 256 * 1024
+RESEARCH_SNAPSHOT_PATH = "/var/www/paperharbor/research/altcoin-research.json"
+RESEARCH_STALE_AFTER_SECONDS = 15 * 60
 SERVICES = ("binance-paper-api.service", "binance-altcoin-research.service", "caddy.service", "ssh.service")
 DISK_PATHS = ("/", "/opt/binance-ai-trader-v2", "/var/www")
 # Exact metadata-only inventory. lstat() never follows symlinks and no file contents are read.
@@ -248,6 +252,109 @@ def backend_runtime_security() -> str:
     }, ensure_ascii=False)
 
 
+
+def research_snapshot_diagnostics() -> str:
+    """Return only fixed aggregate fields from the public research snapshot."""
+    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(RESEARCH_SNAPSHOT_PATH, flags)
+    except FileNotFoundError:
+        return json.dumps({"operation": "research-snapshot-diagnostics", "status": "missing", "diagnostics": None})
+    except OSError:
+        return json.dumps({"operation": "research-snapshot-diagnostics", "status": "unreadable", "diagnostics": None})
+    try:
+        info = os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_SNAPSHOT_BYTES:
+            return json.dumps({"operation": "research-snapshot-diagnostics", "status": "invalid_file", "diagnostics": None})
+        chunks = []
+        remaining = MAX_SNAPSHOT_BYTES + 1
+        while remaining > 0:
+            chunk = os.read(descriptor, min(65536, remaining))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        raw = b"".join(chunks)
+        if len(raw) > MAX_SNAPSHOT_BYTES:
+            return json.dumps({"operation": "research-snapshot-diagnostics", "status": "oversized", "diagnostics": None})
+    finally:
+        os.close(descriptor)
+    try:
+        snapshot = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return json.dumps({"operation": "research-snapshot-diagnostics", "status": "invalid_json", "diagnostics": None})
+    if not isinstance(snapshot, dict) or not isinstance(snapshot.get("diagnostics"), dict):
+        return json.dumps({"operation": "research-snapshot-diagnostics", "status": "missing_diagnostics", "diagnostics": None})
+    source = snapshot["diagnostics"]
+    def counter(value):
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            return None
+        return min(value, 1_000_000)
+    def counter_map(value, keys):
+        if not isinstance(value, dict):
+            return None
+        return {key: counter(value.get(key)) for key in keys}
+    diagnostics = {
+        "source_result_count": counter(source.get("source_result_count")),
+        "v2_result_count": counter(source.get("v2_result_count")),
+        "scored_count": counter(source.get("scored_count")),
+        "ranking_eligible_count": counter(source.get("ranking_eligible_count")),
+        "status_counts": counter_map(source.get("status_counts"), ("success", "incomplete", "stale_data", "invalid_data", "other")),
+        "overall_grade_counts": counter_map(source.get("overall_grade_counts"), ("S", "A", "B", "C", "D")),
+        "data_quality_grade_counts": counter_map(source.get("data_quality_grade_counts"), ("A", "B", "C", "D")),
+        "three_day_quote_volume_status_counts": counter_map(source.get("three_day_quote_volume_status_counts"), ("success", "incomplete", "missing")),
+    }
+    def parse_timestamp(value):
+        if not isinstance(value, str) or len(value) > 64:
+            return None
+        try:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        return parsed.astimezone(timezone.utc) if parsed.tzinfo is not None else None
+    scanned_at = parse_timestamp(snapshot.get("scanned_at"))
+    published_at = parse_timestamp(snapshot.get("published_at"))
+    reference_time = scanned_at or published_at
+    age_seconds = max(0, round((datetime.now(timezone.utc) - reference_time).total_seconds(), 1)) if reference_time else None
+    def total(mapping):
+        if not isinstance(mapping, dict) or any(value is None for value in mapping.values()):
+            return None
+        return sum(mapping.values())
+    source_count = diagnostics["source_result_count"]
+    v2_count = diagnostics["v2_result_count"]
+    scored_count = diagnostics["scored_count"]
+    eligible_count = diagnostics["ranking_eligible_count"]
+    status_total = total(diagnostics["status_counts"])
+    quote_total = total(diagnostics["three_day_quote_volume_status_counts"])
+    grade_total = total(diagnostics["overall_grade_counts"])
+    quality_total = total(diagnostics["data_quality_grade_counts"])
+    checks = {
+        "v2_not_above_source": v2_count <= source_count if v2_count is not None and source_count is not None else None,
+        "scored_not_above_v2": scored_count <= v2_count if scored_count is not None and v2_count is not None else None,
+        "eligible_not_above_scored": eligible_count <= scored_count if eligible_count is not None and scored_count is not None else None,
+        "status_counts_match_v2": status_total == v2_count if status_total is not None and v2_count is not None else None,
+        "quote_volume_counts_match_v2": quote_total == v2_count if quote_total is not None and v2_count is not None else None,
+        "grade_counts_not_above_v2": grade_total <= v2_count if grade_total is not None and v2_count is not None else None,
+        "quality_counts_not_above_v2": quality_total <= v2_count if quality_total is not None and v2_count is not None else None,
+    }
+    results = snapshot.get("results")
+    displayed_count = len(results) if isinstance(results, list) else None
+    output = {
+        "operation": "research-snapshot-diagnostics",
+        "status": "success",
+        "scanned_at": scanned_at.isoformat() if scanned_at else None,
+        "published_at": published_at.isoformat() if published_at else None,
+        "snapshot_age_seconds": age_seconds,
+        "is_stale": age_seconds > RESEARCH_STALE_AFTER_SECONDS if age_seconds is not None else None,
+        "displayed_result_count": displayed_count,
+        "diagnostics": diagnostics,
+        "consistency_checks": checks,
+        "research_only": snapshot.get("research_only") is True,
+        "trading_enabled": snapshot.get("trading_enabled") is True,
+    }
+    return json.dumps(output, ensure_ascii=False, allow_nan=False)
+
+
 def dispatch(original_command: str) -> tuple[str, str]:
     # Exact grammar only. No whitespace trimming, shell parsing, or arbitrary arguments.
     if original_command == "health-summary":
@@ -264,6 +371,8 @@ def dispatch(original_command: str) -> tuple[str, str]:
         return "backend-info", backend_info()
     if original_command == "backend-runtime-security":
         return "backend-runtime-security", backend_runtime_security()
+    if original_command == "research-snapshot-diagnostics":
+        return "research-snapshot-diagnostics", research_snapshot_diagnostics()
     raise ValueError("operation is not allowlisted")
 
 
