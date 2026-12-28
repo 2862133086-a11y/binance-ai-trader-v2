@@ -258,6 +258,8 @@ def derive_three_day_quote_volume_ratio(klines, now_ms=None):
         "three_day_average_quote_usdt": baseline,
         "prior_three_day_quote_usdt": baseline_days,
         "comparison_day_utc_ms": latest_completed_day,
+        "data_period_end_ms": latest_completed_day + day_ms - 1,
+        "window_close_time_ms": now_ms,
         "historical_day_count": 3,
         "candles_per_day": 96,
         "candle_interval": "15m",
