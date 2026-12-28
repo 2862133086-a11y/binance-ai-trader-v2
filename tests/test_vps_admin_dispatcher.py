@@ -59,7 +59,7 @@ class DispatcherTests(unittest.TestCase):
 
     def test_backend_info_reads_only_fixed_unit_metadata_and_path_metadata(self):
         from scripts.vps_admin_dispatcher import backend_info
-        unit = "Id=binance-paper-api.service\\nActiveState=active\\n"
+        unit = "Id=binance-paper-api.service\nActiveState=active\n"
         paths = json.dumps({"paths": []})
         with patch("scripts.vps_admin_dispatcher._run", return_value=unit) as run, patch(
             "scripts.vps_admin_dispatcher.path_metadata", return_value=paths
@@ -96,7 +96,7 @@ class DispatcherTests(unittest.TestCase):
                 return FakeResponse(self.statuses.pop(0))
             def close(self):
                 pass
-        with patch("scripts.vps_admin_dispatcher._run", return_value="LISTEN 0 128 127.0.0.1:8000 0.0.0.0:*\\n"), patch(
+        with patch("scripts.vps_admin_dispatcher._run", return_value="LISTEN 0 128 127.0.0.1:8000 0.0.0.0:*\n"), patch(
             "scripts.vps_admin_dispatcher.http.client.HTTPConnection", FakeConnection
         ):
             result = json.loads(backend_runtime_security())
@@ -122,7 +122,7 @@ class DispatcherTests(unittest.TestCase):
                 return FakeResponse()
             def close(self):
                 pass
-        with patch("scripts.vps_admin_dispatcher._run", return_value="LISTEN 0 128 0.0.0.0:8000 0.0.0.0:*\\n"), patch(
+        with patch("scripts.vps_admin_dispatcher._run", return_value="LISTEN 0 128 0.0.0.0:8000 0.0.0.0:*\n"), patch(
             "scripts.vps_admin_dispatcher.http.client.HTTPConnection", FakeConnection
         ):
             result = json.loads(backend_runtime_security())
@@ -180,11 +180,11 @@ class DispatcherTests(unittest.TestCase):
         }
         for filename, job_name in workflows.items():
             content = Path(filename).read_text(encoding="utf-8")
-            self.assertNotIn("\\nconcurrency:\\n", content)
+            self.assertNotIn("\nconcurrency:\n", content)
             expected = (
-                f"  {job_name}:\\n"
-                "    concurrency:\\n"
-                "      group: vps-binance-console-deploy\\n"
+                f"  {job_name}:\n"
+                "    concurrency:\n"
+                "      group: vps-binance-console-deploy\n"
                 "      cancel-in-progress: false"
             )
             self.assertIn(expected, content)
