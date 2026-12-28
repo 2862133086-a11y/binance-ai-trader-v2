@@ -1619,7 +1619,6 @@ class PaperOrderStateStore:
         event_id: str,
         event_time: float | None = None,
         lease_owner_id: str | None = None,
-        fill_fee: float | None = None,
         unified_pyramid_ledger=None,
         unified_pyramid_fill: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
@@ -1636,7 +1635,6 @@ class PaperOrderStateStore:
         fill_qty = _number(filled_quantity, "filled_quantity")
         fill_price = _number(average_fill_price, "average_fill_price")
         timestamp = time.time() if event_time is None else _number(event_time, "event_time", allow_zero=True)
-        fee_value = None if fill_fee is None else _number(fill_fee, "fill_fee", allow_zero=True)
         if (unified_pyramid_ledger is None) != (unified_pyramid_fill is None):
             raise ValueError("unified_pyramid_ledger and unified_pyramid_fill must be provided together")
         if unified_pyramid_fill is not None:
@@ -1791,6 +1789,7 @@ class PaperOrderStateStore:
         event_id: str,
         event_time: float | None = None,
         lease_owner_id: str | None = None,
+        fill_fee: float | None = None,
         unified_pyramid_ledger=None,
         unified_pyramid_fill: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
@@ -1807,6 +1806,7 @@ class PaperOrderStateStore:
         increment = _number(fill_quantity, "fill_quantity")
         price = _number(fill_price, "fill_price")
         timestamp = time.time() if event_time is None else _number(event_time, "event_time", allow_zero=True)
+        fee_value = None if fill_fee is None else _number(fill_fee, "fill_fee", allow_zero=True)
         if (unified_pyramid_ledger is None) != (unified_pyramid_fill is None):
             raise ValueError("unified_pyramid_ledger and unified_pyramid_fill must be provided together")
         if unified_pyramid_fill is not None:
