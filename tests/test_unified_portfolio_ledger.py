@@ -681,3 +681,51 @@ def test_versioned_but_incomplete_ledger_schema_fails_closed(tmp_path):
             )
         }
         assert "portfolio_cash" not in names
+
+
+
+def test_versioned_ledger_with_missing_required_column_fails_closed(tmp_path):
+    import sqlite3
+
+    account = ledger(tmp_path)
+    path = tmp_path / "portfolio.sqlite3"
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "ALTER TABLE portfolio_cash RENAME COLUMN reserved TO legacy_reserved"
+        )
+
+    with pytest.raises(RuntimeError, match="incompatible tables"):
+        UnifiedPaperPortfolioLedger(path)
+    assert account.snapshot()["account_id"] == "paper-main"
+
+
+def test_incompatible_schema_metadata_columns_fail_closed(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "bad-meta.sqlite3"
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "CREATE TABLE portfolio_schema_meta "
+            "(singleton INTEGER PRIMARY KEY, wrong_version_column INTEGER NOT NULL)"
+        )
+
+    with pytest.raises(RuntimeError, match="metadata table is incompatible"):
+        UnifiedPaperPortfolioLedger(path)
+
+
+def test_unsupported_schema_version_fails_closed(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "unsupported.sqlite3"
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "CREATE TABLE portfolio_schema_meta "
+            "(singleton INTEGER PRIMARY KEY CHECK(singleton=1), "
+            "schema_version INTEGER NOT NULL CHECK(schema_version > 0))"
+        )
+        db.execute(
+            "INSERT INTO portfolio_schema_meta(singleton,schema_version) VALUES(1,2)"
+        )
+
+    with pytest.raises(RuntimeError, match="schema version is missing or unsupported"):
+        UnifiedPaperPortfolioLedger(path)
