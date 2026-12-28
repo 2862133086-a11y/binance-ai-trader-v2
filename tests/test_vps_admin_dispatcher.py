@@ -166,6 +166,23 @@ class DispatcherTests(unittest.TestCase):
                 "overall_grade_counts": {"S": 1, "A": 4, "B": 6, "C": 5, "D": 2},
                 "data_quality_grade_counts": {"A": 12, "B": 5, "C": 4, "D": 2},
                 "three_day_quote_volume_status_counts": {"success": 22, "incomplete": 1, "missing": 0},
+                "raw_score_distribution": {
+                    "count": 20, "mean": 42.5, "median": 41, "min": 12, "max": 78,
+                    "buckets": {"0_19": 2, "20_39": 7, "40_59": 8, "60_79": 3, "80_100": 0},
+                },
+                "final_score_distribution": {
+                    "count": 20, "mean": 40.5, "median": 39, "min": 10, "max": 76,
+                    "buckets": {"0_19": 3, "20_39": 7, "40_59": 8, "60_79": 2, "80_100": 0},
+                },
+                "score_component_stats": {
+                    "volume_anomaly": {
+                        "weight": 14, "count": 20, "mean": 5.5, "mean_percent_of_weight": 39.29,
+                        "min": 0, "max": 14, "zero_score_count": 4, "full_score_count": 2,
+                    },
+                    "untrusted_extra_field": {"secret": "must not pass"},
+                },
+                "direction_counts": {"up": 9, "down": 8, "neutral": 5, "unknown": 1, "extra": 99},
+                "full_scan_alert_count": 6,
             },
         }
         with tempfile.TemporaryDirectory() as directory:
@@ -177,6 +194,15 @@ class DispatcherTests(unittest.TestCase):
         self.assertEqual(result["diagnostics"]["source_result_count"], 25)
         self.assertEqual(result["diagnostics"]["v2_result_count"], 23)
         self.assertEqual(result["diagnostics"]["three_day_quote_volume_status_counts"]["success"], 22)
+        self.assertEqual(result["diagnostics"]["raw_score_distribution"]["mean"], 42.5)
+        self.assertEqual(result["diagnostics"]["final_score_distribution"]["buckets"]["0_19"], 3)
+        self.assertEqual(result["diagnostics"]["score_component_stats"]["volume_anomaly"]["weight"], 14)
+        self.assertEqual(result["diagnostics"]["score_component_stats"]["volume_anomaly"]["full_score_count"], 2)
+        self.assertIsNone(result["diagnostics"]["score_component_stats"]["price_relative_strength"])
+        self.assertEqual(result["diagnostics"]["direction_counts"], {"up": 9, "down": 8, "neutral": 5, "unknown": 1})
+        self.assertEqual(result["diagnostics"]["full_scan_alert_count"], 6)
+        self.assertNotIn("untrusted_extra_field", json.dumps(result))
+        self.assertNotIn("extra", result["diagnostics"]["direction_counts"])
         self.assertEqual(result["displayed_result_count"], 20)
         self.assertTrue(all(value is True for value in result["consistency_checks"].values()))
         self.assertTrue(result["research_only"])

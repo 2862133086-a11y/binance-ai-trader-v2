@@ -2,7 +2,7 @@
 
 ## Scope
 
-This one-time operation upgrades only `/usr/local/libexec/vps_admin_dispatcher.py` so the fixed `research-snapshot-diagnostics` operation is available. It reads only `/var/www/paperharbor/research/altcoin-research.json`, caps reads at 256 KiB, rejects symlinks and non-regular files, and returns aggregate counters and timestamps only. It does not alter the SSH daemon, authorized keys, Linux accounts, sudoers, Caddy, application services, environment files, databases, or trading configuration.
+This one-time operation upgrades only `/usr/local/libexec/vps_admin_dispatcher.py` so the fixed `research-snapshot-diagnostics` operation is available. It reads only `/var/www/paperharbor/research/altcoin-research.json`, caps reads at 256 KiB, rejects symlinks and non-regular files, and returns aggregate counters, timestamps, score distributions, fixed V2.2 component statistics, direction counts, and full-scan alert count only. It does not alter the SSH daemon, authorized keys, Linux accounts, sudoers, Caddy, application services, environment files, databases, or trading configuration.
 
 ## Preconditions
 
@@ -29,4 +29,4 @@ After the one-time VPS administrator approval, transfer the reviewed dispatcher 
 
 ## Post-upgrade verification
 
-Use the existing fixed GitHub Issue #189 command `/vps-research-diagnostics`. Expected output contains only snapshot timestamps, freshness, displayed-result count, aggregate V2.2 counters, fixed grade/status maps, and arithmetic consistency checks. It must not contain symbols, per-symbol rows, raw scan records, file contents, or secrets. Use `/vps-paths` only if path metadata needs rechecking.
+Use the existing fixed GitHub Issue #189 command `/vps-research-diagnostics`. Expected output contains only snapshot timestamps, freshness, displayed-result count, aggregate V2.2 counters, fixed grade/status maps, raw/final score distributions, fixed-weight component statistics, direction counts, alert count, and arithmetic consistency checks. It must not contain symbols, per-symbol rows, raw scan records, file contents, or secrets. Use `/vps-paths` only if path metadata needs rechecking.
