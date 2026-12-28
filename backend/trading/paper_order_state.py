@@ -1851,7 +1851,7 @@ class PaperOrderStateStore:
         cashflow = -(rate * price * quantity)
         if not cashflow.is_finite():
             raise ValueError("资金费现金流计算无效")
-        event_id = f"binance:futures:funding:{symbol}:{funding_timestamp_ms}"
+        event_id = f"paper:{key}:binance:futures:funding:{symbol}:{funding_timestamp_ms}"
         normalized = {
             "account_key": key, "symbol": symbol,
             "funding_timestamp_ms": funding_timestamp_ms,
