@@ -1587,6 +1587,18 @@ def test_funding_history_verifier_detects_late_backfilled_prefix_event(
                VALUES (?, 'BTCUSDT', ?, 'healthy', ?)""",
             ("funding-late-backfill", funding_timestamp_ms, fixed_time),
         )
+        snapshot = db.execute(
+            "SELECT payload_json FROM paper_account_snapshots WHERE account_key=?",
+            ("funding-late-backfill",),
+        ).fetchone()
+        payload = json.loads(snapshot["payload_json"])
+        payload["balance"] += 0.1
+        payload["account_risk"]["last_equity"] += 0.1
+        payload["account_risk"]["daily_net_pnl"] += 0.1
+        db.execute(
+            "UPDATE paper_account_snapshots SET payload_json=? WHERE account_key=?",
+            (json.dumps(payload, sort_keys=True), "funding-late-backfill"),
+        )
         db.commit()
 
     refreshed = trader.refresh_from_store()
