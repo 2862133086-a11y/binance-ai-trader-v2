@@ -1380,6 +1380,81 @@ def test_paper_trader_commits_open_position_and_order_fill_atomically(tmp_path):
     ]
 
 
+def test_atomic_open_pauses_funding_ledger_when_funding_event_shares_fill_second(
+    monkeypatch, tmp_path
+):
+    from backend.trading.paper_order_state import PaperOrderStateStore
+
+    fixed_time = 1_800_000_000.5
+    monkeypatch.setattr("backend.trading.paper_order_state.time.time", lambda: fixed_time)
+    funding_timestamp_ms = 1_800_000_000_900
+    store = PaperOrderStateStore(tmp_path / "funding-open-collision.sqlite3")
+    trader = PaperTrader(
+        initial_balance=200, fee_rate=0, slippage_rate=0,
+        state_store=store, account_key="funding-open-collision",
+    )
+    with store._connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute(
+            """INSERT INTO paper_funding_events
+               (event_id, account_key, symbol, funding_timestamp_ms, funding_rate,
+                mark_price, signed_position_quantity, cashflow, payload_hash, created_at)
+               VALUES (?, ?, 'BTCUSDT', ?, '0.001', '100', '1', '0.1', ?, ?)""",
+            ("seed-funding-event", "funding-open-collision",
+             funding_timestamp_ms, "seed-hash", fixed_time),
+        )
+        db.execute(
+            """INSERT INTO paper_funding_ledger_entries
+               (event_id, account_key, ledger_version, cumulative_cashflow, created_at)
+               VALUES (?, ?, 1, '0.1', ?)""",
+            ("seed-funding-event", "funding-open-collision", fixed_time),
+        )
+        db.execute(
+            """INSERT INTO paper_funding_ledger_accounts
+               (account_key, ledger_version, cumulative_cashflow, status, updated_at)
+               VALUES (?, 1, '0.1', 'healthy', ?)""",
+            ("funding-open-collision", fixed_time),
+        )
+        db.execute(
+            """INSERT INTO paper_funding_cursors
+               (account_key, symbol, last_funding_timestamp_ms, status, updated_at)
+               VALUES (?, 'BTCUSDT', ?, 'healthy', ?)""",
+            ("funding-open-collision", funding_timestamp_ms, fixed_time),
+        )
+        db.commit()
+
+    store.register_order_with_intent(
+        "collision-open", "BTCUSDT", "BUY", 0.1,
+        account_key="funding-open-collision",
+        intent={
+            "intent_type": "OPEN", "symbol": "BTCUSDT", "side": "long",
+            "quantity": 0.1, "stop_loss": 95, "take_profit": None,
+            "is_altcoin": False, "short_approved": False,
+        },
+        created_at=fixed_time,
+    )
+    submitted = store.apply_event(
+        "collision-open", event_id="collision-open-submit",
+        status="SUBMITTED", expected_version=0,
+    )
+    trader.open_position(
+        "BTCUSDT", "long", 0.1, 100, 95,
+        paper_order_id="collision-open",
+        paper_order_version=submitted.version,
+        paper_order_event_id="collision-open-fill",
+    )
+    assert store.get_order("collision-open").status == "FILLED"
+    assert trader.position.funding_ledger_version_at_open is None
+    assert store.get_funding_ledger_state("funding-open-collision")["status"] == (
+        "reconciliation_required"
+    )
+    assert store.get_funding_cursor(
+        "funding-open-collision", "BTCUSDT"
+    )["status"] == "reconciliation_required"
+    snapshot = store.load_account_snapshot("funding-open-collision")
+    assert snapshot["state"]["funding_reconciliation_required"] is True
+
+
 def test_funding_ledger_anchors_are_attached_to_atomic_open_and_final_close(tmp_path):
     from backend.trading.paper_order_state import PaperOrderStateStore
 
