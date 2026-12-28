@@ -2452,9 +2452,13 @@ class PaperOrderStateStore:
                             row["fill_timestamp"], row["event_timestamp"],
                             rel_tol=0, abs_tol=1e-9,
                         )
-                        or not _number_is_finite(row["fill_timestamp"])
+                        or isinstance(row["fill_timestamp"], bool)
+                        or not isinstance(row["fill_timestamp"], (int, float))
+                        or not math.isfinite(float(row["fill_timestamp"]))
                         or row["fill_timestamp"] < 0
-                        or not _number_is_finite(row["fill_quantity"])
+                        or isinstance(row["fill_quantity"], bool)
+                        or not isinstance(row["fill_quantity"], (int, float))
+                        or not math.isfinite(float(row["fill_quantity"]))
                         or row["fill_quantity"] <= 0
                         or not math.isclose(
                             row["filled_quantity"], row["order_quantity"],
