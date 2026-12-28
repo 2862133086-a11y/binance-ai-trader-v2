@@ -39,7 +39,7 @@ def test_bootstrap_pins_the_exact_current_installer_source():
     import subprocess
 
     data = (ROOT / "deploy/binance_altcoin_research_installer.py").read_bytes()
-    blob = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\\0" + data).hexdigest()
+    blob = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
     bootstrap = (ROOT / "scripts/bootstrap-vps-altcoin-research-deploy.sh").read_text(encoding="utf-8")
     match = re.search(r'^EXPECTED_INSTALLER_GIT_BLOB="([0-9a-f]{40})"$', bootstrap, re.MULTILINE)
     assert match is not None
