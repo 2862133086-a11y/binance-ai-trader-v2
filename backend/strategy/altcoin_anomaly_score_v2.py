@@ -129,6 +129,16 @@ def derive_price_volume_metrics(klines):
     for period in (20, 50, 100):
         average = math.fsum(closes[-period:]) / period
         ma_distances.append(abs(current_close / average - 1.0) * 100.0)
+
+    # Compare MA20 now with MA20 one hour earlier (12 closed 5m candles).
+    # The direction is independent of the latest signed price movement.
+    current_ma20 = math.fsum(closes[-20:]) / 20
+    prior_ma20 = math.fsum(closes[-32:-12]) / 20
+    ma20_direction = (
+        "up" if current_ma20 > prior_ma20
+        else "down" if current_ma20 < prior_ma20
+        else "neutral"
+    )
     total_recent_volume = math.fsum(volumes[-12:])
     if total_recent_volume <= 0:
         return {
@@ -150,6 +160,8 @@ def derive_price_volume_metrics(klines):
     return {
         "status": "success",
         "metrics": metrics,
+        "direction": ma20_direction,
+        "direction_method": "ma20_slope_over_1h_using_closed_5m_bars",
         "timestamp_ms": timestamp,
         "calculation_profile": "closed_5m_bars_12_48_20_ma20_50_100",
     }
