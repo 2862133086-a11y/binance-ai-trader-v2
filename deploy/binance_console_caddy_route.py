@@ -184,16 +184,28 @@ def _probe() -> None:
     page = _run(["/usr/bin/curl", *base, f"https://{DOMAIN}/console/"])
     if page.returncode != 0:
         raise RouteUpdateError("console HTML failed the local HTTPS probe")
-    if not re.search(rb"""href=["']\./styles\.css["']""", page.stdout, re.IGNORECASE):
-        raise RouteUpdateError("console stylesheet reference ./styles.css is missing")
-    if not re.search(rb"""src=["']\./app\.js["']""", page.stdout, re.IGNORECASE):
-        raise RouteUpdateError("console module script reference ./app.js is missing")
-    js = _run(["/usr/bin/curl", *base, f"https://{DOMAIN}/console/app.js"])
-    if js.returncode != 0 or not js.stdout:
-        raise RouteUpdateError("console JavaScript asset failed the local HTTPS probe")
-    css = _run(["/usr/bin/curl", *base, f"https://{DOMAIN}/console/styles.css"])
-    if css.returncode != 0 or not css.stdout:
-        raise RouteUpdateError("console stylesheet failed the local HTTPS probe")
+    references = re.findall(rb"""(?:src|href)\s*=\s*["']([^"']+)["']""", page.stdout, re.IGNORECASE)
+    javascript_paths = set()
+    stylesheet_paths = set()
+    for raw_reference in references:
+        try:
+            reference = raw_reference.decode("ascii")
+        except UnicodeDecodeError:
+            continue
+        if reference == "./app.js":
+            javascript_paths.add("/console/app.js")
+        elif reference == "./styles.css":
+            stylesheet_paths.add("/console/styles.css")
+        elif re.fullmatch(r"/console/assets/[A-Za-z0-9._-]+\.js", reference):
+            javascript_paths.add(reference)
+        elif re.fullmatch(r"/console/assets/[A-Za-z0-9._-]+\.css", reference):
+            stylesheet_paths.add(reference)
+    if not javascript_paths or not stylesheet_paths:
+        raise RouteUpdateError("console HTML must reference a same-origin allowlisted JavaScript and stylesheet asset")
+    for asset_path in sorted(javascript_paths | stylesheet_paths):
+        asset = _run(["/usr/bin/curl", *base, f"https://{DOMAIN}{asset_path}"])
+        if asset.returncode != 0 or not asset.stdout:
+            raise RouteUpdateError("console static asset failed the local HTTPS probe")
     home = _run(["/usr/bin/curl", *base, "-o", "/dev/null", f"https://{DOMAIN}/"])
     if home.returncode != 0:
         raise RouteUpdateError("existing PaperHarbor homepage probe failed")
