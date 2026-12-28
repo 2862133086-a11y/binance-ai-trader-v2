@@ -9,6 +9,7 @@ from __future__ import annotations
 import http.client
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -139,6 +140,87 @@ def path_metadata() -> str:
     return json.dumps({"operation": "path-metadata", "paths": rows}, ensure_ascii=False)
 
 
+def console_release_status() -> str:
+    """Report active signed static release metadata without reading file contents."""
+    root = "/var/www/binance-console"
+    releases_root = os.path.join(root, "releases")
+    current = os.path.join(root, "current")
+    lock_path = "/var/lib/binance-console/install.lock"
+
+    def metadata(path: str, expected_kind: str | None = None) -> dict:
+        try:
+            info = os.lstat(path)
+        except FileNotFoundError:
+            return {"path": path, "exists": False}
+        except OSError as exc:
+            return {"path": path, "exists": None, "error": type(exc).__name__}
+        if stat.S_ISDIR(info.st_mode):
+            kind = "directory"
+        elif stat.S_ISREG(info.st_mode):
+            kind = "regular-file"
+        elif stat.S_ISLNK(info.st_mode):
+            kind = "symlink"
+        else:
+            kind = "other"
+        result = {
+            "path": path,
+            "exists": True,
+            "kind": kind,
+            "mode": format(stat.S_IMODE(info.st_mode), "04o"),
+            "uid": info.st_uid,
+            "gid": info.st_gid,
+        }
+        if expected_kind is not None:
+            result["expected_kind"] = expected_kind
+            result["matches_expected_kind"] = kind == expected_kind
+        return result
+
+    root_meta = metadata(root, "directory")
+    releases_meta = metadata(releases_root, "directory")
+    current_meta = metadata(current, "symlink")
+    lock_meta = metadata(lock_path, "regular-file")
+    result = {
+        "operation": "console-release-status",
+        "root": root_meta,
+        "releases_directory": releases_meta,
+        "current": current_meta,
+        "active_release_target": None,
+        "active_release": None,
+        "static_files": [],
+        "deploy_lock": lock_meta,
+    }
+
+    # Never follow an untrusted current pointer. Accept only the installer's exact
+    # relative release-name grammar, then lstat each fixed child path.
+    if not current_meta.get("exists") or current_meta.get("kind") != "symlink":
+        return json.dumps(result, ensure_ascii=False)
+    try:
+        target = os.readlink(current)
+    except OSError as exc:
+        result["current_readlink_error"] = type(exc).__name__
+        return json.dumps(result, ensure_ascii=False)
+    result["active_release_target"] = target
+    match = re.fullmatch(r"releases/([0-9a-f]{40}-[0-9]+)", target)
+    if match is None:
+        result["active_release_error"] = "target-not-allowlisted"
+        return json.dumps(result, ensure_ascii=False)
+    if releases_meta.get("kind") != "directory":
+        result["active_release_error"] = "releases-directory-not-real-directory"
+        return json.dumps(result, ensure_ascii=False)
+
+    release_id = match.group(1)
+    release_path = os.path.join(releases_root, release_id)
+    release_meta = metadata(release_path, "directory")
+    result["active_release"] = release_meta
+    if release_meta.get("kind") != "directory":
+        result["active_release_error"] = "release-not-real-directory"
+        return json.dumps(result, ensure_ascii=False)
+
+    for filename in ("index.html", "app.js", "styles.css"):
+        result["static_files"].append(metadata(os.path.join(release_path, filename), "regular-file"))
+    return json.dumps(result, ensure_ascii=False)
+
+
 def caddy_info() -> str:
     """Return only fixed Caddy binary version and systemd identity metadata."""
     version = _run(("/usr/bin/caddy", "version")).strip()
@@ -258,6 +340,8 @@ def dispatch(original_command: str) -> tuple[str, str]:
         return "service-status", service_status()
     if original_command == "path-metadata":
         return "path-metadata", path_metadata()
+    if original_command == "console-release-status":
+        return "console-release-status", console_release_status()
     if original_command == "caddy-info":
         return "caddy-info", caddy_info()
     if original_command == "backend-info":
