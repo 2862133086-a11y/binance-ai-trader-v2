@@ -1581,8 +1581,8 @@ class PaperTrader:
         self.balance = new_balance
         self.bankrupt = new_bankrupt
         self.position = new_position
-        if history_item is not None:
-            self.history.append(history_item)
+        # A committed SQLite fill already reloaded the canonical snapshot,
+        # including its final trade-history row. Do not append it a second time.
         return {
             "status": "closed" if position_complete else "partially_closed",
             "order": result["order"],
@@ -2196,7 +2196,8 @@ class PaperTrader:
 
         self.balance = new_balance
         self.bankrupt = new_bankrupt
-        self.history.append(result)
+        if not (self.state_store is not None and paper_order_id is not None):
+            self.history.append(result)
         self.position = None
 
         return result
