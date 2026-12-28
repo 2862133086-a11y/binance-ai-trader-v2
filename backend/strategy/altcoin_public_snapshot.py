@@ -168,6 +168,22 @@ def build_public_snapshot(record):
                     else "unknown"
                 ),
                 "score_components": score_components,
+                "factor_metrics": {
+                    key: _finite_number(v2.get("factor_metrics", {}).get(key))
+                    for key in {
+                        "volume_ratio", "volume_change_ratio", "price_change_percent",
+                        "relative_strength_percent", "open_interest_change_percent",
+                        "taker_buy_ratio", "order_book_depth_change_percent",
+                        "spread_change_percent", "realized_volatility_ratio",
+                        "range_breakout_percent", "ma20_deviation_percent",
+                        "ma50_deviation_percent", "three_day_quote_volume_ratio",
+                    }
+                } if isinstance(v2.get("factor_metrics"), dict) else {},
+                "direction_method": (
+                    v2.get("direction_method")
+                    if v2.get("direction_method") == "ma20_slope_over_1h_using_closed_5m_bars"
+                    else None
+                ),
                 "missing_metrics": [
                     key for key in v2.get("missing_metrics", [])
                     if isinstance(key, str) and key in {
