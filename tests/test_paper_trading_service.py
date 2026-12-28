@@ -4683,7 +4683,7 @@ def test_open_v2_notional_evidence_uses_arrival_mid_and_exact_decimal():
 
 
 @pytest.mark.parametrize("bad_context", [
-    {},
+    {"decision_timestamp": None},
     {"arrival_mid_price": float("nan")},
     {"arrival_mid_price": 0},
     {"orderbook_snapshot_age_ms": 9000},
