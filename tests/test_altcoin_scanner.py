@@ -939,34 +939,32 @@ def test_scan_market_builds_v2_score_when_all_fresh_sources_are_available():
     assert item["anomaly_v2"]["short_executable"] is False
 
 
-def test_three_day_quote_volume_always_uses_dedicated_15m_window_for_hourly_scan():
+def test_three_day_quote_volume_always_uses_481_15m_candles_for_hourly_scan():
     now = int(time.time() * 1000)
-    last_closed_time = (now // 900000) * 900000 - 1
+    day_ms = 86400000
+    candle_ms = 900000
+    current_day = (now // day_ms) * day_ms
+    first_day = current_day - 4 * day_ms
     calls = []
     rows_15m = []
-    for index in range(293):
-        close_time = last_closed_time - (292 - index) * 900000
-        close = 100 + index * 0.001
+    for index in range(384):
+        open_time = first_day + index * candle_ms
         rows_15m.append({
-            "open": close - 0.01,
-            "high": close + 0.02,
-            "low": close - 0.02,
-            "close": close,
-            "volume": 100 + index,
-            "quote_volume": (100 + index) * close,
-            "taker_buy_base_volume": (100 + index) * 0.55,
-            "open_time": close_time - 899999,
-            "close_time": close_time,
+            "open": 100.0,
+            "high": 101.0,
+            "low": 99.0,
+            "close": 100.0,
+            "volume": 100.0,
+            "quote_volume": 1000.0,
+            "taker_buy_base_volume": 50.0,
+            "open_time": open_time,
+            "close_time": open_time + candle_ms - 1,
         })
     rows_1h = [
         {
-            "open": 100 + index * 0.01,
-            "high": 101 + index * 0.01,
-            "low": 99 + index * 0.01,
-            "close": 100 + index * 0.01,
-            "volume": 1000 + index,
-            "quote_volume": (1000 + index) * (100 + index * 0.01),
-            "taker_buy_base_volume": (1000 + index) * 0.5,
+            "open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0,
+            "volume": 1000.0, "quote_volume": 100000.0,
+            "taker_buy_base_volume": 500.0,
             "open_time": now - (100 - index) * 3600000,
             "close_time": now - (99 - index) * 3600000 - 1,
         }
@@ -974,7 +972,6 @@ def test_three_day_quote_volume_always_uses_dedicated_15m_window_for_hourly_scan
     ]
 
     provider = BinanceKlineProvider()
-
     def fake_fetch(symbol, **kwargs):
         calls.append(dict(kwargs))
         data = rows_15m if kwargs["interval"] == "15m" else rows_1h
@@ -985,10 +982,9 @@ def test_three_day_quote_volume_always_uses_dedicated_15m_window_for_hourly_scan
     result = scanner.scan_symbol("DOGEUSDT", interval="1h", limit=100)
 
     assert result["status"] == "success"
-    assert any(call["interval"] == "15m" and call["limit"] == 293 for call in calls)
+    assert any(call["interval"] == "15m" and call["limit"] == 481 for call in calls)
     assert result["three_day_quote_volume"]["status"] == "success"
-    assert result["three_day_quote_volume"]["historical_window_count"] == 3
+    assert result["three_day_quote_volume"]["historical_day_count"] == 3
     assert result["three_day_quote_volume"]["candle_interval"] == "15m"
-    assert result["three_day_quote_volume"]["current_window_quote_usdt"] > 0
-    assert result["three_day_quote_volume"]["three_day_same_window_average_usdt"] > 0
-
+    assert result["three_day_quote_volume"]["current_day_quote_usdt"] == 96000.0
+    assert result["three_day_quote_volume"]["three_day_average_quote_usdt"] == 96000.0
