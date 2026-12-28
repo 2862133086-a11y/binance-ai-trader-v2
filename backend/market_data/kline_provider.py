@@ -146,7 +146,7 @@ class BinanceKlineProvider:
         if any(
             isinstance(raw[index], bool)
             for index in (0, 1, 2, 3, 4, 5, 6)
-        ):
+        ) or (len(raw) > 9 and isinstance(raw[9], bool)):
             return None
 
         try:
