@@ -1414,14 +1414,31 @@ def test_paper_trader_atomic_open_failure_does_not_mutate_account_or_order(tmp_p
 
 
 def test_sqlite_fill_commit_reloads_canonical_account_snapshot(monkeypatch, tmp_path):
-    from backend.trading.paper_order_state import PaperOrderStateStore
-
-    path = tmp_path / "canonical-fill.sqlite3"
-    store = PaperOrderStateStore(path)
+    store = PaperOrderStateStore(tmp_path / "canonical-fill.sqlite3")
     trader = PaperTrader(
         initial_balance=200, fee_rate=0, slippage_rate=0,
         state_store=store, account_key="canonical-fill",
     )
+    trader.open_position("BTCUSDT", "long", 0.1, 100, 95)
+    order = store.register_order_with_intent(
+        "canonical-close", "BTCUSDT", "SELL", 0.1,
+        account_key="canonical-fill",
+        intent={
+            "intent_type": "CLOSE", "symbol": "BTCUSDT", "side": "long",
+            "quantity": 0.1, "reason": "manual",
+            "position_identity": trader.position.position_id,
+        },
+    )
+    submitted = store.apply_event(
+        order.order_id, event_id="canonical-close-submit",
+        status="SUBMITTED", expected_version=order.version,
+    )
+    position = Position(
+        **{**asdict(trader.position), "close_order_id": order.order_id}
+    )
+    trader._persist_state(position=position)
+    trader.position = position
+
     loaded = []
     original_load = trader._load_state
 
@@ -1431,17 +1448,19 @@ def test_sqlite_fill_commit_reloads_canonical_account_snapshot(monkeypatch, tmp_
         return original_load(payload=payload)
 
     monkeypatch.setattr(trader, "_load_state", track_load)
-    trader.open_position(
-        symbol="BTCUSDT", side="long", quantity=0.1,
-        entry_price=100, stop_loss=95,
+    trader.apply_partial_close_fill(
+        order.order_id, 0.1, 110,
+        expected_order_version=submitted.version,
+        event_id="canonical-close-fill",
     )
 
     canonical = store.load_account_snapshot("canonical-fill")
     assert canonical is not None
     assert loaded
     assert loaded[-1] == canonical["state"]
-    assert trader.position is not None
-    assert trader.position.quantity == 0.1
+    assert trader.position is None
+    assert len(trader.history) == 1
+    assert trader.history == canonical["state"]["history"]
     assert trader._state_version == canonical["version"]
 
 
