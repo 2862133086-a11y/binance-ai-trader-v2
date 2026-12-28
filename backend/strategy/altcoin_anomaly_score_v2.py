@@ -374,7 +374,7 @@ def score_altcoin_anomaly_v2(
         key for key in REQUIRED_METRICS
         if key not in metrics or metrics[key] is None
     ]
-    invalid = [key for key in REQUIRED_METRICS if key in metrics and not _finite(metrics[key])]
+    invalid = [key for key in REQUIRED_METRICS if key in metrics and metrics[key] is not None and not _finite(metrics[key])]
     missing_timestamps = [
         key for key in REQUIRED_TIMESTAMP_SOURCES
         if not isinstance(timestamps_ms, dict) or timestamps_ms.get(key) is None
