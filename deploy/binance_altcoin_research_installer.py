@@ -225,6 +225,14 @@ def interrupt(_signum, _frame):
     raise InterruptedError("deployment interrupted")
 
 
+def restart_service() -> None:
+    # Clear only this unit's stale start-rate-limit state before a controlled restart.
+    subprocess.run(["/usr/bin/systemctl", "reset-failed", SERVICE], check=True,
+                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+    subprocess.run(["/usr/bin/systemctl", "restart", SERVICE], check=True,
+                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45)
+
+
 def main() -> int:
     if os.geteuid() != 0 or len(sys.argv) != 1:
         fail("installer must run as root without arguments")
@@ -303,8 +311,7 @@ def main() -> int:
         exchange_directories(BACKEND, stage_backend)
         swapped = True
         activated_at = time.time()
-        subprocess.run(["/usr/bin/systemctl", "restart", SERVICE], check=True,
-                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45)
+        restart_service()
         stopped = False
         subprocess.run(["/usr/bin/systemctl", "is-active", "--quiet", SERVICE], check=True, timeout=10)
         snapshot = Path("/var/www/paperharbor/research/altcoin-research.json")
@@ -344,8 +351,7 @@ def main() -> int:
             exchange_directories(BACKEND, stage_backend)
             swapped = False
         if needs_restart:
-            subprocess.run(["/usr/bin/systemctl", "restart", SERVICE], stdin=subprocess.DEVNULL,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45)
+            restart_service()
         raise
     finally:
         if stage_context is not None:
