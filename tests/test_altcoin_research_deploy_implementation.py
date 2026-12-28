@@ -60,10 +60,11 @@ def test_installer_resets_only_altcoin_service_start_limit_before_each_restart()
     for node in ast.walk(helper):
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "run":
             command = node.args[0]
-            assert isinstance(command, ast.List)
-            assert [item.value if isinstance(item, ast.Constant) else None for item in command.elts] == [
-                "/usr/bin/systemctl", operations.append(command.elts[1].value) or command.elts[1].value, "SERVICE"
-            ]
+            assert isinstance(command, ast.List) and len(command.elts) == 3
+            assert isinstance(command.elts[0], ast.Constant) and command.elts[0].value == "/usr/bin/systemctl"
+            assert isinstance(command.elts[1], ast.Constant)
+            assert isinstance(command.elts[2], ast.Name) and command.elts[2].id == "SERVICE"
+            operations.append(command.elts[1].value)
     assert operations == ["reset-failed", "restart"]
     calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "restart_service"]
     assert len(calls) == 2  # new release activation and rollback recovery
