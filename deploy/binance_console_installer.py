@@ -241,12 +241,15 @@ def _restore_current(root: Path, current: Path, old_target: str | None) -> None:
 
 def _cleanup_failed_release(releases: Path, current: Path, target: Path) -> None:
     """Remove a failed release only when it is certainly not serving traffic."""
-    try:
-        is_current = _current_matches(current, releases, target)
-    except (OSError, RuntimeError):
-        # If the current pointer cannot be resolved after a failed rollback,
-        # retain the release rather than risk leaving a dangling live symlink.
-        is_current = True
+    if not current.exists() and not current.is_symlink():
+        is_current = False
+    else:
+        try:
+            is_current = _current_matches(current, releases, target)
+        except (OSError, RuntimeError):
+            # If the current pointer cannot be resolved after a failed rollback,
+            # retain the release rather than risk leaving a dangling live symlink.
+            is_current = True
     if not is_current:
         shutil.rmtree(target, ignore_errors=True)
 
