@@ -64,6 +64,7 @@ printf '%s ALL=(root) NOPASSWD: %s ""\\n' "$ACCOUNT" "$WRAPPER" > "$sudoers_tmp"
 chmod 0440 "$sudoers_tmp"
 visudo -cf "$sudoers_tmp" >/dev/null
 install -o root -g root -m 0600 "$RECEIVER" "$backup"
+installed=1
 install -o root -g root -m 0755 "$helper_tmp" "$HELPER"
 install -o root -g root -m 0755 "$wrapper_tmp" "$WRAPPER"
 install -o root -g root -m 0440 "$sudoers_tmp" "$SUDOERS"
