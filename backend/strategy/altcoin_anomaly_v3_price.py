@@ -7,6 +7,7 @@ from __future__ import annotations
 import math
 
 INTERVAL_MS = 15 * 60 * 1000
+DIRECTION_THRESHOLD_PERCENT = 0.05
 
 
 def _finite(value):
@@ -111,7 +112,12 @@ def derive_v3_price_metrics(target_klines, btc_klines, eth_klines, *, now_ms):
         breakout_pct = 0.0
         direction = "neutral"
 
+    target_direction = (
+        "up" if target_1h >= DIRECTION_THRESHOLD_PERCENT
+        else ("down" if target_1h <= -DIRECTION_THRESHOLD_PERCENT else "neutral")
+    )
     metrics = {
+        "target_direction": target_direction,
         "price_change_1h_percent": target_1h,
         "price_change_4x15m_percent": target_1h,
         "relative_strength_vs_btc_percent": target_1h - btc_1h,
