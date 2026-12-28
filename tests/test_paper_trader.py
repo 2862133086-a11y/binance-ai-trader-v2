@@ -2084,7 +2084,7 @@ def test_open_position_replays_partial_close_fills_and_detects_missing_evidence(
 
     store = PaperOrderStateStore(tmp_path / "open-position-close-replay.sqlite3")
     trader = PaperTrader(
-        initial_balance=200, fee_rate=0, slippage_rate=0,
+        initial_balance=200, fee_rate=0.001, slippage_rate=0,
         state_store=store, account_key="open-position-close-replay",
     )
     store.register_order_with_intent(
@@ -2136,6 +2136,8 @@ def test_open_position_replays_partial_close_fills_and_detects_missing_evidence(
     assert result["status"] == "partially_closed"
     assert trader.position is not None
     assert math.isclose(trader.position.realized_quantity, 0.04, abs_tol=1e-12)
+    assert math.isclose(trader.position.realized_entry_fee, 0.004, abs_tol=1e-8)
+    assert math.isclose(trader.position.realized_exit_fee, 0.00436, abs_tol=1e-8)
     assert trader.funding_reconciliation_required is False
 
     with store._connect() as db:
