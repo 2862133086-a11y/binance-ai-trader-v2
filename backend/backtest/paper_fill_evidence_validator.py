@@ -90,7 +90,10 @@ def _required_text(value: Any, field: str, *, max_length: int = 128) -> str:
 
 def _validate_one(row: dict[str, Any]) -> dict[str, Any]:
     event_id = _required_text(row.get("event_id"), "event_id")
-    _required_text(row.get("order_id"), "order_id")
+    order_id = _required_text(row.get("order_id"), "order_id")
+    event_order_id = _required_text(row.get("event_order_id"), "event_order_id")
+    if order_id != event_order_id:
+        raise _EvidenceError("event_order_mismatch")
     account_key = _required_text(row.get("account_key"), "account_key")
     intent_account_key = _required_text(
         row.get("intent_account_key"), "intent_account_key"
@@ -157,6 +160,11 @@ def _validate_one(row: dict[str, Any]) -> dict[str, Any]:
     fill_price = _number(row.get("fill_price"), "fill_price", positive=True)
     fee = _number(row.get("fee"), "fee", nonnegative=True)
     fill_timestamp_s = _number(row.get("fill_timestamp"), "fill_timestamp", positive=True)
+    event_timestamp_s = _number(
+        row.get("event_timestamp"), "event_timestamp", positive=True
+    )
+    if event_timestamp_s != fill_timestamp_s:
+        raise _EvidenceError("fill_event_timestamp_mismatch")
     if fill_timestamp_s > Decimal("4102444800"):
         raise _EvidenceError("fill_timestamp_out_of_range")
     fill_timestamp_ms_decimal = fill_timestamp_s * Decimal(1000)
@@ -251,8 +259,9 @@ def _validate_one(row: dict[str, Any]) -> dict[str, Any]:
 def validate_paper_fill_evidence_rows(rows: list[dict[str, Any]]) -> dict[str, Any]:
     """Validate joined evidence rows without modifying or exporting source data.
 
-    Required row fields include event/order/account identifiers, matching
-    intent_account_key, intent schema/type/payload/hash, order symbol/side/quantity,
+    Required row fields include matching event/order/account identifiers,
+    matching event/fill timestamps, matching intent_account_key, intent
+    schema/type/payload/hash, order symbol/side/quantity,
     fill fields, context, and evidence_schema_version. The intent join must be
     account-scoped and its payload hash is re-verified. The fee is
     interpreted as quote-currency fee (USDT for current supported markets).
