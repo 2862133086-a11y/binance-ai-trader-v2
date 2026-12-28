@@ -1231,7 +1231,11 @@ def test_analysis_includes_current_lookahead_safe_market_regime(monkeypatch):
     monkeypatch.setattr(
         trading_engine_module,
         "classify_market_regimes",
-        lambda klines: {"status": "success", "regimes": [expected]},
+        lambda klines: {
+            "status": "success",
+            "classifier_version": "market_regime_v1",
+            "regimes": [expected],
+        },
     )
     result = TradingEngine().analyze("BTCUSDT", make_klines())
     assert result["status"] == "success"
