@@ -521,6 +521,84 @@ def get_futures_funding_rate(symbol="BTCUSDT", limit=1):
     return {"status": "error", "symbol": symbol, "data": [], "message": message}
 
 
+def get_futures_global_long_short_ratio(symbol="BTCUSDT", period="5m", limit=12):
+    """获取公开全市场多空账户比率历史，用于拥挤度研究。"""
+    if (
+        not isinstance(symbol, str)
+        or not symbol.strip()
+        or not symbol.strip().isalnum()
+        or len(symbol.strip()) > 30
+    ):
+        return {"status": "error", "symbol": str(symbol), "data": [], "message": "交易对名称无效"}
+    symbol = symbol.strip().upper()
+    allowed_periods = {"5m", "15m", "30m", "1h", "2h", "4h", "6h", "12h", "1d"}
+    if not isinstance(period, str) or period not in allowed_periods:
+        return {"status": "error", "symbol": symbol, "data": [], "message": "多空比统计周期无效"}
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 500:
+        return {"status": "error", "symbol": symbol, "data": [], "message": "多空比记录数量必须在1到500之间"}
+
+    query = urlencode({"symbol": symbol, "period": period, "limit": limit})
+    url = f"{BASE_URL}/futures/data/globalLongShortAccountRatio?{query}"
+    try:
+        payload = request_json(url, timeout=REQUEST_TIMEOUT, opener=urlopen)
+        if not isinstance(payload, list) or not payload:
+            raise ValueError("多空比历史数据为空")
+        records = []
+        previous_timestamp = None
+        for index, item in enumerate(payload):
+            if not isinstance(item, dict):
+                raise ValueError(f"第{index}条多空比记录格式无效")
+            timestamp = item.get("timestamp")
+            raw_ratio = item.get("longShortRatio")
+            raw_long = item.get("longAccount")
+            raw_short = item.get("shortAccount")
+            if any(isinstance(value, bool) for value in (timestamp, raw_ratio, raw_long, raw_short)):
+                raise ValueError("多空比记录包含布尔值")
+            try:
+                if isinstance(timestamp, float) and not timestamp.is_integer():
+                    raise ValueError("多空比时间戳不是整数")
+                timestamp = int(timestamp)
+                ratio = float(raw_ratio)
+                long_account = float(raw_long)
+                short_account = float(raw_short)
+            except (TypeError, ValueError, OverflowError):
+                raise ValueError("多空比记录数值无效") from None
+            if (
+                timestamp <= 0
+                or not all(math.isfinite(value) for value in (ratio, long_account, short_account))
+                or ratio <= 0
+                or not 0 <= long_account <= 1
+                or not 0 <= short_account <= 1
+                or abs(long_account + short_account - 1.0) > 0.02
+                or (previous_timestamp is not None and timestamp <= previous_timestamp)
+            ):
+                raise ValueError("多空比时间或数值无效")
+            records.append({
+                "timestamp": timestamp,
+                "long_short_ratio": ratio,
+                "long_account": long_account,
+                "short_account": short_account,
+            })
+            previous_timestamp = timestamp
+        return {
+            "status": "success",
+            "symbol": symbol,
+            "period": period,
+            "count": len(records),
+            "data": records,
+            "latest": records[-1],
+        }
+    except HTTPError as error:
+        message = f"HTTP 请求失败：{error.code}"
+    except URLError as error:
+        message = f"网络连接失败：{error.reason}"
+    except (ValueError, TypeError, KeyError, OverflowError) as error:
+        message = f"多空比数据处理失败：{error}"
+    except Exception as error:
+        message = f"未知错误：{error}"
+    return {"status": "error", "symbol": symbol, "data": [], "message": message}
+
+
 def get_futures_leverage_context(symbol="BTCUSDT", period="5m", limit=12):
     """合并未平仓量变化与最新资金费率，提供杠杆拥挤度研究背景。"""
     open_interest = get_futures_open_interest_history(symbol=symbol, period=period, limit=limit)
