@@ -495,6 +495,9 @@ class PaperOrderStateStore:
         key, kind = self._validate_order_intent(account_key, intent)
         if kind != "OPEN":
             raise ValueError("原子开仓注册只接受OPEN intent")
+        schema_version = intent.get("intent_schema_version", 1)
+        if isinstance(schema_version, bool) or schema_version not in {1, 2}:
+            raise ValueError("订单intent schema版本无效")
         qty = _number(quantity, "quantity")
         if not isinstance(order_id, str) or not order_id.strip():
             raise ValueError("order_id不能为空")
@@ -572,9 +575,9 @@ class PaperOrderStateStore:
                     """INSERT INTO paper_order_intents
                        (order_id, account_key, intent_type, schema_version,
                         payload_json, payload_hash, created_at, updated_at)
-                       VALUES (?, ?, 'OPEN', 1, ?, ?, ?, ?)""",
+                       VALUES (?, ?, 'OPEN', ?, ?, ?, ?, ?)""",
                     (
-                        order_id.strip(), key, intent_payload, intent_digest,
+                        order_id.strip(), key, schema_version, intent_payload, intent_digest,
                         timestamp, timestamp,
                     ),
                 )
