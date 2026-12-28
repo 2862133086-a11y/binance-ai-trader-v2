@@ -205,7 +205,7 @@ class ConsoleInstallerTests(unittest.TestCase):
                 package(dist, root / "bundle.tar", "c" * 40, 1, signing_key)
 
 
-    def test_research_console_release_contains_only_allowlisted_static_files(it(self):
+    def test_failed_release_cleanup_preserves_release_when_current_points_to_it(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             releases = root / "releases"
