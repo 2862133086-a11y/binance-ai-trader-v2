@@ -135,7 +135,7 @@ class AltcoinAnomalyScanner:
             # extra 5m candle for v2's 100-closed-bar feature window.
             fetch_limit = limit
             if interval == "5m" and isinstance(limit, int) and not isinstance(limit, bool) and limit >= 100:
-                fetch_limit = min(max(limit + 1, 876), 1500)
+                fetch_limit = min(max(limit + 2, 877), 1500)
             result = self.kline_provider.fetch_and_cache(
                 symbol=symbol,
                 interval=interval,
