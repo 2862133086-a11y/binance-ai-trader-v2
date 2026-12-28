@@ -50,7 +50,8 @@ ORDER BY e.fill_timestamp, e.event_id;
 - 决策时间不能晚于成交时间；盘口快照时间与记录的盘口年龄必须在 2ms 容差内一致。
 - 必须同时存在真实记录的 market regime 与 regime version。缺失值不补齐、不推断、不回填。
 - regime 版本会并入校准器使用的 `regime` 分组键（`label@version`），避免不同分类器版本混合；原始 label/version 也分别保留。
-- 验证失败逐行拒绝并统计稳定的拒绝原因；不丢弃原始数据库记录。
+- 重复 event_id 和同一 symbol/regime-version/side 分组内重复的毫秒成交时间会被拒绝，避免重复计数或让下游校准器整体失败。
+- 验证失败逐行拒绝并统计稳定的拒绝原因；不丢弃原始数据库记录。空查询返回 0/0 计数，不调用要求非空输入的校准器。
 
 ## 调用约定
 
