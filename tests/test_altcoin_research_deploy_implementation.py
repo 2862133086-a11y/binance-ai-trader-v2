@@ -38,9 +38,9 @@ def test_installer_has_one_fixed_service_and_no_general_command_execution():
                 if node.args and isinstance(node.args[0], ast.List):
                     values = [item.value if isinstance(item, ast.Constant) else None for item in node.args[0].elts]
                     if values and values[0] == "/usr/bin/systemctl":
-                        assert len(node.args[0].elts) in {3, 4}
+                        assert len(node.args[0].elts) in {3, 4, 6}
                         assert isinstance(node.args[0].elts[1], ast.Constant)
-                        assert node.args[0].elts[1].value in {"stop", "restart", "is-active"}
+                        assert node.args[0].elts[1].value in {"stop", "restart", "is-active", "reset-failed", "show"}
                         assert isinstance(node.args[0].elts[-1], ast.Name)
                         assert node.args[0].elts[-1].id == "SERVICE"
     assert "renameat2" in text
@@ -51,6 +51,35 @@ def test_installer_has_one_fixed_service_and_no_general_command_execution():
     assert "daemon-reload" not in text
     assert "/etc/systemd/system" not in text
     assert "Caddyfile" not in text
+
+
+def test_installer_resets_only_altcoin_service_start_limit_before_each_restart():
+    tree = ast.parse(source("deploy/binance_altcoin_research_installer.py"))
+    helper = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "restart_service")
+    operations = []
+    for node in ast.walk(helper):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "run":
+            command = node.args[0]
+            assert isinstance(command, ast.List) and len(command.elts) == 3
+            assert isinstance(command.elts[0], ast.Constant) and command.elts[0].value == "/usr/bin/systemctl"
+            assert isinstance(command.elts[1], ast.Constant)
+            assert isinstance(command.elts[2], ast.Name) and command.elts[2].id == "SERVICE"
+            operations.append(command.elts[1].value)
+    assert operations == ["reset-failed", "restart"]
+    calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "restart_service"]
+    assert len(calls) == 2  # new release activation and rollback recovery
+
+
+def test_installer_recovers_only_from_start_limit_hit_without_restarting_old_unfiltered_code():
+    text = source("deploy/binance_altcoin_research_installer.py")
+    assert 'service_result.stdout.strip() != "start-limit-hit"' in text
+    assert "service_was_active = subprocess.run" in text
+    assert "if service_was_active:" in text
+    assert "needs_restart = service_was_active and (stopped or swapped)" in text
+    normalized_text = " ".join(text.split())
+    assert "Do not" in normalized_text
+    assert "bring the old, unfiltered scanner back after a failed attempt." in normalized_text
+    assert '["/usr/bin/systemctl", "show", "-p", "Result", "--value", SERVICE]' in text
 
 
 def test_receiver_is_forced_to_one_exact_command_and_one_fixed_installer():
