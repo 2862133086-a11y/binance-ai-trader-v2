@@ -1524,6 +1524,78 @@ def test_funding_ledger_anchors_are_attached_to_atomic_open_and_final_close(tmp_
     assert canonical["state"]["history"] == trader.history
 
 
+def test_funding_history_verifier_detects_late_backfilled_prefix_event(
+    monkeypatch, tmp_path
+):
+    from backend.trading.paper_order_state import PaperOrderStateStore
+
+    fixed_time = 1_800_000_000.5
+    monkeypatch.setattr("backend.trading.paper_order_state.time.time", lambda: fixed_time)
+    store = PaperOrderStateStore(tmp_path / "funding-late-backfill.sqlite3")
+    trader = PaperTrader(
+        initial_balance=200, fee_rate=0, slippage_rate=0,
+        state_store=store, account_key="funding-late-backfill",
+    )
+    store.register_order_with_intent(
+        "backfill-open", "BTCUSDT", "BUY", 0.1,
+        account_key="funding-late-backfill",
+        intent={
+            "intent_type": "OPEN", "symbol": "BTCUSDT", "side": "long",
+            "quantity": 0.1, "stop_loss": 95, "take_profit": None,
+            "is_altcoin": False, "short_approved": False,
+        },
+        created_at=fixed_time,
+    )
+    submitted = store.apply_event(
+        "backfill-open", event_id="backfill-open-submit",
+        status="SUBMITTED", expected_version=0,
+    )
+    trader.open_position(
+        "BTCUSDT", "long", 0.1, 100, 95,
+        paper_order_id="backfill-open",
+        paper_order_version=submitted.version,
+        paper_order_event_id="backfill-open-fill",
+    )
+    assert trader.funding_reconciliation_required is False
+
+    funding_timestamp_ms = 1_799_999_999_000
+    with store._connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute(
+            """INSERT INTO paper_funding_events
+               (event_id, account_key, symbol, funding_timestamp_ms, funding_rate,
+                mark_price, signed_position_quantity, cashflow, payload_hash, created_at)
+               VALUES (?, ?, 'BTCUSDT', ?, '0.001', '100', '1', '0.1', ?, ?)""",
+            ("late-backfill-event", "funding-late-backfill",
+             funding_timestamp_ms, "late-backfill-hash", fixed_time),
+        )
+        db.execute(
+            """INSERT INTO paper_funding_ledger_entries
+               (event_id, account_key, ledger_version, cumulative_cashflow, created_at)
+               VALUES (?, ?, 1, '0.1', ?)""",
+            ("late-backfill-event", "funding-late-backfill", fixed_time),
+        )
+        db.execute(
+            """INSERT INTO paper_funding_ledger_accounts
+               (account_key, ledger_version, cumulative_cashflow, status, updated_at)
+               VALUES (?, 1, '0.1', 'healthy', ?)""",
+            ("funding-late-backfill", fixed_time),
+        )
+        db.execute(
+            """INSERT INTO paper_funding_cursors
+               (account_key, symbol, last_funding_timestamp_ms, status, updated_at)
+               VALUES (?, 'BTCUSDT', ?, 'healthy', ?)""",
+            ("funding-late-backfill", funding_timestamp_ms, fixed_time),
+        )
+        db.commit()
+
+    refreshed = trader.refresh_from_store()
+    assert refreshed["funding_reconciliation_required"] is True
+    assert store.get_funding_ledger_state("funding-late-backfill")["status"] == (
+        "reconciliation_required"
+    )
+
+
 def test_funding_history_prefix_tampering_pauses_paper_account(tmp_path):
     import json
     from backend.trading.paper_order_state import PaperOrderStateStore
