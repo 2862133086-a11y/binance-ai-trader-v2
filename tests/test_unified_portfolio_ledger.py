@@ -600,3 +600,84 @@ def test_arbitrage_pair_rejects_non_crypto_reservation(tmp_path):
         )
     assert account.snapshot() == before
     assert account.list_open_arbitrage_pairs() == []
+
+
+
+def test_fresh_ledger_records_explicit_schema_version(tmp_path):
+    account = ledger(tmp_path)
+    with account._connect() as db:
+        row = db.execute(
+            "SELECT schema_version FROM portfolio_schema_meta WHERE singleton=1"
+        ).fetchone()
+    assert row["schema_version"] == 1
+
+
+def test_unversioned_legacy_database_fails_closed_without_creating_new_account(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "legacy.sqlite3"
+    with sqlite3.connect(path) as db:
+        db.execute("CREATE TABLE paper_orders (order_id TEXT PRIMARY KEY)")
+        db.execute("INSERT INTO paper_orders(order_id) VALUES('legacy-order-1')")
+
+    with pytest.raises(RuntimeError, match="unversioned portfolio database"):
+        UnifiedPaperPortfolioLedger(path)
+
+    with sqlite3.connect(path) as db:
+        names = {
+            row[0] for row in db.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            )
+        }
+        assert "paper_orders" in names
+        assert "portfolio_identity" not in names
+        assert "portfolio_cash" not in names
+        assert db.execute("SELECT COUNT(*) FROM paper_orders").fetchone()[0] == 1
+
+
+def test_partial_schema_metadata_fails_closed(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "partial.sqlite3"
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "CREATE TABLE portfolio_schema_meta "
+            "(singleton INTEGER PRIMARY KEY, schema_version INTEGER NOT NULL)"
+        )
+        db.execute(
+            "CREATE TABLE portfolio_identity "
+            "(singleton INTEGER PRIMARY KEY, account_id TEXT NOT NULL)"
+        )
+
+    with pytest.raises(RuntimeError, match="schema version is missing"):
+        UnifiedPaperPortfolioLedger(path)
+
+
+def test_versioned_but_incomplete_ledger_schema_fails_closed(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "incomplete.sqlite3"
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "CREATE TABLE portfolio_schema_meta "
+            "(singleton INTEGER PRIMARY KEY CHECK(singleton=1), "
+            "schema_version INTEGER NOT NULL CHECK(schema_version=1))"
+        )
+        db.execute(
+            "INSERT INTO portfolio_schema_meta(singleton,schema_version) VALUES(1,1)"
+        )
+        db.execute(
+            "CREATE TABLE portfolio_identity "
+            "(singleton INTEGER PRIMARY KEY, account_id TEXT NOT NULL)"
+        )
+
+    with pytest.raises(RuntimeError, match="versioned portfolio database is incomplete"):
+        UnifiedPaperPortfolioLedger(path)
+
+    with sqlite3.connect(path) as db:
+        names = {
+            row[0] for row in db.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            )
+        }
+        assert "portfolio_cash" not in names
