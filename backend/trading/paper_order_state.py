@@ -2812,7 +2812,10 @@ class PaperOrderStateStore:
                         )
                     ):
                         return "history_close_trade_fill_totals_mismatch"
-                    return final_close_time
+                    return {
+                        "close_time": final_close_time,
+                        "close_fills": all_close_rows,
+                    }
 
                 def replay_open_position_close_fills(
                     position_state, position_id, symbol, side, open_time, open_fill,
@@ -2870,6 +2873,7 @@ class PaperOrderStateStore:
 
                     candidates = fetch_close_fills(symbol)
                     groups = {}
+                    all_close_rows = []
                     active_order_ids = set()
                     total_quantity = 0.0
                     total_gross = 0.0
@@ -2939,6 +2943,7 @@ class PaperOrderStateStore:
                         groups.setdefault(row["order_id"], []).append(row)
 
                     for order_id, rows in groups.items():
+                        all_close_rows.extend(rows)
                         first = rows[0]
                         if any(
                             rows[row_index]["fill_timestamp"]
@@ -3092,8 +3097,9 @@ class PaperOrderStateStore:
                             return "open_position_active_close_order_state_mismatch"
                         if close_order_id not in active_order_ids and close_order_filled > 1e-12:
                             return "open_position_close_order_fill_evidence_missing"
-                    return None
+                    return all_close_rows
 
+                position_timelines = []
                 for index, trade in enumerate(history):
                     if not isinstance(trade, dict):
                         return pause(f"history_{index}_not_mapping")
@@ -3140,12 +3146,22 @@ class PaperOrderStateStore:
 
                     if trade.get("side") not in {"long", "short"}:
                         return pause(f"history_{index}_side_invalid")
-                    close_time = replay_closed_trade_fills(
+                    close_replay = replay_closed_trade_fills(
                         trade, position_id, symbol, trade["side"], open_time,
                         open_rows[0], close_order_id, close_event_id,
                     )
-                    if isinstance(close_time, str):
-                        return pause(f"history_{index}_{close_time}")
+                    if isinstance(close_replay, str):
+                        return pause(f"history_{index}_{close_replay}")
+                    close_time = close_replay["close_time"]
+                    position_timelines.append({
+                        "position_id": position_id,
+                        "symbol": symbol,
+                        "side": trade["side"],
+                        "open_time": open_time,
+                        "close_time": close_time,
+                        "initial_quantity": open_rows[0]["fill_quantity"],
+                        "close_fills": close_replay["close_fills"],
+                    })
                     reason = verify_prefix(
                         close_version, close_cashflow, close_time, f"history_{index}_close"
                     )
@@ -3183,13 +3199,86 @@ class PaperOrderStateStore:
                     )
                     if reason:
                         return pause(reason)
-                    reason = replay_open_position_close_fills(
+                    close_fills = replay_open_position_close_fills(
                         position, position_id, symbol,
                         position.get("side"), open_rows[0]["fill_timestamp"],
                         open_rows[0],
                     )
-                    if reason:
-                        return pause(reason)
+                    if isinstance(close_fills, str):
+                        return pause(close_fills)
+                    position_timelines.append({
+                        "position_id": position_id,
+                        "symbol": symbol,
+                        "side": position["side"],
+                        "open_time": open_rows[0]["fill_timestamp"],
+                        "close_time": None,
+                        "initial_quantity": open_rows[0]["fill_quantity"],
+                        "close_fills": close_fills,
+                    })
+
+                for event in entries:
+                    event_second = event["funding_timestamp_ms"] // 1000
+                    signed_quantity = parse_amount(
+                        event["signed_position_quantity"],
+                        "资金费事件持仓数量",
+                    )
+                    active_timelines = []
+                    for timeline in position_timelines:
+                        if timeline["symbol"] != event["symbol"]:
+                            continue
+                        open_second = int(timeline["open_time"])
+                        close_time = timeline["close_time"]
+                        close_second = int(close_time) if close_time is not None else None
+                        if event_second == open_second or (
+                            close_second is not None and event_second == close_second
+                        ):
+                            return pause("funding_event_shares_open_or_final_close_second")
+                        for fill in timeline["close_fills"]:
+                            if event_second == int(fill["fill_timestamp"]):
+                                return pause("funding_event_shares_partial_close_second")
+                        if event_second > open_second and (
+                            close_second is None or event_second < close_second
+                        ):
+                            active_timelines.append(timeline)
+
+                    all_active = [
+                        timeline for timeline in position_timelines
+                        if event_second > int(timeline["open_time"])
+                        and (
+                            timeline["close_time"] is None
+                            or event_second < int(timeline["close_time"])
+                        )
+                    ]
+                    if len(all_active) > 1 or len(active_timelines) > 1:
+                        return pause("funding_event_overlapping_position_timelines")
+                    expected_quantity = Decimal("0")
+                    if active_timelines:
+                        timeline = active_timelines[0]
+                        remaining_quantity = parse_amount(
+                            timeline["initial_quantity"],
+                            "历史开仓成交数量",
+                        )
+                        for fill in timeline["close_fills"]:
+                            if int(fill["fill_timestamp"]) < event_second:
+                                remaining_quantity = _decimal_add_exact(
+                                    remaining_quantity,
+                                    parse_amount(
+                                        fill["fill_quantity"],
+                                        "部分平仓成交数量",
+                                    ).copy_negate(),
+                                )
+                        if remaining_quantity <= 0:
+                            return pause("funding_event_position_quantity_replay_nonpositive")
+                        expected_quantity = (
+                            remaining_quantity.copy_negate()
+                            if timeline["side"] == "short"
+                            else remaining_quantity
+                        )
+                    if not math.isclose(
+                        float(signed_quantity), float(expected_quantity),
+                        rel_tol=1e-9, abs_tol=1e-12,
+                    ):
+                        return pause("funding_event_signed_position_quantity_mismatch")
 
                 db.commit()
                 return {
