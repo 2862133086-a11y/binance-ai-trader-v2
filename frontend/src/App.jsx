@@ -652,6 +652,10 @@ export default function App() {
                           <div><span>深度变化</span><strong>{selectedAltcoin.liquidity?.depth_change_percent == null ? "—" : `${formatNumber(selectedAltcoin.liquidity.depth_change_percent)}%`}</strong></div>
                           <div><span>价差变化</span><strong>{selectedAltcoin.liquidity?.spread_change_percent == null ? "—" : `${formatNumber(selectedAltcoin.liquidity.spread_change_percent)}%`}</strong></div>
                           <div><span>买卖盘失衡</span><strong>{selectedAltcoin.liquidity?.book_imbalance == null ? "—" : formatNumber(selectedAltcoin.liquidity.book_imbalance, 3)}</strong></div>
+                          <div><span>MA20 偏离</span><strong>{selectedAltcoin.anomaly_v2?.factor_metrics?.ma20_deviation_percent == null ? "—" : `${formatNumber(selectedAltcoin.anomaly_v2.factor_metrics.ma20_deviation_percent, 2)}%`}</strong></div>
+                          <div><span>MA50 偏离</span><strong>{selectedAltcoin.anomaly_v2?.factor_metrics?.ma50_deviation_percent == null ? "—" : `${formatNumber(selectedAltcoin.anomaly_v2.factor_metrics.ma50_deviation_percent, 2)}%`}</strong></div>
+                          <div><span>三日同窗成交额倍数</span><strong>{selectedAltcoin.anomaly_v2?.factor_metrics?.three_day_quote_volume_ratio == null ? "—" : `${formatNumber(selectedAltcoin.anomaly_v2.factor_metrics.three_day_quote_volume_ratio, 2)}x`}</strong></div>
+                          <div><span>区间突破幅度</span><strong>{selectedAltcoin.anomaly_v2?.factor_metrics?.range_breakout_percent == null ? "—" : `${formatNumber(selectedAltcoin.anomaly_v2.factor_metrics.range_breakout_percent, 2)}%`}</strong></div>
                         </div>
                         {selectedAltcoin.anomaly_v2?.status !== "success" && (
                           <p className="altcoin-data-warning">评分尚未完整：缺失指标 {selectedAltcoin.anomaly_v2?.missing_metrics?.length ?? 0} 项，缺失时间戳 {selectedAltcoin.anomaly_v2?.missing_timestamps?.length ?? 0} 项。不会补零或重新分配权重。</p>
