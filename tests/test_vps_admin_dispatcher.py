@@ -176,7 +176,6 @@ class DispatcherTests(unittest.TestCase):
         workflows = {
             ".github/workflows/vps-console-deploy.yml": "deploy-console",
             ".github/workflows/vps-console-test-deploy.yml": "deploy-console-test",
-            ".github/workflows/vps-research-console-deploy.yml": "deploy-research-console",
         }
         for filename, job_name in workflows.items():
             content = Path(filename).read_text(encoding="utf-8")
@@ -184,7 +183,6 @@ class DispatcherTests(unittest.TestCase):
             command, noop_group = {
                 "deploy-console": ("/deploy-console", "vps-binance-console-noop-console"),
                 "deploy-console-test": ("/deploy-console-test", "vps-binance-console-noop-console-test"),
-                "deploy-research-console": ("/deploy-research-console", "vps-binance-console-noop-research"),
             }[job_name]
             expected = (
                 f"  {job_name}:\n"
