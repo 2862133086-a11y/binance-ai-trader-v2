@@ -271,5 +271,48 @@ class ConsoleCaddyRouteTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
 
 
+    def test_probe_accepts_full_react_vite_console_bundle_assets(self):
+        from unittest.mock import patch
+        import subprocess
+
+        page = b"""<!doctype html><html><head>
+<link rel="stylesheet" crossorigin href="/console/assets/index-a1b2c3.css">
+<script type="module" crossorigin src="/console/assets/index-d4e5f6.js"></script>
+</head><body><div id="root"></div></body></html>"""
+        calls = []
+
+        def command(argv, **kwargs):
+            calls.append(argv)
+            return subprocess.CompletedProcess(argv, 0, page if argv[-1].endswith("/console/") else b"bundle-content", b"")
+
+        with patch.object(route, "_run", side_effect=command):
+            route._probe()
+
+        urls = [argv[-1] for argv in calls]
+        self.assertEqual(urls[:3], [
+            f"https://{route.DOMAIN}/console/",
+            f"https://{route.DOMAIN}/console/assets/index-d4e5f6.js",
+            f"https://{route.DOMAIN}/console/assets/index-a1b2c3.css",
+        ])
+
+    def test_probe_rejects_external_or_traversal_console_assets(self):
+        from unittest.mock import patch
+        import subprocess
+
+        page = b"""<link rel="stylesheet" href="https://evil.example/app.css">
+<script type="module" src="/console/assets/../../evil.js"></script>"""
+        calls = []
+
+        def command(argv, **kwargs):
+            calls.append(argv)
+            return subprocess.CompletedProcess(argv, 0, page, b"")
+
+        with patch.object(route, "_run", side_effect=command):
+            with self.assertRaises(route.RouteUpdateError):
+                route._probe()
+        self.assertEqual(len(calls), 1)
+
+
+
 if __name__ == "__main__":
     unittest.main()
