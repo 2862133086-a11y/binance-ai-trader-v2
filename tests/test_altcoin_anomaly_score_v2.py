@@ -285,26 +285,61 @@ def test_derive_price_volume_metrics_keeps_core_data_when_taker_buy_volume_missi
     assert result["metrics"]["taker_buy_ratio"] is None
 
 
-def test_three_day_quote_volume_ratio_uses_same_utc_hour_and_quote_asset_volume():
-    candles = [
-        {"quote_volume": 100.0, "close_time": NOW - (875 - index) * 300000}
-        for index in range(876)
-    ]
-    for start, value in ((0, 50.0), (288, 75.0), (576, 100.0)):
-        for index in range(start, start + 12):
-            candles[index]["quote_volume"] = value
-    result = derive_three_day_quote_volume_ratio(candles)
+def make_five_day_quote_volume_klines(now_ms, daily_totals):
+    day_ms = 24 * 60 * 60 * 1000
+    candle_ms = 15 * 60 * 1000
+    current_day = (now_ms // day_ms) * day_ms
+    first_day = current_day - 4 * day_ms
+    candles = []
+    for day_index, daily_total in enumerate(daily_totals):
+        day_start = first_day + day_index * day_ms
+        for candle_index in range(96):
+            open_time = day_start + candle_index * candle_ms
+            candles.append({
+                "open_time": open_time,
+                "close_time": open_time + candle_ms - 1,
+                "quote_volume": daily_total / 96,
+            })
+    return candles
+
+
+def test_three_day_quote_volume_compares_completed_utc_day_with_prior_three():
+    day_ms = 24 * 60 * 60 * 1000
+    now_ms = (NOW // day_ms) * day_ms + 10 * 60 * 60 * 1000
+    candles = make_five_day_quote_volume_klines(now_ms, [100, 200, 300, 600])
+    result = derive_three_day_quote_volume_ratio(candles, now_ms=now_ms)
     assert result["status"] == "success"
-    assert result["current_window_quote_usdt"] == 1200.0
-    assert result["three_day_same_window_average_usdt"] == 900.0
-    assert result["ratio"] == pytest.approx(4 / 3)
+    assert result["current_day_quote_usdt"] == pytest.approx(600)
+    assert result["prior_three_day_quote_usdt"] == pytest.approx([100, 200, 300])
+    assert result["three_day_average_quote_usdt"] == pytest.approx(200)
+    assert result["ratio"] == pytest.approx(3)
+    assert result["comparison_day_utc_ms"] == (now_ms // day_ms) * day_ms - day_ms
 
 
-def test_three_day_quote_volume_ratio_rejects_gaps_and_missing_history():
-    assert derive_three_day_quote_volume_ratio([])["status"] == "incomplete"
-    candles = [
-        {"quote_volume": 100.0, "close_time": NOW - (875 - index) * 300000}
-        for index in range(876)
-    ]
-    candles[100]["close_time"] += 300000
-    assert derive_three_day_quote_volume_ratio(candles)["status"] == "invalid_data"
+def test_three_day_quote_volume_linear_score_and_no_penalty_below_baseline():
+    day_ms = 24 * 60 * 60 * 1000
+    now_ms = (NOW // day_ms) * day_ms + 10 * 60 * 60 * 1000
+    below = derive_three_day_quote_volume_ratio(
+        make_five_day_quote_volume_klines(now_ms, [100, 100, 100, 80]),
+        now_ms=now_ms,
+    )
+    assert below["status"] == "success"
+    assert below["ratio"] == pytest.approx(0.8)
+    assert below["score"] == 0
+
+    linear = derive_three_day_quote_volume_ratio(
+        make_five_day_quote_volume_klines(now_ms, [100, 100, 100, 200]),
+        now_ms=now_ms,
+    )
+    assert linear["ratio"] == pytest.approx(2)
+    assert linear["score"] == pytest.approx(9.5)
+
+
+def test_three_day_quote_volume_rejects_incomplete_utc_day_and_gaps():
+    day_ms = 24 * 60 * 60 * 1000
+    now_ms = (NOW // day_ms) * day_ms + 10 * 60 * 60 * 1000
+    candles = make_five_day_quote_volume_klines(now_ms, [100, 100, 100, 300])
+    assert derive_three_day_quote_volume_ratio(candles[:-1], now_ms=now_ms)["status"] == "incomplete"
+    candles[100]["open_time"] += 900000
+    assert derive_three_day_quote_volume_ratio(candles, now_ms=now_ms)["status"] == "invalid_data"
+

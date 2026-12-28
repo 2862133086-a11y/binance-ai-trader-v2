@@ -183,53 +183,86 @@ def derive_price_volume_metrics(klines):
 
 
 
-def derive_three_day_quote_volume_ratio(klines):
-    """Compare the latest closed 1h quote volume with the same UTC hour on 3 prior days.
+def derive_three_day_quote_volume_ratio(klines, now_ms=None):
+    """Score the last fully closed UTC day against the prior three full UTC days.
 
-    Input must contain at least 876 consecutive closed 5m candles. Binance
-    quote_volume is USDT notional (quote asset volume), never base-asset volume.
+    The calculation runs on day 5 (or later): day 4 is the latest completed
+    UTC day; days 1-3 are its three preceding completed UTC days. Each day
+    contains exactly 96 closed 15m candles. The current, incomplete UTC day
+    is ignored.
     """
-    if not isinstance(klines, list) or len(klines) < 876:
-        return {"status": "incomplete", "ratio": None, "missing": ["876_closed_5m_klines"]}
-    candles = klines[-876:]
-    quote_values = []
-    close_times = []
-    for candle in candles:
+    if not isinstance(klines, list):
+        return {"status": "incomplete", "ratio": None, "missing": ["15m_klines"]}
+    if now_ms is None:
+        now_ms = int(time.time() * 1000)
+    if isinstance(now_ms, bool) or not isinstance(now_ms, int) or now_ms <= 0:
+        return {"status": "invalid_data", "ratio": None, "reason": "invalid_now_ms"}
+
+    day_ms = 24 * 60 * 60 * 1000
+    candle_ms = 15 * 60 * 1000
+    current_utc_day = (now_ms // day_ms) * day_ms
+    latest_completed_day = current_utc_day - day_ms
+    required_days = [latest_completed_day - offset * day_ms for offset in (3, 2, 1, 0)]
+    daily_totals = {day: [] for day in required_days}
+
+    for candle in klines:
         if not isinstance(candle, dict):
             return {"status": "invalid_data", "ratio": None}
-        value = candle.get("quote_volume")
+        open_time = candle.get("open_time")
         close_time = candle.get("close_time")
+        value = candle.get("quote_volume")
+        if (
+            isinstance(open_time, bool) or not isinstance(open_time, int)
+            or isinstance(close_time, bool) or not isinstance(close_time, int)
+            or open_time < 0 or close_time < open_time
+        ):
+            return {"status": "invalid_data", "ratio": None, "reason": "invalid_candle_timestamp"}
         if not _finite(value) or value < 0:
             return {"status": "incomplete", "ratio": None, "missing": ["quote_volume"]}
-        if isinstance(close_time, bool) or not isinstance(close_time, int) or close_time <= 0:
-            return {"status": "invalid_data", "ratio": None}
-        quote_values.append(float(value))
-        close_times.append(close_time)
-    expected_step = 5 * 60 * 1000
-    if any(
-        close_times[index] - close_times[index - 1] != expected_step
-        for index in range(1, len(close_times))
-    ):
-        return {"status": "invalid_data", "ratio": None, "reason": "nonconsecutive_5m_candles"}
-    current_window = math.fsum(quote_values[-12:])
-    historical_windows = [
-        math.fsum(quote_values[-300:-288]),
-        math.fsum(quote_values[-588:-576]),
-        math.fsum(quote_values[-876:-864]),
-    ]
-    baseline = math.fsum(historical_windows) / 3.0
+        utc_day = (open_time // day_ms) * day_ms
+        if utc_day in daily_totals:
+            if open_time % candle_ms != 0 or close_time < open_time + candle_ms - 1:
+                return {"status": "invalid_data", "ratio": None, "reason": "invalid_15m_candle_boundary"}
+            daily_totals[utc_day].append((open_time, float(value)))
+
+    totals = []
+    for day in required_days:
+        rows = sorted(daily_totals[day])
+        expected_opens = [day + index * candle_ms for index in range(96)]
+        if len(rows) != 96 or [row[0] for row in rows] != expected_opens:
+            return {
+                "status": "incomplete",
+                "ratio": None,
+                "missing": ["complete_utc_day_15m_klines"],
+                "incomplete_utc_day_ms": day,
+                "observed_candle_count": len(rows),
+            }
+        totals.append(math.fsum(row[1] for row in rows))
+
+    baseline_days = totals[:3]
+    target_day = totals[3]
+    baseline = math.fsum(baseline_days) / 3.0
     if baseline <= 0:
         return {"status": "incomplete", "ratio": None, "missing": ["nonzero_three_day_quote_baseline"]}
-    ratio = current_window / baseline
+    ratio = target_day / baseline
     if not math.isfinite(ratio):
         return {"status": "invalid_data", "ratio": None}
+    score = 0.0 if ratio <= 1.0 else (
+        19.0 if ratio >= 3.0 else 19.0 * (ratio - 1.0) / 2.0
+    )
     return {
         "status": "success",
         "ratio": ratio,
-        "current_window_quote_usdt": current_window,
-        "three_day_same_window_average_usdt": baseline,
-        "window_close_time_ms": close_times[-1],
-        "historical_window_count": 3,
+        "score": round(score, 2),
+        "current_day_quote_usdt": target_day,
+        "three_day_average_quote_usdt": baseline,
+        "prior_three_day_quote_usdt": baseline_days,
+        "comparison_day_utc_ms": latest_completed_day,
+        "data_period_end_ms": latest_completed_day + day_ms - 1,
+        "window_close_time_ms": now_ms,
+        "historical_day_count": 3,
+        "candles_per_day": 96,
+        "candle_interval": "15m",
     }
 
 
@@ -251,7 +284,7 @@ NONCRITICAL_METRIC_SOURCES = {
 }
 SOURCE_ROOTS = {
     "price_volume": "kline_5m",
-    "quote_volume_3d": "kline_5m",
+    "quote_volume_3d": "kline_15m",
     "open_interest": "open_interest",
     "order_book": "order_book",
 }

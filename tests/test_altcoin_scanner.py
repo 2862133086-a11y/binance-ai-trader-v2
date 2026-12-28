@@ -120,44 +120,55 @@ def make_scanner(monkeypatch=None, results=None):
 
 
 
-def test_scan_symbol_fetches_three_day_5m_window_for_quote_volume_and_v2():
+def test_scan_symbol_fetches_full_utc_day_15m_window_for_quote_volume_and_v2(monkeypatch):
     now = int(time.time() * 1000)
-    last_closed_time = (now // 300000) * 300000 - 1
-    rows = []
-    for index in range(876):
-        close = 100 + index * 0.01
-        volume = 100 + index
-        close_time = last_closed_time - (100 - index) * 300000
-        rows.append({
-            "open": close - 0.01,
-            "high": close + 0.02,
-            "low": close - 0.02,
-            "close": close,
-            "volume": volume,
-            "quote_volume": volume * close,
-            "taker_buy_base_volume": volume * 0.6,
-            "open_time": close_time - 299999,
-            "close_time": close_time,
+    # Keep the scorer's UTC-day boundary fixed to the fixture's reference time.
+    monkeypatch.setattr(
+        "backend.strategy.altcoin_anomaly_score_v2.time.time",
+        lambda: now / 1000,
+    )
+    day_ms = 86400000
+    candle_ms = 900000
+    first_day = (now // day_ms) * day_ms - 4 * day_ms
+    calls = []
+    rows_15m = []
+    for index in range(384):
+        open_time = first_day + index * candle_ms
+        rows_15m.append({
+            "open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0,
+            "volume": 100.0, "quote_volume": 1000.0,
+            "taker_buy_base_volume": 60.0,
+            "open_time": open_time, "close_time": open_time + candle_ms - 1,
         })
-
+    last_closed_5m = (now // 300000) * 300000 - 1
+    rows_5m = []
+    for index in range(877):
+        close_time = last_closed_5m - (876 - index) * 300000
+        close = 100.0 + index * 0.01
+        rows_5m.append({
+            "open": close - 0.1, "high": close + 1.0, "low": close - 1.0, "close": close,
+            "volume": 100.0, "quote_volume": 10000.0,
+            "taker_buy_base_volume": 60.0,
+            "open_time": close_time - 299999, "close_time": close_time,
+        })
     provider = BinanceKlineProvider()
-    calls = {}
-
     def fake_fetch(symbol, **kwargs):
-        calls.update(kwargs)
+        calls.append(dict(kwargs))
+        rows = rows_15m if kwargs["interval"] == "15m" else rows_5m
         return {"status": "success", "symbol": symbol, "data": rows}
 
     provider.fetch_and_cache = fake_fetch
     scanner = AltcoinAnomalyScanner(kline_provider=provider)
-
     result = scanner.scan_symbol("DOGEUSDT", interval="5m", limit=100)
 
     assert result["status"] == "success"
-    assert calls["limit"] == 877
+    assert any(call["interval"] == "5m" and call["limit"] == 877 for call in calls)
+    assert any(call["interval"] == "15m" and call["limit"] == 481 for call in calls)
     assert result["research_price_metrics"]["status"] == "success"
-    assert len(rows[-100:]) == 100
-    assert result["three_day_quote_volume"]["status"] == "success"
+    assert result["three_day_quote_volume"]["status"] == "success", result["three_day_quote_volume"]
+    assert result["three_day_quote_volume"]["candle_interval"] == "15m"
     assert result["short_executable"] is False
+
 
 def test_scan_symbol_returns_research_alert_without_trade_permission(monkeypatch):
     scanner = make_scanner(monkeypatch)
@@ -376,7 +387,7 @@ def test_scan_market_filters_and_prioritizes_liquid_altcoins():
     assert result["candidate_count"] == 3
     assert result["scanned"] == 2
     assert result["selected_symbols"] == ["DOGEUSDT", "ADAUSDT"]
-    assert [symbol for symbol, interval in calls if interval != "1h"] == ["DOGEUSDT", "ADAUSDT"]
+    assert [symbol for symbol, interval in calls if interval == "5m"] == ["DOGEUSDT", "ADAUSDT"]
     assert all(
         item["short_executable"] is False
         for item in result["results"]
@@ -671,7 +682,7 @@ def test_scan_market_excludes_equity_and_commodity_underlyings():
     provider = BinanceKlineProvider()
     calls = []
     provider.fetch_and_cache = lambda symbol, **kwargs: (
-        calls.append(symbol) or {
+        calls.append((symbol, kwargs.get("interval"))) or {
             "status": "success", "symbol": symbol, "data": make_pump_klines(),
         }
     )
@@ -713,7 +724,7 @@ def test_scan_market_excludes_equity_and_commodity_underlyings():
 
     assert result["status"] == "success"
     assert result["selected_symbols"] == ["DOGEUSDT"]
-    assert calls == ["DOGEUSDT"]
+    assert [symbol for symbol, interval in calls if interval == "5m"] == ["DOGEUSDT"]
 
 
 def test_scan_market_fails_closed_when_contract_metadata_is_unavailable():
@@ -851,6 +862,19 @@ def test_scan_market_builds_v2_score_when_all_fresh_sources_are_available():
     provider = BinanceKlineProvider()
 
     def candles(symbol, **kwargs):
+        if kwargs.get("interval") == "15m":
+            day_ms = 86400000
+            candle_ms = 900000
+            current_day = (now // day_ms) * day_ms
+            first_day = current_day - 4 * day_ms
+            return {"status": "success", "symbol": symbol, "data": [
+                {"open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0,
+                 "volume": 100.0, "quote_volume": 1000.0,
+                 "taker_buy_base_volume": 60.0,
+                 "open_time": first_day + index * candle_ms,
+                 "close_time": first_day + (index + 1) * candle_ms - 1}
+                for index in range(384)
+            ]}
         rows = []
         for index in range(877):
             close = 100 + index * 0.002 + (index % 5) * 0.001
@@ -931,3 +955,54 @@ def test_scan_market_builds_v2_score_when_all_fresh_sources_are_available():
     assert 0 <= item["anomaly_v2"]["anomaly_score"] <= 100
     assert item["anomaly_v2"]["research_only"] is True
     assert item["anomaly_v2"]["short_executable"] is False
+
+
+def test_three_day_quote_volume_always_uses_481_15m_candles_for_hourly_scan():
+    now = int(time.time() * 1000)
+    day_ms = 86400000
+    candle_ms = 900000
+    current_day = (now // day_ms) * day_ms
+    first_day = current_day - 4 * day_ms
+    calls = []
+    rows_15m = []
+    for index in range(384):
+        open_time = first_day + index * candle_ms
+        rows_15m.append({
+            "open": 100.0,
+            "high": 101.0,
+            "low": 99.0,
+            "close": 100.0,
+            "volume": 100.0,
+            "quote_volume": 1000.0,
+            "taker_buy_base_volume": 50.0,
+            "open_time": open_time,
+            "close_time": open_time + candle_ms - 1,
+        })
+    rows_1h = [
+        {
+            "open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0,
+            "volume": 1000.0, "quote_volume": 100000.0,
+            "taker_buy_base_volume": 500.0,
+            "open_time": now - (100 - index) * 3600000,
+            "close_time": now - (99 - index) * 3600000 - 1,
+        }
+        for index in range(100)
+    ]
+
+    provider = BinanceKlineProvider()
+    def fake_fetch(symbol, **kwargs):
+        calls.append(dict(kwargs))
+        data = rows_15m if kwargs["interval"] == "15m" else rows_1h
+        return {"status": "success", "symbol": symbol, "data": data}
+
+    provider.fetch_and_cache = fake_fetch
+    scanner = AltcoinAnomalyScanner(kline_provider=provider)
+    result = scanner.scan_symbol("DOGEUSDT", interval="1h", limit=100)
+
+    assert result["status"] == "success"
+    assert any(call["interval"] == "15m" and call["limit"] == 481 for call in calls)
+    assert result["three_day_quote_volume"]["status"] == "success"
+    assert result["three_day_quote_volume"]["historical_day_count"] == 3
+    assert result["three_day_quote_volume"]["candle_interval"] == "15m"
+    assert result["three_day_quote_volume"]["current_day_quote_usdt"] == 96000.0
+    assert result["three_day_quote_volume"]["three_day_average_quote_usdt"] == 96000.0

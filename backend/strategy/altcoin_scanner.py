@@ -196,8 +196,34 @@ class AltcoinAnomalyScanner:
         analysis["research_price_metrics"] = derive_price_volume_metrics(
             result["data"]
         )
-        analysis["three_day_quote_volume"] = derive_three_day_quote_volume_ratio(
+        # The 3-day same-UTC-hour metric always uses closed 15m candles,
+        # independently of the scanner's primary interval.
+        # Reuse the primary response only when it is already a complete 15m window.
+        quote_volume_klines = (
             result["data"]
+            if interval == "15m" and len(result["data"]) >= 481
+            else None
+        )
+        if quote_volume_klines is None:
+            try:
+                quote_volume_result = self.kline_provider.fetch_and_cache(
+                    symbol=symbol,
+                    interval="15m",
+                    limit=481,
+                )
+                if (
+                    isinstance(quote_volume_result, dict)
+                    and quote_volume_result.get("status") == "success"
+                    and quote_volume_result.get("symbol") == symbol
+                    and isinstance(quote_volume_result.get("data"), list)
+                ):
+                    quote_volume_klines = quote_volume_result["data"]
+                else:
+                    quote_volume_klines = []
+            except Exception:
+                quote_volume_klines = []
+        analysis["three_day_quote_volume"] = derive_three_day_quote_volume_ratio(
+            quote_volume_klines or []
         )
         # Preserve legacy stage metadata for continuity, but retire its score
         # from ranking and alerts. Only the complete V2.2 market pipeline may
