@@ -1206,10 +1206,23 @@ class PaperTradingService:
 
         order_context = {}
 
-        def register_paper_order(symbol, side, quantity, entry_price):
+        def register_paper_order(symbol, side, quantity, entry_price, decision_context=None):
             order_id = uuid.uuid4().hex
             created_at = time.time()
+            context = decision_context if isinstance(decision_context, dict) else {}
             intent = {
+                "decision_timestamp": context.get("decision_timestamp"),
+                "decision_timestamp_unit": context.get("decision_timestamp_unit"),
+                "arrival_mid_price": context.get("arrival_mid_price"),
+                "market_regime": context.get("market_regime"),
+                "market_regime_version": context.get("market_regime_version"),
+                "orderbook_snapshot_timestamp": context.get("orderbook_snapshot_timestamp"),
+                "orderbook_snapshot_timestamp_unit": context.get("orderbook_snapshot_timestamp_unit"),
+                "orderbook_snapshot_age_ms": context.get("orderbook_snapshot_age_ms"),
+                "spread_bps": context.get("spread_bps"),
+                "bid_depth_usdt": context.get("bid_depth_usdt"),
+                "ask_depth_usdt": context.get("ask_depth_usdt"),
+                "decision_context_version": context.get("decision_context_version", 1),
                 "intent_type": "OPEN",
                 "symbol": symbol,
                 "side": side,
@@ -1524,6 +1537,7 @@ class PaperTradingService:
             )
             replay = self.order_state_store.get_fill_event_replay(
                 self.account_key, order_id, fill_quantity, replay_price, event_id,
+                fill_fee=(replay_price * float(fill_quantity) * trader.fee_rate),
             )
         except ValueError as error:
             return {"status": "rejected", "reason": str(error), "order_id": order_id}
@@ -1960,6 +1974,7 @@ class PaperTradingService:
             )
             replay = self.order_state_store.get_fill_event_replay(
                 self.account_key, order_id, fill_quantity, replay_price, event_id,
+                fill_fee=(replay_price * float(fill_quantity) * trader.fee_rate),
             )
         except ValueError as error:
             return {"status": "rejected", "reason": str(error), "order_id": order_id}

@@ -262,6 +262,7 @@ class PaperTrader:
         paper_order_fill_price=None,
         paper_order_partial_fill_quantity=None,
         paper_order_partial_fill_price=None,
+        paper_order_partial_fill_fee=None,
         paper_order_event_time=None,
         paper_order_cancel=False,
         paper_order_registration=None,
@@ -380,6 +381,7 @@ class PaperTrader:
                         expected_order_version=paper_order_version,
                         fill_quantity=paper_order_partial_fill_quantity,
                         fill_price=paper_order_partial_fill_price,
+                        fill_fee=paper_order_partial_fill_fee,
                         event_id=paper_order_event_id,
                         event_time=paper_order_event_time,
                         lease_owner_id=self.account_lease_owner_id,
@@ -967,8 +969,10 @@ class PaperTrader:
             ):
                 raise ValueError("止盈方向与滑点后的成交价格不匹配")
 
+        fill_fee = execution_price * quantity * self.fee_rate
         replay = self.state_store.get_fill_event_replay(
             self.account_key, order_id, quantity, execution_price, event_id,
+            fill_fee=fill_fee,
         )
         if replay is not None:
             self._restore_replayed_account_snapshot(replay)
@@ -1030,7 +1034,6 @@ class PaperTrader:
         new_notional = previous_notional + execution_price * quantity
         average_entry = new_notional / new_quantity
         average_reference = (previous_reference_notional + reference_price * quantity) / new_quantity
-        fill_fee = execution_price * quantity * self.fee_rate
         new_entry_fee = previous_entry_fee + fill_fee
         fill_slippage = abs(execution_price - reference_price) * quantity
         new_entry_slippage = previous_entry_slippage + fill_slippage
@@ -1122,6 +1125,7 @@ class PaperTrader:
                 paper_order_event_id=event_id,
                 paper_order_partial_fill_quantity=quantity,
                 paper_order_partial_fill_price=execution_price,
+                paper_order_partial_fill_fee=fill_fee,
                 paper_order_event_time=event_time,
             )
         except (ValueError, RuntimeError):
@@ -1377,8 +1381,10 @@ class PaperTrader:
             1 - self.slippage_rate if order.side == "SELL"
             else 1 + self.slippage_rate
         )
+        exit_fee_increment = execution_price * quantity * self.fee_rate
         replay = self.state_store.get_fill_event_replay(
             self.account_key, order_id, quantity, execution_price, event_id,
+            fill_fee=exit_fee_increment,
         )
         if replay is not None:
             self._restore_replayed_account_snapshot(replay)
@@ -1421,7 +1427,6 @@ class PaperTrader:
             if p.side == "long"
             else (p.entry_price - execution_price) * quantity
         )
-        exit_fee_increment = execution_price * quantity * self.fee_rate
         exit_slippage_increment = abs(execution_price - reference_price) * quantity
         ratio = quantity / p.quantity
         entry_fee_allocated = p.entry_fee if math.isclose(
@@ -1559,6 +1564,7 @@ class PaperTrader:
                 paper_order_event_id=event_id,
                 paper_order_partial_fill_quantity=quantity,
                 paper_order_partial_fill_price=execution_price,
+                paper_order_partial_fill_fee=exit_fee_increment,
                 paper_order_event_time=event_time,
             )
         except (ValueError, RuntimeError):
