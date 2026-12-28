@@ -14,6 +14,7 @@ from backend.market_data.binance_futures import (
     get_futures_leverage_context,
     get_futures_global_long_short_ratio,
     get_futures_contract_metadata,
+    get_verified_futures_contract_metadata,
 )
 
 
@@ -877,3 +878,87 @@ def test_get_futures_global_long_short_ratio_rejects_invalid_records():
         ):
             result = get_futures_global_long_short_ratio("DOGEUSDT")
         assert result["status"] == "error"
+
+
+
+def test_get_verified_futures_contract_metadata_marks_official_exchange_info_source(monkeypatch):
+    monkeypatch.setattr(
+        "backend.market_data.binance_futures.get_futures_contract_metadata",
+        lambda symbol: {
+            "status": "success",
+            "timestamp_ms": 1_800_000_000_000,
+            "data": [{
+                "symbol": symbol,
+                "status": "TRADING",
+                "contract_type": "PERPETUAL",
+                "quote_asset": "USDT",
+                "underlying_type": "COIN",
+            }],
+        },
+    )
+
+    result = get_verified_futures_contract_metadata("btcusdt")
+
+    assert result["status"] == "success"
+    assert result["data"] == [{
+        "source": "binance_live_exchange_info_verified",
+        "symbol": "BTCUSDT",
+        "quoteAsset": "USDT",
+        "status": "TRADING",
+        "contractType": "PERPETUAL",
+        "underlyingType": "COIN",
+        "verified_at_ms": 1_800_000_000_000,
+    }]
+
+
+def test_get_verified_futures_contract_metadata_rejects_non_trading_or_non_perpetual(monkeypatch):
+    invalid_records = [
+        {
+            "symbol": "BTCUSDT", "status": "BREAK",
+            "contract_type": "PERPETUAL", "quote_asset": "USDT",
+            "underlying_type": "COIN",
+        },
+        {
+            "symbol": "BTCUSDT", "status": "TRADING",
+            "contract_type": "CURRENT_QUARTER", "quote_asset": "USDT",
+            "underlying_type": "COIN",
+        },
+        {
+            "symbol": "BTCUSDT", "status": "TRADING",
+            "contract_type": "PERPETUAL", "quote_asset": "",
+            "underlying_type": "COIN",
+        },
+    ]
+    for record in invalid_records:
+        monkeypatch.setattr(
+            "backend.market_data.binance_futures.get_futures_contract_metadata",
+            lambda symbol, record=record: {
+                "status": "success",
+                "timestamp_ms": 1_800_000_000_000,
+                "data": [record],
+            },
+        )
+        result = get_verified_futures_contract_metadata("BTCUSDT")
+        assert result["status"] == "error"
+        assert result["data"] == []
+
+
+def test_get_verified_futures_contract_metadata_rejects_ambiguous_or_invalid_timestamp(monkeypatch):
+    base = {
+        "symbol": "BTCUSDT", "status": "TRADING",
+        "contract_type": "PERPETUAL", "quote_asset": "USDT",
+        "underlying_type": "COIN",
+    }
+    invalid_payloads = [
+        {"status": "success", "timestamp_ms": 1_800_000_000_000, "data": [base, base]},
+        {"status": "success", "timestamp_ms": True, "data": [base]},
+        {"status": "success", "timestamp_ms": 0, "data": [base]},
+    ]
+    for payload in invalid_payloads:
+        monkeypatch.setattr(
+            "backend.market_data.binance_futures.get_futures_contract_metadata",
+            lambda symbol, payload=payload: payload,
+        )
+        result = get_verified_futures_contract_metadata("BTCUSDT")
+        assert result["status"] == "error"
+        assert result["data"] == []
