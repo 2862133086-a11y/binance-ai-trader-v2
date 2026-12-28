@@ -88,7 +88,10 @@ def _required_text(value: Any, field: str, *, max_length: int = 128) -> str:
     return value.strip()
 
 
-def _validate_one(row: dict[str, Any]) -> dict[str, Any]:
+def _validate_one(
+    row: dict[str, Any],
+    contract_metadata_by_symbol: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     event_id = _required_text(row.get("event_id"), "event_id")
     order_id = _required_text(row.get("order_id"), "order_id")
     event_order_id = _required_text(row.get("event_order_id"), "event_order_id")
@@ -103,7 +106,7 @@ def _validate_one(row: dict[str, Any]) -> dict[str, Any]:
     intent_schema_version = _integer(
         row.get("intent_schema_version"), "intent_schema_version", positive=True
     )
-    if intent_schema_version != 1:
+    if intent_schema_version not in (1, 2):
         raise _EvidenceError("unsupported_intent_schema_version")
     intent_type = row.get("intent_type")
     if intent_type not in ("OPEN", "CLOSE"):
@@ -245,6 +248,73 @@ def _validate_one(row: dict[str, Any]) -> dict[str, Any]:
     if abs(expected_book_age - book_age_ms) > 2:
         raise _EvidenceError("orderbook_age_mismatch")
 
+    # Schema v2 fixes the order target notional at registration time. The
+    # metadata map is supplied by the trusted caller from a verified Binance
+    # live exchangeInfo capture; the validator never fetches network data.
+    notional_fields = {
+        "target_notional_quote", "notional_quote_asset",
+        "notional_reference_price", "notional_reference_price_kind",
+        "notional_reference_timestamp_ms", "notional_calculation_version",
+    }
+    if intent_schema_version == 2:
+        unknown_notional_fields = {
+            key for key in intent_payload
+            if key.startswith("notional_") and key not in notional_fields
+        }
+        if unknown_notional_fields:
+            raise _EvidenceError("unknown_notional_field")
+        quote_asset = _required_text(
+            intent_payload.get("notional_quote_asset"), "notional_quote_asset",
+            max_length=16,
+        )
+        metadata = (
+            contract_metadata_by_symbol.get(symbol)
+            if isinstance(contract_metadata_by_symbol, dict) else None
+        )
+        if not isinstance(metadata, dict):
+            raise _EvidenceError("verified_contract_metadata_missing")
+        if (
+            metadata.get("source") != "binance_live_exchange_info_verified"
+            or metadata.get("symbol") != symbol
+            or metadata.get("quoteAsset") != quote_asset
+            or metadata.get("status") != "TRADING"
+            or metadata.get("contractType") != "PERPETUAL"
+        ):
+            raise _EvidenceError("verified_contract_metadata_mismatch")
+        target_notional = _number(
+            intent_payload.get("target_notional_quote"),
+            "target_notional_quote", positive=True,
+        )
+        reference_price = _number(
+            intent_payload.get("notional_reference_price"),
+            "notional_reference_price", positive=True,
+        )
+        if intent_payload.get("notional_reference_price_kind") != "arrival_mid":
+            raise _EvidenceError("notional_reference_price_kind_invalid")
+        reference_timestamp_ms = _integer(
+            intent_payload.get("notional_reference_timestamp_ms"),
+            "notional_reference_timestamp_ms", positive=True,
+        )
+        calculation_version = _integer(
+            intent_payload.get("notional_calculation_version"),
+            "notional_calculation_version", positive=True,
+        )
+        if calculation_version != 1:
+            raise _EvidenceError("unsupported_notional_calculation_version")
+        if reference_price != arrival_mid:
+            raise _EvidenceError("notional_reference_price_context_mismatch")
+        if reference_timestamp_ms != decision_ms:
+            raise _EvidenceError("notional_reference_timestamp_context_mismatch")
+        if target_notional != order_quantity * reference_price:
+            raise _EvidenceError("target_notional_calculation_mismatch")
+        notional_tier_status = "verified_v2"
+    else:
+        quote_asset = None
+        target_notional = None
+        reference_price = None
+        reference_timestamp_ms = None
+        notional_tier_status = "unavailable_legacy_schema"
+
     # The source regime version is part of the bounded calibration key.
     return {
         "event_id": event_id,
@@ -264,18 +334,27 @@ def _validate_one(row: dict[str, Any]) -> dict[str, Any]:
         "spread_bps": str(spread_bps),
         "bid_depth_usdt": str(bid_depth),
         "ask_depth_usdt": str(ask_depth),
+        "notional_tier_status": notional_tier_status,
+        "target_notional_quote": str(target_notional) if target_notional is not None else None,
+        "notional_quote_asset": quote_asset,
+        "notional_reference_price": str(reference_price) if reference_price is not None else None,
+        "notional_reference_timestamp_ms": reference_timestamp_ms,
     }
 
 
-def validate_paper_fill_evidence_rows(rows: list[dict[str, Any]]) -> dict[str, Any]:
+def validate_paper_fill_evidence_rows(
+    rows: list[dict[str, Any]], *,
+    contract_metadata_by_symbol: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     """Validate joined evidence rows without modifying or exporting source data.
 
     Required row fields include matching event/order/account identifiers,
     matching event/fill timestamps, matching intent_account_key, intent
     schema/type/payload/hash, order symbol/side/quantity,
     fill fields, context, and evidence_schema_version. The intent join must be
-    account-scoped and its payload hash is re-verified. The fee is
-    interpreted as quote-currency fee (USDT for current supported markets).
+    account-scoped and its payload hash is re-verified. Schema v2 additionally
+    requires caller-supplied verified Binance contract metadata keyed by symbol.
+    The fee is interpreted as quote-currency fee (USDT for current supported markets).
     """
     if not isinstance(rows, list) or len(rows) > MAX_EVIDENCE_ROWS:
         raise ValueError("rows must be a bounded list")
@@ -294,7 +373,7 @@ def validate_paper_fill_evidence_rows(rows: list[dict[str, Any]]) -> dict[str, A
                 if candidate_event_id in seen_event_ids:
                     raise _EvidenceError("duplicate_event_id")
                 seen_event_ids.add(candidate_event_id)
-            sample = _validate_one(row)
+            sample = _validate_one(row, contract_metadata_by_symbol)
             validated.append((index, sample))
         except _EvidenceError as error:
             event_id = row.get("event_id") if isinstance(row, dict) else None

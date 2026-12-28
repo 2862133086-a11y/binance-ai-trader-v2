@@ -94,6 +94,8 @@ def test_valid_evidence_becomes_calibration_sample_without_mutating_source():
     assert sample["timestamp_ms"] == 1_700_000_000_123
     assert sample["latency_ms"] == 23
     assert sample["fee_quote"] == "0.02505"
+    assert sample["notional_tier_status"] == "unavailable_legacy_schema"
+    assert sample["target_notional_quote"] is None
     assert sample["orderbook_snapshot_age_ms"] == 101
     assert report["raw_evidence_modified"] is False
     assert report["parameter_updates_applied"] is False
@@ -115,7 +117,7 @@ def test_valid_evidence_becomes_calibration_sample_without_mutating_source():
     ({"evidence_schema_version": None}, "evidence_schema_version_missing_or_invalid"),
     ({"intent_account_key": "paper-other"}, "intent_account_mismatch"),
     ({"intent_payload_hash": "0" * 64}, "intent_payload_hash_mismatch"),
-    ({"intent_schema_version": 2}, "unsupported_intent_schema_version"),
+    ({"intent_schema_version": 3}, "unsupported_intent_schema_version"),
     ({"side": "SELL"}, "intent_order_side_mismatch"),
 ])
 def test_invalid_row_is_rejected_with_reason(changes, reason):
@@ -293,3 +295,96 @@ def test_empty_evidence_returns_zero_counts():
 def test_invalid_collection_fails_closed(rows):
     with pytest.raises(ValueError):
         validate_paper_fill_evidence_rows(rows)
+
+
+
+def _v2_row(**intent_changes):
+    row = _row()
+    intent = json.loads(row["intent_payload_json"])
+    intent.update({
+        "target_notional_quote": "50.0",
+        "notional_quote_asset": "USDT",
+        "notional_reference_price": "100",
+        "notional_reference_price_kind": "arrival_mid",
+        "notional_reference_timestamp_ms": 1_700_000_000_100,
+        "notional_calculation_version": 1,
+    })
+    intent.update(intent_changes)
+    encoded = json.dumps(
+        intent, ensure_ascii=False, allow_nan=False,
+        sort_keys=True, separators=(",", ":"),
+    )
+    row["intent_schema_version"] = 2
+    row["intent_payload_json"] = encoded
+    row["intent_payload_hash"] = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+    return row
+
+
+def _verified_metadata():
+    return {
+        "BTCUSDT": {
+            "source": "binance_live_exchange_info_verified",
+            "symbol": "BTCUSDT",
+            "quoteAsset": "USDT",
+            "status": "TRADING",
+            "contractType": "PERPETUAL",
+        }
+    }
+
+
+def test_v2_notional_is_verified_from_order_quantity_and_trusted_contract_metadata():
+    report = validate_paper_fill_evidence_rows(
+        [_v2_row()], contract_metadata_by_symbol=_verified_metadata()
+    )
+    assert report["accepted_count"] == 1
+    sample = report["calibration_samples"][0]
+    assert sample["notional_tier_status"] == "verified_v2"
+    assert sample["target_notional_quote"] == "50.0"
+    assert sample["notional_quote_asset"] == "USDT"
+    assert sample["notional_reference_price"] == "100"
+    assert sample["notional_reference_timestamp_ms"] == 1_700_000_000_100
+
+
+def test_v2_without_verified_contract_metadata_fails_closed():
+    report = validate_paper_fill_evidence_rows([_v2_row()])
+    assert report["rejection_reasons"] == {
+        "verified_contract_metadata_missing": 1
+    }
+
+
+@pytest.mark.parametrize(("intent_changes", "reason"), [
+    ({"target_notional_quote": "49.99"}, "target_notional_calculation_mismatch"),
+    ({"notional_reference_price": "99"}, "notional_reference_price_context_mismatch"),
+    ({"notional_reference_price_kind": "fill_price"}, "notional_reference_price_kind_invalid"),
+    ({"notional_reference_timestamp_ms": 1_700_000_000_099}, "notional_reference_timestamp_context_mismatch"),
+    ({"notional_calculation_version": 2}, "unsupported_notional_calculation_version"),
+    ({"notional_extra": "unexpected"}, "unknown_notional_field"),
+])
+def test_v2_invalid_notional_fields_fail_closed(intent_changes, reason):
+    report = validate_paper_fill_evidence_rows(
+        [_v2_row(**intent_changes)],
+        contract_metadata_by_symbol=_verified_metadata(),
+    )
+    assert report["rejection_reasons"] == {reason: 1}
+
+
+def test_v2_quote_asset_must_match_verified_binance_metadata():
+    metadata = _verified_metadata()
+    metadata["BTCUSDT"]["quoteAsset"] = "USDC"
+    report = validate_paper_fill_evidence_rows(
+        [_v2_row()], contract_metadata_by_symbol=metadata
+    )
+    assert report["rejection_reasons"] == {
+        "verified_contract_metadata_mismatch": 1
+    }
+
+
+def test_v2_unsupported_schema_version_fails_closed():
+    row = _v2_row()
+    row["intent_schema_version"] = 3
+    report = validate_paper_fill_evidence_rows(
+        [row], contract_metadata_by_symbol=_verified_metadata()
+    )
+    assert report["rejection_reasons"] == {
+        "unsupported_intent_schema_version": 1
+    }
