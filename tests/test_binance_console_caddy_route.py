@@ -1,4 +1,7 @@
+import os
+import stat
 import unittest
+from types import SimpleNamespace
 
 from deploy import binance_console_caddy_route as route
 
@@ -41,6 +44,25 @@ EXISTING_UNMANAGED = """paperharbor.duckdns.org {
     }
 }
 """
+
+
+
+def patch_root_owned_config(testcase, config):
+    from unittest.mock import patch
+
+    real_lstat = os.lstat
+
+    def fake_lstat(path, *args, **kwargs):
+        if Path(path) == config:
+            return SimpleNamespace(
+                st_mode=stat.S_IFREG | 0o644,
+                st_uid=0,
+                st_gid=0,
+                st_nlink=1,
+            )
+        return real_lstat(path, *args, **kwargs)
+
+    return patch.object(route.os, "lstat", side_effect=fake_lstat)
 
 
 class ConsoleCaddyRouteTests(unittest.TestCase):
@@ -109,7 +131,7 @@ class ConsoleCaddyRouteTests(unittest.TestCase):
             config = Path(temp) / "Caddyfile"
             config.write_text(BASE, encoding="utf-8")
             original = config.read_bytes()
-            with patch.object(route.os, "geteuid", return_value=0), patch.object(
+            with patch.object(route.os, "geteuid", return_value=0), patch_root_owned_config(self, config), patch.object(route.os, "fchown"), patch.object(
                 route, "_run", return_value=subprocess.CompletedProcess(args=[], returncode=1, stdout=b"", stderr=b"invalid")
             ) as run:
                 with self.assertRaises(route.RouteUpdateError):
@@ -141,7 +163,7 @@ class ConsoleCaddyRouteTests(unittest.TestCase):
                     return subprocess.CompletedProcess(args=argv, returncode=0, stdout=b"", stderr=b"")
                 raise AssertionError(argv)
 
-            with patch.object(route.os, "geteuid", return_value=0), patch.object(route, "_run", side_effect=command):
+            with patch.object(route.os, "geteuid", return_value=0), patch_root_owned_config(self, config), patch.object(route.os, "fchown"), patch.object(route, "_run", side_effect=command):
                 with self.assertRaises(route.RouteUpdateError):
                     route.update(config)
             self.assertEqual(config.read_bytes(), original)
@@ -165,7 +187,7 @@ class ConsoleCaddyRouteTests(unittest.TestCase):
                 calls.append(argv)
                 return subprocess.CompletedProcess(args=argv, returncode=0, stdout=b"", stderr=b"")
 
-            with patch.object(route.os, "geteuid", return_value=0), patch.object(route, "_run", side_effect=command), patch.object(route, "_probe") as probe:
+            with patch.object(route.os, "geteuid", return_value=0), patch_root_owned_config(self, config), patch.object(route.os, "fchown"), patch.object(route, "_run", side_effect=command), patch.object(route, "_probe") as probe:
                 result = route.update(config)
             self.assertIn("BINANCE_CONSOLE_CADDY_ROUTE_SUCCESS", result)
             self.assertIn(route.BEGIN, config.read_text(encoding="utf-8"))
