@@ -74,6 +74,7 @@ class ConsoleReceiverTests(unittest.TestCase):
         with (
             patch.object(receiver.os, "geteuid", return_value=1234),
             patch.object(receiver.pwd, "getpwnam", return_value=SimpleNamespace(pw_uid=1234)),
+            patch.object(receiver, "_audit"),
             patch.dict(receiver.os.environ, {"SSH_ORIGINAL_COMMAND": "update-console-caddy-route"}),
             patch.object(receiver.subprocess, "run", return_value=subprocess.CompletedProcess(args=[], returncode=0, stdout=b"BINANCE_CONSOLE_CADDY_ROUTE_SUCCESS\\n")) as run,
             patch.object(receiver.sys, "stdout", output),
@@ -88,6 +89,7 @@ class ConsoleReceiverTests(unittest.TestCase):
         with (
             patch.object(receiver.os, "geteuid", return_value=1234),
             patch.object(receiver.pwd, "getpwnam", return_value=SimpleNamespace(pw_uid=1234)),
+            patch.object(receiver, "_audit"),
             patch.dict(receiver.os.environ, {"SSH_ORIGINAL_COMMAND": "sh -c id"}),
             patch.object(receiver.subprocess, "run") as run,
         ):
