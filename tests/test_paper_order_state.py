@@ -2529,6 +2529,7 @@ def test_funding_ledger_transaction_verifier_keeps_caller_transaction_open(tmp_p
         }
         db.rollback()
 
+
 def test_funding_ledger_head_verification_checks_immutable_event_prefixes(tmp_path):
     store = make_store(tmp_path)
     store.save_account_snapshot(
