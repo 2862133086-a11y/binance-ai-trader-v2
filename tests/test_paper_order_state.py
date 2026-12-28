@@ -2160,6 +2160,13 @@ def test_atomic_funding_settlement_updates_snapshot_event_and_cursor(tmp_path):
     event = store.get_funding_event(event_id)
     assert event["cashflow"] == "-0.200"
     assert event["signed_position_quantity"] == "2"
+    assert result["ledger_version"] == 1
+    assert result["cumulative_funding_cashflow"] == "-0.200"
+    assert store.get_funding_ledger_state("funding-ledger")["ledger_version"] == 1
+    ledger_entries = store.list_funding_ledger_entries("funding-ledger")
+    assert len(ledger_entries) == 1
+    assert ledger_entries[0]["event_id"] == event_id
+    assert ledger_entries[0]["cumulative_cashflow"] == "-0.200"
     assert store.get_funding_cursor("funding-ledger", "BTCUSDT")["last_funding_timestamp_ms"] == 1_800_000_000_000
 
     replay = store.commit_funding_settlement(
@@ -2297,3 +2304,38 @@ def test_funding_settlement_rejects_risk_day_and_loss_streak_mutation(tmp_path):
         "paper:funding-risk-mutation:binance:futures:funding:BTCUSDT:1800000000000"
     ) is None
 
+
+
+def test_funding_ledger_sequence_is_account_scoped_across_symbols(tmp_path):
+    store = make_store(tmp_path)
+    timestamp_ms = 1_800_000_000_000
+    store.save_account_snapshot(
+        "funding-multi-symbol",
+        _funding_account_state(1000, timestamp_ms - 1000),
+        expected_version=0,
+    )
+    first = store.commit_funding_settlement(
+        "funding-multi-symbol",
+        _funding_account_state(999.8, timestamp_ms, -0.2),
+        expected_account_version=1, symbol="BTCUSDT",
+        funding_timestamp_ms=timestamp_ms, funding_rate="0.001",
+        mark_price="100", signed_position_quantity="2",
+        expected_cursor_timestamp_ms=None,
+    )
+    second = store.commit_funding_settlement(
+        "funding-multi-symbol",
+        _funding_account_state(999.6, timestamp_ms, -0.4),
+        expected_account_version=2, symbol="ETHUSDT",
+        funding_timestamp_ms=timestamp_ms, funding_rate="0.001",
+        mark_price="100", signed_position_quantity="2",
+        expected_cursor_timestamp_ms=None,
+    )
+    assert first["ledger_version"] == 1
+    assert second["ledger_version"] == 2
+    assert second["cumulative_funding_cashflow"] == "-0.400"
+    state = store.get_funding_ledger_state("funding-multi-symbol")
+    assert state["ledger_version"] == 2
+    assert state["cumulative_cashflow"] == "-0.400"
+    entries = store.list_funding_ledger_entries("funding-multi-symbol")
+    assert [entry["ledger_version"] for entry in entries] == [1, 2]
+    assert [entry["symbol"] for entry in entries] == ["BTCUSDT", "ETHUSDT"]
