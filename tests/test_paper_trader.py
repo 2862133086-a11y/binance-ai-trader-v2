@@ -1448,6 +1448,65 @@ def test_funding_ledger_anchors_are_attached_to_atomic_open_and_final_close(tmp_
     assert canonical["state"]["history"] == trader.history
 
 
+def test_funding_ledger_anchors_are_attached_to_atomic_full_close(tmp_path):
+    from backend.trading.paper_order_state import PaperOrderStateStore
+
+    store = PaperOrderStateStore(tmp_path / "funding-full-close.sqlite3")
+    trader = PaperTrader(
+        initial_balance=200, fee_rate=0, slippage_rate=0,
+        state_store=store, account_key="funding-full-close",
+    )
+    store.register_order_with_intent(
+        "full-anchor-open", "BTCUSDT", "BUY", 0.1,
+        account_key="funding-full-close",
+        intent={
+            "intent_type": "OPEN", "symbol": "BTCUSDT", "side": "long",
+            "quantity": 0.1, "stop_loss": 95, "take_profit": None,
+            "is_altcoin": False, "short_approved": False,
+        },
+        created_at=time.time(),
+    )
+    opened = store.apply_event(
+        "full-anchor-open", event_id="full-anchor-open-submit",
+        status="SUBMITTED", expected_version=0,
+    )
+    trader.open_position(
+        "BTCUSDT", "long", 0.1, 100, 95,
+        paper_order_id="full-anchor-open",
+        paper_order_version=opened.version,
+        paper_order_event_id="full-anchor-open-fill",
+    )
+    close = store.register_order_with_intent(
+        "full-anchor-close", "BTCUSDT", "SELL", 0.1,
+        account_key="funding-full-close",
+        intent={
+            "intent_type": "CLOSE", "symbol": "BTCUSDT", "side": "long",
+            "quantity": 0.1, "reason": "manual",
+            "position_identity": trader.position.position_id,
+        },
+    )
+    submitted = store.apply_event(
+        close.order_id, event_id="full-anchor-close-submit",
+        status="SUBMITTED", expected_version=close.version,
+    )
+    position = Position(
+        **{**asdict(trader.position), "close_order_id": close.order_id}
+    )
+    trader._persist_state(position=position)
+    trader.position = position
+
+    trade = trader.close_position(
+        110, paper_order_id=close.order_id,
+        paper_order_version=submitted.version,
+        paper_order_event_id="full-anchor-close-fill",
+    )
+    assert trade["funding_ledger_version_at_open"] == 0
+    canonical = store.load_account_snapshot("funding-full-close")
+    assert canonical["state"]["history"][0]["funding_ledger_version_at_close"] == 0
+    assert canonical["state"]["history"][0]["close_fill_event_id"] == "full-anchor-close-fill"
+    assert trader.history == canonical["state"]["history"]
+
+
 def test_paper_trader_atomic_open_failure_does_not_mutate_account_or_order(tmp_path):
     from backend.trading.paper_order_state import PaperOrderStateStore
 
