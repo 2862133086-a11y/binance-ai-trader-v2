@@ -1581,6 +1581,124 @@ def test_partial_close_fill_replay_after_restart_does_not_double_count(tmp_path)
     assert recovered.position.realized_quantity == pytest.approx(0.04)
 
 
+
+def _make_concurrent_partial_close_workers(tmp_path):
+    store = PaperOrderStateStore(tmp_path / "concurrent-partial-close.sqlite3")
+    first = PaperTrader(
+        initial_balance=200, fee_rate=0.001, slippage_rate=0.001,
+        state_store=store, account_key="concurrent-partial-close",
+    )
+    first.open_position("BTCUSDT", "long", 0.1, 100, 99.5)
+    order = store.register_order_with_intent(
+        "concurrent-close", "BTCUSDT", "SELL", 0.1,
+        account_key="concurrent-partial-close",
+        intent={
+            "intent_type": "CLOSE", "symbol": "BTCUSDT", "side": "long",
+            "quantity": 0.1, "reason": "manual",
+            "position_identity": first.position.position_id,
+        },
+    )
+    submitted = store.apply_event(
+        order.order_id, event_id="concurrent-close-submit",
+        status="SUBMITTED", expected_version=order.version,
+    )
+    position = Position(
+        **{**asdict(first.position), "close_order_id": order.order_id}
+    )
+    first._persist_state(position=position)
+    first.position = position
+    second_store = PaperOrderStateStore(store.database_path)
+    second = PaperTrader(
+        initial_balance=200, fee_rate=0.001, slippage_rate=0.001,
+        state_store=second_store, account_key="concurrent-partial-close",
+    )
+    return store, first, second_store, second, order, submitted
+
+
+def _synchronize_close_fill_replay_checks(monkeypatch, first_store, second_store):
+    barrier = Barrier(2)
+    for store in (first_store, second_store):
+        original = store.get_fill_event_replay
+
+        def synchronized(*args, _original=original, **kwargs):
+            result = _original(*args, **kwargs)
+            barrier.wait(timeout=5)
+            return result
+
+        monkeypatch.setattr(store, "get_fill_event_replay", synchronized)
+
+
+def test_concurrent_duplicate_partial_close_fill_reconciles_both_workers(tmp_path, monkeypatch):
+    store, first, second_store, second, order, submitted = (
+        _make_concurrent_partial_close_workers(tmp_path)
+    )
+    _synchronize_close_fill_replay_checks(monkeypatch, store, second_store)
+    event_time = max(time.time(), submitted.updated_at + 0.001)
+
+    def apply(trader):
+        return trader.apply_partial_close_fill(
+            order.order_id, 0.04, 110,
+            expected_order_version=submitted.version,
+            event_id="same-concurrent-close-fill",
+            event_time=event_time,
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(apply, (first, second)))
+
+    assert sorted(result["status"] for result in results) == [
+        "duplicate", "partially_closed"
+    ]
+    persisted = store.load_account_snapshot("concurrent-partial-close")
+    persisted_position = persisted["state"]["position"]
+    assert persisted_position["quantity"] == pytest.approx(0.06)
+    assert persisted_position["realized_quantity"] == pytest.approx(0.04)
+    assert store.get_order(order.order_id).filled_quantity == pytest.approx(0.04)
+    assert first.position.quantity == pytest.approx(0.06)
+    assert second.position.quantity == pytest.approx(0.06)
+    assert first.balance == pytest.approx(second.balance)
+    assert first.balance == pytest.approx(persisted["state"]["balance"])
+    assert first.account_risk_manager.snapshot() == second.account_risk_manager.snapshot()
+
+
+def test_concurrent_distinct_partial_close_fills_fail_closed_on_version_conflict(
+    tmp_path, monkeypatch
+):
+    store, first, second_store, second, order, submitted = (
+        _make_concurrent_partial_close_workers(tmp_path)
+    )
+    _synchronize_close_fill_replay_checks(monkeypatch, store, second_store)
+    event_time = max(time.time(), submitted.updated_at + 0.001)
+
+    def apply(trader, event_id):
+        try:
+            return trader.apply_partial_close_fill(
+                order.order_id, 0.04, 110,
+                expected_order_version=submitted.version,
+                event_id=event_id,
+                event_time=event_time,
+            )
+        except RuntimeError as error:
+            return error
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(
+            lambda pair: apply(*pair),
+            ((first, "concurrent-close-fill-a"),
+             (second, "concurrent-close-fill-b")),
+        ))
+
+    successes = [item for item in results if isinstance(item, dict)]
+    conflicts = [item for item in results if isinstance(item, RuntimeError)]
+    assert len(successes) == 1
+    assert len(conflicts) == 1
+    assert "版本冲突" in str(conflicts[0])
+    persisted = store.load_account_snapshot("concurrent-partial-close")
+    assert persisted["state"]["position"]["quantity"] == pytest.approx(0.06)
+    assert persisted["state"]["position"]["realized_quantity"] == pytest.approx(0.04)
+    assert store.get_order(order.order_id).filled_quantity == pytest.approx(0.04)
+    assert len(persisted["state"]["history"]) == 0
+
 def test_partial_close_database_failure_keeps_position_and_balance_unchanged(tmp_path, monkeypatch):
     store = PaperOrderStateStore(tmp_path / "partial-close-failure.sqlite3")
     trader = PaperTrader(
