@@ -1536,7 +1536,7 @@ def test_partial_close_fill_replay_after_restart_does_not_double_count(tmp_path)
         initial_balance=200, fee_rate=0.001, slippage_rate=0.001,
         state_store=store, account_key="partial-close-replay",
     )
-    trader.open_position("BTCUSDT", "long", 0.1, 100, 90)
+    trader.open_position("BTCUSDT", "long", 0.1, 100, 99.5)
     order = store.register_order_with_intent(
         "close-replay", "BTCUSDT", "SELL", 0.1,
         account_key="partial-close-replay",
