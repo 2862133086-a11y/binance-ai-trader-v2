@@ -1587,23 +1587,23 @@ def test_funding_history_verifier_detects_late_backfilled_prefix_event(
             """INSERT INTO paper_funding_events
                (event_id, account_key, symbol, funding_timestamp_ms, funding_rate,
                 mark_price, signed_position_quantity, cashflow, payload_hash, created_at)
-               VALUES (?, ?, 'BTCUSDT', ?, '0.001', '100', '1', '0.1', ?, ?)""",
+               VALUES (?, ?, 'BTCUSDT', ?, '0.001', '100', '1', '-0.1', ?, ?)""",
             (f"paper:funding-late-backfill:binance:futures:funding:BTCUSDT:{funding_timestamp_ms}", "funding-late-backfill",
              funding_timestamp_ms, _funding_event_payload_hash(
                   "funding-late-backfill", "BTCUSDT", funding_timestamp_ms,
-                  "0.001", "100", "1", "0.1",
+                  "0.001", "100", "1", "-0.1",
               ), fixed_time),
         )
         db.execute(
             """INSERT INTO paper_funding_ledger_entries
                (event_id, account_key, ledger_version, cumulative_cashflow, created_at)
-               VALUES (?, ?, 1, '0.1', ?)""",
+               VALUES (?, ?, 1, '-0.1', ?)""",
             (f"paper:funding-late-backfill:binance:futures:funding:BTCUSDT:{funding_timestamp_ms}", "funding-late-backfill", fixed_time),
         )
         db.execute(
             """INSERT INTO paper_funding_ledger_accounts
                (account_key, ledger_version, cumulative_cashflow, status, updated_at)
-               VALUES (?, 1, '0.1', 'healthy', ?)""",
+               VALUES (?, 1, '-0.1', 'healthy', ?)""",
             ("funding-late-backfill", fixed_time),
         )
         db.execute(
@@ -1617,9 +1617,9 @@ def test_funding_history_verifier_detects_late_backfilled_prefix_event(
             ("funding-late-backfill",),
         ).fetchone()
         payload = json.loads(snapshot["payload_json"])
-        payload["balance"] += 0.1
-        payload["account_risk"]["last_equity"] += 0.1
-        payload["account_risk"]["daily_net_pnl"] += 0.1
+        payload["balance"] -= 0.1
+        payload["account_risk"]["last_equity"] -= 0.1
+        payload["account_risk"]["daily_net_pnl"] -= 0.1
         db.execute(
             "UPDATE paper_account_snapshots SET payload_json=? WHERE account_key=?",
             (json.dumps(payload, sort_keys=True), "funding-late-backfill"),
@@ -1752,23 +1752,23 @@ def test_nonzero_funding_event_without_trade_history_pauses_account(tmp_path):
             """INSERT INTO paper_funding_events
                (event_id, account_key, symbol, funding_timestamp_ms, funding_rate,
                 mark_price, signed_position_quantity, cashflow, payload_hash, created_at)
-               VALUES (?, ?, 'BTCUSDT', ?, '0.001', '100', '1', '0.1', ?, ?)""",
+               VALUES (?, ?, 'BTCUSDT', ?, '0.001', '100', '1', '-0.1', ?, ?)""",
             (f"paper:funding-without-history:binance:futures:funding:BTCUSDT:{funding_timestamp_ms}", "funding-without-history",
              funding_timestamp_ms, _funding_event_payload_hash(
                   "funding-without-history", "BTCUSDT", funding_timestamp_ms,
-                  "0.001", "100", "1", "0.1",
+                  "0.001", "100", "1", "-0.1",
               ), time.time()),
         )
         db.execute(
             """INSERT INTO paper_funding_ledger_entries
                (event_id, account_key, ledger_version, cumulative_cashflow, created_at)
-               VALUES (?, ?, 1, '0.1', ?)""",
+               VALUES (?, ?, 1, '-0.1', ?)""",
             (f"paper:funding-without-history:binance:futures:funding:BTCUSDT:{funding_timestamp_ms}", "funding-without-history", time.time()),
         )
         db.execute(
             """INSERT INTO paper_funding_ledger_accounts
                (account_key, ledger_version, cumulative_cashflow, status, updated_at)
-               VALUES (?, 1, '0.1', 'healthy', ?)""",
+               VALUES (?, 1, '-0.1', 'healthy', ?)""",
             ("funding-without-history", time.time()),
         )
         snapshot = db.execute(
@@ -1776,7 +1776,7 @@ def test_nonzero_funding_event_without_trade_history_pauses_account(tmp_path):
             ("funding-without-history",),
         ).fetchone()
         payload = json.loads(snapshot["payload_json"])
-        payload["balance"] += 0.1
+        payload["balance"] -= 0.1
         db.execute(
             "UPDATE paper_account_snapshots SET payload_json=? WHERE account_key=?",
             (json.dumps(payload, sort_keys=True), "funding-without-history"),
