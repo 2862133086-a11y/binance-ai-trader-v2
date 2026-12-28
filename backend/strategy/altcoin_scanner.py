@@ -209,7 +209,7 @@ class AltcoinAnomalyScanner:
                 quote_volume_result = self.kline_provider.fetch_and_cache(
                     symbol=symbol,
                     interval="15m",
-                    limit=293,
+                    limit=481,
                 )
                 if (
                     isinstance(quote_volume_result, dict)
