@@ -2460,6 +2460,7 @@ class PaperOrderStateStore:
                         or not isinstance(row["fill_quantity"], (int, float))
                         or not math.isfinite(float(row["fill_quantity"]))
                         or row["fill_quantity"] <= 0
+                        or row["fill_quantity"] > row["order_quantity"] + 1e-12
                         or not math.isclose(
                             row["filled_quantity"], row["order_quantity"],
                             rel_tol=1e-9, abs_tol=1e-12,
@@ -2512,7 +2513,13 @@ class PaperOrderStateStore:
                     if len(open_rows) != 1:
                         return pause(f"history_{index}_open_fill_evidence_not_unique")
                     open_intent = validate_fill(open_rows[0], "OPEN")
-                    if open_intent is None:
+                    if (
+                        open_intent is None
+                        or (
+                            trade.get("side") is not None
+                            and open_intent.get("side") != trade.get("side")
+                        )
+                    ):
                         return pause(f"history_{index}_open_fill_evidence_invalid")
                     open_time = open_rows[0]["fill_timestamp"]
                     reason = verify_prefix(
@@ -2532,6 +2539,10 @@ class PaperOrderStateStore:
                     if (
                         close_intent is None
                         or close_intent.get("position_identity") != position_id
+                        or (
+                            trade.get("side") is not None
+                            and close_intent.get("side") != trade.get("side")
+                        )
                     ):
                         return pause(f"history_{index}_close_fill_evidence_invalid")
                     close_time = close_rows[0]["fill_timestamp"]
