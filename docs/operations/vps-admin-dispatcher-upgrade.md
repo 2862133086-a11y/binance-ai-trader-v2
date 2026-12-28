@@ -2,7 +2,7 @@
 
 ## Scope
 
-This one-time operation upgrades only `/usr/local/libexec/vps_admin_dispatcher.py` so the already-merged `path-metadata` operation is available. It does not alter the SSH daemon, authorized keys, Linux accounts, sudoers, Caddy, application services, environment files, databases, or trading configuration.
+This one-time operation upgrades only `/usr/local/libexec/vps_admin_dispatcher.py` so the fixed read-only operations, including `console-release-status`, are available. It does not alter the SSH daemon, authorized keys, Linux accounts, sudoers, Caddy, application services, environment files, databases, or trading configuration.
 
 ## Preconditions
 
@@ -29,4 +29,4 @@ After the one-time VPS administrator approval, transfer the reviewed dispatcher 
 
 ## Post-upgrade verification
 
-Use the existing fixed GitHub Issue #189 command `/vps-paths`. Expected result is metadata for the twenty hard-coded paths only: existence, type, permission mode, UID, and GID. No file contents or secrets are read.
+Use the existing fixed GitHub Issue #189 commands `/vps-paths` and `/vps-console-release-status`. The latter reports only the `current` symlink target, verifies the exact `releases/<40-hex-commit>-<numeric-run-id>` target grammar, and uses `lstat()` for the release directory and the fixed `index.html`, `app.js`, and `styles.css` files. It also reports whether `/var/lib/binance-console/install.lock` exists. It never follows an unvalidated pointer, reads file contents, or exposes secrets. The command is read-only and does not change Caddy routing.
