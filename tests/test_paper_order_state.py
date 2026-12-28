@@ -831,6 +831,81 @@ def test_order_and_open_intent_are_registered_atomically_and_recovered(tmp_path)
     assert restored.list_order_intents("paper-main", intent_type="OPEN") == [record]
 
 
+def test_v2_open_intent_storage_round_trip_and_backup_restore(tmp_path):
+    path = tmp_path / "intent-v2.sqlite3"
+    backup = tmp_path / "intent-v2-backup.sqlite3"
+    restored_path = tmp_path / "intent-v2-restored.sqlite3"
+    store = PaperOrderStateStore(path)
+    intent = {
+        "intent_type": "OPEN", "intent_schema_version": 2,
+        "symbol": "BTCUSDT", "side": "long", "quantity": 0.1,
+        "stop_loss": 90000, "take_profit": None,
+        "is_altcoin": False, "short_approved": False,
+        "target_notional_quote": "9000",
+        "notional_quote_asset": "USDT",
+        "notional_reference_price": "90000",
+        "notional_reference_price_kind": "arrival_mid",
+        "notional_reference_timestamp_ms": 1700000000000,
+        "notional_calculation_version": 1,
+    }
+    store.register_order_with_intent(
+        "intent-v2-roundtrip", "BTCUSDT", "BUY", 0.1,
+        account_key="paper-v2", intent=intent, created_at=10,
+    )
+    record = store.get_order_intent("paper-v2", "intent-v2-roundtrip")
+    assert record["schema_version"] == 2
+    assert record["payload"] == intent
+    assert store.list_order_intents("paper-v2", intent_type="OPEN") == [record]
+
+    store.backup_to(backup)
+    verified = PaperOrderStateStore.verify_backup(backup)
+    assert verified["valid"] is True
+    restored = PaperOrderStateStore.restore_to_new_path(backup, restored_path)
+    restored_record = restored.get_order_intent("paper-v2", "intent-v2-roundtrip")
+    assert restored_record["schema_version"] == 2
+    assert restored_record["payload"] == intent
+
+
+def test_atomic_open_registration_persists_v2_schema_version(tmp_path):
+    store = make_store(tmp_path)
+    intent = {
+        "intent_type": "OPEN", "intent_schema_version": 2,
+        "symbol": "BTCUSDT", "side": "long", "quantity": 0.1,
+        "stop_loss": 90000, "take_profit": None,
+        "is_altcoin": False, "short_approved": False,
+        "target_notional_quote": "9000",
+        "notional_quote_asset": "USDT",
+        "notional_reference_price": "90000",
+        "notional_reference_price_kind": "arrival_mid",
+        "notional_reference_timestamp_ms": 1700000000000,
+        "notional_calculation_version": 1,
+    }
+    store.register_open_order_with_intent(
+        "intent-v2-atomic", "BTCUSDT", "BUY", 0.1,
+        account_key="paper-v2-atomic", intent=intent,
+        expected_account_version=0, created_at=10,
+    )
+    record = store.get_order_intent("paper-v2-atomic", "intent-v2-atomic")
+    assert record["schema_version"] == 2
+    assert record["payload"] == intent
+
+
+@pytest.mark.parametrize("schema_version", [0, 3, True, "2", 2.0])
+def test_order_intent_storage_rejects_unsupported_schema_version(tmp_path, schema_version):
+    store = make_store(tmp_path)
+    intent = {
+        "intent_type": "OPEN", "intent_schema_version": schema_version,
+        "symbol": "BTCUSDT", "side": "long", "quantity": 0.1,
+        "stop_loss": 90000, "take_profit": None,
+        "is_altcoin": False, "short_approved": False,
+    }
+    with pytest.raises(ValueError, match="schema版本"):
+        store.register_order_with_intent(
+            "invalid-schema-order", "BTCUSDT", "BUY", 0.1,
+            account_key="paper-schema", intent=intent,
+        )
+
+
 def test_order_intent_rejects_account_mismatch_and_invalid_risk_fields(tmp_path):
     store = make_store(tmp_path)
     intent = {

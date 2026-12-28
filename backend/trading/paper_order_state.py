@@ -436,6 +436,15 @@ class PaperOrderStateStore:
     ) -> PaperOrder:
         """在同一事务内创建NEW订单及不可变交易intent，避免无参数订单孤儿化。"""
         key, kind = self._validate_order_intent(account_key, intent)
+        schema_version = intent.get("intent_schema_version", 1)
+        if (
+            isinstance(schema_version, bool)
+            or not isinstance(schema_version, int)
+            or schema_version not in {1, 2}
+        ):
+            raise ValueError("订单intent schema版本无效")
+        if schema_version == 2 and kind != "OPEN":
+            raise ValueError("当前仅允许OPEN intent使用schema v2")
         qty = _number(quantity, "quantity")
         if not isinstance(order_id, str) or not order_id.strip():
             raise ValueError("order_id不能为空")
@@ -467,8 +476,8 @@ class PaperOrderStateStore:
                     """INSERT INTO paper_order_intents
                     (order_id, account_key, intent_type, schema_version, payload_json,
                      payload_hash, created_at, updated_at)
-                    VALUES (?, ?, ?, 1, ?, ?, ?, ?)""",
-                    (order_id, key, kind, payload, digest, timestamp, timestamp),
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (order_id, key, kind, schema_version, payload, digest, timestamp, timestamp),
                 )
                 row = db.execute("SELECT * FROM paper_orders WHERE order_id=?", (order_id,)).fetchone()
                 db.commit()
@@ -492,6 +501,13 @@ class PaperOrderStateStore:
         key, kind = self._validate_order_intent(account_key, intent)
         if kind != "OPEN":
             raise ValueError("原子开仓注册只接受OPEN intent")
+        schema_version = intent.get("intent_schema_version", 1)
+        if (
+            isinstance(schema_version, bool)
+            or not isinstance(schema_version, int)
+            or schema_version not in {1, 2}
+        ):
+            raise ValueError("订单intent schema版本无效")
         qty = _number(quantity, "quantity")
         if not isinstance(order_id, str) or not order_id.strip():
             raise ValueError("order_id不能为空")
@@ -569,9 +585,9 @@ class PaperOrderStateStore:
                     """INSERT INTO paper_order_intents
                        (order_id, account_key, intent_type, schema_version,
                         payload_json, payload_hash, created_at, updated_at)
-                       VALUES (?, ?, 'OPEN', 1, ?, ?, ?, ?)""",
+                       VALUES (?, ?, 'OPEN', ?, ?, ?, ?, ?)""",
                     (
-                        order_id.strip(), key, intent_payload, intent_digest,
+                        order_id.strip(), key, schema_version, intent_payload, intent_digest,
                         timestamp, timestamp,
                     ),
                 )
@@ -603,6 +619,13 @@ class PaperOrderStateStore:
         key, kind = self._validate_order_intent(account_key, intent)
         if kind != "CLOSE":
             raise ValueError("原子平仓注册只接受CLOSE intent")
+        close_schema_version = intent.get("intent_schema_version", 1)
+        if (
+            isinstance(close_schema_version, bool)
+            or not isinstance(close_schema_version, int)
+            or close_schema_version != 1
+        ):
+            raise ValueError("CLOSE intent schema v2尚未实现上下文采集")
         qty = _number(quantity, "quantity")
         if not isinstance(order_id, str) or not order_id.strip():
             raise ValueError("order_id不能为空")
@@ -777,11 +800,24 @@ class PaperOrderStateStore:
             for row in intents:
                 if not isinstance(row["account_key"], str) or not row["account_key"].strip():
                     raise ValueError("订单intent账户归属无效")
-                if row["schema_version"] != 1:
+                if (
+                    isinstance(row["schema_version"], bool)
+                    or not isinstance(row["schema_version"], int)
+                    or row["schema_version"] not in {1, 2}
+                ):
                     raise ValueError("订单intent schema版本无效")
                 payload = _load_strict_json(row["payload_json"])
                 if not isinstance(payload, dict):
                     raise ValueError("订单intent必须是JSON对象")
+                payload_schema_version = payload.get("intent_schema_version", 1)
+                if (
+                    isinstance(payload_schema_version, bool)
+                    or not isinstance(payload_schema_version, int)
+                    or payload_schema_version != row["schema_version"]
+                ):
+                    raise ValueError("订单intent schema版本与payload不一致")
+                if row["schema_version"] == 2 and row["intent_type"] != "OPEN":
+                    raise ValueError("当前备份不允许CLOSE intent使用schema v2")
                 canonical = json.dumps(
                     payload, ensure_ascii=False, allow_nan=False,
                     sort_keys=True, separators=(",", ":"),
@@ -1117,7 +1153,19 @@ class PaperOrderStateStore:
         try:
             payload = _load_strict_json(row["payload_json"])
             digest = hashlib.sha256(row["payload_json"].encode("utf-8")).hexdigest()
-            if digest != row["payload_hash"] or row["schema_version"] != 1:
+            if not isinstance(payload, dict):
+                raise ValueError("intent payload格式无效")
+            payload_schema_version = payload.get("intent_schema_version", 1)
+            if (
+                digest != row["payload_hash"]
+                or isinstance(row["schema_version"], bool)
+                or not isinstance(row["schema_version"], int)
+                or row["schema_version"] not in {1, 2}
+                or isinstance(payload_schema_version, bool)
+                or not isinstance(payload_schema_version, int)
+                or payload_schema_version != row["schema_version"]
+                or (row["schema_version"] == 2 and row["intent_type"] != "OPEN")
+            ):
                 raise ValueError("intent checksum或schema版本无效")
             self._validate_order_intent(key, payload)
             if payload.get("intent_type") != row["intent_type"]:
