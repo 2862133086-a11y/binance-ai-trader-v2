@@ -378,6 +378,86 @@ def get_futures_contract_metadata(symbol=None):
         message = f"未知错误：{error}"
     return {"status": "error", "message": message, "data": []}
 
+
+def get_verified_futures_contract_metadata(symbol):
+    """Return validator-ready metadata from the official public exchangeInfo endpoint.
+
+    The source marker is assigned here, next to the only network adapter that
+    reads Binance exchangeInfo. Callers must not synthesize this marker from a
+    symbol name or user-supplied metadata.
+    """
+    if (
+        not isinstance(symbol, str)
+        or not symbol.strip()
+        or not symbol.strip().isalnum()
+        or len(symbol.strip()) > 30
+    ):
+        return {"status": "error", "message": "交易对名称无效", "data": []}
+
+    normalized_symbol = symbol.strip().upper()
+    result = get_futures_contract_metadata(normalized_symbol)
+    if not isinstance(result, dict) or result.get("status") != "success":
+        return {
+            "status": "error",
+            "symbol": normalized_symbol,
+            "message": (
+                result.get("message", "官方合约元数据获取失败")
+                if isinstance(result, dict) else "官方合约元数据返回格式无效"
+            ),
+            "data": [],
+        }
+
+    records = result.get("data")
+    timestamp_ms = result.get("timestamp_ms")
+    if (
+        not isinstance(records, list)
+        or len(records) != 1
+        or not isinstance(timestamp_ms, int)
+        or isinstance(timestamp_ms, bool)
+        or timestamp_ms <= 0
+    ):
+        return {
+            "status": "error",
+            "symbol": normalized_symbol,
+            "message": "官方合约元数据数量或时间戳无效",
+            "data": [],
+        }
+
+    record = records[0]
+    if (
+        not isinstance(record, dict)
+        or record.get("symbol") != normalized_symbol
+        or record.get("status") != "TRADING"
+        or record.get("contract_type") != "PERPETUAL"
+        or not isinstance(record.get("quote_asset"), str)
+        or not record.get("quote_asset")
+        or not isinstance(record.get("underlying_type"), str)
+        or not record.get("underlying_type")
+    ):
+        return {
+            "status": "error",
+            "symbol": normalized_symbol,
+            "message": "目标合约不是字段完整的TRADING PERPETUAL",
+            "data": [],
+        }
+
+    metadata = {
+        "source": "binance_live_exchange_info_verified",
+        "symbol": normalized_symbol,
+        "quoteAsset": record["quote_asset"],
+        "status": record["status"],
+        "contractType": record["contract_type"],
+        "underlyingType": record["underlying_type"],
+        "verified_at_ms": timestamp_ms,
+    }
+    return {
+        "status": "success",
+        "symbol": normalized_symbol,
+        "timestamp_ms": timestamp_ms,
+        "data": [metadata],
+    }
+
+
 def get_futures_open_interest_history(symbol="BTCUSDT", period="5m", limit=12):
     """获取USDT永续合约历史未平仓量统计。"""
     if (
