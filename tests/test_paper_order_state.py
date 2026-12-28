@@ -890,7 +890,7 @@ def test_atomic_open_registration_persists_v2_schema_version(tmp_path):
     assert record["payload"] == intent
 
 
-@pytest.mark.parametrize("schema_version", [0, 3, True, "2"])
+@pytest.mark.parametrize("schema_version", [0, 3, True, "2", 2.0])
 def test_order_intent_storage_rejects_unsupported_schema_version(tmp_path, schema_version):
     store = make_store(tmp_path)
     intent = {
