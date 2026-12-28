@@ -157,6 +157,35 @@ def test_derive_price_volume_metrics_from_closed_klines():
     assert result["timestamp_ms"] == candles[-1]["close_time"]
 
 
+def test_one_hour_direction_uses_ma20_slope_not_latest_price_change():
+    rising = []
+    for index in range(100):
+        close = 100 + index * 0.1
+        rising.append({
+            "close": close,
+            "volume": 100,
+            "taker_buy_base_volume": 50,
+            "close_time": 1760000000000 - (99 - index) * 300000,
+        })
+    rising_result = derive_price_volume_metrics(rising)
+    assert rising_result["direction"] == "up"
+    assert rising_result["direction_method"] == "ma20_slope_over_1h_using_closed_5m_bars"
+
+    falling = []
+    for index in range(100):
+        close = 120 - index * 0.1
+        falling.append({
+            "close": close,
+            "volume": 100,
+            "taker_buy_base_volume": 50,
+            "close_time": 1760000000000 - (99 - index) * 300000,
+        })
+    # A final one-bar bounce must not override the still-falling MA20 slope.
+    falling[-1]["close"] = falling[-2]["close"] + 0.01
+    falling_result = derive_price_volume_metrics(falling)
+    assert falling_result["direction"] == "down"
+
+
 def test_derive_price_volume_metrics_requires_taker_buy_volume():
     candles = []
     for index in range(100):
