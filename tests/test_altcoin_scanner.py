@@ -424,7 +424,8 @@ def test_scan_market_reports_partial_when_leverage_context_is_unavailable():
 
     assert result["status"] == "partial"
     assert result["leverage_context_error_count"] == 1
-    assert result["results"][0]["alert"] is True
+    assert result["results"][0]["alert"] is False
+    assert result["results"][0]["anomaly_v2"]["status"] == "incomplete"
     assert result["results"][0]["leverage_context"]["status"] == "error"
 
 
