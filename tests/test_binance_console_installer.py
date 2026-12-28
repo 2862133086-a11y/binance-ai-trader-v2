@@ -206,10 +206,7 @@ class ConsoleInstallerTests(unittest.TestCase):
                 package(dist, root / "bundle.tar", "c" * 40, 1, signing_key)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-    def test_research_console_release_contains_only_research_console_files(self):
+    def test_research_console_release_contains_only_allowlisted_static_files(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             source = root / "research-console"
@@ -217,8 +214,8 @@ if __name__ == "__main__":
             (source / "index.html").write_text("<html>research</html>", encoding="utf-8")
             (source / "app.js").write_text("console.log('research')", encoding="utf-8")
             (source / "styles.css").write_text("body{}", encoding="utf-8")
-            (source / "README.md").write_text("isolated research page", encoding="utf-8")
-            (source / "frontend-dist-marker.txt").write_text("must not be sourced from frontend/dist", encoding="utf-8")
+            (source / "README.md").write_text("documentation is not shipped", encoding="utf-8")
+            (source / "app.test.js").write_text("tests are not shipped", encoding="utf-8")
             key = root / "release.pem"
             subprocess.run(
                 ["openssl", "genpkey", "-algorithm", "ED25519", "-out", str(key)],
@@ -234,16 +231,10 @@ if __name__ == "__main__":
             self.assertEqual(manifest["file_count"], 3)
             with tarfile.open(fileobj=io.BytesIO(artifact), mode="r:gz") as archive:
                 names = sorted(member.name for member in archive.getmembers() if member.isfile())
-            self.assertEqual(
-                names,
-                ["app.js", "index.html", "styles.css"],
-            )
-            self.assertNotIn("README.md", names)
-            self.assertNotIn("app.test.js", names)
-            self.assertNotIn("frontend/dist/index.html", names)
+            self.assertEqual(names, ["app.js", "index.html", "styles.css"])
             self.assertEqual(len(signature), 64)
 
-    def test_package_rejects_source_maps_and_secret_like_files(self):
+    def test_research_console_packager_rejects_source_maps_and_secret_like_files(self):
         for filename in ("app.js.map", ".env.production", "release.pem", "signing.key"):
             with self.subTest(filename=filename), tempfile.TemporaryDirectory() as temp:
                 root = Path(temp)
@@ -251,7 +242,7 @@ if __name__ == "__main__":
                 source.mkdir()
                 (source / "index.html").write_text("ok", encoding="utf-8")
                 (source / filename).write_text("forbidden", encoding="utf-8")
-                key = root / "release.pem"
+                key = root / "signing.pem"
                 subprocess.run(
                     ["openssl", "genpkey", "-algorithm", "ED25519", "-out", str(key)],
                     check=True,
@@ -261,6 +252,25 @@ if __name__ == "__main__":
                 key.chmod(0o600)
                 with self.assertRaises(ValueError):
                     package_research_console(source, root / "bundle.tar", "e" * 40, 1, key)
+
+    def test_research_console_packager_rejects_symlink_anywhere_in_source(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "research-console"
+            source.mkdir()
+            for name in ("index.html", "app.js", "styles.css"):
+                (source / name).write_text("ok", encoding="utf-8")
+            (source / "unexpected-link").symlink_to(root / "outside")
+            key = root / "signing.pem"
+            subprocess.run(
+                ["openssl", "genpkey", "-algorithm", "ED25519", "-out", str(key)],
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            key.chmod(0o600)
+            with self.assertRaises(ValueError):
+                package_research_console(source, root / "bundle.tar", "f" * 40, 2, key)
 
 
 if __name__ == "__main__":
