@@ -2515,7 +2515,7 @@ def test_atomic_funding_settlement_updates_snapshot_event_and_cursor(tmp_path):
 
 def test_funding_settlement_pauses_ledger_when_fill_shares_unix_second(tmp_path):
     store = make_store(tmp_path)
-    funding_timestamp_ms = 1_800_000_000_000
+    funding_timestamp_ms = int(time.time()) * 1000 - 1000
     fill_timestamp = funding_timestamp_ms / 1000
     store.save_account_snapshot(
         "funding-same-second",
