@@ -24,7 +24,7 @@ EXPECTED_RECEIVER_GIT_BLOB="fe882cf49d1e10ea7d03cadff19d70dc685595b3"
 EXPECTED_SUDOERS='altcoin-deploy ALL=(root) NOPASSWD: /usr/local/sbin/binance-altcoin-research-install ""'
 
 git_blob_sha() {
-  python3 -c 'import hashlib,sys; d=sys.stdin.buffer.read(); print(hashlib.sha1(b"blob "+str(len(d)).encode()+b"\\0"+d).hexdigest())' < "$1"
+  python3 -c 'import hashlib,sys; d=sys.stdin.buffer.read(); print(hashlib.sha1(b"blob "+str(len(d)).encode()+b"\0"+d).hexdigest())' < "$1"
 }
 
 safe_root_file() {
