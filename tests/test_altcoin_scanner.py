@@ -802,6 +802,7 @@ def test_scan_market_builds_v2_score_when_all_fresh_sources_are_available():
                 "close": close,
                 "volume": volume,
                 "taker_buy_base_volume": volume * 0.6,
+                "open_time": now - (99 - index) * 300000 - 299999,
                 "close_time": now - (99 - index) * 300000,
             })
         return {"status": "success", "symbol": symbol, "data": rows}
