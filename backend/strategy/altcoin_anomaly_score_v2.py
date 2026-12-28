@@ -59,8 +59,9 @@ def _clamp_ratio(value, threshold):
 def derive_price_volume_metrics(klines):
     """Derive 1h price move, realized-vol ratio, volume ratio, MA distance and taker ratio.
 
-    Requires 100 closed candles with Binance taker-buy base volume. All
-    calculations use closed-candle records from the normalized Kline provider.
+    Requires 100 closed candles. Taker-buy base volume is optional; missing
+    flow is handled as a non-critical data-quality issue. All calculations use
+    closed-candle records from the normalized Kline provider.
     """
     if not isinstance(klines, list) or len(klines) < 100:
         return {
