@@ -335,6 +335,62 @@ class AccountRiskManager:
             "reason": self.halt_reason or "账户权益盯市更新",
         }
 
+    def record_cashflow(self, cashflow, funding_timestamp_ms, *, has_open_position):
+        """将已结算现金流计入账户权益，不将其伪装成一笔交易盈亏。"""
+        if not _valid_number(cashflow):
+            raise ValueError("现金流必须是有限数字")
+        if not isinstance(has_open_position, bool):
+            raise ValueError("持仓状态必须是布尔值")
+        if (
+            isinstance(funding_timestamp_ms, bool)
+            or not isinstance(funding_timestamp_ms, int)
+            or funding_timestamp_ms <= 0
+        ):
+            raise ValueError("资金费结算时间必须是正整数毫秒")
+        if (
+            not self.equity_tracking_enabled
+            or self.last_equity is None
+            or self.last_equity_timestamp_ms is None
+            or self.current_day is None
+        ):
+            raise RuntimeError("账户权益基准缺失，资金费现金流要求对账")
+        if funding_timestamp_ms < self.last_equity_timestamp_ms:
+            raise RuntimeError("资金费早于最近权益快照，历史归属不确定，要求对账")
+
+        try:
+            funding_time = datetime.fromtimestamp(
+                funding_timestamp_ms / 1000, tz=timezone.utc
+            )
+        except (OverflowError, OSError, ValueError):
+            raise ValueError("资金费结算时间无效") from None
+        if funding_time.date() != self.current_day:
+            raise RuntimeError("资金费跨越当前风险日，必须先完成历史风险归属对账")
+
+        amount = float(cashflow)
+        try:
+            updated_equity = math.fsum((self.last_equity, amount))
+        except (OverflowError, ValueError):
+            raise ValueError("资金费现金流导致账户权益计算异常") from None
+        if not math.isfinite(updated_equity):
+            raise ValueError("资金费现金流导致账户权益无效")
+
+        previous = self.snapshot()
+        try:
+            result = self.record_equity(
+                updated_equity,
+                now=funding_time,
+                has_open_position=has_open_position,
+            )
+        except Exception:
+            self.restore(previous)
+            raise
+
+        return {
+            **result,
+            "cashflow": amount,
+            "consecutive_losses": self.consecutive_losses,
+        }
+
     def can_open(self, account_balance, now=None, *, has_open_position=False):
         """检查账户是否允许开设新仓位。"""
 
