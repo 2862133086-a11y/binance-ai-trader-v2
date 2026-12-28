@@ -223,6 +223,38 @@ def test_public_snapshot_places_missing_scores_after_scored_results():
     ]
 
 
+def test_public_snapshot_includes_aggregate_v2_diagnostics_before_top20_cap():
+    record = sample_record()
+    record["result"]["results"] = []
+    for index in range(25):
+        record["result"]["results"].append({
+            "symbol": f"COIN{index:02d}USDT",
+            "status": "success",
+            "anomaly_score": 90 - index,
+            "market_context": {"underlying_type": "COIN"},
+            "anomaly_v2": {
+                "status": "success" if index < 24 else "error",
+                "anomaly_score": 90 - index if index < 24 else None,
+                "overall_grade": "A" if index < 10 else "B",
+                "data_quality_grade": "A" if index < 20 else "C",
+                "ranking_eligible": index < 18,
+                "missing_metrics": [] if index < 24 else ["three_day_quote_volume_ratio"],
+                "factor_metrics": {"three_day_quote_volume_ratio": 2.0} if index < 24 else {},
+            },
+        })
+    snapshot = build_public_snapshot(record)
+    diagnostics = snapshot["diagnostics"]
+    assert len(snapshot["results"]) == 20
+    assert diagnostics["source_result_count"] == 25
+    assert diagnostics["v2_result_count"] == 25
+    assert diagnostics["scored_count"] == 24
+    assert diagnostics["ranking_eligible_count"] == 18
+    assert diagnostics["status_counts"] == {"success": 24, "error": 1, "other": 0}
+    assert diagnostics["three_day_quote_volume_status_counts"] == {
+        "success": 24, "incomplete": 1, "missing": 0,
+    }
+
+
 def test_public_snapshot_exposes_only_allowlisted_v2_score_and_liquidity():
     record = sample_record()
     record["result"]["results"][0].update({
