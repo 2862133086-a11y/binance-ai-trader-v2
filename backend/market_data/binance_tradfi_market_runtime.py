@@ -57,13 +57,19 @@ def _get(path: str, params: dict, *, opener=urlopen):
 
 def collect_symbol_snapshot(
     symbol: str, *, opener=urlopen, clock_ms=None, max_market_age_ms: int = 15_000,
+    max_trade_age_ms: int = 60_000, max_funding_age_ms: int = 86_400_000,
     depth_limit: int = 20, trade_limit: int = 20, kline_interval: str = "1m",
 ) -> dict:
     """Collect validated REST market data for one symbol; no order side effects."""
     if not isinstance(symbol, str) or not symbol or symbol != symbol.strip().upper():
         raise ValueError("symbol must be a nonempty uppercase contract symbol")
-    if isinstance(max_market_age_ms, bool) or not isinstance(max_market_age_ms, int) or max_market_age_ms <= 0:
-        raise ValueError("max_market_age_ms must be a positive integer")
+    for field, value in (
+        ("max_market_age_ms", max_market_age_ms),
+        ("max_trade_age_ms", max_trade_age_ms),
+        ("max_funding_age_ms", max_funding_age_ms),
+    ):
+        if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+            raise ValueError(f"{field} must be a positive integer")
     now = int(time.time() * 1000) if clock_ms is None else clock_ms()
     if isinstance(now, bool) or not isinstance(now, int) or now <= 0:
         raise ValueError("clock_ms must return a positive integer")
@@ -128,6 +134,8 @@ def collect_symbol_snapshot(
     if funding_row.get("symbol") != symbol:
         raise TradFiMarketDataError("fundingRate symbol mismatch")
     funding_time = _integer(funding_row.get("fundingTime"), "fundingRate.fundingTime")
+    if funding_time > now or now - funding_time > max_funding_age_ms:
+        raise TradFiMarketDataError("funding history is stale or from the future")
     funding_rate = _decimal(funding_row.get("fundingRate"), "fundingRate.fundingRate", positive=False)
     last_trade = trades[-1]
     # Binance aggTrades rows omit the symbol because it is implicit in the request URL.
@@ -135,7 +143,9 @@ def collect_symbol_snapshot(
         raise TradFiMarketDataError("malformed aggTrades row")
     _decimal(last_trade.get("p"), "aggTrades.price")
     _decimal(last_trade.get("q"), "aggTrades.quantity")
-    _integer(last_trade.get("T"), "aggTrades.time")
+    last_trade_time = _integer(last_trade.get("T"), "aggTrades.time")
+    if last_trade_time > now or now - last_trade_time > max_trade_age_ms:
+        raise TradFiMarketDataError("aggregate trade data is stale or from the future")
     if any(not isinstance(row, list) or len(row) < 6 for row in klines):
         raise TradFiMarketDataError("malformed kline row")
 
@@ -159,7 +169,9 @@ def collect_symbol_snapshot(
         "depth_last_update_id": depth_id,
         "depth_bid_levels": len(depth["bids"]),
         "depth_ask_levels": len(depth["asks"]),
-        "last_aggregate_trade_time_ms": int(last_trade["T"]),
+        "last_aggregate_trade_time_ms": last_trade_time,
+        "aggregate_trade_age_ms": now - last_trade_time,
+        "funding_history_age_ms": now - funding_time,
         "funding_history_latest_time_ms": funding_time,
         "funding_history_latest_rate": format(funding_rate, "f"),
         "kline_interval": kline_interval,

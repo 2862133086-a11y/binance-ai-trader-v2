@@ -183,3 +183,56 @@ def test_http_451_is_reported_as_regional_access_unavailable_without_fallback():
         raise HTTPError(url, 451, "Unavailable For Legal Reasons", {}, None)
     with pytest.raises(TradFiMarketDataError, match="HTTP 451"):
         collect_symbol_snapshot("NVDAUSDT", opener=opener, clock_ms=lambda: NOW)
+
+
+
+def test_rejects_stale_aggregate_trade_even_when_mark_price_is_fresh():
+    def mutate(path, payload):
+        if path.endswith("/aggTrades"):
+            payload[-1]["T"] = NOW - 120_000
+        return payload
+    with pytest.raises(TradFiMarketDataError, match="aggregate trade data is stale"):
+        collect_symbol_snapshot(
+            "NVDAUSDT", opener=_opener_factory(mutate=mutate), clock_ms=lambda: NOW,
+        )
+
+
+def test_rejects_future_aggregate_trade_timestamp():
+    def mutate(path, payload):
+        if path.endswith("/aggTrades"):
+            payload[-1]["T"] = NOW + 1
+        return payload
+    with pytest.raises(TradFiMarketDataError, match="aggregate trade data is stale"):
+        collect_symbol_snapshot(
+            "NVDAUSDT", opener=_opener_factory(mutate=mutate), clock_ms=lambda: NOW,
+        )
+
+
+def test_rejects_stale_funding_history_even_when_market_data_is_fresh():
+    def mutate(path, payload):
+        if path.endswith("/fundingRate"):
+            payload[-1]["fundingTime"] = NOW - 90_000_000
+        return payload
+    with pytest.raises(TradFiMarketDataError, match="funding history is stale"):
+        collect_symbol_snapshot(
+            "NVDAUSDT", opener=_opener_factory(mutate=mutate), clock_ms=lambda: NOW,
+        )
+
+
+def test_rejects_future_funding_history_timestamp():
+    def mutate(path, payload):
+        if path.endswith("/fundingRate"):
+            payload[-1]["fundingTime"] = NOW + 1
+        return payload
+    with pytest.raises(TradFiMarketDataError, match="funding history is stale"):
+        collect_symbol_snapshot(
+            "NVDAUSDT", opener=_opener_factory(mutate=mutate), clock_ms=lambda: NOW,
+        )
+
+
+def test_reports_trade_and_funding_data_ages():
+    result = collect_symbol_snapshot(
+        "NVDAUSDT", opener=_opener_factory(), clock_ms=lambda: NOW,
+    )
+    assert result["aggregate_trade_age_ms"] == 0
+    assert result["funding_history_age_ms"] == 1000
