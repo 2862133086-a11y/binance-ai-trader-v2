@@ -698,6 +698,75 @@ def test_atomic_account_partial_fill_is_idempotent_and_rejects_conflicting_reuse
         )
 
 
+def test_paper_fill_evidence_is_atomic_immutable_and_idempotent(tmp_path):
+    store = make_store(tmp_path)
+    store.save_account_snapshot("evidence-account", {"balance": 200}, expected_version=0)
+    intent = {
+        "intent_type": "OPEN", "symbol": "BTCUSDT", "side": "long",
+        "quantity": 1, "stop_loss": 90, "take_profit": None,
+        "is_altcoin": False, "short_approved": False,
+        "decision_timestamp": 2.5, "arrival_mid_price": 100.0,
+        "market_regime": "high_volatility", "market_regime_version": "v1",
+        "orderbook_snapshot_timestamp": 2500,
+        "orderbook_snapshot_age_ms": 0, "spread_bps": 2.0,
+        "bid_depth_usdt": 10000.0, "ask_depth_usdt": 12000.0,
+        "decision_context_version": 1,
+    }
+    store.register_order_with_intent(
+        "evidence-order", "BTCUSDT", "BUY", 1,
+        account_key="evidence-account", intent=intent, created_at=2,
+    )
+    store.apply_event(
+        "evidence-order", event_id="evidence-submit", status="SUBMITTED",
+        event_time=3,
+    )
+    kwargs = {
+        "account_key": "evidence-account",
+        "account_state": {"balance": 199.9},
+        "expected_account_version": 1,
+        "order_id": "evidence-order",
+        "expected_order_version": 1,
+        "fill_quantity": 0.5,
+        "fill_price": 100.1,
+        "fill_fee": 0.05005,
+        "event_id": "evidence-fill-1",
+        "event_time": 4,
+    }
+    first = store.commit_account_partial_fill(**kwargs)
+    assert first["idempotent_replay"] is False
+    with store._connect() as db:
+        row = db.execute(
+            "SELECT * FROM paper_fill_evidence WHERE event_id=?",
+            ("evidence-fill-1",),
+        ).fetchone()
+        assert row["fill_quantity"] == pytest.approx(0.5)
+        assert row["fill_price"] == pytest.approx(100.1)
+        assert row["fee"] == pytest.approx(0.05005)
+        context = json.loads(row["decision_context_json"])
+        assert context["arrival_mid_price"] == pytest.approx(100.0)
+        assert context["market_regime"] == "high_volatility"
+        assert context["spread_bps"] == pytest.approx(2.0)
+        with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+            db.execute(
+                "UPDATE paper_fill_evidence SET fill_price=101 WHERE event_id=?",
+                ("evidence-fill-1",),
+            )
+        with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+            db.execute(
+                "DELETE FROM paper_fill_evidence WHERE event_id=?",
+                ("evidence-fill-1",),
+            )
+    replay = store.commit_account_partial_fill(**kwargs)
+    assert replay["idempotent_replay"] is True
+    with store._connect() as db:
+        assert db.execute(
+            "SELECT COUNT(*) FROM paper_fill_evidence WHERE event_id=?",
+            ("evidence-fill-1",),
+        ).fetchone()[0] == 1
+    with pytest.raises(ValueError, match="不同账户增量成交内容"):
+        store.commit_account_partial_fill(**{**kwargs, "fill_fee": 0.06})
+
+
 def test_atomic_account_partial_fill_rolls_back_snapshot_on_order_cas_conflict(tmp_path):
     store = make_store(tmp_path)
     store.save_account_snapshot("partial-rollback", {"balance": 200}, expected_version=0)
