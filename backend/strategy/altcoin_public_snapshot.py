@@ -39,6 +39,42 @@ def _safe_timestamp(value):
     return parsed.astimezone(timezone.utc).isoformat()
 
 
+def _safe_liquidity_impact(raw):
+    """Publish only bounded numeric impact summaries; keep grade unrated."""
+    if not isinstance(raw, dict) or raw.get("status") != "success":
+        return {"status": "unavailable", "quality": "unrated", "impact_by_notional": []}
+    rows = raw.get("impact_by_notional")
+    if not isinstance(rows, list):
+        rows = []
+    safe_rows = []
+    for row in rows[:8]:
+        if not isinstance(row, dict):
+            continue
+        amount = _finite_number(row.get("notional_usdt"))
+        if amount is None or amount <= 0 or amount > 1_000_000:
+            continue
+        safe_sides = {}
+        for side in ("buy", "sell"):
+            value = row.get(side)
+            if not isinstance(value, dict):
+                value = {}
+            safe_sides[side] = {
+                "complete": value.get("complete") is True,
+                "slippage_bps": _finite_number(value.get("slippage_bps")),
+                "filled_quote_usdt": _finite_number(value.get("filled_quote_usdt")),
+                "unfilled_quote_usdt": _finite_number(value.get("unfilled_quote_usdt")),
+            }
+        safe_rows.append({"notional_usdt": amount, **safe_sides})
+    return {
+        "status": "success",
+        "quality": "unrated",
+        "snapshot_age_ms": min(max(raw.get("snapshot_age_ms", 0), 0), 300000)
+        if isinstance(raw.get("snapshot_age_ms"), int)
+        and not isinstance(raw.get("snapshot_age_ms"), bool) else None,
+        "impact_by_notional": safe_rows,
+    }
+
+
 def build_public_snapshot(record):
     """Return a strict field allowlist; never copy arbitrary source fields."""
     if not isinstance(record, dict):
@@ -156,6 +192,7 @@ def build_public_snapshot(record):
                     order_book_metrics.get("spread_change_percent")
                 ),
                 "book_imbalance": _finite_number(order_book_metrics.get("book_imbalance")),
+                "impact": _safe_liquidity_impact(item.get("liquidity_impact")),
             },
             "alert": item.get("status") == "success" and item.get("alert") is True,
             "early_move_detected": item.get("early_move_detected") is True,

@@ -18,6 +18,7 @@ from backend.market_data.binance_futures import (
 )
 from backend.market_data.kline_provider import BinanceKlineProvider
 from backend.strategy.altcoin_anomaly import analyze_altcoin_anomaly
+from backend.strategy.altcoin_liquidity_impact import evaluate_order_book_impact
 from backend.strategy.altcoin_anomaly_score_v2 import (
     derive_price_volume_metrics,
     score_altcoin_anomaly_v2,
@@ -522,6 +523,10 @@ class AltcoinAnomalyScanner:
                         )
                     item["order_book_context"] = (
                         self.order_book_history_store.record(order_book)
+                    )
+                    item["liquidity_impact"] = evaluate_order_book_impact(
+                        order_book,
+                        notionals=(100, 500, 1000, 5000),
                     )
                 except Exception as error:
                     order_book_context_errors += 1
