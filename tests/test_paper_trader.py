@@ -1399,20 +1399,20 @@ def test_atomic_open_pauses_funding_ledger_when_funding_event_shares_fill_second
             """INSERT INTO paper_funding_events
                (event_id, account_key, symbol, funding_timestamp_ms, funding_rate,
                 mark_price, signed_position_quantity, cashflow, payload_hash, created_at)
-               VALUES (?, ?, 'BTCUSDT', ?, '0.001', '100', '1', '0.1', ?, ?)""",
+               VALUES (?, ?, 'BTCUSDT', ?, '0.001', '100', '0', '0', ?, ?)""",
             ("seed-funding-event", "funding-open-collision",
              funding_timestamp_ms, "seed-hash", fixed_time),
         )
         db.execute(
             """INSERT INTO paper_funding_ledger_entries
                (event_id, account_key, ledger_version, cumulative_cashflow, created_at)
-               VALUES (?, ?, 1, '0.1', ?)""",
+               VALUES (?, ?, 1, '0', ?)""",
             ("seed-funding-event", "funding-open-collision", fixed_time),
         )
         db.execute(
             """INSERT INTO paper_funding_ledger_accounts
                (account_key, ledger_version, cumulative_cashflow, status, updated_at)
-               VALUES (?, 1, '0.1', 'healthy', ?)""",
+               VALUES (?, 1, '0', 'healthy', ?)""",
             ("funding-open-collision", fixed_time),
         )
         db.execute(
@@ -1422,15 +1422,6 @@ def test_atomic_open_pauses_funding_ledger_when_funding_event_shares_fill_second
             ("funding-open-collision", funding_timestamp_ms, fixed_time),
         )
         db.commit()
-
-    seeded_snapshot = store.load_account_snapshot("funding-open-collision")
-    seeded_state = dict(seeded_snapshot["state"])
-    seeded_state["balance"] += 0.1
-    store.save_account_snapshot(
-        "funding-open-collision", seeded_state,
-        expected_version=seeded_snapshot["version"],
-    )
-    trader.refresh_from_store()
 
     store.register_order_with_intent(
         "collision-open", "ETHUSDT", "BUY", 0.1,
