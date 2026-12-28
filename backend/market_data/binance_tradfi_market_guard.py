@@ -98,7 +98,7 @@ def evaluate_tradfi_market_snapshot(
     max_mark_index_deviation_fraction: object,
     max_spread_fraction: object,
     allowed_entry_sessions=("REGULAR",),
-    contract_status: str = "TRADING",
+    contract_status: str | None = None,
     index_mode: str | None = None,
     index_mode_source: str | None = None,
 ) -> dict:
@@ -137,7 +137,7 @@ def evaluate_tradfi_market_snapshot(
             or index_mode_source != "binance_official_tradfi_pricing_faq"
         ):
             raise ValueError("pricing mode does not match the official underlying equity session rule")
-        if contract_status != "TRADING":
+        if not isinstance(contract_status, str) or contract_status != "TRADING":
             raise ValueError("Binance perpetual contract itself is not in TRADING status")
         if mark.get("source") != "binance_usdm_premium_index":
             raise ValueError("mark source is not the official USD-M premium index")
