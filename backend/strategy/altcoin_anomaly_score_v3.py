@@ -106,6 +106,8 @@ def score_altcoin_anomaly_v3(metrics: dict, *, data_quality_passed: bool = False
     """
     if not isinstance(metrics, dict):
         raise ValueError("metrics must be a dict")
+    if not isinstance(data_quality_passed, bool):
+        raise ValueError("data_quality_passed must be bool")
 
     missing_core = [key for key in CORE_REQUIRED if key not in metrics or metrics[key] is None]
     missing_aux = [key for key in AUX_REQUIRED if key not in metrics or metrics[key] is None]
@@ -179,11 +181,14 @@ def score_altcoin_anomaly_v3(metrics: dict, *, data_quality_passed: bool = False
         core["market_impact"] = 3.0 if impact <= 5 else (2.0 if impact <= 10 else (1.0 if impact <= 25 else 0.0))
 
     if not missing_aux:
-        ma_parts = (
-            bool(metrics["ma_aligned"]),
-            bool(metrics["ma_slopes_aligned"]),
-            bool(metrics["price_on_trend_side"]),
+        ma_flags = (
+            metrics["ma_aligned"],
+            metrics["ma_slopes_aligned"],
+            metrics["price_on_trend_side"],
         )
+        if any(not isinstance(flag, bool) for flag in ma_flags):
+            raise ValueError("MA alignment inputs must be bool")
+        ma_parts = ma_flags
         auxiliary["ma_trend"] = (2.0 if ma_parts[0] else 0.0) + (1.5 if ma_parts[1] else 0.0) + (1.5 if ma_parts[2] else 0.0)
 
         volatility_ratio = _number(metrics["volatility_ratio"], "volatility_ratio")
