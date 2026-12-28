@@ -198,19 +198,19 @@ def test_public_snapshot_places_missing_scores_after_scored_results():
             "symbol": "ZZZUSDT",
             "status": "success",
             "anomaly_score": None,
-            "market_context": {},
+            "market_context": {"underlying_type": "COIN"},
         },
         {
             "symbol": "BBB USDT".replace(" ", ""),
             "status": "success",
             "anomaly_score": 8,
-            "market_context": {},
+            "market_context": {"underlying_type": "COIN"},
         },
         {
             "symbol": "AAAUSDT",
             "status": "success",
             "anomaly_score": 8,
-            "market_context": {},
+            "market_context": {"underlying_type": "COIN"},
         },
     ]
 
@@ -299,3 +299,29 @@ def test_public_snapshot_exposes_only_bounded_liquidity_impact_fields():
     encoded = json.dumps(snapshot, ensure_ascii=False)
     assert "must-not-leak" not in encoded
     assert "raw_order_book" not in encoded
+
+
+def test_public_snapshot_publishes_only_explicit_coin_underlyings():
+    record = sample_record()
+    record["result"]["results"] = [
+        {
+            "symbol": "COINUSDT",
+            "status": "success",
+            "market_context": {"underlying_type": "COIN"},
+        },
+        {
+            "symbol": "STOCKUSDT",
+            "status": "success",
+            "market_context": {"underlying_type": "STOCK"},
+        },
+        {
+            "symbol": "UNKNOWNUSDT",
+            "status": "success",
+            "market_context": {},
+        },
+    ]
+
+    snapshot = build_public_snapshot(record)
+
+    assert [item["symbol"] for item in snapshot["results"]] == ["COINUSDT"]
+    assert snapshot["results"][0]["underlying_type"] == "COIN"
