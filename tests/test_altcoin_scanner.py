@@ -229,7 +229,7 @@ def test_scan_symbols_reports_partial_failures(monkeypatch):
     assert result["status"] == "partial"
     assert result["scanned"] == 2
     assert result["error_count"] == 1
-    assert len(result["alerts"]) == 1
+    assert result["alerts"] == []
 
 
 def test_scan_symbols_rejects_more_than_maximum(monkeypatch):
@@ -272,7 +272,7 @@ def test_scanner_rejects_invalid_alert_threshold(threshold):
 
 
 
-def test_scanner_alerts_on_early_watch_before_full_pump():
+def test_legacy_early_watch_stage_does_not_create_v22_alert():
     provider = BinanceKlineProvider()
     monkeypatch_results = {
         "EARLYUSDT": {
@@ -383,7 +383,7 @@ def test_scan_market_filters_and_prioritizes_liquid_altcoins():
     )
 
 
-def test_scan_market_attaches_funding_and_open_interest_context():
+def test_scan_market_skips_unused_oi_and_funding_without_research_store():
     scanner = make_scanner(monkeypatch=None)
     scanner._rolling_volume_change_ratio = lambda symbol: 3.0
     result = scanner.scan_market(
