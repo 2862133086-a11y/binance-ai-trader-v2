@@ -2548,14 +2548,42 @@ class PaperOrderStateStore:
                     ),
                 )
                 current_state = _load_strict_json(payload)
-                if decoded_intent.get("intent_type") == "CLOSE" and current_state.get("position") is None:
-                    if account is None:
-                        raise RuntimeError("最终平仓缺少原账户快照，要求对账")
-                    previous_state = _load_strict_json(account["payload_json"])
-                    self._verify_final_close_fill_evidence_in_transaction(
+                previous_state = (
+                    _load_strict_json(account["payload_json"])
+                    if account is not None else {"position": None}
+                )
+                if decoded_intent.get("intent_type") == "OPEN":
+                    self._attach_open_funding_anchor_in_transaction(
                         db, account_key=key, symbol=old.symbol,
                         order_id=order_id, event_id=event_id,
                         previous_state=previous_state, current_state=current_state,
+                    )
+                    payload = json.dumps(
+                        current_state, sort_keys=True, separators=(",", ":"), allow_nan=False
+                    )
+                    db.execute(
+                        "UPDATE paper_account_snapshots SET payload_json=? WHERE account_key=? AND version=?",
+                        (payload, key, new_account_version),
+                    )
+                if decoded_intent.get("intent_type") == "CLOSE" and current_state.get("position") is None:
+                    if account is None:
+                        raise RuntimeError("最终平仓缺少原账户快照，要求对账")
+                    close_evidence = self._verify_final_close_fill_evidence_in_transaction(
+                        db, account_key=key, symbol=old.symbol,
+                        order_id=order_id, event_id=event_id,
+                        previous_state=previous_state, current_state=current_state,
+                    )
+                    self._attach_final_close_funding_anchor_in_transaction(
+                        db, account_key=key, order_id=order_id, event_id=event_id,
+                        previous_state=previous_state, current_state=current_state,
+                        close_evidence=close_evidence,
+                    )
+                    payload = json.dumps(
+                        current_state, sort_keys=True, separators=(",", ":"), allow_nan=False
+                    )
+                    db.execute(
+                        "UPDATE paper_account_snapshots SET payload_json=? WHERE account_key=? AND version=?",
+                        (payload, key, new_account_version),
                     )
                 updated_order = db.execute(
                     "SELECT * FROM paper_orders WHERE order_id=?", (order_id,)
@@ -2807,10 +2835,22 @@ class PaperOrderStateStore:
                             raise RuntimeError(
                                 "持仓被清空但缺少有效CLOSE intent，拒绝提交最终平仓"
                             )
-                        self._verify_final_close_fill_evidence_in_transaction(
+                        close_evidence = self._verify_final_close_fill_evidence_in_transaction(
                             db, account_key=key, symbol=old.symbol,
                             order_id=order_id, event_id=event_id,
                             previous_state=previous_state, current_state=current_state,
+                        )
+                        self._attach_final_close_funding_anchor_in_transaction(
+                            db, account_key=key, order_id=order_id, event_id=event_id,
+                            previous_state=previous_state, current_state=current_state,
+                            close_evidence=close_evidence,
+                        )
+                        payload = json.dumps(
+                            current_state, sort_keys=True, separators=(",", ":"), allow_nan=False
+                        )
+                        db.execute(
+                            "UPDATE paper_account_snapshots SET payload_json=? WHERE account_key=? AND version=?",
+                            (payload, key, new_account_version),
                         )
                 elif (
                     current_state.get("position") is None
@@ -3249,6 +3289,132 @@ class PaperOrderStateStore:
             "next_cursor": next_cursor,
             "has_more": has_more,
         }
+
+    def _attach_open_funding_anchor_in_transaction(
+        self, db, *, account_key, symbol, order_id, event_id,
+        previous_state, current_state,
+    ):
+        """Attach a verified funding-ledger prefix to a newly filled OPEN position."""
+        key = self._account_key(account_key)
+        previous_position = (
+            previous_state.get("position")
+            if isinstance(previous_state, dict) else None
+        )
+        position = current_state.get("position") if isinstance(current_state, dict) else None
+        if previous_position is not None or not isinstance(position, dict):
+            raise RuntimeError("OPEN成交前后持仓快照不连续，拒绝写入资金费锚点")
+        if (
+            position.get("entry_order_id") != order_id
+            or position.get("symbol") != symbol
+            or not isinstance(position.get("position_id"), str)
+            or not position["position_id"].strip()
+        ):
+            raise RuntimeError("OPEN成交与新持仓身份不匹配，拒绝写入资金费锚点")
+        row = db.execute(
+            """SELECT e.event_id, e.order_id, e.account_key, e.fill_timestamp,
+                      e.fill_time_basis, o.symbol, o.status AS order_status,
+                      i.intent_type, i.payload_json AS intent_json,
+                      ev.to_status, ev.created_at AS event_timestamp
+               FROM paper_fill_evidence e
+               JOIN paper_orders o ON o.order_id=e.order_id
+               JOIN paper_order_intents i ON i.order_id=o.order_id
+               JOIN paper_order_events ev
+                 ON ev.event_id=e.event_id AND ev.order_id=o.order_id
+               WHERE e.event_id=? AND e.order_id=? AND e.account_key=?
+                 AND o.symbol=? AND i.account_key=?""",
+            (event_id, order_id, key, symbol, key),
+        ).fetchone()
+        if row is None:
+            raise RuntimeError("OPEN成交缺少可信数据库证据，拒绝写入资金费锚点")
+        if (
+            row["intent_type"] != "OPEN"
+            or row["order_status"] != "FILLED"
+            or row["to_status"] != "FILLED"
+            or row["fill_time_basis"] != "paper_engine_event_time_seconds"
+            or not math.isclose(
+                row["fill_timestamp"], row["event_timestamp"],
+                rel_tol=0, abs_tol=1e-9,
+            )
+        ):
+            raise RuntimeError("OPEN成交证据状态或时间基准无效，拒绝写入资金费锚点")
+        try:
+            intent = _load_strict_json(row["intent_json"])
+        except (TypeError, ValueError) as error:
+            raise RuntimeError("OPEN成交intent损坏，拒绝写入资金费锚点") from error
+        if (
+            not isinstance(intent, dict)
+            or intent.get("intent_type") != "OPEN"
+            or intent.get("symbol") != symbol
+            or intent.get("side") != position.get("side")
+        ):
+            raise RuntimeError("OPEN成交intent与持仓不匹配，拒绝写入资金费锚点")
+        head = self._verify_funding_ledger_head_in_transaction(db, key)
+        position["funding_ledger_version_at_open"] = head["ledger_version"]
+        position["cumulative_funding_cashflow_at_open"] = head["cumulative_cashflow"]
+        return head
+
+    def _attach_final_close_funding_anchor_in_transaction(
+        self, db, *, account_key, order_id, event_id,
+        previous_state, current_state, close_evidence,
+    ):
+        """Attach a close prefix only to the unique history row for this position."""
+        key = self._account_key(account_key)
+        position = previous_state.get("position") if isinstance(previous_state, dict) else None
+        if not isinstance(position, dict):
+            raise RuntimeError("最终平仓资金费锚点缺少原持仓快照")
+        open_version = position.get("funding_ledger_version_at_open")
+        open_cashflow = position.get("cumulative_funding_cashflow_at_open")
+        if open_version is None and open_cashflow is None:
+            # Legacy positions require a separate DB-backed migration; never infer zero.
+            return False
+        if (
+            isinstance(open_version, bool)
+            or not isinstance(open_version, int)
+            or open_version < 0
+            or not isinstance(open_cashflow, str)
+            or not open_cashflow.strip()
+        ):
+            raise RuntimeError("原持仓资金费开仓锚点不完整，要求对账")
+        from decimal import Decimal, InvalidOperation
+        try:
+            opening_amount = Decimal(open_cashflow)
+        except (InvalidOperation, TypeError, ValueError):
+            raise RuntimeError("原持仓资金费开仓金额无效，要求对账") from None
+        if not opening_amount.is_finite():
+            raise RuntimeError("原持仓资金费开仓金额非有限值，要求对账")
+
+        head = self._verify_funding_ledger_head_in_transaction(db, key)
+        history = current_state.get("history") if isinstance(current_state, dict) else None
+        if not isinstance(history, list):
+            raise RuntimeError("最终平仓账户历史格式无效，拒绝写入资金费锚点")
+        matches = [
+            item for item in history
+            if isinstance(item, dict)
+            and item.get("position_id") == position.get("position_id")
+            and item.get("entry_order_id") == position.get("entry_order_id")
+            and item.get("close_order_id") == order_id
+            and item.get("symbol") == position.get("symbol")
+        ]
+        if len(matches) != 1:
+            raise RuntimeError("最终平仓历史记录无法唯一匹配持仓/订单身份，拒绝写入资金费锚点")
+        trade = matches[0]
+        if (
+            trade.get("funding_ledger_version_at_open") != open_version
+            or trade.get("cumulative_funding_cashflow_at_open") != open_cashflow
+        ):
+            raise RuntimeError("最终平仓历史记录的开仓资金费锚点与原持仓不一致，要求对账")
+        if (
+            not isinstance(close_evidence, dict)
+            or close_evidence.get("event_id") != event_id
+            or close_evidence.get("order_id") != order_id
+            or close_evidence.get("fill_time_basis") != "paper_engine_event_time_seconds"
+        ):
+            raise RuntimeError("最终平仓成交证据与资金费锚点身份不匹配")
+        trade["funding_ledger_version_at_close"] = head["ledger_version"]
+        trade["cumulative_funding_cashflow_at_close"] = head["cumulative_cashflow"]
+        trade["close_fill_event_id"] = event_id
+        trade["close_fill_time_basis"] = close_evidence["fill_time_basis"]
+        return True
 
     def _verify_final_close_fill_evidence_in_transaction(
         self, db, *, account_key, symbol, order_id, event_id,
