@@ -3493,8 +3493,26 @@ class PaperOrderStateStore:
         open_version = position.get("funding_ledger_version_at_open")
         open_cashflow = position.get("cumulative_funding_cashflow_at_open")
         if open_version is None and open_cashflow is None:
-            # Legacy positions require a separate DB-backed migration; never infer zero.
-            return False
+            # A zero baseline is safe only when the database proves the account ledger is empty.
+            ledger_row = db.execute(
+                "SELECT status FROM paper_funding_ledger_accounts WHERE account_key=?",
+                (key,),
+            ).fetchone()
+            if ledger_row is not None and ledger_row["status"] != "healthy":
+                current_state["funding_reconciliation_required"] = True
+                return False
+            empty_head = self._verify_funding_ledger_head_in_transaction(db, key)
+            if (
+                empty_head["ledger_version"] != 0
+                or empty_head["cumulative_cashflow"] != "0"
+            ):
+                self._mark_funding_reconciliation_required_in_transaction(db, key)
+                current_state["funding_reconciliation_required"] = True
+                return False
+            open_version = 0
+            open_cashflow = "0"
+            position["funding_ledger_version_at_open"] = open_version
+            position["cumulative_funding_cashflow_at_open"] = open_cashflow
         if (
             isinstance(open_version, bool)
             or not isinstance(open_version, int)
