@@ -199,6 +199,30 @@ class PaperOrderStateStore:
                     to_status TEXT NOT NULL,
                     created_at REAL NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS paper_fill_evidence (
+                    event_id TEXT PRIMARY KEY REFERENCES paper_order_events(event_id),
+                    order_id TEXT NOT NULL REFERENCES paper_orders(order_id),
+                    account_key TEXT NOT NULL,
+                    fill_quantity REAL NOT NULL CHECK(fill_quantity > 0),
+                    fill_price REAL NOT NULL CHECK(fill_price > 0),
+                    fee REAL,
+                    fill_timestamp REAL NOT NULL,
+                    decision_context_json TEXT NOT NULL,
+                    evidence_schema_version INTEGER NOT NULL DEFAULT 1,
+                    created_at REAL NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_paper_fill_evidence_account_time
+                    ON paper_fill_evidence(account_key, fill_timestamp);
+                CREATE TRIGGER IF NOT EXISTS paper_fill_evidence_no_update
+                BEFORE UPDATE ON paper_fill_evidence
+                BEGIN
+                    SELECT RAISE(ABORT, 'paper fill evidence is immutable');
+                END;
+                CREATE TRIGGER IF NOT EXISTS paper_fill_evidence_no_delete
+                BEFORE DELETE ON paper_fill_evidence
+                BEGIN
+                    SELECT RAISE(ABORT, 'paper fill evidence is immutable');
+                END;
                 CREATE INDEX IF NOT EXISTS idx_paper_order_events_order
                     ON paper_order_events(order_id, created_at);
                 CREATE TABLE IF NOT EXISTS paper_account_snapshots (
@@ -1595,6 +1619,7 @@ class PaperOrderStateStore:
         event_id: str,
         event_time: float | None = None,
         lease_owner_id: str | None = None,
+        fill_fee: float | None = None,
         unified_pyramid_ledger=None,
         unified_pyramid_fill: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
@@ -1611,6 +1636,7 @@ class PaperOrderStateStore:
         fill_qty = _number(filled_quantity, "filled_quantity")
         fill_price = _number(average_fill_price, "average_fill_price")
         timestamp = time.time() if event_time is None else _number(event_time, "event_time", allow_zero=True)
+        fee_value = None if fill_fee is None else _number(fill_fee, "fill_fee", allow_zero=True)
         if (unified_pyramid_ledger is None) != (unified_pyramid_fill is None):
             raise ValueError("unified_pyramid_ledger and unified_pyramid_fill must be provided together")
         if unified_pyramid_fill is not None:
@@ -1809,6 +1835,7 @@ class PaperOrderStateStore:
             "order_id": order_id,
             "fill_quantity": increment,
             "fill_price": price,
+            "fill_fee": fee_value,
         }
         if unified_pyramid_fill is not None:
             digest_payload["unified_pyramid_fill"] = _load_strict_json(
@@ -1930,6 +1957,40 @@ class PaperOrderStateStore:
                        (event_id, order_id, payload_hash, from_status, to_status, created_at)
                        VALUES (?, ?, ?, ?, ?, ?)""",
                     (event_id, order_id, digest, old.status, target, timestamp),
+                )
+                intent_row = db.execute(
+                    "SELECT payload_json FROM paper_order_intents WHERE order_id=? AND account_key=?",
+                    (order_id, key),
+                ).fetchone()
+                decision_context = {}
+                if intent_row is not None:
+                    try:
+                        decoded_intent = _load_strict_json(intent_row["payload_json"])
+                        if isinstance(decoded_intent, dict):
+                            decision_context = {
+                                name: decoded_intent.get(name)
+                                for name in (
+                                    "decision_timestamp", "arrival_mid_price",
+                                    "market_regime", "market_regime_version",
+                                    "orderbook_snapshot_timestamp",
+                                    "orderbook_snapshot_age_ms", "spread_bps",
+                                    "bid_depth_usdt", "ask_depth_usdt",
+                                    "decision_context_version",
+                                )
+                            }
+                    except (TypeError, ValueError):
+                        raise RuntimeError("成交对应的决策intent损坏，拒绝写入证据")
+                db.execute(
+                    """INSERT INTO paper_fill_evidence
+                       (event_id, order_id, account_key, fill_quantity, fill_price,
+                        fee, fill_timestamp, decision_context_json, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        event_id, order_id, key, increment, price, fee_value,
+                        timestamp,
+                        json.dumps(decision_context, sort_keys=True, separators=(",", ":"), allow_nan=False),
+                        time.time(),
+                    ),
                 )
                 updated = db.execute(
                     "SELECT * FROM paper_orders WHERE order_id=?", (order_id,)
