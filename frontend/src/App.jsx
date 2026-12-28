@@ -447,6 +447,7 @@ export default function App() {
       <nav className="function-nav" aria-label="功能导航">
         <a href="#overview"><span aria-hidden="true">▦</span>总览</a>
         <a href="#market"><span aria-hidden="true">◫</span>行情</a>
+        <a href="#altcoin-research"><span aria-hidden="true">⌁</span>山寨币研究</a>
         <a href="#ai-research"><span aria-hidden="true">✳</span>AI决策</a>
         <a href="#paper-account"><span aria-hidden="true">▣</span>模拟交易</a>
         <a href="#risk-control"><span aria-hidden="true">⬡</span>风险控制</a>
