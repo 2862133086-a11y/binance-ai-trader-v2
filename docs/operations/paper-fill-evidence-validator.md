@@ -16,8 +16,13 @@ SELECT
     e.order_id,
     e.account_key,
     i.account_key AS intent_account_key,
+    i.schema_version AS intent_schema_version,
+    i.intent_type,
+    i.payload_json AS intent_payload_json,
+    i.payload_hash AS intent_payload_hash,
     o.symbol,
     o.side,
+    o.quantity AS order_quantity,
     e.fill_quantity,
     e.fill_price,
     e.fee,
@@ -34,11 +39,12 @@ WHERE e.account_key = ?
 ORDER BY e.fill_timestamp, e.event_id;
 ```
 
-当前证据表没有单独保存 fee asset，因此验证器仅接受以 `USDT` 结尾的交易对，将 `fee` 解释为 USDT quote fee；其他报价资产一律拒绝，不能从 symbol 猜测非 USDT 的手续费单位。若未来支持其他结算资产，必须先扩展证据schema显式记录并验证费用资产。两个 LEFT JOIN 是刻意的：缺失订单或 intent 的证据行必须进入拒绝计数，不能被 INNER JOIN 静默过滤。
+当前证据表没有单独保存 fee asset，因此验证器仅接受以 `USDT` 结尾的交易对，将 `fee` 解释为 USDT quote fee；其他报价资产一律拒绝，不能从 symbol 猜测非 USDT 的手续费单位。若未来支持其他结算资产，必须先扩展证据schema显式记录并验证费用资产。两个 LEFT JOIN 是刻意的：缺失订单或 intent 的证据行必须进入拒绝计数，不能被 INNER JOIN 静默过滤。intent payload/hash/schema/type 和订单原始数量也必须按查询字段完整传入。
 
 ## 准入规则
 
-- 必须匹配 evidence schema version 1；缺少费用、成交时间、订单/账户归属或 intent join 的记录拒绝。
+- 必须匹配 evidence 与 intent schema version 1；缺少费用、成交时间、订单/账户归属或 intent join 的记录拒绝。
+- 重新计算 intent payload SHA-256，并核对 intent 类型、交易对、方向、原始订单数量与订单表一致；证据内的决策上下文必须与不可变 intent 中的对应字段一致。
 - 必须有正数成交量、成交价、arrival mid；费用、spread、盘口深度和盘口年龄必须是有限且非负数。
 - 决策时间单位必须为秒，盘口快照时间单位必须为毫秒；成交时间按数据库现有秒单位解释。
 - 决策时间不能晚于成交时间；盘口快照时间与记录的盘口年龄必须在 2ms 容差内一致。
