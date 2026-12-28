@@ -268,7 +268,7 @@ def score_altcoin_anomaly_v3(
     core_score = round(sum(core.values()), 4) if core_complete else None
     auxiliary_score = round(sum(auxiliary.values()), 4) if auxiliary_complete else None
     total_score = round(core_score + auxiliary_score, 4) if core_complete and auxiliary_complete else None
-    eligible = bool(core_complete and data_quality_passed and core_score >= 65.0)
+    eligible = bool(core_complete and auxiliary_complete and data_quality_passed and core_score >= 65.0)
     return {
         "version": "3.0",
         "status": "success" if core_complete and auxiliary_complete else "incomplete",
