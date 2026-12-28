@@ -1633,6 +1633,7 @@ def test_funding_ledger_anchors_are_attached_to_atomic_full_close(tmp_path):
     assert canonical["state"]["history"][0]["funding_ledger_version_at_close"] == 0
     assert canonical["state"]["history"][0]["close_fill_event_id"] == "full-anchor-close-fill"
     assert trader.history == canonical["state"]["history"]
+    assert trader.funding_reconciliation_required is False
 
 
 def test_paper_trader_atomic_open_failure_does_not_mutate_account_or_order(tmp_path):
