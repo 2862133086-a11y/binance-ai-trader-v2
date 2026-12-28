@@ -241,6 +241,11 @@ def test_public_snapshot_includes_aggregate_v2_diagnostics_before_top20_cap():
                 "missing_metrics": [] if index < 24 else ["three_day_quote_volume_ratio"],
                 "factor_metrics": {"three_day_quote_volume_ratio": 2.0} if index < 24 else {},
             },
+            "three_day_quote_volume": {
+                "status": "success" if index < 24 else "incomplete",
+                "ratio": 2.0 if index < 24 else None,
+            },
+            },
         })
     snapshot = build_public_snapshot(record)
     diagnostics = snapshot["diagnostics"]
