@@ -323,8 +323,8 @@ def score_altcoin_anomaly_v2(metrics, timestamps_ms=None, now_ms=None):
 
     # Each sub-factor is independently capped at its documented weight.
     volume_score = (
-        7.0 * _clamp_ratio(m["volume_ratio"] - 1.0, 4.0)
-        + 7.0 * _clamp_ratio(m["volume_change_ratio"] - 1.0, 4.0)
+        7.0 * min(1.0, max(0.0, m["volume_ratio"] - 1.0) / 4.0)
+        + 7.0 * min(1.0, max(0.0, m["volume_change_ratio"] - 1.0) / 4.0)
     )
     price_strength_score = (
         5.0 * _clamp_ratio(m["price_change_percent"], 20.0)
@@ -337,7 +337,7 @@ def score_altcoin_anomaly_v2(metrics, timestamps_ms=None, now_ms=None):
         + 5.0 * _clamp_ratio(m["spread_change_percent"], 100.0)
     )
     volatility_breakout_score = (
-        6.0 * _clamp_ratio(m["realized_volatility_ratio"] - 1.0, 2.0)
+        6.0 * min(1.0, max(0.0, m["realized_volatility_ratio"] - 1.0) / 2.0)
         + 6.0 * _clamp_ratio(m["range_breakout_percent"], 3.0)
     )
     ma_score = (
