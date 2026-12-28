@@ -2142,3 +2142,67 @@ def test_account_numeric_validator_rejects_invalid_values(value):
 def test_paper_trader_rejects_unsafe_account_configuration(kwargs):
     with pytest.raises(ValueError):
         PaperTrader(**kwargs)
+
+def test_full_close_fill_replay_after_restart_does_not_duplicate_trade(tmp_path):
+    store = PaperOrderStateStore(tmp_path / "full-close-replay.sqlite3")
+    trader = PaperTrader(
+        initial_balance=200, fee_rate=0.001, slippage_rate=0.001,
+        state_store=store, account_key="full-close-replay",
+    )
+    trader.open_position("BTCUSDT", "long", 0.1, 100, 99.5)
+    order = store.register_order_with_intent(
+        "full-close-replay", "BTCUSDT", "SELL", 0.1,
+        account_key="full-close-replay",
+        intent={
+            "intent_type": "CLOSE", "symbol": "BTCUSDT", "side": "long",
+            "quantity": 0.1, "reason": "manual",
+            "position_identity": trader.position.position_id,
+        },
+    )
+    submitted = store.apply_event(
+        order.order_id, event_id="full-close-replay-submit",
+        status="SUBMITTED", expected_version=order.version,
+    )
+    position = Position(
+        **{**asdict(trader.position), "close_order_id": order.order_id}
+    )
+    trader._persist_state(position=position)
+    trader.position = position
+
+    fill_event_time = max(time.time(), submitted.updated_at + 0.001)
+    first = trader.apply_partial_close_fill(
+        order.order_id, 0.1, 110,
+        expected_order_version=submitted.version,
+        event_id="full-close-replay-fill", event_time=fill_event_time,
+    )
+    assert first["status"] == "closed"
+    assert trader.position is None
+    assert len(trader.history) == 1
+    balance_after_fill = trader.balance
+    history_after_fill = list(trader.history)
+    filled_after_fill = store.get_order(order.order_id).filled_quantity
+
+    recovered = PaperTrader(
+        initial_balance=200, fee_rate=0.001, slippage_rate=0.001,
+        state_store=PaperOrderStateStore(store.database_path),
+        account_key="full-close-replay",
+    )
+    assert recovered.position is None
+    assert recovered.history == history_after_fill
+    risk_before_replay = recovered.account_risk_manager.snapshot()
+
+    replay = recovered.apply_partial_close_fill(
+        order.order_id, 0.1, 110,
+        expected_order_version=submitted.version,
+        event_id="full-close-replay-fill", event_time=fill_event_time,
+    )
+
+    assert replay["status"] == "duplicate"
+    assert recovered.position is None
+    assert recovered.balance == pytest.approx(balance_after_fill)
+    assert recovered.history == history_after_fill
+    assert len(recovered.history) == 1
+    assert store.get_order(order.order_id).filled_quantity == pytest.approx(
+        filled_after_fill
+    )
+    assert recovered.account_risk_manager.snapshot() == risk_before_replay
