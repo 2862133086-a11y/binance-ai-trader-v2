@@ -261,7 +261,7 @@ def get_futures_24h_tickers():
 
 
 def get_futures_contract_metadata(symbol=None):
-    """读取公开exchangeInfo，返回合约状态、上线时间和交易过滤器。
+    """读取公开exchangeInfo；单条异常记录隔离，绝不将其视为可交易合约。
 
     该接口只读公开合约元数据，不获取账户杠杆档位或私有保证金数据。
     """
@@ -279,11 +279,16 @@ def get_futures_contract_metadata(symbol=None):
         if (isinstance(server_time, bool) or not isinstance(server_time, int)
                 or server_time <= 0):
             raise ValueError("合约元数据serverTime无效")
+
         records = []
         seen = set()
-        for index, item in enumerate(payload["symbols"]):
+        rejected_count = 0
+        for item in payload["symbols"]:
+            # 每条记录独立校验。任何字段缺失或格式异常都只隔离该记录；
+            # 不提供默认 underlyingType，避免未知资产类别被误判为 COIN。
             if not isinstance(item, dict):
-                raise ValueError(f"第{index}条合约元数据格式无效")
+                rejected_count += 1
+                continue
             name = item.get("symbol")
             status = item.get("status")
             contract_type = item.get("contractType")
@@ -292,32 +297,50 @@ def get_futures_contract_metadata(symbol=None):
             onboard = item.get("onboardDate")
             delivery = item.get("deliveryDate")
             filters = item.get("filters")
-            if (not isinstance(name, str) or not name.isalnum() or len(name) > 30
-                    or name != name.upper() or name in seen
-                    or not isinstance(status, str) or not status
-                    or not isinstance(contract_type, str) or not contract_type
-                    or not isinstance(quote_asset, str) or not quote_asset
-                    or not isinstance(underlying_type, str) or not underlying_type
-                    or isinstance(onboard, bool) or not isinstance(onboard, int) or onboard < 0
-                    or isinstance(delivery, bool) or not isinstance(delivery, int) or delivery < 0
-                    or not isinstance(filters, list)):
-                raise ValueError(f"第{index}条合约元数据字段无效")
-            seen.add(name)
+            valid = (
+                isinstance(name, str) and name.isalnum() and len(name) <= 30
+                and name == name.upper()
+                and isinstance(status, str) and bool(status)
+                and isinstance(contract_type, str) and bool(contract_type)
+                and isinstance(quote_asset, str) and bool(quote_asset)
+                and isinstance(underlying_type, str) and bool(underlying_type)
+                and not isinstance(onboard, bool) and isinstance(onboard, int) and onboard >= 0
+                and not isinstance(delivery, bool) and isinstance(delivery, int) and delivery >= 0
+                and isinstance(filters, list)
+            )
+            if not valid:
+                rejected_count += 1
+                continue
+            # 重复 symbol 会造成元数据歧义，整个响应 fail closed。
+            if name in seen:
+                raise ValueError("合约元数据包含重复交易对")
             filter_map = {}
+            filters_valid = True
             for filter_item in filters:
                 if not isinstance(filter_item, dict):
-                    raise ValueError(f"{name}交易过滤器格式无效")
+                    filters_valid = False
+                    break
                 filter_type = filter_item.get("filterType")
-                if not isinstance(filter_type, str) or not filter_type or filter_type in filter_map:
-                    raise ValueError(f"{name}交易过滤器类型无效或重复")
+                if (not isinstance(filter_type, str) or not filter_type
+                        or filter_type in filter_map):
+                    filters_valid = False
+                    break
                 filter_map[filter_type] = dict(filter_item)
+            if not filters_valid:
+                rejected_count += 1
+                continue
+
+            seen.add(name)
             listing_age_days = (
                 (server_time - onboard) / 86_400_000
                 if onboard > 0 and onboard <= server_time else None
             )
             perpetual_usdt = contract_type == "PERPETUAL" and quote_asset == "USDT"
             crypto_underlying = underlying_type == "COIN"
-            trading = status == "TRADING" and perpetual_usdt and crypto_underlying and (delivery == 0 or delivery > server_time)
+            trading = (
+                status == "TRADING" and perpetual_usdt and crypto_underlying
+                and (delivery == 0 or delivery > server_time)
+            )
             records.append({
                 "symbol": name, "status": status, "contract_type": contract_type,
                 "underlying_type": underlying_type,
@@ -329,14 +352,21 @@ def get_futures_contract_metadata(symbol=None):
                 "is_perpetual_usdt": perpetual_usdt,
                 "tradable": trading, "filters": filter_map,
             })
+
+        if not records:
+            raise ValueError("没有可用的有效合约元数据记录")
         if symbol is not None:
             records = [record for record in records if record["symbol"] == symbol]
             if not records:
-                raise ValueError("交易对未出现在公开合约元数据中")
+                raise ValueError("交易对未出现在有效公开合约元数据中")
         return {
             "status": "success", "timestamp_ms": server_time,
             "count": len(records), "data": records,
-            "warning": "公开exchangeInfo状态不代表账户可交易性；不包含私有杠杆档位、保证金、借币额度或强平规则。",
+            "rejected_count": rejected_count,
+            "warning": (
+                "公开exchangeInfo状态不代表账户可交易性；不包含私有杠杆档位、保证金、借币额度或强平规则。"
+                "字段异常的单条记录已隔离，不会进入可交易候选。"
+            ),
         }
     except HTTPError as error:
         message = f"HTTP 请求失败：{error.code}"
