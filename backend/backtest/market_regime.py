@@ -4,6 +4,10 @@ import math
 import statistics
 
 
+# Bump whenever classifier logic or its production default parameters change.
+MARKET_REGIME_VERSION = "market_regime_v1"
+
+
 def _valid_number(value):
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return False
@@ -155,6 +159,7 @@ def classify_market_regimes(
 
     return {
         "status": "success",
+        "classifier_version": MARKET_REGIME_VERSION,
         "candles": len(candles),
         "classified_candles": len(candles) - counts.get("warmup", 0),
         "regime_counts": counts,
