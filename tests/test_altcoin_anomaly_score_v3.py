@@ -1,0 +1,100 @@
+import unittest
+
+from backend.strategy.altcoin_anomaly_score_v3 import score_altcoin_anomaly_v3
+
+
+def complete_metrics():
+    return {
+        "same_utc_slot_quote_volume_ratio": 4.0,
+        "quote_volume_vs_median_ratio": 4.0,
+        "taker_buy_ratio": 0.7,
+        "taker_net_flow_quote_usdt": 1000.0,
+        "baseline_quote_volume_median_usdt": 1000.0,
+        "taker_flow_last_4": [100.0, 200.0, 300.0, 400.0],
+        "oi_change_1h_percent": 5.0,
+        "price_change_1h_percent": 2.0,
+        "oi_change_last_4_percent": [0.1, 0.2, 0.0, 0.3],
+        "relative_strength_vs_btc_percent": 2.0,
+        "relative_strength_vs_eth_percent": 2.0,
+        "breakout_confirmed": True,
+        "breakout_percent": 1.0,
+        "order_book_imbalance": 0.5,
+        "spread_bps": 1.0,
+        "max_side_impact_bps": 4.0,
+        "ma_aligned": True,
+        "ma_slopes_aligned": True,
+        "price_on_trend_side": True,
+        "volatility_ratio": 2.0,
+        "trend_5m": "up",
+        "trend_15m": "up",
+        "trend_1h": "up",
+        "funding_rate": 0.00005,
+        "btc_trend": "up",
+        "target_direction": "up",
+    }
+
+
+class AltcoinAnomalyScoreV3Tests(unittest.TestCase):
+    def test_full_score_caps_at_120(self):
+        result = score_altcoin_anomaly_v3(complete_metrics(), data_quality_passed=True)
+        self.assertEqual(result["status"], "success")
+        self.assertEqual(result["core_score"], 100.0)
+        self.assertEqual(result["auxiliary_score"], 20.0)
+        self.assertEqual(result["total_score"], 120.0)
+        self.assertTrue(result["ranking_eligible"])
+        self.assertEqual(result["primary_interval"], "15m")
+
+    def test_missing_core_metric_is_not_zero_filled(self):
+        metrics = complete_metrics()
+        del metrics["taker_buy_ratio"]
+        result = score_altcoin_anomaly_v3(metrics, data_quality_passed=True)
+        self.assertEqual(result["status"], "incomplete")
+        self.assertIsNone(result["core_score"])
+        self.assertFalse(result["ranking_eligible"])
+        self.assertIn("taker_buy_ratio", result["missing_core_metrics"])
+
+    def test_auxiliary_score_cannot_change_core_admission(self):
+        metrics = complete_metrics()
+        metrics.update({
+            "same_utc_slot_quote_volume_ratio": 1.0,
+            "quote_volume_vs_median_ratio": 1.0,
+            "taker_buy_ratio": 0.5,
+            "taker_net_flow_quote_usdt": 0.0,
+            "taker_flow_last_4": [0.0, 0.0, 0.0, 0.0],
+            "oi_change_1h_percent": 0.0,
+            "price_change_1h_percent": 0.0,
+            "oi_change_last_4_percent": [0.0, 0.0, 0.0, 0.0],
+            "relative_strength_vs_btc_percent": 0.0,
+            "relative_strength_vs_eth_percent": 0.0,
+            "breakout_confirmed": False,
+            "breakout_percent": 0.0,
+            "order_book_imbalance": 0.0,
+            "spread_bps": 50.0,
+            "max_side_impact_bps": 100.0,
+        })
+        result = score_altcoin_anomaly_v3(metrics, data_quality_passed=True)
+        self.assertEqual(result["auxiliary_score"], 20.0)
+        self.assertLess(result["core_score"], 50.0)
+        self.assertEqual(result["core_admission"], "excluded")
+        self.assertFalse(result["ranking_eligible"])
+
+    def test_quality_gate_is_mandatory(self):
+        result = score_altcoin_anomaly_v3(complete_metrics(), data_quality_passed=False)
+        self.assertEqual(result["core_score"], 100.0)
+        self.assertFalse(result["ranking_eligible"])
+
+    def test_invalid_taker_ratio_rejected(self):
+        metrics = complete_metrics()
+        metrics["taker_buy_ratio"] = 1.2
+        with self.assertRaises(ValueError):
+            score_altcoin_anomaly_v3(metrics)
+
+    def test_nonfinite_metric_rejected(self):
+        metrics = complete_metrics()
+        metrics["spread_bps"] = float("nan")
+        with self.assertRaises(ValueError):
+            score_altcoin_anomaly_v3(metrics)
+
+
+if __name__ == "__main__":
+    unittest.main()
