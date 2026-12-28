@@ -62,7 +62,7 @@ class V3OpenInterestAdapterTests(unittest.TestCase):
         self.assertEqual(result["status"], "invalid_data")
 
     def test_stale_latest_observation_fails_closed(self):
-        timestamps = [LATEST - (5 - index) * INTERVAL_MS for index in range(5)]
+        timestamps = [LATEST - (6 - index) * INTERVAL_MS for index in range(5)]
         result = derive_v3_open_interest_metrics(
             records([100, 101, 102, 103, 104], timestamps),
             now_ms=NOW_MS,
