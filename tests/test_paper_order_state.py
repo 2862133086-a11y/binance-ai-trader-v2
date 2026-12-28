@@ -211,6 +211,45 @@ def test_verified_final_close_fill_evidence_is_account_scoped_and_complete(tmp_p
         )
 
 
+def test_verified_final_close_fill_rejects_filled_order_with_remaining_position(tmp_path):
+    store = make_store(tmp_path)
+    store.register_close_order_with_snapshot(
+        "reduce-close-order", "BTCUSDT", "SELL", 0.5,
+        account_key="reduce-close-account",
+        intent={
+            "intent_type": "CLOSE", "symbol": "BTCUSDT", "side": "long",
+            "quantity": 0.5, "reason": "risk_reduce",
+            "position_identity": "position-still-open",
+        },
+        account_state={
+            "balance": 200.0,
+            "position": {
+                "position_id": "position-still-open", "symbol": "BTCUSDT",
+                "side": "long", "close_order_id": "reduce-close-order",
+                "quantity": 1.0,
+            },
+        },
+        expected_account_version=0,
+        created_at=10,
+    )
+    store.commit_account_fill(
+        "reduce-close-account",
+        {"balance": 200.5, "position": {
+            "position_id": "position-still-open", "symbol": "BTCUSDT",
+            "side": "long", "quantity": 0.5,
+        }},
+        expected_account_version=1, order_id="reduce-close-order",
+        expected_order_version=1, filled_quantity=0.5,
+        average_fill_price=101.0, event_id="reduce-close-final-order-fill",
+        event_time=12,
+    )
+    with pytest.raises(RuntimeError, match="不是最终平仓"):
+        store.get_verified_final_close_fill_evidence(
+            "reduce-close-account", "BTCUSDT",
+            "reduce-close-order", "reduce-close-final-order-fill",
+        )
+
+
 def test_verified_final_close_fill_rejects_partial_fill_event(tmp_path):
     store = make_store(tmp_path)
     store.register_close_order_with_snapshot(
