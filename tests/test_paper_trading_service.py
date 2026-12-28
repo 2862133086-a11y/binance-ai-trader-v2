@@ -11,7 +11,10 @@ from backend.market_data.alert_dispatcher import MarketAlertDispatcher
 from backend.trading.paper_order_state import PaperOrderStateStore
 from backend.trading.paper_trader import PaperTrader
 from backend.trading.trading_engine import TradingEngine
-from backend.trading.paper_trading_service import PaperTradingService
+from backend.trading.paper_trading_service import (
+    PaperTradingService,
+    _build_open_v2_notional_evidence,
+)
 from backend.risk.market_event_filter import MarketEventRiskFilter
 
 
@@ -70,6 +73,7 @@ def make_service(
     spot_price_source=None,
     cross_source_price_guard=None,
     account_key=None,
+    contract_metadata_source=None,
 ):
     provider = BinanceKlineProvider()
     klines = make_trending_klines()
@@ -133,6 +137,22 @@ def make_service(
         cross_source_price_guard=cross_source_price_guard,
         market_event_filter=market_event_filter,
         account_key=account_key,
+        contract_metadata_source=contract_metadata_source or (
+            lambda symbol: {
+                "status": "success",
+                "symbol": symbol,
+                "timestamp_ms": int(time.time() * 1000),
+                "data": [{
+                    "source": "binance_live_exchange_info_verified",
+                    "symbol": symbol,
+                    "quoteAsset": "USDT",
+                    "status": "TRADING",
+                    "contractType": "PERPETUAL",
+                    "underlyingType": "COIN",
+                    "verified_at_ms": int(time.time() * 1000),
+                }],
+            }
+        ),
     )
 
     # Keep the TemporaryDirectory alive for the lifetime of this service.
@@ -178,6 +198,14 @@ def test_service_runs_full_binance_to_paper_execution_pipeline(monkeypatch):
         service.account_key, orders[0].order_id,
     )
     assert intent["intent_type"] == "OPEN"
+    assert intent["intent_schema_version"] == 2
+    assert intent["notional_quote_asset"] == "USDT"
+    assert intent["notional_reference_price_kind"] == "arrival_mid"
+    assert intent["notional_calculation_version"] == 1
+    assert intent["target_notional_quote"] == str(
+        __import__("decimal").Decimal(str(intent["quantity"]))
+        * __import__("decimal").Decimal(str(intent["arrival_mid_price"]))
+    )
     assert intent["payload"]["stop_loss"] == trader.position.stop_loss
     assert intent["payload"]["take_profit"] == trader.position.take_profit
     assert intent["payload"]["is_altcoin"] is False
@@ -4612,3 +4640,126 @@ def test_execution_readiness_stays_closed_until_atomic_position_registry_is_inte
         issue["code"] == "atomic_strategy_position_integration_missing"
         for issue in audit["integration_issues"]
     )
+
+
+
+def test_open_v2_notional_evidence_uses_arrival_mid_and_exact_decimal():
+    decision_ms = 1_800_000_000_000
+    context = {
+        "decision_timestamp": decision_ms / 1000,
+        "decision_timestamp_unit": "s",
+        "arrival_mid_price": 123.456789,
+        "market_regime": "trend",
+        "market_regime_version": "v3",
+        "orderbook_snapshot_timestamp": decision_ms - 125,
+        "orderbook_snapshot_timestamp_unit": "ms",
+        "orderbook_snapshot_age_ms": 125,
+        "spread_bps": 1.25,
+        "bid_depth_usdt": 10000.5,
+        "ask_depth_usdt": 9000.25,
+        "decision_context_version": 1,
+    }
+    metadata = lambda symbol: {
+        "status": "success",
+        "symbol": symbol,
+        "data": [{
+            "source": "binance_live_exchange_info_verified",
+            "symbol": symbol,
+            "quoteAsset": "USDT",
+            "status": "TRADING",
+            "contractType": "PERPETUAL",
+            "verified_at_ms": decision_ms,
+        }],
+    }
+
+    result = _build_open_v2_notional_evidence(
+        "BTCUSDT", 0.125, context, metadata, max_book_age_ms=5000,
+    )
+
+    assert result["intent_schema_version"] == 2
+    assert result["target_notional_quote"] == "15.432098625"
+    assert result["notional_reference_price"] == "123.456789"
+    assert result["notional_reference_timestamp_ms"] == decision_ms
+
+
+@pytest.mark.parametrize("bad_context", [
+    {},
+    {"arrival_mid_price": float("nan")},
+    {"arrival_mid_price": 0},
+    {"orderbook_snapshot_age_ms": 9000},
+    {"market_regime": ""},
+    {"market_regime_version": ""},
+    {"decision_context_version": True},
+])
+def test_open_v2_notional_evidence_rejects_missing_or_invalid_market_context(bad_context):
+    context = {
+        "decision_timestamp": 1_800_000_000,
+        "decision_timestamp_unit": "s",
+        "arrival_mid_price": 100.0,
+        "market_regime": "trend",
+        "market_regime_version": "v1",
+        "orderbook_snapshot_timestamp": 1_799_999_999_900,
+        "orderbook_snapshot_timestamp_unit": "ms",
+        "orderbook_snapshot_age_ms": 100,
+        "spread_bps": 1.0,
+        "bid_depth_usdt": 1000.0,
+        "ask_depth_usdt": 1000.0,
+        "decision_context_version": 1,
+    }
+    context.update(bad_context)
+    source = lambda symbol: {
+        "status": "success", "symbol": symbol,
+        "data": [{
+            "source": "binance_live_exchange_info_verified",
+            "symbol": symbol, "quoteAsset": "USDT",
+            "status": "TRADING", "contractType": "PERPETUAL",
+        }],
+    }
+
+    with pytest.raises(ValueError):
+        _build_open_v2_notional_evidence(
+            "BTCUSDT", 0.1, context, source, max_book_age_ms=5000,
+        )
+
+
+@pytest.mark.parametrize("metadata", [
+    None,
+    {"status": "error", "data": []},
+    {"status": "success", "symbol": "ETHUSDT", "data": []},
+    {"status": "success", "symbol": "BTCUSDT", "data": [{
+        "source": "caller_supplied",
+        "symbol": "BTCUSDT", "quoteAsset": "USDT",
+        "status": "TRADING", "contractType": "PERPETUAL",
+    }]},
+    {"status": "success", "symbol": "BTCUSDT", "data": [{
+        "source": "binance_live_exchange_info_verified",
+        "symbol": "BTCUSDT", "quoteAsset": "USDC",
+        "status": "TRADING", "contractType": "PERPETUAL",
+    }]},
+    {"status": "success", "symbol": "BTCUSDT", "data": [{
+        "source": "binance_live_exchange_info_verified",
+        "symbol": "BTCUSDT", "quoteAsset": "USDT",
+        "status": "BREAK", "contractType": "PERPETUAL",
+    }]},
+])
+def test_open_v2_notional_evidence_fails_closed_on_unverified_contract_metadata(metadata):
+    context = {
+        "decision_timestamp": 1_800_000_000,
+        "decision_timestamp_unit": "s",
+        "arrival_mid_price": 100.0,
+        "market_regime": "trend",
+        "market_regime_version": "v1",
+        "orderbook_snapshot_timestamp": 1_799_999_999_900,
+        "orderbook_snapshot_timestamp_unit": "ms",
+        "orderbook_snapshot_age_ms": 100,
+        "spread_bps": 1.0,
+        "bid_depth_usdt": 1000.0,
+        "ask_depth_usdt": 1000.0,
+        "decision_context_version": 1,
+    }
+    source = lambda symbol: metadata
+
+    with pytest.raises(ValueError):
+        _build_open_v2_notional_evidence(
+            "BTCUSDT", 0.1, context, source, max_book_age_ms=5000,
+        )
