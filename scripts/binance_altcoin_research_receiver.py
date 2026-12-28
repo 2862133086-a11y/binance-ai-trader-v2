@@ -2,6 +2,7 @@
 """SSH forced-command receiver for the single altcoin research release operation."""
 from __future__ import annotations
 import os
+import re
 from pathlib import Path
 import pwd
 import stat
@@ -68,6 +69,13 @@ def receive(stream) -> int:
             env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C"},
         )
         if result.returncode:
+            for line in reversed(result.stderr.decode("utf-8", "replace").splitlines()):
+                prefix = "ALTCOIN_RESEARCH_DEPLOY_FAILED: "
+                if line.startswith(prefix):
+                    detail = line[len(prefix):]
+                    if re.fullmatch(r"[A-Za-z0-9 _.-]{1,160}", detail):
+                        print(prefix + detail, file=sys.stderr)
+                    break
             raise RuntimeError("installer rejected release")
         sys.stdout.write("ALTCOIN_RESEARCH_DEPLOY_OK\n")
         return 0
