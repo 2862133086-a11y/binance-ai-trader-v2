@@ -34,17 +34,14 @@ def test_upgrade_fails_closed_and_does_not_touch_deployment_policy():
         assert forbidden not in text
 
 
-def test_candidate_installer_is_the_exact_main_source():
+def test_bootstrap_pins_the_exact_current_installer_source():
+    import re
     import subprocess
 
     data = (ROOT / "deploy/binance_altcoin_research_installer.py").read_bytes()
     blob = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
-    tree = ast.parse(SCRIPT.read_text(encoding="utf-8"))
-    expected = next(
-        ast.literal_eval(node.value)
-        for node in tree.body
-        if isinstance(node, ast.Assign)
-        and any(isinstance(target, ast.Name) and target.id == "NEW_GIT_BLOB" for target in node.targets)
-    )
-    assert blob == expected
+    bootstrap = (ROOT / "scripts/bootstrap-vps-altcoin-research-deploy.sh").read_text(encoding="utf-8")
+    match = re.search(r'^EXPECTED_INSTALLER_GIT_BLOB="([0-9a-f]{40})"$', bootstrap, re.MULTILINE)
+    assert match is not None
+    assert blob == match.group(1)
     subprocess.run(["python", "-m", "py_compile", str(SCRIPT)], check=True)
