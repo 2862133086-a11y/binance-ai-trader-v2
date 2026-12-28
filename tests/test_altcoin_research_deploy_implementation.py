@@ -268,8 +268,9 @@ def test_snapshot_validator_reads_a_bounded_regular_file(tmp_path):
     spec.loader.exec_module(module)
     snapshot = tmp_path / "snapshot.json"
     snapshot.write_text(json.dumps({
-        "schema_version": 1, "research_only": True, "trading_enabled": False,
-        "status": "success", "scanned": 1, "results": [],
+        "schema_version": 2, "research_only": True, "trading_enabled": False,
+        "status": "success", "scanned": 1,
+        "results": [{"symbol": "DOGEUSDT", "underlying_type": "COIN", "anomaly_score": 1}],
     }), encoding="utf-8")
     now = time.time()
     os.utime(snapshot, (now, now))
