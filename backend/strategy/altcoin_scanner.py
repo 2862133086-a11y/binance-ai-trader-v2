@@ -199,14 +199,12 @@ class AltcoinAnomalyScanner:
         analysis["three_day_quote_volume"] = derive_three_day_quote_volume_ratio(
             result["data"]
         )
-        analysis["alert"] = (
-            analysis.get("status") == "success"
-            and (
-                analysis.get("anomaly_score", 0)
-                >= self.alert_score_threshold
-                or analysis.get("stage") == "early_watch"
-            )
-        )
+        # Preserve legacy stage metadata for continuity, but retire its score
+        # from ranking and alerts. Only the complete V2.2 market pipeline may
+        # populate anomaly_score or emit an alert.
+        analysis["legacy_anomaly_score"] = analysis.get("anomaly_score")
+        analysis["anomaly_score"] = None
+        analysis["alert"] = False
         analysis["short_executable"] = False
         return analysis
 
