@@ -77,7 +77,8 @@ def test_installer_recovers_only_from_start_limit_hit_without_restarting_old_unf
     assert "if service_was_active:" in text
     assert "needs_restart = service_was_active and (stopped or swapped)" in text
     normalized_text = " ".join(text.split())
-    assert "Do not bring the old, unfiltered scanner back" in normalized_text
+    assert "Do not" in normalized_text
+    assert "bring the old, unfiltered scanner back after a failed attempt." in normalized_text
     assert '["/usr/bin/systemctl", "show", "-p", "Result", "--value", SERVICE]' in text
 
 
