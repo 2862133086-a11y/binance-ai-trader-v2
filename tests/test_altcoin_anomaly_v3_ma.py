@@ -91,7 +91,7 @@ class V3MATrendTests(unittest.TestCase):
     def test_invalid_direction_is_rejected(self):
         with self.assertRaises(ValueError):
             derive_v3_ma_trend_metrics(
-                candles(), now_ms=NOW, target_direction="sideways"
+                candles(), now_ms=NOW, target_direction=[]
             )
 
 
