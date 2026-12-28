@@ -300,8 +300,14 @@ def update(config: Path = CONFIG) -> str:
 def main() -> int:
     lock_fd = None
     try:
+        if len(sys.argv) != 1:
+            raise RouteUpdateError("route updater does not accept arguments")
         if os.geteuid() != 0:
             raise RouteUpdateError("route updater must run as root")
+        runtime_info = os.lstat(LOCK_PATH.parent)
+        if (not stat.S_ISDIR(runtime_info.st_mode) or stat.S_ISLNK(runtime_info.st_mode)
+                or runtime_info.st_uid != 0 or runtime_info.st_gid != 0 or (runtime_info.st_mode & 0o022)):
+            raise RouteUpdateError("runtime lock directory must be root-owned and protected")
         lock_fd = os.open(LOCK_PATH, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
         lock_info = os.fstat(lock_fd)
         if (not stat.S_ISREG(lock_info.st_mode) or lock_info.st_uid != 0 or lock_info.st_gid != 0
