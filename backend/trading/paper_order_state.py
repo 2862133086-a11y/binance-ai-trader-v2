@@ -2493,7 +2493,8 @@ class PaperOrderStateStore:
                                       e.fill_quantity, e.fill_price, e.fee,
                                       e.fill_timestamp, e.fill_time_basis, o.symbol,
                                       o.side AS order_side, o.quantity AS order_quantity,
-                                      o.filled_quantity, o.average_fill_price AS order_average_fill_price,
+                                      o.filled_quantity,
+                                      o.average_fill_price AS order_average_fill_price,
                                       o.status AS order_status, i.intent_type,
                                       i.payload_json AS intent_json, ev.to_status,
                                       ev.created_at AS event_timestamp
