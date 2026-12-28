@@ -3083,6 +3083,10 @@ class PaperOrderStateStore:
                      AND o.symbol=? AND i.account_key=?""",
                 (event_id, order_id, key, symbol, key),
             ).fetchone()
+            snapshot = db.execute(
+                "SELECT payload_json FROM paper_account_snapshots WHERE account_key=?",
+                (key,),
+            ).fetchone()
         if row is None:
             raise RuntimeError("最终平仓成交证据不存在或账户/交易对/订单归属不匹配，要求对账")
         item = dict(row)
@@ -3103,6 +3107,20 @@ class PaperOrderStateStore:
             raise RuntimeError("最终平仓intent损坏，要求对账") from error
         if not isinstance(intent, dict) or intent.get("intent_type") != "CLOSE":
             raise RuntimeError("最终平仓intent格式无效，要求对账")
+        if snapshot is None:
+            raise RuntimeError("最终平仓成交缺少当前账户快照，要求对账")
+        try:
+            current_state = _load_strict_json(snapshot["payload_json"])
+        except (TypeError, ValueError) as error:
+            raise RuntimeError("最终平仓账户快照损坏，要求对账") from error
+        if not isinstance(current_state, dict):
+            raise RuntimeError("最终平仓账户快照格式无效，要求对账")
+        current_position = current_state.get("position")
+        if (
+            isinstance(current_position, dict)
+            and current_position.get("position_id") == intent.get("position_identity")
+        ):
+            raise RuntimeError("平仓订单已成交但对应持仓仍存在，不是最终平仓，要求对账")
         item["intent"] = intent
         item["fill_time_basis"] = "paper_engine_event_time_seconds"
         return item
