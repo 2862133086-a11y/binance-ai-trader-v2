@@ -402,15 +402,28 @@ class TradingEngine:
         if atr.get("status") != "success":
             return _hold(symbol, "ATR数据不足，停止交易")
 
+        market_regime_evidence = None
+        market_regime = None
+        market_regime_version = None
         try:
             regime_result = classify_market_regimes(klines)
-            market_regime = regime_result["regimes"][-1]
+            candidate = regime_result["regimes"][-1]
+            candidate_label = candidate.get("regime") if isinstance(candidate, dict) else None
+            if (
+                regime_result.get("status") == "success"
+                and isinstance(candidate_label, str)
+                and candidate_label
+                and candidate_label not in {"warmup", "unavailable"}
+            ):
+                market_regime_evidence = candidate
+                market_regime = candidate_label
+                # Bump this identifier whenever classifier logic or default
+                # parameters change; it is persisted with decision-time evidence.
+                market_regime_version = "market_regime_v1"
+            else:
+                market_regime_evidence = candidate if isinstance(candidate, dict) else None
         except (ArithmeticError, KeyError, TypeError, ValueError):
-            market_regime = {
-                "regime": "unavailable",
-                "trend": "unknown",
-                "volatility": "unknown",
-            }
+            market_regime_evidence = None
 
         try:
             liquidity_sweep = analyze_liquidity_sweep(klines)
@@ -456,6 +469,8 @@ class TradingEngine:
                 "symbol": symbol,
                 **decision,
                 "market_regime": market_regime,
+                "market_regime_version": market_regime_version,
+                "market_regime_evidence": market_regime_evidence,
                 "liquidity_sweep": liquidity_sweep,
             }
 
@@ -579,6 +594,8 @@ class TradingEngine:
             "short_approved": short_approved,
             "short_audit": short_audit,
             "market_regime": market_regime,
+            "market_regime_version": market_regime_version,
+            "market_regime_evidence": market_regime_evidence,
             "liquidity_sweep": liquidity_sweep,
         }
         if multi_timeframe is not None:
