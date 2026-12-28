@@ -11,6 +11,7 @@ on:
           - health-summary
           - disk-check
           - service-status
+          - research-snapshot-diagnostics
 
 permissions:
   contents: read
@@ -43,7 +44,7 @@ jobs:
           [[ "$VPS_ADMIN_HOST" =~ ^[A-Za-z0-9.-]+$ ]]
           [[ "$VPS_ADMIN_USER" =~ ^[a-z_][a-z0-9_-]*[$]?$ ]]
           case "$REQUESTED_OPERATION" in
-            health-summary|disk-check|service-status) operation="$REQUESTED_OPERATION" ;;
+            health-summary|disk-check|service-status|research-snapshot-diagnostics) operation="$REQUESTED_OPERATION" ;;
             *) echo "Rejected operation"; exit 2 ;;
           esac
           install -m 700 -d "$RUNNER_TEMP/ssh"
