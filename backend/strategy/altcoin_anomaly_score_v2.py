@@ -155,6 +155,57 @@ def derive_price_volume_metrics(klines):
     }
 
 
+
+def derive_three_day_quote_volume_ratio(klines):
+    """Compare the latest closed 1h quote volume with the same UTC hour on 3 prior days.
+
+    Input must contain at least 876 consecutive closed 5m candles. Binance
+    quote_volume is USDT notional (quote asset volume), never base-asset volume.
+    """
+    if not isinstance(klines, list) or len(klines) < 876:
+        return {"status": "incomplete", "ratio": None, "missing": ["876_closed_5m_klines"]}
+    candles = klines[-876:]
+    quote_values = []
+    close_times = []
+    for candle in candles:
+        if not isinstance(candle, dict):
+            return {"status": "invalid_data", "ratio": None}
+        value = candle.get("quote_volume")
+        close_time = candle.get("close_time")
+        if not _finite(value) or value < 0:
+            return {"status": "incomplete", "ratio": None, "missing": ["quote_volume"]}
+        if isinstance(close_time, bool) or not isinstance(close_time, int) or close_time <= 0:
+            return {"status": "invalid_data", "ratio": None}
+        quote_values.append(float(value))
+        close_times.append(close_time)
+    expected_step = 5 * 60 * 1000
+    if any(
+        close_times[index] - close_times[index - 1] != expected_step
+        for index in range(1, len(close_times))
+    ):
+        return {"status": "invalid_data", "ratio": None, "reason": "nonconsecutive_5m_candles"}
+    current_window = math.fsum(quote_values[-12:])
+    historical_windows = [
+        math.fsum(quote_values[-300:-288]),
+        math.fsum(quote_values[-588:-576]),
+        math.fsum(quote_values[-876:-864]),
+    ]
+    baseline = math.fsum(historical_windows) / 3.0
+    if baseline <= 0:
+        return {"status": "incomplete", "ratio": None, "missing": ["nonzero_three_day_quote_baseline"]}
+    ratio = current_window / baseline
+    if not math.isfinite(ratio):
+        return {"status": "invalid_data", "ratio": None}
+    return {
+        "status": "success",
+        "ratio": ratio,
+        "current_window_quote_usdt": current_window,
+        "three_day_same_window_average_usdt": baseline,
+        "window_close_time_ms": close_times[-1],
+        "historical_window_count": 3,
+    }
+
+
 def score_altcoin_anomaly_v2(metrics, timestamps_ms=None, now_ms=None):
     """Return a fresh-data-only 0-100 research score, direction and components.
 
