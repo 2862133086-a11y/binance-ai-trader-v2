@@ -2499,6 +2499,103 @@ class PaperOrderStateStore:
                 db.rollback()
                 raise
 
+    def list_fill_evidence_for_account(
+        self,
+        account_key: str,
+        symbol: str,
+        *,
+        start_timestamp: float | None = None,
+        end_timestamp: float | None = None,
+        after: dict[str, Any] | None = None,
+        limit: int = 500,
+    ) -> dict[str, Any]:
+        """按账户/交易对读取不可变成交证据，使用(timestamp,event_id)稳定分页。
+
+        时间戳沿用当前证据表的Unix秒字段；调用方不得将其误认为交易所毫秒时间。
+        start/end均为包含边界，after为严格排他的复合游标。
+        """
+        key = self._account_key(account_key)
+        if not isinstance(symbol, str) or not symbol or symbol != symbol.upper():
+            raise ValueError("symbol必须是大写交易对")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
+            raise ValueError("limit必须是1到1000之间的整数")
+        start = None if start_timestamp is None else _number(
+            start_timestamp, "start_timestamp", allow_zero=True
+        )
+        end = None if end_timestamp is None else _number(
+            end_timestamp, "end_timestamp", allow_zero=True
+        )
+        if start is not None and end is not None and start > end:
+            raise ValueError("start_timestamp不能晚于end_timestamp")
+
+        cursor_timestamp = cursor_event_id = None
+        if after is not None:
+            if not isinstance(after, dict) or set(after) != {"fill_timestamp", "event_id"}:
+                raise ValueError("after必须包含fill_timestamp和event_id")
+            cursor_timestamp = _number(
+                after["fill_timestamp"], "after.fill_timestamp", allow_zero=True
+            )
+            cursor_event_id = after["event_id"]
+            if not isinstance(cursor_event_id, str) or not cursor_event_id.strip():
+                raise ValueError("after.event_id无效")
+
+        clauses = ["e.account_key=?", "o.symbol=?", "i.account_key=?"]
+        params: list[Any] = [key, symbol, key]
+        if start is not None:
+            clauses.append("e.fill_timestamp>=?")
+            params.append(start)
+        if end is not None:
+            clauses.append("e.fill_timestamp<=?")
+            params.append(end)
+        if cursor_timestamp is not None:
+            clauses.append(
+                "(e.fill_timestamp>? OR (e.fill_timestamp=? AND e.event_id>?))"
+            )
+            params.extend([cursor_timestamp, cursor_timestamp, cursor_event_id])
+
+        query = (
+            "SELECT e.event_id, e.order_id, e.account_key, o.symbol, o.side, "
+            "i.intent_type, e.fill_quantity, e.fill_price, e.fee, "
+            "e.fill_timestamp, e.decision_context_json, e.evidence_schema_version "
+            "FROM paper_fill_evidence e "
+            "JOIN paper_orders o ON o.order_id=e.order_id "
+            "JOIN paper_order_intents i ON i.order_id=e.order_id "
+            "WHERE " + " AND ".join(clauses) +
+            " ORDER BY e.fill_timestamp, e.event_id LIMIT ?"
+        )
+        params.append(limit + 1)
+        with self._connect() as db:
+            rows = db.execute(query, tuple(params)).fetchall()
+
+        has_more = len(rows) > limit
+        page_rows = rows[:limit]
+        items = []
+        for row in page_rows:
+            item = dict(row)
+            try:
+                context = _load_strict_json(item.pop("decision_context_json"))
+            except (TypeError, ValueError) as error:
+                raise RuntimeError(
+                    f"成交证据决策上下文损坏，要求对账：{item['event_id']}"
+                ) from error
+            if not isinstance(context, dict):
+                raise RuntimeError(
+                    f"成交证据决策上下文格式无效，要求对账：{item['event_id']}"
+                )
+            item["decision_context"] = context
+            items.append(item)
+
+        last = page_rows[-1] if page_rows else None
+        next_cursor = (
+            {"fill_timestamp": last["fill_timestamp"], "event_id": last["event_id"]}
+            if last is not None else None
+        )
+        return {
+            "items": items,
+            "next_cursor": next_cursor,
+            "has_more": has_more,
+        }
+
     def list_events(self, order_id: str) -> list[dict]:
         with self._connect() as db:
             rows = db.execute(
