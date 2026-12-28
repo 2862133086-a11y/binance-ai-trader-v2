@@ -2155,6 +2155,113 @@ def test_open_position_replays_partial_close_fills_and_detects_missing_evidence(
     )
 
 
+@pytest.mark.parametrize(
+    ("signed_position_quantity", "expected_reconciliation"),
+    [(0.06, False), (0.1, True)],
+)
+def test_funding_event_quantity_matches_replayed_partial_close_position(
+    tmp_path, monkeypatch, signed_position_quantity, expected_reconciliation,
+):
+    from datetime import datetime, timezone
+
+    from backend.trading.paper_order_state import PaperOrderStateStore
+
+    clock = {"now": time.time()}
+
+    class ClockDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls.fromtimestamp(clock["now"], tz or timezone.utc)
+
+    monkeypatch.setattr(
+        "backend.trading.paper_order_state.time.time", lambda: clock["now"]
+    )
+    monkeypatch.setattr("backend.risk.account_risk.datetime", ClockDateTime)
+
+    account_key = "funding-position-quantity-replay"
+    store = PaperOrderStateStore(tmp_path / "funding-position-quantity-replay.sqlite3")
+    trader = PaperTrader(
+        initial_balance=200, fee_rate=0.001, slippage_rate=0,
+        state_store=store, account_key=account_key,
+    )
+    store.register_order_with_intent(
+        "quantity-replay-open", "BTCUSDT", "BUY", 0.1,
+        account_key=account_key,
+        intent={
+            "intent_type": "OPEN", "symbol": "BTCUSDT", "side": "long",
+            "quantity": 0.1, "stop_loss": 95, "take_profit": None,
+            "is_altcoin": False, "short_approved": False,
+        },
+        created_at=clock["now"],
+    )
+    submitted_open = store.apply_event(
+        "quantity-replay-open", event_id="quantity-replay-open-submit",
+        status="SUBMITTED", expected_version=0,
+    )
+    trader.open_position(
+        "BTCUSDT", "long", 0.1, 100, 95,
+        paper_order_id="quantity-replay-open",
+        paper_order_version=submitted_open.version,
+        paper_order_event_id="quantity-replay-open-fill",
+    )
+
+    close = store.register_order_with_intent(
+        "quantity-replay-close", "BTCUSDT", "SELL", 0.1,
+        account_key=account_key,
+        intent={
+            "intent_type": "CLOSE", "symbol": "BTCUSDT", "side": "long",
+            "quantity": 0.1, "reason": "manual",
+            "position_identity": trader.position.position_id,
+        },
+    )
+    submitted_close = store.apply_event(
+        close.order_id, event_id="quantity-replay-close-submit",
+        status="SUBMITTED", expected_version=close.version,
+    )
+    position = Position(
+        **{**asdict(trader.position), "close_order_id": close.order_id}
+    )
+    trader._persist_state(position=position)
+    trader.position = position
+    partial = trader.apply_partial_close_fill(
+        close.order_id, 0.04, 109,
+        expected_order_version=submitted_close.version,
+        event_id="quantity-replay-close-fill",
+        event_time=clock["now"] + 1,
+    )
+    assert partial["status"] == "partially_closed"
+
+    snapshot = store.load_account_snapshot(account_key)
+    state = json.loads(json.dumps(snapshot["state"]))
+    funding_timestamp_ms = int((clock["now"] + 60) * 1000)
+    cashflow = -0.001 * 100 * signed_position_quantity
+    state["balance"] += cashflow
+    risk = state["account_risk"]
+    risk["last_equity"] += cashflow
+    risk["daily_net_pnl"] += cashflow
+    risk["last_equity_timestamp_ms"] = funding_timestamp_ms
+    settlement = store.commit_funding_settlement(
+        account_key,
+        state,
+        expected_account_version=snapshot["version"],
+        symbol="BTCUSDT",
+        funding_timestamp_ms=funding_timestamp_ms,
+        funding_rate="0.001",
+        mark_price="100",
+        signed_position_quantity=str(signed_position_quantity),
+        expected_cursor_timestamp_ms=None,
+    )
+    assert settlement["status"] == "success"
+    clock["now"] = funding_timestamp_ms / 1000
+
+    refreshed = trader.refresh_from_store()
+    assert refreshed["funding_reconciliation_required"] is expected_reconciliation
+    ledger = store.get_funding_ledger_state(account_key)
+    assert ledger["status"] == (
+        "reconciliation_required" if expected_reconciliation else "healthy"
+    )
+
+
 def test_paper_trader_atomic_open_failure_does_not_mutate_account_or_order(tmp_path):
     from backend.trading.paper_order_state import PaperOrderStateStore
 
