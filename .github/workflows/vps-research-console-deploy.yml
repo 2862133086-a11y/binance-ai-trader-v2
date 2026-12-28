@@ -80,7 +80,7 @@ jobs:
             exit 1
           fi
           echo "VPS signing public-key fingerprint preflight passed."
-          python deploy/package_research_console_release.py \
+          PYTHONPATH="$GITHUB_WORKSPACE" python deploy/package_research_console_release.py \
             --source research-console \
             --output "$bundle_file" \
             --commit "$GITHUB_SHA" \
