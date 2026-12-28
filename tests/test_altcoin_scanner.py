@@ -580,11 +580,11 @@ def test_scan_market_filters_nontrading_and_newly_listed_contracts():
         "status": "success",
         "data": [
             {"symbol": "DOGEUSDT", "tradable": True, "listing_age_days": 100,
-             "status": "TRADING", "contract_type": "PERPETUAL"},
+             "status": "TRADING", "contract_type": "PERPETUAL", "underlying_type": "COIN"},
             {"symbol": "NEWUSDT", "tradable": True, "listing_age_days": 2,
-             "status": "TRADING", "contract_type": "PERPETUAL"},
+             "status": "TRADING", "contract_type": "PERPETUAL", "underlying_type": "COIN"},
             {"symbol": "HALTEDUSDT", "tradable": False, "listing_age_days": 200,
-             "status": "SETTLING", "contract_type": "PERPETUAL"},
+             "status": "SETTLING", "contract_type": "PERPETUAL", "underlying_type": "COIN"},
         ],
     }
     scanner = AltcoinAnomalyScanner(
@@ -603,6 +603,55 @@ def test_scan_market_filters_nontrading_and_newly_listed_contracts():
     assert result["candidate_count"] == 1
     assert result["selected_symbols"] == ["DOGEUSDT"]
     assert result["results"][0]["market_context"]["listing_age_days"] == 100
+
+
+def test_scan_market_excludes_equity_and_commodity_underlyings():
+    provider = BinanceKlineProvider()
+    calls = []
+    provider.fetch_and_cache = lambda symbol, **kwargs: (
+        calls.append(symbol) or {
+            "status": "success", "symbol": symbol, "data": make_pump_klines(),
+        }
+    )
+    tickers = {
+        "status": "success",
+        "data": [
+            {"symbol": symbol, "quote_volume": 50_000_000,
+             "price_change_percent": 5, "last_price": 10}
+            for symbol in ("DOGEUSDT", "MSTRUSDT", "SOXLUSDT", "XAUUSDT", "XAGUSDT")
+        ],
+    }
+    contracts = {
+        "status": "success",
+        "data": [
+            {"symbol": "DOGEUSDT", "tradable": True, "listing_age_days": 100,
+             "status": "TRADING", "contract_type": "PERPETUAL",
+             "underlying_type": "COIN"},
+            {"symbol": "MSTRUSDT", "tradable": False, "listing_age_days": 100,
+             "status": "TRADING", "contract_type": "TRADIFI_PERPETUAL",
+             "underlying_type": "EQUITY"},
+            {"symbol": "SOXLUSDT", "tradable": False, "listing_age_days": 100,
+             "status": "TRADING", "contract_type": "TRADIFI_PERPETUAL",
+             "underlying_type": "EQUITY"},
+            {"symbol": "XAUUSDT", "tradable": False, "listing_age_days": 100,
+             "status": "TRADING", "contract_type": "TRADIFI_PERPETUAL",
+             "underlying_type": "COMMODITY"},
+            {"symbol": "XAGUSDT", "tradable": False, "listing_age_days": 100,
+             "status": "TRADING", "contract_type": "TRADIFI_PERPETUAL",
+             "underlying_type": "COMMODITY"},
+        ],
+    }
+    scanner = AltcoinAnomalyScanner(
+        kline_provider=provider,
+        ticker_source=lambda: tickers,
+        contract_metadata_source=lambda: contracts,
+    )
+    scanner._rolling_volume_change_ratio = lambda symbol: None
+    result = scanner.scan_market(min_quote_volume=0, max_symbols=10)
+
+    assert result["status"] == "success"
+    assert result["selected_symbols"] == ["DOGEUSDT"]
+    assert calls == ["DOGEUSDT"]
 
 
 def test_scan_market_fails_closed_when_contract_metadata_is_unavailable():

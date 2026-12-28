@@ -3,6 +3,7 @@ import threading
 
 import pytest
 
+import backend.strategy.altcoin_monitor as altcoin_monitor
 from backend.strategy.altcoin_monitor import run_monitor
 from backend.strategy.altcoin_scanner import AltcoinAnomalyScanner
 
@@ -228,3 +229,29 @@ def test_monitor_rejects_single_report_larger_than_log_limit(tmp_path):
             output_path=tmp_path / "alerts.jsonl",
             max_log_bytes=1024,
         )
+
+
+
+def test_default_monitor_fails_closed_when_contract_metadata_is_unavailable(
+    monkeypatch,
+):
+    monkeypatch.setattr(
+        altcoin_monitor,
+        "get_futures_contract_metadata",
+        lambda: {
+            "status": "error",
+            "message": "exchangeInfo unavailable",
+            "data": [],
+        },
+    )
+
+    result = run_monitor(
+        interval_seconds=60,
+        max_iterations=1,
+        output_path=None,
+    )
+
+    assert result["iterations"] == 1
+    assert result["last_result"]["status"] == "error"
+    assert "exchangeInfo unavailable" in result["last_result"]["reason"]
+    assert result["trading_enabled"] is False

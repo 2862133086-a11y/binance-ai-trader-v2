@@ -12,6 +12,7 @@ from pathlib import Path
 import signal
 import threading
 
+from backend.market_data.binance_futures import get_futures_contract_metadata
 from backend.strategy.altcoin_scanner import AltcoinAnomalyScanner
 from backend.strategy.altcoin_public_snapshot import write_public_snapshot
 from backend.security.redaction import install_secret_redaction
@@ -35,7 +36,9 @@ def run_monitor(
 ):
     """按固定间隔扫描并追加保存结果，支持停止信号和有限迭代测试。"""
     if scanner is None:
-        scanner = AltcoinAnomalyScanner()
+        scanner = AltcoinAnomalyScanner(
+            contract_metadata_source=get_futures_contract_metadata,
+        )
     if not isinstance(scanner, AltcoinAnomalyScanner):
         raise ValueError("scanner必须是AltcoinAnomalyScanner实例")
 
