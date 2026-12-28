@@ -1408,7 +1408,7 @@ def test_atomic_open_pauses_funding_ledger_when_funding_event_shares_fill_second
     monkeypatch.setattr("backend.trading.paper_order_state.time.time", lambda: fixed_time)
     funding_timestamp_ms = 1_800_000_000_900
     event_id = (
-        event_id
+        f"paper:funding-open-collision:binance:futures:funding:BTCUSDT:{funding_timestamp_ms}"
     )
     store = PaperOrderStateStore(tmp_path / "funding-open-collision.sqlite3")
     trader = PaperTrader(
@@ -1585,7 +1585,7 @@ def test_funding_history_verifier_detects_late_backfilled_prefix_event(
 
     funding_timestamp_ms = 1_799_999_999_000
     event_id = (
-        event_id
+        f"paper:funding-late-backfill:binance:futures:funding:BTCUSDT:{funding_timestamp_ms}"
     )
     with store._connect() as db:
         db.execute("BEGIN IMMEDIATE")
@@ -1753,7 +1753,7 @@ def test_nonzero_funding_event_without_trade_history_pauses_account(tmp_path):
     )
     funding_timestamp_ms = int(time.time() * 1000) - 1000
     event_id = (
-        event_id
+        f"paper:funding-without-history:binance:futures:funding:BTCUSDT:{funding_timestamp_ms}"
     )
     with store._connect() as db:
         db.execute("BEGIN IMMEDIATE")
