@@ -2583,22 +2583,29 @@ class PaperOrderStateStore:
                         (key, symbol),
                     ).fetchall()
 
+                def is_finite_number(value):
+                    return (
+                        not isinstance(value, bool)
+                        and isinstance(value, (int, float))
+                        and math.isfinite(float(value))
+                    )
+
                 def replay_closed_trade_fills(
                     trade, position_id, symbol, side, open_time,
                     open_fill, close_order_id, close_event_id,
                 ):
                     if (
-                        not _number_is_finite(trade.get("quantity"))
+                        not is_finite_number(trade.get("quantity"))
                         or trade["quantity"] <= 0
-                        or not _number_is_finite(trade.get("entry_price"))
+                        or not is_finite_number(trade.get("entry_price"))
                         or trade["entry_price"] <= 0
-                        or not _number_is_finite(trade.get("entry_fee"))
+                        or not is_finite_number(trade.get("entry_fee"))
                         or trade["entry_fee"] < 0
-                        or not _number_is_finite(trade.get("exit_price"))
+                        or not is_finite_number(trade.get("exit_price"))
                         or trade["exit_price"] <= 0
-                        or not _number_is_finite(trade.get("exit_fee"))
+                        or not is_finite_number(trade.get("exit_fee"))
                         or trade["exit_fee"] < 0
-                        or not _number_is_finite(trade.get("gross_pnl"))
+                        or not is_finite_number(trade.get("gross_pnl"))
                     ):
                         return "history_trade_fill_totals_invalid"
                     if (
@@ -2697,12 +2704,12 @@ class PaperOrderStateStore:
                         order_filled = first["filled_quantity"]
                         order_status = first["order_status"]
                         if (
-                            not _number_is_finite(order_quantity)
+                            not is_finite_number(order_quantity)
                             or order_quantity <= 0
-                            or not _number_is_finite(order_filled)
+                            or not is_finite_number(order_filled)
                             or order_filled <= 0
                             or order_filled > order_quantity + 1e-12
-                            or not _number_is_finite(first["order_average_fill_price"])
+                            or not is_finite_number(first["order_average_fill_price"])
                             or first["order_average_fill_price"] <= 0
                         ):
                             return "history_close_order_totals_invalid"
