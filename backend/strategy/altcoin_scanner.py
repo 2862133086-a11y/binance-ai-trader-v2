@@ -727,6 +727,16 @@ class AltcoinAnomalyScanner:
                 metrics,
                 timestamps_ms=timestamps,
             )
+            # Direction is a separate research field, not a signed price signal.
+            if (
+                isinstance(price_context, dict)
+                and price_context.get("status") == "success"
+                and price_context.get("direction") in {"up", "down", "neutral"}
+            ):
+                item["anomaly_v2"]["direction"] = price_context["direction"]
+                item["anomaly_v2"]["direction_method"] = price_context.get(
+                    "direction_method"
+                )
 
         if (
             (leverage_context_errors or order_book_context_errors or crowding_context_errors)
