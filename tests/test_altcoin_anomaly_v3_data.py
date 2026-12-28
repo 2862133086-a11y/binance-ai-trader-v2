@@ -33,6 +33,7 @@ class V3FifteenMinuteDataTests(unittest.TestCase):
         )
         self.assertEqual(result["status"], "success")
         self.assertAlmostEqual(result["ratio"], 3.0)
+        self.assertAlmostEqual(result["metrics"]["same_utc_slot_quote_volume_ratio"], 3.0)
         self.assertEqual(result["prior_three_slot_average_quote_volume_usdt"], 200.0)
 
     def test_same_utc_slot_missing_history_fails_closed(self):
@@ -104,6 +105,18 @@ class V3FifteenMinuteDataTests(unittest.TestCase):
         result = derive_taker_flow_metrics(
             [candle(open_time) for open_time in opens], now_ms=NOW_MS
         )
+        self.assertEqual(result["status"], "incomplete")
+        self.assertIsNone(result["metrics"])
+
+    def test_taker_flow_zero_volume_in_last_four_fails_closed(self):
+        opens = [
+            LATEST_OPEN - (20 - index) * INTERVAL_MS
+            for index in range(21)
+        ]
+        values = [candle(open_time) for open_time in opens]
+        values[-2]["quote_volume"] = 0.0
+        values[-2]["taker_buy_quote_volume"] = 0.0
+        result = derive_taker_flow_metrics(values, now_ms=NOW_MS)
         self.assertEqual(result["status"], "incomplete")
         self.assertIsNone(result["metrics"])
 
