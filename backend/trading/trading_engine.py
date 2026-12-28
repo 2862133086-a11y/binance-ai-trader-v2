@@ -417,9 +417,7 @@ class TradingEngine:
             ):
                 market_regime_evidence = candidate
                 market_regime = candidate_label
-                # Bump this identifier whenever classifier logic or default
-                # parameters change; it is persisted with decision-time evidence.
-                market_regime_version = "market_regime_v1"
+                market_regime_version = regime_result.get("classifier_version")
             else:
                 market_regime_evidence = candidate if isinstance(candidate, dict) else None
         except (ArithmeticError, KeyError, TypeError, ValueError):
