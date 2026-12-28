@@ -7,12 +7,11 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: vps-binance-console-deploy
-  cancel-in-progress: false
-
 jobs:
   deploy-console-test:
+    concurrency:
+      group: vps-binance-console-deploy
+      cancel-in-progress: false
     if: ${{ github.ref == 'refs/heads/main' && github.event.issue.number == 189 && github.event.issue.pull_request == null && github.event.comment.user.id == 372262450 && github.event.comment.body == '/deploy-console-test' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
