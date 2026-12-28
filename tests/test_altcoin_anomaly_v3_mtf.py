@@ -67,7 +67,14 @@ class V3MultiTimeframeTests(unittest.TestCase):
 
     def test_gap_fails_closed(self):
         data = all_timeframes()
-        data["15m"].pop(1)
+        first = data["15m"][0]
+        interval = TIMEFRAMES["15m"]["interval_ms"]
+        data["15m"].insert(0, {
+            "open_time": first["open_time"] - interval,
+            "close_time": first["open_time"] - 1,
+            "close": first["close"],
+        })
+        data["15m"].pop(2)
         result = derive_v3_multi_timeframe_metrics(data, now_ms=NOW)
         self.assertEqual(result["status"], "incomplete")
         self.assertEqual(result["reason"], "15m_history_gap")
