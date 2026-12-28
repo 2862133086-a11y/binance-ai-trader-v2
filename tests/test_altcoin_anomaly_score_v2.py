@@ -2,9 +2,15 @@ import pytest
 
 from backend.strategy.altcoin_anomaly_score_v2 import (
     REQUIRED_METRICS,
+    REQUIRED_TIMESTAMP_SOURCES,
     WEIGHTS,
+    derive_price_volume_metrics,
     score_altcoin_anomaly_v2,
 )
+
+
+def complete_timestamps(now_ms=1760000000000):
+    return {key: now_ms for key in REQUIRED_TIMESTAMP_SOURCES}
 
 
 def complete_metrics():
@@ -27,7 +33,11 @@ def test_weights_total_100():
 
 
 def test_complete_metrics_produce_bounded_score_and_direction():
-    result = score_altcoin_anomaly_v2(complete_metrics())
+    result = score_altcoin_anomaly_v2(
+        complete_metrics(),
+        timestamps_ms=complete_timestamps(),
+        now_ms=1760000000000,
+    )
     assert result["status"] == "success"
     assert 0 <= result["anomaly_score"] <= 100
     assert sum(result["score_components"].values()) == result["anomaly_score"]
@@ -39,7 +49,11 @@ def test_complete_metrics_produce_bounded_score_and_direction():
 def test_down_direction_is_independent_of_strength():
     metrics = complete_metrics()
     metrics["price_change_percent"] = -10
-    result = score_altcoin_anomaly_v2(metrics)
+    result = score_altcoin_anomaly_v2(
+        metrics,
+        timestamps_ms=complete_timestamps(),
+        now_ms=1760000000000,
+    )
     assert result["direction"] == "down"
     assert result["anomaly_score"] > 0
 
@@ -47,7 +61,11 @@ def test_down_direction_is_independent_of_strength():
 def test_missing_metric_fails_closed_without_zero_filling():
     metrics = complete_metrics()
     metrics.pop("funding_rate")
-    result = score_altcoin_anomaly_v2(metrics)
+    result = score_altcoin_anomaly_v2(
+        metrics,
+        timestamps_ms=complete_timestamps(),
+        now_ms=1760000000000,
+    )
     assert result["status"] == "incomplete"
     assert result["anomaly_score"] is None
     assert result["missing_metrics"] == ["funding_rate"]
@@ -57,7 +75,11 @@ def test_missing_metric_fails_closed_without_zero_filling():
 def test_invalid_metric_fails_closed(value):
     metrics = complete_metrics()
     metrics["volume_ratio"] = value
-    result = score_altcoin_anomaly_v2(metrics)
+    result = score_altcoin_anomaly_v2(
+        metrics,
+        timestamps_ms=complete_timestamps(),
+        now_ms=1760000000000,
+    )
     assert result["status"] == "invalid_data"
     assert result["anomaly_score"] is None
 
@@ -76,10 +98,75 @@ def test_invalid_metric_fails_closed(value):
 def test_out_of_range_metric_fails_closed(key, value):
     metrics = complete_metrics()
     metrics[key] = value
-    result = score_altcoin_anomaly_v2(metrics)
+    result = score_altcoin_anomaly_v2(
+        metrics,
+        timestamps_ms=complete_timestamps(),
+        now_ms=1760000000000,
+    )
     assert result["status"] == "invalid_data"
     assert result["anomaly_score"] is None
 
 
 def test_all_metric_inputs_are_explicitly_required():
     assert len(REQUIRED_METRICS) == 10
+
+
+def test_score_rejects_stale_and_future_source_timestamps():
+    timestamps = complete_timestamps()
+    timestamps["order_book"] -= 91_000
+    result = score_altcoin_anomaly_v2(
+        complete_metrics(), timestamps_ms=timestamps, now_ms=1760000000000
+    )
+    assert result["status"] == "stale_data"
+    assert result["stale_sources"] == ["order_book"]
+
+    timestamps = complete_timestamps()
+    timestamps["crowding"] += 120_000
+    result = score_altcoin_anomaly_v2(
+        complete_metrics(), timestamps_ms=timestamps, now_ms=1760000000000
+    )
+    assert result["status"] == "stale_data"
+    assert result["future_sources"] == ["crowding"]
+
+
+def test_score_requires_timestamp_for_every_source():
+    timestamps = complete_timestamps()
+    timestamps.pop("funding")
+    result = score_altcoin_anomaly_v2(
+        complete_metrics(), timestamps_ms=timestamps, now_ms=1760000000000
+    )
+    assert result["status"] == "incomplete"
+    assert result["missing_timestamps"] == ["funding"]
+
+
+def test_derive_price_volume_metrics_from_closed_klines():
+    candles = []
+    for index in range(100):
+        close = 100 + index * 0.05
+        candles.append({
+            "close": close,
+            "volume": 100 if index < 80 else 250,
+            "taker_buy_base_volume": 150 if index >= 88 else 50,
+            "close_time": 1760000000000 - (99 - index) * 300000,
+        })
+    result = derive_price_volume_metrics(candles)
+    assert result["status"] == "success"
+    assert result["metrics"]["price_change_percent"] > 0
+    assert result["metrics"]["volume_ratio"] > 1
+    assert result["metrics"]["taker_buy_ratio"] > 0.5
+    assert result["timestamp_ms"] == candles[-1]["close_time"]
+
+
+def test_derive_price_volume_metrics_requires_taker_buy_volume():
+    candles = []
+    for index in range(100):
+        candles.append({
+            "close": 100 + index * 0.05,
+            "volume": 100,
+            "taker_buy_base_volume": 50,
+            "close_time": 1760000000000 - (99 - index) * 300000,
+        })
+    candles[-1]["taker_buy_base_volume"] = None
+    result = derive_price_volume_metrics(candles)
+    assert result["status"] == "incomplete"
+    assert result["missing_metrics"] == ["taker_buy_base_volume"]
