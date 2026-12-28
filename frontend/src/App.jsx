@@ -135,6 +135,7 @@ function Panel({ title, action, children, className = "", id }) {
 
 export default function App() {
 
+  const [activePage, setActivePage] = useState("home");
   const [connected, setConnected] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -437,30 +438,59 @@ export default function App() {
   };
 
   return (
-    <main className="shell">
+    <main className="shell" data-active-page={activePage}>
       <header className="topbar">
-        <div>
-          <p className="eyebrow">AI量化交易平台 · 仅模拟</p>
-          <h1>模拟交易控制台</h1>
-          <p className="subhead">单人自用 Paper 模拟交易控制台；不接入实盘。</p>
+        <div className="topbar-leading">
+          {activePage !== "home" && (
+            <button className="back-button" type="button" onClick={() => setActivePage("home")} aria-label="返回功能首页">
+              <span aria-hidden="true">‹</span><span>返回</span>
+            </button>
+          )}
+          <div>
+            <p className="eyebrow">AI量化交易平台 · 仅模拟</p>
+            <h1>{activePage === "home" ? "模拟交易控制台" : ({
+              overview: "运行总览", market: "市场行情", altcoin: "山寨币异动研究",
+              ai: "AI 决策研究", paper: "模拟交易", risk: "风险控制",
+              strategy: "策略管理", funding: "资金研究", review: "交易复盘",
+              system: "系统监控",
+            }[activePage] || "模拟交易控制台")}</h1>
+            <p className="subhead">{activePage === "home" ? "选择功能模块进入；所有交易操作均限制在 Paper 模拟环境。" : "Paper 模拟环境 · 只读研究与受控模拟操作"}</p>
+          </div>
         </div>
         <div className="mode-tag"><span /> 模拟模式</div>
       </header>
 
-      <nav className="function-nav" aria-label="功能导航">
-        <a href="#overview"><span aria-hidden="true">▦</span>总览</a>
-        <a href="#market"><span aria-hidden="true">◫</span>行情</a>
-        <a href="#altcoin-research"><span aria-hidden="true">⌁</span>山寨币研究</a>
-        <a href="#ai-research"><span aria-hidden="true">✳</span>AI决策</a>
-        <a href="#paper-account"><span aria-hidden="true">▣</span>模拟交易</a>
-        <a href="#risk-control"><span aria-hidden="true">⬡</span>风险控制</a>
-        <a href="#strategy-scan"><span aria-hidden="true">☷</span>策略管理</a>
-        <a href="#funding-research"><span aria-hidden="true">▤</span>资金管理</a>
-        <a href="#trade-review"><span aria-hidden="true">▧</span>交易复盘</a>
-        <a href="#system-monitor"><span aria-hidden="true">⌁</span>系统监控</a>
-      </nav>
+      {activePage === "home" && (
+        <section className="home-launcher" aria-label="控制台功能">
+          <div className="launcher-heading">
+            <div><span>WORKSPACE</span><h2>功能中心</h2></div>
+            <p>选择一个模块开始</p>
+          </div>
+          <div className="launcher-grid">
+            {[
+              ["overview", "▦", "运行总览", "账户、持仓与系统状态"],
+              ["market", "◫", "市场行情", "市场数据与跨市场观察"],
+              ["altcoin", "⌁", "山寨币研究", "V2.2 八项异动评分"],
+              ["ai", "✳", "AI 决策研究", "研究作业与人工审批"],
+              ["paper", "▣", "模拟交易", "账户、持仓与订单记录"],
+              ["risk", "⬡", "风险控制", "模拟运行控制与风险操作"],
+              ["strategy", "☷", "策略管理", "策略扫描与运行结果"],
+              ["funding", "▤", "资金研究", "资金费率套利观察"],
+              ["review", "▧", "交易复盘", "交易证据与绩效分析"],
+              ["system", "⌁", "系统监控", "行情健康与运行状态"],
+            ].map(([key, icon, title, description]) => (
+              <button className="launcher-card" key={key} type="button" onClick={() => setActivePage(key)}>
+                <span className="launcher-icon" aria-hidden="true">{icon}</span>
+                <span className="launcher-copy"><strong>{title}</strong><small>{description}</small></span>
+                <span className="launcher-arrow" aria-hidden="true">↗</span>
+              </button>
+            ))}
+          </div>
+          <div className="launcher-status"><span className="live-dot" /> 控制 API 自动连接 · 每15秒刷新 <span>仅模拟 · 不接入实盘</span></div>
+        </section>
+      )}
 
-      <>
+      <div className="workspace-content">
           <div className="toolbar">
             <div className="connection"><span className="live-dot" /> 控制 API 自动连接 · 每15秒刷新</div>
           </div>
@@ -518,7 +548,7 @@ export default function App() {
             )}
           </Panel>
 
-          <Panel title="加密市场与美股联动观察（研究用途）" className="review-panel">
+          <Panel id="cross-market" title="加密市场与美股联动观察（研究用途）" className="review-panel">
             {crossMarketContext ? (
               <>
                 <div className="review-summary">
@@ -912,7 +942,7 @@ export default function App() {
               </div>
             ) : <p className="empty">暂无订单记录。</p>}
           </Panel>
-      </>
+      </div>
 
       {error && <div className="toast error" role="alert">{error}</div>}
       {notice && <div className="toast success" role="status">{notice}</div>}
