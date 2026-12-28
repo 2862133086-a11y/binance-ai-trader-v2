@@ -166,7 +166,9 @@ def test_scan_symbol_returns_research_alert_without_trade_permission(monkeypatch
 
     assert result["status"] == "success"
     assert result["symbol"] == "DOGEUSDT"
-    assert result["alert"] is True
+    assert result["alert"] is False
+    assert result["anomaly_score"] is None
+    assert result["legacy_anomaly_score"] > 0
     assert result["stage"] == "pump_detected"
     assert result["short_executable"] is False
     assert "executed" not in result
@@ -182,10 +184,9 @@ def test_scan_symbols_deduplicates_and_sorts_alerts(monkeypatch):
 
     assert result["status"] == "success"
     assert result["scanned"] == 2
-    assert len(result["alerts"]) == 2
-    assert result["alerts"][0]["anomaly_score"] >= (
-        result["alerts"][1]["anomaly_score"]
-    )
+    assert result["alerts"] == []
+    assert all(item["alert"] is False for item in result["results"])
+    assert all(item["anomaly_score"] is None for item in result["results"])
     assert all(
         item["short_executable"] is False
         for item in result["results"]
@@ -291,7 +292,9 @@ def test_scanner_alerts_on_early_watch_before_full_pump():
 
     assert result["status"] == "success"
     assert result["stage"] == "early_watch"
-    assert result["alert"] is True
+    assert result["alert"] is False
+    assert result["anomaly_score"] is None
+    assert result["legacy_anomaly_score"] is not None
     assert result["pump_detected"] is False
     assert result["short_executable"] is False
 
@@ -419,6 +422,22 @@ def test_scan_market_reports_partial_when_leverage_context_is_unavailable():
         },
     )
 
+    class FakeOrderBookStore:
+        def record(self, payload):
+            return {
+                "status": "baseline_pending",
+                "symbol": payload["symbol"],
+                "metrics": None,
+            }
+
+    scanner.order_book_history_store = FakeOrderBookStore()
+    scanner.order_book_source = lambda symbol, limit: {
+        "status": "success",
+        "symbol": symbol,
+        "timestamp": int(time.time() * 1000),
+        "bids": [["0.199", "100"]],
+        "asks": [["0.201", "100"]],
+    }
     scanner._rolling_volume_change_ratio = lambda symbol: 3.0
     result = scanner.scan_market(min_quote_volume=0, max_symbols=1)
 
