@@ -129,7 +129,7 @@ def _route_region(site_text: str) -> tuple[int, int] | None:
         route_end = closing + 1
         if route_end < len(site_text) and site_text[route_end:route_end + 1] == "\n":
             route_end += 1
-        block = site_text[lines[route_index][0]:route_end]
+        block = site_text[lines[route_start][0]:route_end]
         required = ("@consoleRoot path /console", "redir @consoleRoot /console/ 308",
                     "root * " + ROOT, "try_files {path} /index.html", "file_server")
         if any(item not in block for item in required):
