@@ -239,6 +239,21 @@ def _restore_current(root: Path, current: Path, old_target: str | None) -> None:
         rollback_link.unlink(missing_ok=True)
 
 
+def _cleanup_failed_release(releases: Path, current: Path, target: Path) -> None:
+    """Remove a failed release only when it is certainly not serving traffic."""
+    if not current.exists() and not current.is_symlink():
+        is_current = False
+    else:
+        try:
+            is_current = _current_matches(current, releases, target)
+        except (OSError, RuntimeError):
+            # If the current pointer cannot be resolved after a failed rollback,
+            # retain the release rather than risk leaving a dangling live symlink.
+            is_current = True
+    if not is_current:
+        shutil.rmtree(target, ignore_errors=True)
+
+
 def _activate_release(root: Path, releases: Path, current: Path, target: Path, release_id: str, old_target: str | None) -> None:
     temp_link = root / f".current-{os.getpid()}-{time.time_ns()}"
     try:
@@ -288,7 +303,6 @@ def install() -> str:
     os.fsync(lock_fd)
     temp_release = None
     old_target = None
-    activated = False
     release_created = False
     try:
         if CURRENT.is_symlink():
@@ -314,18 +328,10 @@ def install() -> str:
         temp_release = None
         release_created = True
         _activate_release(ROOT, RELEASES, CURRENT, target, release_id, old_target)
-        activated = True
         return release_id
     except Exception:
-        if activated:
-            rollback_link = ROOT / f".rollback-{os.getpid()}"
-            if old_target is None:
-                CURRENT.unlink(missing_ok=True)
-            else:
-                os.symlink(old_target, rollback_link)
-                os.replace(rollback_link, CURRENT)
-        if release_created and not activated:
-            shutil.rmtree(target, ignore_errors=True)
+        if release_created:
+            _cleanup_failed_release(RELEASES, CURRENT, target)
         raise
     finally:
         if temp_release is not None:
