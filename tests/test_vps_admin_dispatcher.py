@@ -3,6 +3,7 @@ import unittest
 from unittest.mock import patch
 from types import SimpleNamespace
 import stat
+from pathlib import Path
 
 from scripts.vps_admin_dispatcher import _limit_output, dispatch, path_metadata
 
@@ -58,7 +59,7 @@ class DispatcherTests(unittest.TestCase):
 
     def test_backend_info_reads_only_fixed_unit_metadata_and_path_metadata(self):
         from scripts.vps_admin_dispatcher import backend_info
-        unit = "Id=binance-paper-api.service\\nActiveState=active\\n"
+        unit = "Id=binance-paper-api.service\nActiveState=active\n"
         paths = json.dumps({"paths": []})
         with patch("scripts.vps_admin_dispatcher._run", return_value=unit) as run, patch(
             "scripts.vps_admin_dispatcher.path_metadata", return_value=paths
@@ -95,7 +96,7 @@ class DispatcherTests(unittest.TestCase):
                 return FakeResponse(self.statuses.pop(0))
             def close(self):
                 pass
-        with patch("scripts.vps_admin_dispatcher._run", return_value="LISTEN 0 128 127.0.0.1:8000 0.0.0.0:*\\n"), patch(
+        with patch("scripts.vps_admin_dispatcher._run", return_value="LISTEN 0 128 127.0.0.1:8000 0.0.0.0:*\n"), patch(
             "scripts.vps_admin_dispatcher.http.client.HTTPConnection", FakeConnection
         ):
             result = json.loads(backend_runtime_security())
@@ -121,7 +122,7 @@ class DispatcherTests(unittest.TestCase):
                 return FakeResponse()
             def close(self):
                 pass
-        with patch("scripts.vps_admin_dispatcher._run", return_value="LISTEN 0 128 0.0.0.0:8000 0.0.0.0:*\\n"), patch(
+        with patch("scripts.vps_admin_dispatcher._run", return_value="LISTEN 0 128 0.0.0.0:8000 0.0.0.0:*\n"), patch(
             "scripts.vps_admin_dispatcher.http.client.HTTPConnection", FakeConnection
         ):
             result = json.loads(backend_runtime_security())
@@ -170,6 +171,28 @@ class DispatcherTests(unittest.TestCase):
 
     def test_keeps_small_output_unchanged(self):
         self.assertEqual(_limit_output("status=active"), "status=active")
+
+    def test_static_deploy_workflow_locks_are_job_scoped(self):
+        workflows = {
+            ".github/workflows/vps-console-deploy.yml": "deploy-console",
+            ".github/workflows/vps-console-test-deploy.yml": "deploy-console-test",
+            ".github/workflows/vps-research-console-deploy.yml": "deploy-research-console",
+        }
+        for filename, job_name in workflows.items():
+            content = Path(filename).read_text(encoding="utf-8")
+            self.assertNotIn("\nconcurrency:\n", content)
+            command, noop_group = {
+                "deploy-console": ("/deploy-console", "vps-binance-console-noop-console"),
+                "deploy-console-test": ("/deploy-console-test", "vps-binance-console-noop-console-test"),
+                "deploy-research-console": ("/deploy-research-console", "vps-binance-console-noop-research"),
+            }[job_name]
+            expected = (
+                f"  {job_name}:\n"
+                "    concurrency:\n"
+                f"      group: ${{{{ github.event.comment.body == '{command}' && 'vps-binance-console-deploy' || '{noop_group}' }}}}\n"
+                "      cancel-in-progress: false"
+            )
+            self.assertIn(expected, content)
 
 
 if __name__ == "__main__":

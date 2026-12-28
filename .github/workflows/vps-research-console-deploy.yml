@@ -8,12 +8,11 @@ permissions:
   contents: read
   actions: read
 
-concurrency:
-  group: vps-binance-console-deploy
-  cancel-in-progress: false
-
 jobs:
   deploy-research-console:
+    concurrency:
+      group: ${{ github.event.comment.body == '/deploy-research-console' && 'vps-binance-console-deploy' || 'vps-binance-console-noop-research' }}
+      cancel-in-progress: false
     if: ${{ github.ref == 'refs/heads/main' && github.event.issue.number == 189 && github.event.issue.pull_request == null && github.event.comment.user.id == 372262450 && github.event.comment.body == '/deploy-research-console' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
