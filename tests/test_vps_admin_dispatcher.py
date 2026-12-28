@@ -181,10 +181,15 @@ class DispatcherTests(unittest.TestCase):
         for filename, job_name in workflows.items():
             content = Path(filename).read_text(encoding="utf-8")
             self.assertNotIn("\nconcurrency:\n", content)
+            command, noop_group = {
+                "deploy-console": ("/deploy-console", "vps-binance-console-noop-console"),
+                "deploy-console-test": ("/deploy-console-test", "vps-binance-console-noop-console-test"),
+                "deploy-research-console": ("/deploy-research-console", "vps-binance-console-noop-research"),
+            }[job_name]
             expected = (
                 f"  {job_name}:\n"
                 "    concurrency:\n"
-                "      group: vps-binance-console-deploy\n"
+                f"      group: ${{ github.event.comment.body == '{command}' && 'vps-binance-console-deploy' || '{noop_group}' }}\n"
                 "      cancel-in-progress: false"
             )
             self.assertIn(expected, content)
