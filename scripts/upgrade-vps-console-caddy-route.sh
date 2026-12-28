@@ -78,7 +78,7 @@ installed=1
 visudo -cf "$SUDOERS" >/dev/null
 sudo_listing="$(sudo -l -U "$ACCOUNT" 2>/dev/null)"
 grep -F "$WRAPPER" <<< "$sudo_listing" >/dev/null || { echo "Exact Caddy wrapper sudo rule is missing." >&2; exit 1; }
-if grep -qE 'NOPASSWD:[[:space:]]*ALL|ALL=[[:space:]]*\(ALL\)' <<< "$sudo_listing"; then
+printf '%s ALL=(root) NOPASSWD: %s ""\n' "$ACCOUNT" "$WRAPPER" > "$sudoers_tmp"
   echo "Unexpected broad sudo permission detected." >&2
   exit 1
 fi
