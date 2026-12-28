@@ -49,3 +49,19 @@ test("rejects oversized result lists and malformed timestamps", () => {
   badTime.scanned_at = "not-a-timestamp";
   assert.throws(() => validateSnapshot(badTime), /扫描时间/);
 });
+
+
+test("rejects timestamps too far in the future", () => {
+  const snapshot = valid();
+  snapshot.scanned_at = new Date(Date.now() + 5 * 60_000).toISOString();
+  assert.throws(() => validateSnapshot(snapshot), /未来/);
+});
+
+test("reads response streams with a strict byte limit", async () => {
+  const { readBoundedResponse } = await import("./app.js");
+  const encoder = new TextEncoder();
+  const ok = new Response(encoder.encode('{"ok":true}'));
+  assert.equal(await readBoundedResponse(ok), '{"ok":true}');
+  const tooLarge = new Response(encoder.encode("x".repeat(32)));
+  await assert.rejects(() => readBoundedResponse(tooLarge, 16), /大小限制/);
+});
