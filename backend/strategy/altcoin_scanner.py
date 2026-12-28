@@ -201,7 +201,7 @@ class AltcoinAnomalyScanner:
         # Reuse the primary response only when it is already a complete 15m window.
         quote_volume_klines = (
             result["data"]
-            if interval == "15m" and len(result["data"]) >= 292
+            if interval == "15m" and len(result["data"]) >= 481
             else None
         )
         if quote_volume_klines is None:
