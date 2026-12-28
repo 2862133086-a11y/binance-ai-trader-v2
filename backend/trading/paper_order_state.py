@@ -2463,28 +2463,19 @@ class PaperOrderStateStore:
                         if signed_quantity != 0:
                             return pause("nonzero_funding_event_without_trade_history")
 
-                def verify_prefix(version, cashflow, fill_timestamp, label):
+                def derive_prefix(fill_timestamp, label):
                     if (
-                        isinstance(version, bool)
-                        or not isinstance(version, int)
-                        or version < 0
-                        or version > head["ledger_version"]
-                        or isinstance(fill_timestamp, bool)
+                        isinstance(fill_timestamp, bool)
                         or not isinstance(fill_timestamp, (int, float))
                         or not math.isfinite(float(fill_timestamp))
                         or fill_timestamp < 0
                     ):
-                        return f"{label}_anchor_fields_invalid"
-                    try:
-                        anchor_amount = parse_amount(cashflow, label)
-                    except RuntimeError:
-                        return f"{label}_anchor_amount_invalid"
+                        return f"{label}_fill_timestamp_invalid"
                     fill_second = int(fill_timestamp)
-                    same_second = [
-                        row for row in entries
-                        if row["funding_timestamp_ms"] // 1000 == fill_second
-                    ]
-                    if same_second:
+                    if any(
+                        row["funding_timestamp_ms"] // 1000 == fill_second
+                        for row in entries
+                    ):
                         return f"{label}_shares_unresolvable_funding_second"
                     expected = [
                         row for row in entries
@@ -2492,11 +2483,11 @@ class PaperOrderStateStore:
                     ]
                     actual = [
                         row for row in entries
-                        if row["ledger_version"] <= version
+                        if row["ledger_version"] <= len(expected)
                     ]
-                    expected_ids = {row["event_id"] for row in expected}
-                    actual_ids = {row["event_id"] for row in actual}
-                    if version != len(expected) or expected_ids != actual_ids:
+                    if {row["event_id"] for row in expected} != {
+                        row["event_id"] for row in actual
+                    }:
                         return f"{label}_ledger_prefix_does_not_match_fill_time"
                     expected_total = Decimal("0")
                     for row in expected:
@@ -2504,7 +2495,27 @@ class PaperOrderStateStore:
                             expected_total,
                             parse_amount(row["cashflow"], "资金费事件现金流"),
                         )
-                    if anchor_amount != expected_total:
+                    return len(expected), format(expected_total, "f")
+
+                def verify_prefix(version, cashflow, fill_timestamp, label):
+                    if (
+                        isinstance(version, bool)
+                        or not isinstance(version, int)
+                        or version < 0
+                        or version > head["ledger_version"]
+                    ):
+                        return f"{label}_anchor_fields_invalid"
+                    try:
+                        anchor_amount = parse_amount(cashflow, label)
+                    except RuntimeError:
+                        return f"{label}_anchor_amount_invalid"
+                    derived = derive_prefix(fill_timestamp, label)
+                    if isinstance(derived, str):
+                        return derived
+                    expected_version, expected_cashflow = derived
+                    if version != expected_version:
+                        return f"{label}_ledger_prefix_does_not_match_fill_time"
+                    if anchor_amount != parse_amount(expected_cashflow, label):
                         return f"{label}_cumulative_cashflow_mismatch"
                     return None
 
