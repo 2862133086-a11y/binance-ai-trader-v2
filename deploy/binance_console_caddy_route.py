@@ -142,22 +142,15 @@ def render_config(original: str) -> str:
     _, opening, closing = _site_bounds(original)
     site = original[opening + 1:closing]
     region = _route_region(site)
+    lines = _line_bounds(site, 0, len(site))
     if region is None:
-        raise RouteUpdateError("unable to determine safe insertion point")
-    if region[0] >= 0:
-        lines = _line_bounds(site, 0, len(site))
-        marker_present = any(line.strip() == BEGIN for _, _, line in lines)
-        route_present = any(re.match(r"^[ \t]*handle_path[ \t]+/console/\*", line) for _, _, line in lines)
-        if marker_present or route_present:
-            new_site = site[:region[0]] + ROUTE + site[region[1]:]
-        else:
-            default_hits = [a for a, (_, _, line) in enumerate(lines) if re.match(r"^[ \t]*handle[ \t]*\{[ \t]*$", line)]
-            if len(default_hits) != 1:
-                raise RouteUpdateError("default handler changed during route insertion")
-            insert_at = lines[default_hits[0]][0]
-            new_site = site[:insert_at] + ROUTE + site[insert_at:]
+        default_hits = [i for i, (_, _, line) in enumerate(lines) if re.match(r"^[ \\t]*handle[ \\t]*\\{[ \\t]*$", line)]
+        if len(default_hits) != 1:
+            raise RouteUpdateError("expected exactly one default handler for route insertion")
+        insert_at = lines[default_hits[0]][0]
+        new_site = site[:insert_at] + ROUTE + site[insert_at:]
     else:
-        raise RouteUpdateError("invalid route region")
+        new_site = site[:region[0]] + ROUTE + site[region[1]:]
     return original[:opening + 1] + new_site + original[closing:]
 
 
