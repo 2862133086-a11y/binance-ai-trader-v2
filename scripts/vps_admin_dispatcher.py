@@ -176,19 +176,27 @@ def console_release_status() -> str:
         return result
 
     root_meta = metadata(root, "directory")
-    releases_meta = metadata(releases_root, "directory")
-    current_meta = metadata(current, "symlink")
-    lock_meta = metadata(lock_path, "regular-file")
+    state_root_meta = metadata("/var/lib/binance-console", "directory")
     result = {
         "operation": "console-release-status",
         "root": root_meta,
-        "releases_directory": releases_meta,
-        "current": current_meta,
+        "state_directory": state_root_meta,
+        "releases_directory": None,
+        "current": None,
         "active_release_target": None,
         "active_release": None,
         "static_files": [],
-        "deploy_lock": lock_meta,
+        "deploy_lock": None,
     }
+    if root_meta.get("kind") != "directory":
+        result["active_release_error"] = "console-root-not-real-directory"
+        return json.dumps(result, ensure_ascii=False)
+    result["releases_directory"] = metadata(releases_root, "directory")
+    result["current"] = metadata(current, "symlink")
+    if state_root_meta.get("kind") == "directory":
+        result["deploy_lock"] = metadata(lock_path, "regular-file")
+    else:
+        result["deploy_lock"] = {"path": lock_path, "exists": None, "error": "state-directory-not-real-directory"}
 
     # Never follow an untrusted current pointer. Accept only the installer's exact
     # relative release-name grammar, then lstat each fixed child path.
