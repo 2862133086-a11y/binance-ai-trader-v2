@@ -59,6 +59,10 @@ def _optional_reference(value: Any, field: str) -> str | None:
     return value.strip()
 
 
+class LegacyPortfolioSchemaError(RuntimeError):
+    """An unversioned or unsupported on-disk ledger schema needs explicit migration."""
+
+
 class UnifiedPaperPortfolioLedger:
     """One account identity, currency cash sub-ledgers and atomic reservations."""
 
@@ -109,6 +113,94 @@ class UnifiedPaperPortfolioLedger:
 
     def _initialize(self):
         with self._connect() as db:
+            existing_tables = {
+                row["name"]
+                for row in db.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+                ).fetchall()
+            }
+            has_schema_meta = "portfolio_schema_meta" in existing_tables
+            if not has_schema_meta and existing_tables:
+                names = ", ".join(sorted(existing_tables))
+                raise LegacyPortfolioSchemaError(
+                    "unversioned portfolio database detected; explicit migration required "
+                    f"before initialization (existing tables: {names})"
+                )
+            if has_schema_meta:
+                meta_columns = {
+                    row["name"]
+                    for row in db.execute("PRAGMA table_info(portfolio_schema_meta)").fetchall()
+                }
+                if not {"singleton", "schema_version"}.issubset(meta_columns):
+                    raise LegacyPortfolioSchemaError(
+                        "portfolio schema metadata table is incompatible"
+                    )
+                meta = db.execute(
+                    "SELECT schema_version FROM portfolio_schema_meta WHERE singleton=1"
+                ).fetchone()
+                if meta is None or meta["schema_version"] != 1:
+                    raise LegacyPortfolioSchemaError(
+                        "portfolio schema version is missing or unsupported"
+                    )
+                required_columns = {
+                    "portfolio_identity": {
+                        "singleton", "account_id", "created_at_ms",
+                    },
+                    "portfolio_cash": {"currency", "balance", "reserved"},
+                    "portfolio_reservations": {
+                        "reservation_id", "asset_class", "currency", "amount",
+                        "remaining", "status", "created_at_ms",
+                    },
+                    "portfolio_arbitrage_pairs": {
+                        "pair_id", "reservation_id", "symbol", "max_leg_mismatch",
+                        "spot_filled", "perpetual_filled", "status",
+                        "created_at_ms", "updated_at_ms",
+                    },
+                    "portfolio_arbitrage_pair_metadata": {
+                        "pair_id", "event_id", "strategy_direction", "spot_side",
+                        "perpetual_side", "created_at_ms",
+                    },
+                    "portfolio_events": {
+                        "event_id", "event_type", "payload_hash", "payload_json",
+                        "created_at_ms",
+                    },
+                    "portfolio_fills": {
+                        "fill_id", "event_id", "payload_hash", "reservation_id",
+                        "created_at_ms",
+                    },
+                    "portfolio_arbitrage_leg_fill_details": {
+                        "fill_id", "pair_id", "leg", "quantity", "average_price",
+                        "notional", "event_id", "created_at_ms",
+                    },
+                    "portfolio_arbitrage_closures_v2": {
+                        "pair_id", "event_id", "spot_closed_quantity",
+                        "perpetual_closed_quantity", "cash_flows_json", "created_at_ms",
+                    },
+                }
+                missing_tables = set(required_columns) - existing_tables
+                if missing_tables:
+                    raise LegacyPortfolioSchemaError(
+                        "versioned portfolio database is incomplete; explicit migration "
+                        f"required (missing tables: {', '.join(sorted(missing_tables))})"
+                    )
+                malformed_tables = []
+                for table_name, expected_columns in required_columns.items():
+                    actual_columns = {
+                        row["name"]
+                        for row in db.execute(
+                            f"PRAGMA table_info({table_name})"
+                        ).fetchall()
+                    }
+                    missing_columns = expected_columns - actual_columns
+                    if missing_columns:
+                        malformed_tables.append(
+                            f"{table_name} missing columns: {', '.join(sorted(missing_columns))}"
+                        )
+                if malformed_tables:
+                    raise LegacyPortfolioSchemaError(
+                        "versioned portfolio database has incompatible tables; explicit "
+                        f"migration required ({'; '.join(malformed_tables)})"
+                    )
             if self.database_path != ":memory:":
                 for attempt in range(20):
                     try:
@@ -119,6 +211,10 @@ class UnifiedPaperPortfolioLedger:
                             raise
                         time.sleep(min(0.025 * (attempt + 1), 0.25))
             db.executescript("""
+                CREATE TABLE IF NOT EXISTS portfolio_schema_meta (
+                    singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+                    schema_version INTEGER NOT NULL CHECK(schema_version=1)
+                );
                 CREATE TABLE IF NOT EXISTS portfolio_identity (
                     singleton INTEGER PRIMARY KEY CHECK(singleton=1),
                     account_id TEXT NOT NULL UNIQUE,
@@ -236,6 +332,16 @@ class UnifiedPaperPortfolioLedger:
                 )
             elif identity["account_id"] != self.account_id:
                 raise ValueError("database already belongs to a different unified account")
+            db.execute(
+                "INSERT OR IGNORE INTO portfolio_schema_meta(singleton,schema_version) VALUES(1,1)"
+            )
+            schema = db.execute(
+                "SELECT schema_version FROM portfolio_schema_meta WHERE singleton=1"
+            ).fetchone()
+            if schema is None or schema["schema_version"] != 1:
+                raise LegacyPortfolioSchemaError(
+                    "portfolio schema version is missing or unsupported"
+                )
 
     def _now(self) -> int:
         value = self._clock_ms()
