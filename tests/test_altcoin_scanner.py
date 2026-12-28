@@ -119,6 +119,44 @@ def make_scanner(monkeypatch=None, results=None):
     )
 
 
+
+def test_scan_symbol_fetches_extra_5m_candle_for_100_closed_bar_v2_window():
+    now = int(time.time() * 1000)
+    last_closed_time = (now // 300000) * 300000 - 1
+    rows = []
+    for index in range(101):
+        close = 100 + index * 0.01
+        volume = 100 + index
+        close_time = last_closed_time - (100 - index) * 300000
+        rows.append({
+            "open": close - 0.01,
+            "high": close + 0.02,
+            "low": close - 0.02,
+            "close": close,
+            "volume": volume,
+            "taker_buy_base_volume": volume * 0.6,
+            "open_time": close_time - 299999,
+            "close_time": close_time,
+        })
+
+    provider = BinanceKlineProvider()
+    calls = {}
+
+    def fake_fetch(symbol, **kwargs):
+        calls.update(kwargs)
+        return {"status": "success", "symbol": symbol, "data": rows}
+
+    provider.fetch_and_cache = fake_fetch
+    scanner = AltcoinAnomalyScanner(kline_provider=provider)
+
+    result = scanner.scan_symbol("DOGEUSDT", interval="5m", limit=100)
+
+    assert result["status"] == "success"
+    assert calls["limit"] == 101
+    assert result["research_price_metrics"]["status"] == "success"
+    assert len(rows[-100:]) == 100
+    assert result["short_executable"] is False
+
 def test_scan_symbol_returns_research_alert_without_trade_permission(monkeypatch):
     scanner = make_scanner(monkeypatch)
 
