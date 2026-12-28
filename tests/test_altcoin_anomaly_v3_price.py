@@ -86,8 +86,8 @@ class V3PriceMetricsTests(unittest.TestCase):
     def test_benchmark_timestamp_mismatch_fails_closed(self):
         target = candles(21)
         btc, eth = aligned_benchmarks(target)
-        btc[-1]["open_time"] -= INTERVAL_MS
-        btc[-1]["close_time"] -= INTERVAL_MS
+        btc[0]["open_time"] -= INTERVAL_MS
+        btc[0]["close_time"] -= INTERVAL_MS
         result = derive_v3_price_metrics(target, btc, eth, now_ms=NOW)
         self.assertEqual(result["status"], "incomplete")
         self.assertEqual(result["reason"], "benchmark_klines_not_time_aligned")
