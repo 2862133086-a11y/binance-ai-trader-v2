@@ -12,6 +12,7 @@ from backend.market_data.binance_futures import (
     get_futures_open_interest_history,
     get_futures_funding_rate,
     get_futures_leverage_context,
+    get_futures_global_long_short_ratio,
     get_futures_contract_metadata,
 )
 
@@ -840,3 +841,39 @@ def test_get_futures_price_preserves_exchange_timestamp_when_valid():
     assert result["timestamp"] == exchange_time
     assert result["timestamp_kind"] == "exchange"
     assert result["received_at_ms"] >= exchange_time
+
+
+def test_get_futures_global_long_short_ratio_success():
+    payload = [{
+        "symbol": "DOGEUSDT",
+        "longShortRatio": "1.5",
+        "longAccount": "0.6",
+        "shortAccount": "0.4",
+        "timestamp": 1760000000000,
+    }]
+    with patch(
+        "backend.market_data.binance_futures.urlopen",
+        return_value=FakeResponse(payload),
+    ):
+        result = get_futures_global_long_short_ratio("DOGEUSDT")
+    assert result["status"] == "success"
+    assert result["latest"]["long_short_ratio"] == 1.5
+    assert result["latest"]["long_account"] == 0.6
+
+
+def test_get_futures_global_long_short_ratio_rejects_invalid_records():
+    invalid = [
+        {"symbol": "DOGEUSDT", "longShortRatio": "0", "longAccount": "0.5",
+         "shortAccount": "0.5", "timestamp": 1760000000000},
+        {"symbol": "DOGEUSDT", "longShortRatio": "1.5", "longAccount": "0.8",
+         "shortAccount": "0.4", "timestamp": 1760000000000},
+        {"symbol": "DOGEUSDT", "longShortRatio": "nan", "longAccount": "0.5",
+         "shortAccount": "0.5", "timestamp": 1760000000000},
+    ]
+    for record in invalid:
+        with patch(
+            "backend.market_data.binance_futures.urlopen",
+            return_value=FakeResponse([record]),
+        ):
+            result = get_futures_global_long_short_ratio("DOGEUSDT")
+        assert result["status"] == "error"
