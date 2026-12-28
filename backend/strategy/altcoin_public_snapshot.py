@@ -278,15 +278,20 @@ def build_public_snapshot(record):
         item.get("anomaly_v2") for item in source_results
         if isinstance(item, dict) and isinstance(item.get("anomaly_v2"), dict)
     ]
-    status_counts = {"success": 0, "error": 0, "other": 0}
+    status_counts = {
+        key: 0 for key in ("success", "incomplete", "stale_data", "invalid_data", "other")
+    }
     grade_counts = {key: 0 for key in ("S", "A", "B", "C", "D")}
     quality_counts = {key: 0 for key in ("A", "B", "C", "D")}
     quote_volume_counts = {"success": 0, "incomplete": 0, "missing": 0}
     eligible_count = 0
     scored_count = 0
-    for v2 in v2_rows:
+    for item, v2 in zip(
+        (row for row in source_results if isinstance(row, dict) and isinstance(row.get("anomaly_v2"), dict)),
+        v2_rows,
+    ):
         status_key = v2.get("status")
-        status_counts[status_key if status_key in ("success", "error") else "other"] += 1
+        status_counts[status_key if status_key in status_counts else "other"] += 1
         grade = v2.get("overall_grade")
         if grade in grade_counts:
             grade_counts[grade] += 1
@@ -295,10 +300,11 @@ def build_public_snapshot(record):
         eligible_count += int(v2.get("ranking_eligible") is True)
         score = _finite_number(v2.get("anomaly_score"))
         scored_count += int(score is not None)
-        missing = v2.get("missing_metrics") if isinstance(v2.get("missing_metrics"), list) else []
-        metrics = v2.get("factor_metrics") if isinstance(v2.get("factor_metrics"), dict) else {}
-        ratio = _finite_number(metrics.get("three_day_quote_volume_ratio"))
-        quote_key = "success" if ratio is not None else ("incomplete" if "three_day_quote_volume_ratio" in missing else "missing")
+        quote_source = item.get("three_day_quote_volume")
+        quote_status = quote_source.get("status") if isinstance(quote_source, dict) else None
+        quote_key = "success" if quote_status == "success" else (
+            "incomplete" if quote_status in {"incomplete", "invalid_data"} else "missing"
+        )
         quote_volume_counts[quote_key] += 1
 
     snapshot = {
