@@ -2,6 +2,7 @@ import json
 import sqlite3
 import threading
 import time
+from datetime import datetime, timezone
 
 import pytest
 
@@ -11,6 +12,28 @@ from backend.risk.unified_portfolio_risk import UnifiedPortfolioRiskManager
 from backend.trading.unified_portfolio_ledger import UnifiedPaperPortfolioLedger
 from backend.trading.unified_pyramid_ledger import UnifiedPortfolioPyramidLedger
 
+
+
+def _funding_account_state(balance, funding_timestamp_ms, cashflow=0.0):
+    funding_day = datetime.fromtimestamp(
+        funding_timestamp_ms / 1000, tz=timezone.utc
+    ).date().isoformat()
+    return {
+        "balance": balance,
+        "account_risk": {
+            "current_day": funding_day,
+            "day_start_balance": 1000.0,
+            "daily_net_pnl": cashflow,
+            "consecutive_losses": 1,
+            "last_approved_trade_risk": 0.5,
+            "daily_halted": False,
+            "halt_reason": None,
+            "equity_tracking_enabled": True,
+            "last_equity": 1000.0 + cashflow,
+            "last_equity_timestamp_ms": funding_timestamp_ms,
+            "daily_attribution_complete": True,
+        },
+    }
 
 
 def _multiprocess_acquire_lease(database_path, owner_id, barrier, result_queue):
@@ -2112,11 +2135,11 @@ def test_v2_open_intent_requires_complete_consistent_decision_evidence(
 
 def test_atomic_funding_settlement_updates_snapshot_event_and_cursor(tmp_path):
     store = make_store(tmp_path)
-    store.save_account_snapshot("funding-ledger", {"balance": 1000}, expected_version=0)
+    store.save_account_snapshot("funding-ledger", _funding_account_state(1000, 1_800_000_000_000 - 1000), expected_version=0)
 
     result = store.commit_funding_settlement(
         "funding-ledger",
-        {"balance": 999.8},
+        _funding_account_state(999.8, 1_800_000_000_000, -0.2),
         expected_account_version=1,
         symbol="BTCUSDT",
         funding_timestamp_ms=1_800_000_000_000,
@@ -2138,7 +2161,7 @@ def test_atomic_funding_settlement_updates_snapshot_event_and_cursor(tmp_path):
 
     replay = store.commit_funding_settlement(
         "funding-ledger",
-        {"balance": 999.6},
+        _funding_account_state(999.6, 1_800_000_000_000, -0.4),
         expected_account_version=2,
         symbol="BTCUSDT",
         funding_timestamp_ms=1_800_000_000_000,
@@ -2155,10 +2178,10 @@ def test_atomic_funding_settlement_updates_snapshot_event_and_cursor(tmp_path):
 
 def test_funding_settlement_rejects_payload_conflict_and_cursor_gap(tmp_path):
     store = make_store(tmp_path)
-    store.save_account_snapshot("funding-conflict", {"balance": 1000}, expected_version=0)
+    store.save_account_snapshot("funding-conflict", _funding_account_state(1000, 1_800_000_000_000 - 1000), expected_version=0)
     args = dict(
         account_key="funding-conflict",
-        account_state={"balance": 999.8},
+        account_state=_funding_account_state(999.8, 1_800_000_000_000, -0.2),
         expected_account_version=1,
         symbol="ETHUSDT",
         funding_timestamp_ms=1_800_000_000_000,
@@ -2170,22 +2193,24 @@ def test_funding_settlement_rejects_payload_conflict_and_cursor_gap(tmp_path):
     store.commit_funding_settlement(**args)
     with pytest.raises(RuntimeError, match="内容冲突"):
         store.commit_funding_settlement(
-            **{**args, "funding_rate": "0.002", "account_state": {"balance": 999.6}}
+            **{**args, "funding_rate": "0.002",
+               "account_state": _funding_account_state(999.6, 1_800_000_000_000, -0.4)}
         )
     with pytest.raises(RuntimeError, match="游标版本冲突"):
         store.commit_funding_settlement(
             **{**args, "funding_timestamp_ms": 1_800_000_008_000,
-               "expected_cursor_timestamp_ms": None, "account_state": {"balance": 999.6}}
+               "expected_cursor_timestamp_ms": None,
+               "account_state": _funding_account_state(999.6, 1_800_000_008_000, -0.2)}
         )
     assert store.load_account_snapshot("funding-conflict")["version"] == 2
 
 
 def test_funding_settlement_balance_mismatch_rolls_back_everything(tmp_path):
     store = make_store(tmp_path)
-    store.save_account_snapshot("funding-rollback", {"balance": 1000}, expected_version=0)
+    store.save_account_snapshot("funding-rollback", _funding_account_state(1000, 1_800_000_000_000 - 1000), expected_version=0)
     with pytest.raises(ValueError, match="余额与资金费现金流不一致"):
         store.commit_funding_settlement(
-            "funding-rollback", {"balance": 999},
+            "funding-rollback", _funding_account_state(999, 1_800_000_000_000, -0.2),
             expected_account_version=1, symbol="BTCUSDT",
             funding_timestamp_ms=1_800_000_000_000,
             funding_rate="0.001", mark_price="100",
@@ -2200,7 +2225,7 @@ def test_funding_settlement_short_position_receives_positive_funding_cashflow(tm
     store = make_store(tmp_path)
     store.save_account_snapshot("funding-short", {"balance": 1000}, expected_version=0)
     result = store.commit_funding_settlement(
-        "funding-short", {"balance": 1000.2},
+        "funding-short", _funding_account_state(1000.2, 1_800_000_000_000, 0.2),
         expected_account_version=1, symbol="BTCUSDT",
         funding_timestamp_ms=1_800_000_000_000,
         funding_rate="0.001", mark_price="100",
