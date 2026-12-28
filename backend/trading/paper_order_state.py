@@ -2359,7 +2359,8 @@ class PaperOrderStateStore:
 
                 entries = db.execute(
                     """SELECT e.event_id, e.ledger_version, e.cumulative_cashflow,
-                              f.cashflow, f.funding_timestamp_ms, f.symbol
+                              f.cashflow, f.funding_timestamp_ms, f.symbol,
+                              f.signed_position_quantity
                        FROM paper_funding_ledger_entries e
                        JOIN paper_funding_events f ON f.event_id=e.event_id
                        WHERE e.account_key=? ORDER BY e.ledger_version""",
@@ -2385,6 +2386,18 @@ class PaperOrderStateStore:
                     if not amount.is_finite():
                         raise RuntimeError(f"{label}不是有限金额")
                     return amount
+
+                if not history and position is None:
+                    for row in entries:
+                        try:
+                            signed_quantity = parse_amount(
+                                row["signed_position_quantity"],
+                                "资金费事件持仓数量",
+                            )
+                        except RuntimeError:
+                            return pause("funding_event_position_quantity_invalid")
+                        if signed_quantity != 0:
+                            return pause("nonzero_funding_event_without_trade_history")
 
                 def verify_prefix(version, cashflow, fill_timestamp, label):
                     if (
