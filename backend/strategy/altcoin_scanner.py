@@ -13,6 +13,7 @@ from backend.market_data.binance_futures import (
     get_futures_24h_tickers,
     get_futures_leverage_context,
     get_futures_contract_metadata,
+    get_futures_order_book,
 )
 from backend.market_data.kline_provider import BinanceKlineProvider
 from backend.strategy.altcoin_anomaly import analyze_altcoin_anomaly
@@ -43,6 +44,8 @@ class AltcoinAnomalyScanner:
         ticker_source=None,
         leverage_context_source=None,
         contract_metadata_source=None,
+        order_book_source=None,
+        order_book_history_store=None,
     ):
         if kline_provider is None:
             kline_provider = BinanceKlineProvider()
@@ -71,12 +74,23 @@ class AltcoinAnomalyScanner:
             raise ValueError("leverage_context_source必须可调用")
         if contract_metadata_source is not None and not callable(contract_metadata_source):
             raise ValueError("contract_metadata_source必须可调用")
+        if order_book_source is None:
+            order_book_source = get_futures_order_book
+        if not callable(order_book_source):
+            raise ValueError("order_book_source必须可调用")
+        if (
+            order_book_history_store is not None
+            and not callable(getattr(order_book_history_store, "record", None))
+        ):
+            raise ValueError("order_book_history_store必须提供record方法")
 
         self.kline_provider = kline_provider
         self.alert_score_threshold = float(alert_score_threshold)
         self.ticker_source = ticker_source
         self.leverage_context_source = leverage_context_source
         self.contract_metadata_source = contract_metadata_source
+        self.order_book_source = order_book_source
+        self.order_book_history_store = order_book_history_store
 
     @staticmethod
     def _validate_symbol(symbol):
@@ -460,6 +474,45 @@ class AltcoinAnomalyScanner:
         }
         for item in selected:
             item["volume_change_ratio"] = rolling_volume_ratios.get(item["symbol"])
+        order_book_context_errors = 0
+        if self.order_book_history_store is not None:
+            for item in result["results"]:
+                if item.get("status") != "success":
+                    continue
+                try:
+                    order_book = self.order_book_source(
+                        item["symbol"],
+                        limit=20,
+                    )
+                    if (
+                        not isinstance(order_book, dict)
+                        or order_book.get("status") != "success"
+                        or order_book.get("symbol") != item["symbol"]
+                    ):
+                        raise ValueError(
+                            order_book.get("message", "订单簿公开行情不可用")
+                            if isinstance(order_book, dict)
+                            else "订单簿返回格式无效"
+                        )
+                    item["order_book_context"] = (
+                        self.order_book_history_store.record(order_book)
+                    )
+                except Exception as error:
+                    order_book_context_errors += 1
+                    item["order_book_context"] = {
+                        "status": "error",
+                        "symbol": item["symbol"],
+                        "metrics": None,
+                        "message": str(error)[:240],
+                    }
+        else:
+            for item in result["results"]:
+                if item.get("status") == "success":
+                    item["order_book_context"] = {
+                        "status": "not_configured",
+                        "metrics": None,
+                    }
+
         leverage_context_errors = 0
         leverage_period = (
             interval
@@ -535,7 +588,7 @@ class AltcoinAnomalyScanner:
                 item["leverage_context"] = leverage_context
 
         if (
-            leverage_context_errors
+            (leverage_context_errors or order_book_context_errors)
             and result.get("status") == "success"
         ):
             result["status"] = "partial"
@@ -544,6 +597,7 @@ class AltcoinAnomalyScanner:
             **result,
             "candidate_count": len(candidates),
             "leverage_context_error_count": leverage_context_errors,
+            "order_book_context_error_count": order_book_context_errors,
             "selected_symbols": [
                 item["symbol"]
                 for item in selected
