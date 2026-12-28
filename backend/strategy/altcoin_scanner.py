@@ -735,6 +735,21 @@ class AltcoinAnomalyScanner:
                 metrics,
                 timestamps_ms=timestamps,
             )
+            # MA20 slope is a separate research direction, not a score signal.
+            if (
+                isinstance(price_context, dict)
+                and price_context.get("status") == "success"
+                and price_context.get("direction") in {"up", "down", "neutral"}
+            ):
+                item["anomaly_v2"]["direction"] = price_context["direction"]
+                item["anomaly_v2"]["direction_method"] = price_context.get(
+                    "direction_method"
+                )
+            else:
+                item["anomaly_v2"]["direction"] = "unknown"
+                item["anomaly_v2"]["direction_method"] = (
+                    "ma20_slope_over_1h_using_closed_5m_bars"
+                )
 
         if (
             (leverage_context_errors or order_book_context_errors or crowding_context_errors)
