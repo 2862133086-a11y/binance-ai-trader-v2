@@ -3052,9 +3052,8 @@ class PaperOrderStateStore:
                             """SELECT o.symbol, o.side, o.quantity, o.filled_quantity,
                                       o.status, i.intent_type, i.payload_json
                                FROM paper_orders o
-                               JOIN paper_order_intents i
-                                 ON i.order_id=o.order_id AND i.account_key=o.account_key
-                               WHERE o.order_id=? AND o.account_key=?""",
+                               JOIN paper_order_intents i ON i.order_id=o.order_id
+                               WHERE o.order_id=? AND i.account_key=?""",
                             (close_order_id, key),
                         ).fetchone()
                         if order is None:
