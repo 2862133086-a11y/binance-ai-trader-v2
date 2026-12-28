@@ -7,6 +7,7 @@
 import argparse
 import json
 import math
+import statistics
 import sys
 
 from backend.market_data.binance_futures import (
@@ -590,23 +591,11 @@ class AltcoinAnomalyScanner:
                 not isinstance(leverage_context, dict)
                 or leverage_context.get("status") != "success"
                 or leverage_context.get("symbol") != item["symbol"]
-                or not all(
-                    isinstance(value, (int, float))
-                    and not isinstance(value, bool)
-                    and math.isfinite(value)
-                    for value in (
-                        leverage_context.get(
-                            "open_interest_change_percent"
-                        ),
-                        leverage_context.get("funding_rate"),
-                    )
+                or not isinstance(
+                    leverage_context.get("open_interest_change_percent"), (int, float)
                 )
-                or leverage_context.get("leverage_signal") not in {
-                    "long_leverage_crowded",
-                    "short_leverage_crowded",
-                    "open_interest_falling",
-                    "neutral",
-                }
+                or isinstance(leverage_context.get("open_interest_change_percent"), bool)
+                or not math.isfinite(leverage_context.get("open_interest_change_percent"))
             ):
                 leverage_context_errors += 1
                 item["leverage_context"] = {
@@ -680,19 +669,41 @@ class AltcoinAnomalyScanner:
                             "message": str(error)[:240],
                         }
 
+        price_changes = [
+            item.get("research_price_metrics", {}).get("metrics", {}).get("price_change_percent")
+            for item in result["results"]
+            if item.get("status") == "success"
+            and isinstance(item.get("research_price_metrics"), dict)
+            and item["research_price_metrics"].get("status") == "success"
+            and isinstance(item["research_price_metrics"].get("metrics"), dict)
+            and isinstance(item["research_price_metrics"]["metrics"].get("price_change_percent"), (int, float))
+            and not isinstance(item["research_price_metrics"]["metrics"].get("price_change_percent"), bool)
+            and math.isfinite(item["research_price_metrics"]["metrics"]["price_change_percent"])
+        ]
+        market_median_change = statistics.median(price_changes) if price_changes else None
+
         for item in result["results"]:
             if item.get("status") != "success":
                 continue
             price_context = item.get("research_price_metrics")
             metrics = (
                 dict(price_context.get("metrics", {}))
-                if isinstance(price_context, dict)
-                and price_context.get("status") == "success"
+                if isinstance(price_context, dict) and price_context.get("status") == "success"
                 else {}
             )
             timestamps = {}
             if isinstance(price_context, dict) and price_context.get("timestamp_ms"):
                 timestamps["price_volume"] = price_context["timestamp_ms"]
+
+            market_context = item.get("market_context")
+            if isinstance(market_context, dict):
+                metrics["volume_change_ratio"] = market_context.get("volume_change_ratio")
+
+            if market_median_change is not None and metrics.get("price_change_percent") is not None:
+                metrics["relative_strength_percent"] = (
+                    metrics["price_change_percent"] - market_median_change
+                )
+
             quote_volume_context = item.get("three_day_quote_volume")
             if isinstance(quote_volume_context, dict) and quote_volume_context.get("status") == "success":
                 metrics["three_day_quote_volume_ratio"] = quote_volume_context.get("ratio")
@@ -700,19 +711,8 @@ class AltcoinAnomalyScanner:
 
             leverage = item.get("leverage_context")
             if isinstance(leverage, dict) and leverage.get("status") == "success":
-                metrics["open_interest_change_percent"] = leverage.get(
-                    "open_interest_change_percent"
-                )
-                metrics["funding_rate"] = leverage.get("funding_rate")
-                timestamps["open_interest"] = leverage.get(
-                    "open_interest_timestamp"
-                )
-                timestamps["funding"] = leverage.get("funding_timestamp")
-
-            crowding = item.get("crowding_context")
-            if isinstance(crowding, dict) and crowding.get("status") == "success":
-                metrics["long_short_ratio"] = crowding.get("long_short_ratio")
-                timestamps["crowding"] = crowding.get("timestamp")
+                metrics["open_interest_change_percent"] = leverage.get("open_interest_change_percent")
+                timestamps["open_interest"] = leverage.get("open_interest_timestamp")
 
             order_book_context = item.get("order_book_context")
             if (
@@ -731,25 +731,17 @@ class AltcoinAnomalyScanner:
                 if isinstance(snapshot, dict):
                     timestamps["order_book"] = snapshot.get("timestamp")
 
-            item["anomaly_v2"] = score_altcoin_anomaly_v2(
-                metrics,
-                timestamps_ms=timestamps,
-            )
-            # MA20 slope is a separate research direction, not a score signal.
+            item["anomaly_v2"] = score_altcoin_anomaly_v2(metrics, timestamps_ms=timestamps)
             if (
                 isinstance(price_context, dict)
                 and price_context.get("status") == "success"
                 and price_context.get("direction") in {"up", "down", "neutral"}
             ):
                 item["anomaly_v2"]["direction"] = price_context["direction"]
-                item["anomaly_v2"]["direction_method"] = price_context.get(
-                    "direction_method"
-                )
+                item["anomaly_v2"]["direction_method"] = price_context.get("direction_method")
             else:
                 item["anomaly_v2"]["direction"] = "unknown"
-                item["anomaly_v2"]["direction_method"] = (
-                    "ma20_slope_over_1h_using_closed_5m_bars"
-                )
+                item["anomaly_v2"]["direction_method"] = "ma20_slope_over_1h_using_closed_5m_bars"
 
         if (
             (leverage_context_errors or order_book_context_errors or crowding_context_errors)
