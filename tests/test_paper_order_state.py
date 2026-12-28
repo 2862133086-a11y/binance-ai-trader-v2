@@ -1924,6 +1924,7 @@ def test_atomic_full_fill_rolls_back_snapshot_order_event_and_evidence_on_eviden
     "missing_market_regime_version",
     "missing_arrival_mid_price",
     "missing_orderbook_timestamp",
+    "future_orderbook_timestamp",
     "notional_mismatch",
 ])
 def test_v2_open_intent_requires_complete_consistent_decision_evidence(
@@ -1962,6 +1963,8 @@ def test_v2_open_intent_requires_complete_consistent_decision_evidence(
         intent.pop("arrival_mid_price")
     elif mutation == "missing_orderbook_timestamp":
         intent.pop("orderbook_snapshot_timestamp")
+    elif mutation == "future_orderbook_timestamp":
+        intent["orderbook_snapshot_timestamp"] += 3
     elif mutation == "notional_mismatch":
         intent["target_notional_quote"] = "9000.01"
 
