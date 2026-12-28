@@ -2579,6 +2579,9 @@ def test_funding_settlement_pauses_ledger_when_fill_shares_unix_second(tmp_path)
     ledger = store.get_funding_ledger_state("funding-same-second")
     assert ledger["ledger_version"] == 0
     assert ledger["status"] == "reconciliation_required"
+    cursor = store.get_funding_cursor("funding-same-second", "BTCUSDT")
+    assert cursor["status"] == "reconciliation_required"
+    assert cursor["last_funding_timestamp_ms"] == funding_timestamp_ms
     assert store.get_funding_event(
         "paper:funding-same-second:binance:futures:funding:BTCUSDT:1800000000000"
     ) is None
