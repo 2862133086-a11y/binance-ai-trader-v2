@@ -1,4 +1,5 @@
 import copy
+import hashlib
 import json
 
 import pytest
@@ -9,36 +10,68 @@ from backend.backtest.paper_fill_evidence_validator import (
 
 
 def _row(**changes):
+    context = {
+        "decision_context_version": 1,
+        "decision_timestamp": 1_700_000_000.1,
+        "decision_timestamp_unit": "s",
+        "arrival_mid_price": 100.0,
+        "market_regime": "normal",
+        "market_regime_version": "regime-v2",
+        "orderbook_snapshot_timestamp": 1_699_999_999_999,
+        "orderbook_snapshot_timestamp_unit": "ms",
+        "orderbook_snapshot_age_ms": 101,
+        "spread_bps": 2.5,
+        "bid_depth_usdt": 12000.0,
+        "ask_depth_usdt": 15000.0,
+    }
+    intent = {
+        **context,
+        "intent_type": "OPEN",
+        "symbol": "BTCUSDT",
+        "side": "long",
+        "quantity": 0.5,
+    }
+    intent_json = json.dumps(
+        intent, ensure_ascii=False, allow_nan=False,
+        sort_keys=True, separators=(",", ":"),
+    )
     row = {
         "event_id": "paper-fill-001",
         "order_id": "paper-order-001",
         "account_key": "paper-main",
         "intent_account_key": "paper-main",
+        "intent_schema_version": 1,
+        "intent_type": "OPEN",
+        "intent_payload_json": intent_json,
+        "intent_payload_hash": hashlib.sha256(intent_json.encode("utf-8")).hexdigest(),
         "symbol": "BTCUSDT",
         "side": "BUY",
+        "order_quantity": 0.5,
         "fill_quantity": 0.25,
         "fill_price": 100.2,
         "fee": 0.02505,
         "fill_timestamp": 1_700_000_000.123,
         "evidence_schema_version": 1,
-        "decision_context_json": json.dumps({
-            "decision_context_version": 1,
-            "decision_timestamp": 1_700_000_000.1,
-            "decision_timestamp_unit": "s",
-            "arrival_mid_price": 100.0,
-            "market_regime": "normal",
-            "market_regime_version": "regime-v2",
-            "orderbook_snapshot_timestamp": 1_699_999_999_999,
-            "orderbook_snapshot_timestamp_unit": "ms",
-            "orderbook_snapshot_age_ms": 101,
-            "spread_bps": 2.5,
-            "bid_depth_usdt": 12000.0,
-            "ask_depth_usdt": 15000.0,
-        }),
+        "decision_context_json": json.dumps(context),
     }
     row.update(changes)
     return row
 
+
+def _row_with_context_changes(**context_changes):
+    row = _row()
+    context = json.loads(row["decision_context_json"])
+    intent = json.loads(row["intent_payload_json"])
+    context.update(context_changes)
+    intent.update(context_changes)
+    intent_json = json.dumps(
+        intent, ensure_ascii=False, allow_nan=False,
+        sort_keys=True, separators=(",", ":"),
+    )
+    row["decision_context_json"] = json.dumps(context)
+    row["intent_payload_json"] = intent_json
+    row["intent_payload_hash"] = hashlib.sha256(intent_json.encode("utf-8")).hexdigest()
+    return row
 
 def test_valid_evidence_becomes_calibration_sample_without_mutating_source():
     rows = [_row()]
@@ -101,20 +134,16 @@ def test_invalid_row_is_rejected_with_reason(changes, reason):
     ({"decision_context_version": True}, "decision_context_version_missing_or_invalid"),
 ])
 def test_incomplete_or_inconsistent_context_is_rejected(context_changes, reason):
-    context = json.loads(_row()["decision_context_json"])
-    context.update(context_changes)
     report = validate_paper_fill_evidence_rows([
-        _row(decision_context_json=json.dumps(context))
+        _row_with_context_changes(**context_changes)
     ])
     assert report["accepted_count"] == 0
     assert report["rejection_reasons"] == {reason: 1}
 
 
 def test_missing_regime_is_never_inferred_or_backfilled():
-    context = json.loads(_row()["decision_context_json"])
-    context.pop("market_regime")
     report = validate_paper_fill_evidence_rows([
-        _row(decision_context_json=json.dumps(context))
+        _row_with_context_changes(market_regime=None)
     ])
     assert report["accepted_count"] == 0
     assert report["rejection_reasons"] == {
@@ -123,10 +152,8 @@ def test_missing_regime_is_never_inferred_or_backfilled():
 
 
 def test_decision_after_fill_is_rejected():
-    context = json.loads(_row()["decision_context_json"])
-    context["decision_timestamp"] = 1_700_000_001.0
     report = validate_paper_fill_evidence_rows([
-        _row(decision_context_json=json.dumps(context))
+        _row_with_context_changes(decision_timestamp=1_700_000_001.0)
     ])
     assert report["rejection_reasons"] == {"decision_after_fill": 1}
 
