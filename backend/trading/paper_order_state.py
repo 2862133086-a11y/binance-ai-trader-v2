@@ -1970,9 +1970,9 @@ class PaperOrderStateStore:
                             decision_context = {
                                 name: decoded_intent.get(name)
                                 for name in (
-                                    "decision_timestamp", "arrival_mid_price",
-                                    "market_regime", "market_regime_version",
-                                    "orderbook_snapshot_timestamp",
+                                    "decision_timestamp", "decision_timestamp_unit",
+                                    "arrival_mid_price", "market_regime", "market_regime_version",
+                                    "orderbook_snapshot_timestamp", "orderbook_snapshot_timestamp_unit",
                                     "orderbook_snapshot_age_ms", "spread_bps",
                                     "bid_depth_usdt", "ask_depth_usdt",
                                     "decision_context_version",
