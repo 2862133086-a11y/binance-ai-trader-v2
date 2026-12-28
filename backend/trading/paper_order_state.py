@@ -3146,7 +3146,9 @@ class PaperOrderStateStore:
             or item["order_status"] != "FILLED"
             or item["to_status"] != "FILLED"
             or not math.isclose(item["filled_quantity"], item["order_quantity"], rel_tol=1e-9, abs_tol=1e-12)
-            or not math.isclose(item["fill_quantity"], item["order_quantity"], rel_tol=1e-9, abs_tol=1e-12)
+            or not math.isfinite(item["fill_quantity"])
+            or item["fill_quantity"] <= 0
+            or item["fill_quantity"] > item["order_quantity"] + 1e-12
             or item["fill_time_basis"] != "paper_engine_event_time_seconds"
             or not math.isclose(item["fill_timestamp"], item["event_timestamp"], rel_tol=0, abs_tol=1e-9)
         ):
@@ -3169,7 +3171,11 @@ class PaperOrderStateStore:
             or previous_position.get("position_id") != identity
             or previous_position.get("symbol") != symbol
             or previous_position.get("close_order_id") != order_id
-            or not math.isclose(previous_quantity, item["order_quantity"], rel_tol=1e-9, abs_tol=1e-12)
+            or not math.isclose(
+                previous_quantity,
+                item["order_quantity"] - (item["filled_quantity"] - item["fill_quantity"]),
+                rel_tol=1e-9, abs_tol=1e-12,
+            )
         ):
             raise RuntimeError("最终平仓成交与原持仓身份/数量不匹配，要求对账")
         item["intent"] = intent

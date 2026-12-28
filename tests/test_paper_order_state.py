@@ -211,6 +211,54 @@ def test_verified_final_close_fill_evidence_is_account_scoped_and_complete(tmp_p
         )
 
 
+def test_final_partial_close_fill_uses_remaining_quantity_and_verifies_atomically(tmp_path):
+    store = make_store(tmp_path)
+    store.register_close_order_with_snapshot(
+        "partial-final-close-order", "BTCUSDT", "SELL", 1.0,
+        account_key="partial-final-close-account",
+        intent={
+            "intent_type": "CLOSE", "symbol": "BTCUSDT", "side": "long",
+            "quantity": 1.0, "reason": "manual",
+            "position_identity": "position-partial-final-1",
+        },
+        account_state={
+            "balance": 200.0,
+            "position": {
+                "position_id": "position-partial-final-1", "symbol": "BTCUSDT",
+                "side": "long", "close_order_id": "partial-final-close-order",
+                "quantity": 1.0, "close_order_filled_quantity": 0.0,
+            },
+        },
+        expected_account_version=0,
+        created_at=10,
+    )
+    first = store.commit_account_partial_fill(
+        "partial-final-close-account",
+        {"balance": 200.4, "position": {
+            "position_id": "position-partial-final-1", "symbol": "BTCUSDT",
+            "side": "long", "close_order_id": "partial-final-close-order",
+            "quantity": 0.6, "close_order_filled_quantity": 0.4,
+        }},
+        expected_account_version=1, order_id="partial-final-close-order",
+        expected_order_version=1, fill_quantity=0.4, fill_price=101.0,
+        event_id="partial-final-close-fill-a", event_time=11,
+    )
+    assert first["order"].status == "PARTIALLY_FILLED"
+    final = store.commit_account_partial_fill(
+        "partial-final-close-account", {"balance": 201.0, "position": None},
+        expected_account_version=2, order_id="partial-final-close-order",
+        expected_order_version=2, fill_quantity=0.6, fill_price=102.0,
+        event_id="partial-final-close-fill-b", event_time=12,
+    )
+    assert final["order"].status == "FILLED"
+    evidence = store.get_verified_final_close_fill_evidence(
+        "partial-final-close-account", "BTCUSDT",
+        "partial-final-close-order", "partial-final-close-fill-b",
+    )
+    assert evidence["fill_quantity"] == pytest.approx(0.6)
+    assert evidence["intent"]["position_identity"] == "position-partial-final-1"
+
+
 def test_final_close_fill_identity_mismatch_rolls_back_atomic_fill(tmp_path):
     store = make_store(tmp_path)
     store.register_close_order_with_snapshot(
