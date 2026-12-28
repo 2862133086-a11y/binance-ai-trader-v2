@@ -44,8 +44,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gh api "/repos/$GITHUB_REPOSITORY/actions/workflows/trader.yml/runs?head_sha=$GITHUB_SHA&event=push&per_page=20" \
-            | jq -e --arg sha "$GITHUB_SHA" '.workflow_runs | any(.head_sha == $sha and .status == "completed" and .conclusion == "success")' >/dev/null
+          gh api "/repos/$GITHUB_REPOSITORY/actions/workflows/trader.yml/runs?per_page=100" \
+            | jq -e --arg sha "$GITHUB_SHA" '.workflow_runs | any(.path == ".github/workflows/trader.yml" and .head_sha == $sha and .event == "push" and .status == "completed" and .conclusion == "success")' >/dev/null
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v6
