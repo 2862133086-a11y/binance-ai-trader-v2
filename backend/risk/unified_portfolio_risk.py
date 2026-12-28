@@ -37,9 +37,12 @@ class UnifiedPortfolioRiskLimits:
     max_equity_stop_risk_fraction: float = 0.005
     max_altcoin_exposure_fraction: float = 0.65
     max_altcoin_stop_risk_fraction: float = 0.0025
-    # Mainstream crypto and equities have separate 3x hard caps; altcoins remain unleveraged.
+    # Crypto remains capped at 3x; listed US equity perpetuals may use up to
+    # 5x only after every margin, gap-stress, liquidity and coverage gate passes.
+    # The shared portfolio gross-exposure ceiling remains independently enforced.
     max_crypto_leverage: float = 3.0
     max_equity_leverage: float = 3.0
+    max_equity_perp_leverage: float = 5.0
 
     def __post_init__(self):
         if isinstance(self.max_positions, bool) or not isinstance(self.max_positions, int) or not 1 <= self.max_positions <= 100:
@@ -62,10 +65,18 @@ class UnifiedPortfolioRiskLimits:
             } else 1.0
             if value > ceiling:
                 raise ValueError(f"{field} cannot exceed {ceiling}")
-        for field in ("max_crypto_leverage", "max_equity_leverage"):
-            leverage_cap = _number(getattr(self, field), field, positive=True)
-            if leverage_cap < 1 or leverage_cap > 3:
-                raise ValueError(f"{field} must be between 1x and 3x")
+        crypto_cap = _number(self.max_crypto_leverage, "max_crypto_leverage", positive=True)
+        if crypto_cap < 1 or crypto_cap > 3:
+            raise ValueError("max_crypto_leverage must be between 1x and 3x")
+        equity_cap = _number(self.max_equity_leverage, "max_equity_leverage", positive=True)
+        if equity_cap < 1 or equity_cap > 3:
+            raise ValueError("max_equity_leverage must be between 1x and 3x")
+        equity_perp_cap = _number(
+            self.max_equity_perp_leverage, "max_equity_perp_leverage", positive=True
+        )
+        if equity_perp_cap < 1 or equity_perp_cap > 5:
+            raise ValueError("max_equity_perp_leverage must be between 1x and 5x")
+
 
 
 class UnifiedPortfolioRiskManager:
@@ -190,10 +201,19 @@ class UnifiedPortfolioRiskManager:
                 if item["asset_class"] == "crypto" and item["is_altcoin"]:
                     breaches.append(f"altcoin_leverage_disabled:{label}")
                 else:
-                    cap = limits.max_crypto_leverage if item["asset_class"] == "crypto" else limits.max_equity_leverage
-                    asset_label = "crypto" if item["asset_class"] == "crypto" else "equity"
+                    if item["asset_class"] == "crypto":
+                        cap = limits.max_crypto_leverage
+                        asset_label = "crypto"
+                    elif item["asset_class"] == "us_equity_perp":
+                        cap = limits.max_equity_perp_leverage
+                        asset_label = "equity_perp"
+                    else:
+                        cap = limits.max_equity_leverage
+                        asset_label = "equity"
                     if item["leverage"] > cap:
-                        breaches.append(f"human_approval_required:{asset_label}_leverage_exceeds_3x:{label}")
+                        breaches.append(
+                            f"human_approval_required:{asset_label}_leverage_exceeds_configured_cap:{label}"
+                        )
                         breaches.append(f"{asset_label}_leverage_limit:{label}")
                     elif not all((
                         item["margin_model_ready"], item["gap_stress_tested"],
@@ -236,6 +256,7 @@ class UnifiedPortfolioRiskManager:
                 "max_equity_stop_risk_fraction": limits.max_equity_stop_risk_fraction,
                 "max_crypto_leverage": limits.max_crypto_leverage,
                 "max_equity_leverage": limits.max_equity_leverage,
+                "max_equity_perp_leverage": limits.max_equity_perp_leverage,
             },
             "order_submitted": False,
             "paper_only": True,

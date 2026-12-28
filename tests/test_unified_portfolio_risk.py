@@ -118,7 +118,7 @@ def test_mainstream_crypto_above_3x_is_blocked_and_requires_human_notification()
     )
     result = UnifiedPortfolioRiskManager().evaluate([leveraged], account_equity=100, available_buying_power_base=100)
     assert "crypto_leverage_limit:crypto:BTCUSDT" in result["breaches"]
-    assert "human_approval_required:crypto_leverage_exceeds_3x:crypto:BTCUSDT" in result["breaches"]
+    assert "human_approval_required:crypto_leverage_exceeds_configured_cap:crypto:BTCUSDT" in result["breaches"]
     assert result["human_notification_required"] is True
     assert result["human_approval_required"] is True
     assert result["allowed"] is False
@@ -336,4 +336,63 @@ def test_canonical_equity_perp_remains_mutually_exclusive_with_altcoins():
         account_equity=100, available_buying_power_base=100,
     )
     assert "equity_altcoin_mutual_exclusion" in result["breaches"]
+    assert result["allowed"] is False
+
+
+
+def test_equity_perpetuals_can_use_up_to_5x_only_with_all_gates_and_shared_limits():
+    limits = UnifiedPortfolioRiskLimits(
+        max_total_gross_exposure_fraction=3.0,
+        max_equity_gross_exposure_fraction=3.0,
+        max_total_stop_risk_fraction=0.02,
+        max_equity_stop_risk_fraction=0.02,
+    )
+    assert limits.max_crypto_leverage == 3.0
+    assert limits.max_equity_leverage == 3.0
+    assert limits.max_equity_perp_leverage == 5.0
+    result = UnifiedPortfolioRiskManager(limits).evaluate(
+        [position(
+            "us_equity_perp", "NVDAUSDT", quote_currency="USDT",
+            notional_base=100, margin_required_base=20,
+            stop_risk_base=0.5, gap_stress_loss_base=0.5,
+            margin_model_ready=True, gap_stress_tested=True,
+            liquidity_ok=True, margin_coverage_ok=True,
+        )],
+        account_equity=100, available_buying_power_base=100,
+    )
+    assert result["allowed"] is True
+    assert result["positions"][0]["leverage"] == 5.0
+
+
+def test_equity_perpetuals_above_5x_hard_cap_are_rejected():
+    with pytest.raises(ValueError, match="max_equity_perp_leverage"):
+        UnifiedPortfolioRiskLimits(max_equity_perp_leverage=5.01)
+
+
+def test_equity_4x_is_blocked_when_any_required_market_risk_gate_is_missing():
+    result = UnifiedPortfolioRiskManager().evaluate(
+        [position(
+            "us_equity_perp", "NVDAUSDT", quote_currency="USDT",
+            notional_base=80, margin_required_base=20,
+            margin_model_ready=True, gap_stress_tested=True,
+            liquidity_ok=False, margin_coverage_ok=True,
+        )],
+        account_equity=100, available_buying_power_base=100,
+    )
+    assert "equity_perp_leverage_gates_incomplete:us_equity_perp:NVDAUSDT" in result["breaches"]
+    assert result["allowed"] is False
+
+
+
+def test_non_perpetual_equity_leverage_remains_capped_at_3x():
+    result = UnifiedPortfolioRiskManager().evaluate(
+        [position(
+            "us_equity", "SPY", notional_base=80, margin_required_base=20,
+            stop_risk_base=0.5, gap_stress_loss_base=0.5,
+            margin_model_ready=True, gap_stress_tested=True,
+            liquidity_ok=True, margin_coverage_ok=True,
+        )],
+        account_equity=100, available_buying_power_base=100,
+    )
+    assert "equity_leverage_limit:us_equity:SPY" in result["breaches"]
     assert result["allowed"] is False
