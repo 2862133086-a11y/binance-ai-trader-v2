@@ -16,7 +16,7 @@ jobs:
     if: github.ref == 'refs/heads/main' && github.repository == '2862133086-a11y/binance-ai-trader-v2'
     runs-on: ubuntu-latest
     environment: vps-altcoin-deploy
-    timeout-minutes: 15
+    timeout-minutes: 45
     steps:
       - name: Checkout protected main commit
         uses: actions/checkout@v6
