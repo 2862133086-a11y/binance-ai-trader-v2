@@ -612,62 +612,6 @@ class AltcoinAnomalyScanner:
             else:
                 item["leverage_context"] = leverage_context
 
-            if self.order_book_history_store is not None:
-                if self.global_long_short_ratio_source is None:
-                    item["crowding_context"] = {
-                        "status": "not_configured",
-                        "long_short_ratio": None,
-                    }
-                else:
-                    try:
-                        crowding = self.global_long_short_ratio_source(
-                            item["symbol"],
-                            period=leverage_period,
-                            limit=12,
-                        )
-                        latest = (
-                            crowding.get("latest")
-                            if isinstance(crowding, dict) else None
-                        )
-                        ratio = (
-                            latest.get("long_short_ratio")
-                            if isinstance(latest, dict) else None
-                        )
-                        timestamp = (
-                            latest.get("timestamp")
-                            if isinstance(latest, dict) else None
-                        )
-                        if (
-                            not isinstance(crowding, dict)
-                            or crowding.get("status") != "success"
-                            or crowding.get("symbol") != item["symbol"]
-                            or not isinstance(ratio, (int, float))
-                            or isinstance(ratio, bool)
-                            or not math.isfinite(ratio)
-                            or ratio <= 0
-                            or isinstance(timestamp, bool)
-                            or not isinstance(timestamp, int)
-                            or timestamp <= 0
-                        ):
-                            raise ValueError(
-                                crowding.get("message", "全市场多空比数据无效")
-                                if isinstance(crowding, dict)
-                                else "全市场多空比返回格式无效"
-                            )
-                        item["crowding_context"] = {
-                            "status": "success",
-                            "long_short_ratio": float(ratio),
-                            "long_account": latest.get("long_account"),
-                            "short_account": latest.get("short_account"),
-                            "timestamp": timestamp,
-                        }
-                    except Exception as error:
-                        crowding_context_errors += 1
-                        item["crowding_context"] = {
-                            "status": "error",
-                            "long_short_ratio": None,
-                            "message": str(error)[:240],
-                        }
 
         price_changes = [
             item.get("research_price_metrics", {}).get("metrics", {}).get("price_change_percent")
