@@ -1,3 +1,4 @@
+import hashlib
 import json
 import sqlite3
 import threading
@@ -2730,6 +2731,88 @@ def test_funding_ledger_head_verification_checks_immutable_event_prefixes(tmp_pa
 
     with pytest.raises(RuntimeError, match="前缀累计金额"):
         store.verify_funding_ledger_head("funding-head-check")
+
+
+def test_funding_ledger_head_rejects_event_payload_hash_mismatch(tmp_path):
+    store = make_store(tmp_path)
+    account_key = "funding-event-hash-mismatch"
+    symbol = "BTCUSDT"
+    timestamp_ms = 1_800_000_000_000
+    event_id = (
+        f"paper:{account_key}:binance:futures:funding:{symbol}:{timestamp_ms}"
+    )
+    with store._connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute(
+            """INSERT INTO paper_funding_events
+               (event_id, account_key, symbol, funding_timestamp_ms, funding_rate,
+                mark_price, signed_position_quantity, cashflow, payload_hash, created_at)
+               VALUES (?, ?, ?, ?, '0.001', '100', '1', '-0.1', 'invalid-hash', ?)""",
+            (event_id, account_key, symbol, timestamp_ms, time.time()),
+        )
+        db.execute(
+            """INSERT INTO paper_funding_ledger_entries
+               (event_id, account_key, ledger_version, cumulative_cashflow, created_at)
+               VALUES (?, ?, 1, '-0.1', ?)""",
+            (event_id, account_key, time.time()),
+        )
+        db.execute(
+            """INSERT INTO paper_funding_ledger_accounts
+               (account_key, ledger_version, cumulative_cashflow, status, updated_at)
+               VALUES (?, 1, '-0.1', 'healthy', ?)""",
+            (account_key, time.time()),
+        )
+        db.commit()
+
+    with pytest.raises(RuntimeError, match="payload哈希"):
+        store.verify_funding_ledger_head(account_key)
+
+
+def test_funding_ledger_head_rejects_cashflow_formula_mismatch(tmp_path):
+    store = make_store(tmp_path)
+    account_key = "funding-event-cashflow-mismatch"
+    symbol = "BTCUSDT"
+    timestamp_ms = 1_800_000_000_000
+    event_id = (
+        f"paper:{account_key}:binance:futures:funding:{symbol}:{timestamp_ms}"
+    )
+    normalized = {
+        "account_key": account_key,
+        "symbol": symbol,
+        "funding_timestamp_ms": timestamp_ms,
+        "funding_rate": "0.001",
+        "mark_price": "100",
+        "signed_position_quantity": "1",
+        "cashflow": "-0.2",
+    }
+    payload_hash = hashlib.sha256(
+        json.dumps(normalized, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    with store._connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute(
+            """INSERT INTO paper_funding_events
+               (event_id, account_key, symbol, funding_timestamp_ms, funding_rate,
+                mark_price, signed_position_quantity, cashflow, payload_hash, created_at)
+               VALUES (?, ?, ?, ?, '0.001', '100', '1', '-0.2', ?, ?)""",
+            (event_id, account_key, symbol, timestamp_ms, payload_hash, time.time()),
+        )
+        db.execute(
+            """INSERT INTO paper_funding_ledger_entries
+               (event_id, account_key, ledger_version, cumulative_cashflow, created_at)
+               VALUES (?, ?, 1, '-0.2', ?)""",
+            (event_id, account_key, time.time()),
+        )
+        db.execute(
+            """INSERT INTO paper_funding_ledger_accounts
+               (account_key, ledger_version, cumulative_cashflow, status, updated_at)
+               VALUES (?, 1, '-0.2', 'healthy', ?)""",
+            (account_key, time.time()),
+        )
+        db.commit()
+
+    with pytest.raises(RuntimeError, match="现金流与费率"):
+        store.verify_funding_ledger_head(account_key)
 
 
 def test_funding_ledger_head_verification_rejects_orphan_events(tmp_path):

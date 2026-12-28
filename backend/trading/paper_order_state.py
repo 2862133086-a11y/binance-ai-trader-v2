@@ -2269,7 +2269,9 @@ class PaperOrderStateStore:
         rows = db.execute(
             """SELECT e.event_id, e.account_key, e.ledger_version,
                       e.cumulative_cashflow, f.account_key AS event_account_key,
-                      f.cashflow
+                      f.symbol, f.funding_timestamp_ms, f.funding_rate,
+                      f.mark_price, f.signed_position_quantity, f.cashflow,
+                      f.payload_hash
                FROM paper_funding_ledger_entries e
                LEFT JOIN paper_funding_events f ON f.event_id=e.event_id
                WHERE e.account_key=? ORDER BY e.ledger_version""",
@@ -2284,9 +2286,51 @@ class PaperOrderStateStore:
             ):
                 raise RuntimeError("资金费账本事件身份或版本序列不连续，要求对账")
             seen_event_ids.add(row["event_id"])
-            running_total = _decimal_add_exact(
-                running_total, amount(row["cashflow"], "资金费事件现金流")
+            if (
+                not isinstance(row["symbol"], str)
+                or not row["symbol"]
+                or row["symbol"] != row["symbol"].upper()
+                or isinstance(row["funding_timestamp_ms"], bool)
+                or not isinstance(row["funding_timestamp_ms"], int)
+                or row["funding_timestamp_ms"] <= 0
+            ):
+                raise RuntimeError("资金费事件交易对或时间戳无效，要求对账")
+            rate = amount(row["funding_rate"], "资金费事件费率")
+            price = amount(row["mark_price"], "资金费事件标记价格")
+            quantity = amount(
+                row["signed_position_quantity"], "资金费事件持仓数量"
             )
+            cashflow = amount(row["cashflow"], "资金费事件现金流")
+            if price <= 0:
+                raise RuntimeError("资金费事件标记价格必须为正数，要求对账")
+            expected_cashflow = _decimal_multiply_exact(
+                _decimal_multiply_exact(rate, price), quantity
+            ).copy_negate()
+            if cashflow != expected_cashflow:
+                raise RuntimeError("资金费事件现金流与费率/价格/持仓数量不一致，要求对账")
+            expected_event_id = (
+                f"paper:{key}:binance:futures:funding:"
+                f"{row['symbol']}:{row['funding_timestamp_ms']}"
+            )
+            if row["event_id"] != expected_event_id:
+                raise RuntimeError("资金费事件ID与账户/交易对/时间戳不一致，要求对账")
+            normalized = {
+                "account_key": key,
+                "symbol": row["symbol"],
+                "funding_timestamp_ms": row["funding_timestamp_ms"],
+                "funding_rate": format(rate, "f"),
+                "mark_price": format(price, "f"),
+                "signed_position_quantity": format(quantity, "f"),
+                "cashflow": format(cashflow, "f"),
+            }
+            expected_payload_hash = hashlib.sha256(
+                json.dumps(
+                    normalized, sort_keys=True, separators=(",", ":")
+                ).encode("utf-8")
+            ).hexdigest()
+            if row["payload_hash"] != expected_payload_hash:
+                raise RuntimeError("资金费事件payload哈希与不可变字段不一致，要求对账")
+            running_total = _decimal_add_exact(running_total, cashflow)
             entry_total = amount(
                 row["cumulative_cashflow"], "资金费账本前缀累计金额"
             )
