@@ -20,7 +20,7 @@ ROOT = "/var/www/binance-console/current"
 BEGIN = "# BEGIN MANAGED BINANCE CONSOLE ROUTE"
 END = "# END MANAGED BINANCE CONSOLE ROUTE"
 BACKUP_PREFIX = "Caddyfile.pre-console-route."
-LOCK_PATH = Path("/run/lock/binance-console-caddy-route.lock")
+LOCK_PATH = Path("/run/binance-console-caddy-route.lock")
 ROUTE = (
     "\t" + BEGIN + "\n"
     "\t@consoleRoot path /console\n"
