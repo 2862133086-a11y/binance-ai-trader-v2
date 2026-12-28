@@ -341,5 +341,5 @@ def test_three_day_quote_volume_rejects_incomplete_utc_day_and_gaps():
     candles = make_five_day_quote_volume_klines(now_ms, [100, 100, 100, 300])
     assert derive_three_day_quote_volume_ratio(candles[:-1], now_ms=now_ms)["status"] == "incomplete"
     candles[100]["open_time"] += 900000
-    assert derive_three_day_quote_volume_ratio(candles, now_ms=now_ms)["status"] == "incomplete"
+    assert derive_three_day_quote_volume_ratio(candles, now_ms=now_ms)["status"] == "invalid_data"
 
