@@ -65,6 +65,24 @@ def make_order_book(symbol, mid):
     }
 
 
+def make_verified_contract_metadata(symbol):
+    """Return deterministic exchange-info evidence for Paper OPEN tests."""
+    return {
+        "status": "success",
+        "symbol": symbol,
+        "timestamp_ms": int(time.time() * 1000),
+        "data": [{
+            "source": "binance_live_exchange_info_verified",
+            "symbol": symbol,
+            "quoteAsset": "USDT",
+            "status": "TRADING",
+            "contractType": "PERPETUAL",
+            "underlyingType": "COIN",
+            "verified_at_ms": int(time.time() * 1000),
+        }],
+    }
+
+
 def make_service(
     monkeypatch,
     price_source=None,
@@ -198,11 +216,11 @@ def test_service_runs_full_binance_to_paper_execution_pipeline(monkeypatch):
         service.account_key, orders[0].order_id,
     )
     assert intent["intent_type"] == "OPEN"
-    assert intent["intent_schema_version"] == 2
-    assert intent["notional_quote_asset"] == "USDT"
-    assert intent["notional_reference_price_kind"] == "arrival_mid"
-    assert intent["notional_calculation_version"] == 1
-    assert intent["target_notional_quote"] == str(
+    assert intent["payload"]["intent_schema_version"] == 2
+    assert intent["payload"]["notional_quote_asset"] == "USDT"
+    assert intent["payload"]["notional_reference_price_kind"] == "arrival_mid"
+    assert intent["payload"]["notional_calculation_version"] == 1
+    assert intent["payload"]["target_notional_quote"] == str(
         __import__("decimal").Decimal(str(intent["quantity"]))
         * __import__("decimal").Decimal(str(intent["arrival_mid_price"]))
     )
@@ -822,6 +840,7 @@ def test_service_uses_shared_sqlite_transaction_for_open_order_and_account(monke
             "timestamp": int(time.time() * 1000),
         },
         order_book_source=lambda symbol: make_order_book(symbol, price),
+        contract_metadata_source=make_verified_contract_metadata,
     )
 
     result = service.evaluate_symbol("BTCUSDT", execute=True)
@@ -866,6 +885,7 @@ def test_service_atomic_open_failure_keeps_order_submitted_and_account_flat(monk
             "timestamp": int(time.time() * 1000),
         },
         order_book_source=lambda symbol: make_order_book(symbol, price),
+        contract_metadata_source=make_verified_contract_metadata,
     )
     original_commit = store.commit_account_fill
 
