@@ -10,66 +10,97 @@ from backend.strategy.altcoin_anomaly_score_v2 import (
 )
 
 
-def complete_timestamps(now_ms=1760000000000):
+NOW = 1760000000000
+
+
+def complete_timestamps(now_ms=NOW):
     return {key: now_ms for key in REQUIRED_TIMESTAMP_SOURCES}
 
 
 def complete_metrics():
     return {
-        "price_change_percent": 10.0,
-        "realized_volatility_ratio": 2.0,
-        "volume_ratio": 3.0,
-        "moving_average_deviation_percent": 7.5,
-        "open_interest_change_percent": 10.0,
+        "volume_ratio": 5.0,
+        "volume_change_ratio": 5.0,
+        "price_change_percent": 20.0,
+        "relative_strength_percent": 10.0,
+        "open_interest_change_percent": 20.0,
         "taker_buy_ratio": 0.75,
-        "funding_rate": 0.0005,
-        "long_short_ratio": 1.75,
-        "order_book_depth_change_percent": -25.0,
-        "spread_change_percent": 50.0,
+        "order_book_depth_change_percent": 50.0,
+        "spread_change_percent": 100.0,
+        "realized_volatility_ratio": 3.0,
+        "range_breakout_percent": 3.0,
+        "ma20_deviation_percent": 0.5,
+        "ma50_deviation_percent": 0.5,
+        "three_day_quote_volume_ratio": 3.0,
     }
 
 
-def test_weights_total_100():
+def test_v22_weights_are_exactly_the_confirmed_eight_factors():
+    assert list(WEIGHTS.values()) == [14.0, 10.0, 12.0, 13.0, 10.0, 12.0, 10.0, 19.0]
     assert sum(WEIGHTS.values()) == 100.0
+    assert len(REQUIRED_METRICS) == 13
 
 
-def test_complete_metrics_produce_bounded_score_and_direction():
+def test_all_factors_at_their_caps_produce_100_points():
     result = score_altcoin_anomaly_v2(
-        complete_metrics(),
-        timestamps_ms=complete_timestamps(),
-        now_ms=1760000000000,
+        complete_metrics(), timestamps_ms=complete_timestamps(), now_ms=NOW
     )
     assert result["status"] == "success"
-    assert 0 <= result["anomaly_score"] <= 100
-    assert sum(result["score_components"].values()) == result["anomaly_score"]
-    assert result["direction"] == "up"
+    assert result["model_version"] == "2.2"
+    assert result["anomaly_score"] == 100.0
+    assert sum(result["score_components"].values()) == 100.0
+    assert list(result["score_components"].values()) == [14, 10, 12, 13, 10, 12, 10, 19]
     assert result["research_only"] is True
     assert result["short_executable"] is False
 
 
-def test_down_direction_is_independent_of_strength():
+@pytest.mark.parametrize(
+    ("distance", "expected"),
+    [(0.5, 10), (0.75, 8), (1.5, 6), (2.5, 4), (4.0, 2), (5.01, 0)],
+)
+def test_ma20_ma50_deviation_tiers_are_exact(distance, expected):
     metrics = complete_metrics()
-    metrics["price_change_percent"] = -10
+    metrics["ma20_deviation_percent"] = distance
+    metrics["ma50_deviation_percent"] = distance
     result = score_altcoin_anomaly_v2(
-        metrics,
-        timestamps_ms=complete_timestamps(),
-        now_ms=1760000000000,
+        metrics, timestamps_ms=complete_timestamps(), now_ms=NOW
     )
-    assert result["direction"] == "down"
-    assert result["anomaly_score"] > 0
+    assert result["score_components"]["ma_deviation"] == expected
 
 
-def test_missing_metric_fails_closed_without_zero_filling():
+@pytest.mark.parametrize(
+    ("ratio", "expected"),
+    [(0.5, 0), (1.0, 0), (1.5, 4.75), (2.0, 9.5), (2.5, 14.25), (3.0, 19), (4.0, 19)],
+)
+def test_three_day_quote_volume_score_is_linear_and_has_no_below_one_penalty(ratio, expected):
     metrics = complete_metrics()
-    metrics.pop("funding_rate")
+    metrics["three_day_quote_volume_ratio"] = ratio
     result = score_altcoin_anomaly_v2(
-        metrics,
-        timestamps_ms=complete_timestamps(),
-        now_ms=1760000000000,
+        metrics, timestamps_ms=complete_timestamps(), now_ms=NOW
+    )
+    assert result["score_components"]["three_day_quote_volume_expansion"] == expected
+
+
+def test_funding_and_crowding_are_not_required_or_scored():
+    metrics = complete_metrics()
+    metrics["funding_rate"] = 0.0001
+    metrics["long_short_ratio"] = 2.0
+    result = score_altcoin_anomaly_v2(
+        metrics, timestamps_ms=complete_timestamps(), now_ms=NOW
+    )
+    assert result["status"] == "success"
+    assert "crowding_funding" not in result["score_components"]
+
+
+def test_missing_required_metric_fails_closed_without_zero_filling():
+    metrics = complete_metrics()
+    metrics.pop("three_day_quote_volume_ratio")
+    result = score_altcoin_anomaly_v2(
+        metrics, timestamps_ms=complete_timestamps(), now_ms=NOW
     )
     assert result["status"] == "incomplete"
     assert result["anomaly_score"] is None
-    assert result["missing_metrics"] == ["funding_rate"]
+    assert result["missing_metrics"] == ["three_day_quote_volume_ratio"]
 
 
 @pytest.mark.parametrize("value", [True, float("nan"), float("inf"), "1"])
@@ -77,9 +108,7 @@ def test_invalid_metric_fails_closed(value):
     metrics = complete_metrics()
     metrics["volume_ratio"] = value
     result = score_altcoin_anomaly_v2(
-        metrics,
-        timestamps_ms=complete_timestamps(),
-        now_ms=1760000000000,
+        metrics, timestamps_ms=complete_timestamps(), now_ms=NOW
     )
     assert result["status"] == "invalid_data"
     assert result["anomaly_score"] is None
@@ -90,102 +119,95 @@ def test_invalid_metric_fails_closed(value):
     [
         ("taker_buy_ratio", 1.1),
         ("taker_buy_ratio", -0.1),
-        ("long_short_ratio", 0),
         ("realized_volatility_ratio", -1),
         ("order_book_depth_change_percent", -101),
         ("spread_change_percent", -101),
+        ("three_day_quote_volume_ratio", -0.1),
+        ("ma20_deviation_percent", -0.1),
+        ("range_breakout_percent", -0.1),
     ],
 )
 def test_out_of_range_metric_fails_closed(key, value):
     metrics = complete_metrics()
     metrics[key] = value
     result = score_altcoin_anomaly_v2(
-        metrics,
-        timestamps_ms=complete_timestamps(),
-        now_ms=1760000000000,
+        metrics, timestamps_ms=complete_timestamps(), now_ms=NOW
     )
     assert result["status"] == "invalid_data"
     assert result["anomaly_score"] is None
-
-
-def test_all_metric_inputs_are_explicitly_required():
-    assert len(REQUIRED_METRICS) == 10
 
 
 def test_score_rejects_stale_and_future_source_timestamps():
     timestamps = complete_timestamps()
     timestamps["order_book"] -= 91_000
     result = score_altcoin_anomaly_v2(
-        complete_metrics(), timestamps_ms=timestamps, now_ms=1760000000000
+        complete_metrics(), timestamps_ms=timestamps, now_ms=NOW
     )
     assert result["status"] == "stale_data"
     assert result["stale_sources"] == ["order_book"]
 
     timestamps = complete_timestamps()
-    timestamps["crowding"] += 120_000
+    timestamps["quote_volume_3d"] += 120_000
     result = score_altcoin_anomaly_v2(
-        complete_metrics(), timestamps_ms=timestamps, now_ms=1760000000000
+        complete_metrics(), timestamps_ms=timestamps, now_ms=NOW
     )
     assert result["status"] == "stale_data"
-    assert result["future_sources"] == ["crowding"]
+    assert result["future_sources"] == ["quote_volume_3d"]
 
 
-def test_score_requires_timestamp_for_every_source():
+def test_score_requires_timestamp_for_every_v22_source():
     timestamps = complete_timestamps()
-    timestamps.pop("funding")
+    timestamps.pop("open_interest")
     result = score_altcoin_anomaly_v2(
-        complete_metrics(), timestamps_ms=timestamps, now_ms=1760000000000
+        complete_metrics(), timestamps_ms=timestamps, now_ms=NOW
     )
     assert result["status"] == "incomplete"
-    assert result["missing_timestamps"] == ["funding"]
+    assert result["missing_timestamps"] == ["open_interest"]
 
 
-def test_derive_price_volume_metrics_from_closed_klines():
+def make_closed_klines():
     candles = []
     for index in range(100):
         close = 100 + index * 0.05
         candles.append({
+            "high": close + 1,
+            "low": close - 1,
             "close": close,
             "volume": 100 if index < 80 else 250,
             "taker_buy_base_volume": 150 if index >= 88 else 50,
-            "close_time": 1760000000000 - (99 - index) * 300000,
+            "close_time": NOW - (99 - index) * 300000,
         })
+    return candles
+
+
+def test_derive_price_volume_metrics_includes_ma_direction_and_breakout():
+    candles = make_closed_klines()
     result = derive_price_volume_metrics(candles)
     assert result["status"] == "success"
     assert result["metrics"]["price_change_percent"] > 0
     assert result["metrics"]["volume_ratio"] > 1
     assert result["metrics"]["taker_buy_ratio"] > 0.5
+    assert result["metrics"]["ma20_deviation_percent"] >= 0
+    assert result["metrics"]["ma50_deviation_percent"] >= 0
+    assert result["metrics"]["range_breakout_percent"] >= 0
+    assert result["direction"] == "up"
     assert result["timestamp_ms"] == candles[-1]["close_time"]
 
 
 def test_derive_price_volume_metrics_requires_taker_buy_volume():
-    candles = []
-    for index in range(100):
-        candles.append({
-            "close": 100 + index * 0.05,
-            "volume": 100,
-            "taker_buy_base_volume": 50,
-            "close_time": 1760000000000 - (99 - index) * 300000,
-        })
+    candles = make_closed_klines()
     candles[-1]["taker_buy_base_volume"] = None
     result = derive_price_volume_metrics(candles)
     assert result["status"] == "incomplete"
     assert result["missing_metrics"] == ["taker_buy_base_volume"]
 
 
-
 def test_three_day_quote_volume_ratio_uses_same_utc_hour_and_quote_asset_volume():
-    now = 1760000000000
-    candles = []
-    for index in range(876):
-        candles.append({
-            "quote_volume": 100.0,
-            "close_time": now - (875 - index) * 300000,
-        })
-    # Current 1h window = 1200 USDT; three prior matching windows = 600, 900, 1200.
-    for index in range(864, 876):
-        candles[index]["quote_volume"] = 100.0
-    for start, value in ((576, 50.0), (288, 75.0), (0, 100.0)):
+    candles = [
+        {"quote_volume": 100.0, "close_time": NOW - (875 - index) * 300000}
+        for index in range(876)
+    ]
+    for start, value in ((0, 50.0), (288, 75.0), (576, 100.0)):
         for index in range(start, start + 12):
             candles[index]["quote_volume"] = value
     result = derive_three_day_quote_volume_ratio(candles)
@@ -195,5 +217,11 @@ def test_three_day_quote_volume_ratio_uses_same_utc_hour_and_quote_asset_volume(
     assert result["ratio"] == pytest.approx(4 / 3)
 
 
-def test_three_day_quote_volume_ratio_fails_closed_for_missing_history():
+def test_three_day_quote_volume_ratio_rejects_gaps_and_missing_history():
     assert derive_three_day_quote_volume_ratio([])["status"] == "incomplete"
+    candles = [
+        {"quote_volume": 100.0, "close_time": NOW - (875 - index) * 300000}
+        for index in range(876)
+    ]
+    candles[100]["close_time"] += 300000
+    assert derive_three_day_quote_volume_ratio(candles)["status"] == "invalid_data"
