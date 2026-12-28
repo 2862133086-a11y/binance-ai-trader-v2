@@ -2327,6 +2327,13 @@ class _PyramidValidationStateStore:
     def save_account_snapshot(self, account_key, state, expected_version=0, **kwargs):
         return 1
 
+    def mark_funding_ledger_reconciliation_required(self, account_key):
+        return {
+            "account_key": account_key,
+            "ledger_version": 0,
+            "status": "reconciliation_required",
+        }
+
     def commit_account_fill(self, *args, **kwargs):
         raise AssertionError("validation must reject before any fill commit")
 
