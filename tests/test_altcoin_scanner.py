@@ -1,5 +1,6 @@
 import json
 import sys
+import time
 
 import pytest
 
@@ -783,3 +784,88 @@ def test_scan_market_marks_order_book_failure_as_partial():
     assert result["status"] == "partial"
     assert result["order_book_context_error_count"] == 1
     assert result["results"][0]["order_book_context"]["status"] == "error"
+
+
+def test_scan_market_builds_v2_score_when_all_fresh_sources_are_available():
+    now = int(time.time() * 1000)
+    provider = BinanceKlineProvider()
+
+    def candles(symbol, **kwargs):
+        rows = []
+        for index in range(100):
+            close = 100 + index * 0.02 + (index % 5) * 0.01
+            volume = 200 if index >= 88 else 100
+            rows.append({
+                "open": close - 0.01,
+                "high": close + 0.02,
+                "low": close - 0.02,
+                "close": close,
+                "volume": volume,
+                "taker_buy_base_volume": volume * 0.6,
+                "close_time": now - (99 - index) * 300000,
+            })
+        return {"status": "success", "symbol": symbol, "data": rows}
+
+    provider.fetch_and_cache = candles
+
+    class FakeOrderBookStore:
+        def record(self, payload):
+            return {
+                "status": "success",
+                "symbol": payload["symbol"],
+                "snapshot": {"timestamp": now},
+                "metrics": {
+                    "order_book_depth_change_percent": 10.0,
+                    "spread_change_percent": 20.0,
+                },
+            }
+
+    scanner = AltcoinAnomalyScanner(
+        kline_provider=provider,
+        ticker_source=lambda: {
+            "status": "success",
+            "data": [{
+                "symbol": "DOGEUSDT",
+                "quote_volume": 10_000_000,
+                "price_change_percent": 3,
+                "last_price": 0.2,
+            }],
+        },
+        leverage_context_source=lambda symbol, **kwargs: {
+            "status": "success",
+            "symbol": symbol,
+            "open_interest_change_percent": 5.0,
+            "funding_rate": 0.0005,
+            "open_interest_timestamp": now,
+            "funding_timestamp": now,
+            "leverage_signal": "neutral",
+        },
+        order_book_history_store=FakeOrderBookStore(),
+        order_book_source=lambda symbol, limit: {
+            "status": "success",
+            "symbol": symbol,
+            "timestamp": now,
+            "last_update_id": 123,
+            "bids": [["0.199", "100"]],
+            "asks": [["0.201", "100"]],
+        },
+        global_long_short_ratio_source=lambda symbol, **kwargs: {
+            "status": "success",
+            "symbol": symbol,
+            "latest": {
+                "long_short_ratio": 1.5,
+                "long_account": 0.6,
+                "short_account": 0.4,
+                "timestamp": now,
+            },
+        },
+    )
+
+    result = scanner.scan_market(max_symbols=1, min_quote_volume=0)
+
+    assert result["status"] == "success"
+    item = result["results"][0]
+    assert item["anomaly_v2"]["status"] == "success"
+    assert 0 <= item["anomaly_v2"]["anomaly_score"] <= 100
+    assert item["anomaly_v2"]["research_only"] is True
+    assert item["anomaly_v2"]["short_executable"] is False
