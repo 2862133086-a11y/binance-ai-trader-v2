@@ -99,6 +99,79 @@ class ConsoleCaddyRouteTests(unittest.TestCase):
         with self.assertRaises(route.RouteUpdateError):
             route._matching_brace("site.example {\n handle {\n", 13)
 
+    def test_invalid_candidate_never_reloads_or_changes_live_file(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        import subprocess
+
+        with TemporaryDirectory() as temp:
+            config = Path(temp) / "Caddyfile"
+            config.write_text(BASE, encoding="utf-8")
+            original = config.read_bytes()
+            with patch.object(route.os, "geteuid", return_value=0), patch.object(
+                route, "_run", return_value=subprocess.CompletedProcess(args=[], returncode=1, stdout=b"", stderr=b"invalid")
+            ) as run:
+                with self.assertRaises(route.RouteUpdateError):
+                    route.update(config)
+            self.assertEqual(config.read_bytes(), original)
+            self.assertEqual(run.call_count, 1)
+            self.assertIn("validate", run.call_args.args[0])
+
+    def test_reload_failure_restores_backup_and_reloads_previous_config(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        import subprocess
+
+        with TemporaryDirectory() as temp:
+            config = Path(temp) / "Caddyfile"
+            config.write_text(BASE, encoding="utf-8")
+            original = config.read_bytes()
+
+            def command(argv, **kwargs):
+                if argv[1] == "validate":
+                    return subprocess.CompletedProcess(args=argv, returncode=0, stdout=b"", stderr=b"")
+                if argv[1:3] == ["reload", "caddy"]:
+                    if not hasattr(command, "reloads"):
+                        command.reloads = 0
+                    command.reloads += 1
+                    return subprocess.CompletedProcess(args=argv, returncode=1 if command.reloads == 1 else 0, stdout=b"", stderr=b"")
+                if argv[1:4] == ["is-active", "--quiet", "caddy"]:
+                    return subprocess.CompletedProcess(args=argv, returncode=0, stdout=b"", stderr=b"")
+                raise AssertionError(argv)
+
+            with patch.object(route.os, "geteuid", return_value=0), patch.object(route, "_run", side_effect=command):
+                with self.assertRaises(route.RouteUpdateError):
+                    route.update(config)
+            self.assertEqual(config.read_bytes(), original)
+            self.assertEqual(command.reloads, 2)
+            backups = list(Path(temp).glob("Caddyfile.pre-console-route.*.bak"))
+            self.assertEqual(len(backups), 1)
+            self.assertEqual(backups[0].read_bytes(), original)
+
+    def test_successful_update_validates_reloads_and_probes(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        import subprocess
+
+        with TemporaryDirectory() as temp:
+            config = Path(temp) / "Caddyfile"
+            config.write_text(BASE, encoding="utf-8")
+            calls = []
+
+            def command(argv, **kwargs):
+                calls.append(argv)
+                return subprocess.CompletedProcess(args=argv, returncode=0, stdout=b"", stderr=b"")
+
+            with patch.object(route.os, "geteuid", return_value=0), patch.object(route, "_run", side_effect=command), patch.object(route, "_probe") as probe:
+                result = route.update(config)
+            self.assertIn("BINANCE_CONSOLE_CADDY_ROUTE_SUCCESS", result)
+            self.assertIn(route.BEGIN, config.read_text(encoding="utf-8"))
+            self.assertEqual([call[1] for call in calls], ["validate", "reload", "is-active"])
+            probe.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()
