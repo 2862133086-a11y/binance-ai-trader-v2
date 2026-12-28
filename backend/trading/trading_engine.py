@@ -1040,7 +1040,14 @@ class TradingEngine:
                     quantity=sized["quantity"],
                     entry_price=reference_entry_price,
                     decision_context={
-                        "decision_timestamp": float(entry_timestamp),
+                        # Public Binance ticker timestamps are milliseconds;
+                        # normalize to seconds because the evidence schema stores
+                        # decision timestamps in seconds regardless of input unit.
+                        "decision_timestamp": (
+                            float(_timestamp_ms(entry_timestamp)) / 1000
+                            if _timestamp_ms(entry_timestamp) is not None
+                            else None
+                        ),
                         "decision_timestamp_unit": "s",
                         "arrival_mid_price": float(order_book_audit["mid_price"]),
                         "market_regime": analysis.get("market_regime"),
