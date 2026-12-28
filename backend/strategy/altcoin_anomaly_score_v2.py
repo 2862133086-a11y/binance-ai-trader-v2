@@ -245,6 +245,12 @@ NONCRITICAL_METRIC_SOURCES = {
     "ma20_deviation_percent": "price_volume",
     "ma50_deviation_percent": "price_volume",
 }
+SOURCE_ROOTS = {
+    "price_volume": "kline_5m",
+    "quote_volume_3d": "kline_5m",
+    "open_interest": "open_interest",
+    "order_book": "order_book",
+}
 QUALITY_FLAG_DEDUCTIONS = {
     "non_core_delay": 2,
     "multiple_non_core_delays": 5,
@@ -286,19 +292,19 @@ def _data_quality_result(
 ):
     """Apply distinct data-quality issues once; critical sources fail ranking closed."""
     critical_sources = {
-        CRITICAL_METRIC_SOURCES[key]
+        SOURCE_ROOTS.get(CRITICAL_METRIC_SOURCES[key], CRITICAL_METRIC_SOURCES[key])
         for key in set(missing_metrics) | set(invalid_metrics)
         if key in CRITICAL_METRIC_SOURCES
     }
-    critical_sources.update(missing_timestamps)
-    critical_sources.update(invalid_timestamps)
-    critical_sources.update(stale_sources)
-    critical_sources.update(future_sources)
+    critical_sources.update(SOURCE_ROOTS.get(source, source) for source in missing_timestamps)
+    critical_sources.update(SOURCE_ROOTS.get(source, source) for source in invalid_timestamps)
+    critical_sources.update(SOURCE_ROOTS.get(source, source) for source in stale_sources)
+    critical_sources.update(SOURCE_ROOTS.get(source, source) for source in future_sources)
 
     noncritical_issues = {
         key for key in (set(missing_metrics) | set(invalid_metrics))
         if key not in CRITICAL_METRIC_SOURCES
-        and NONCRITICAL_METRIC_SOURCES.get(key) not in critical_sources
+        and SOURCE_ROOTS.get(NONCRITICAL_METRIC_SOURCES.get(key), NONCRITICAL_METRIC_SOURCES.get(key)) not in critical_sources
     }
     deductions = {}
     issues = []
