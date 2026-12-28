@@ -3477,6 +3477,13 @@ class PaperOrderStateStore:
             current_state["funding_reconciliation_required"] = True
             return None
         head = self._verify_funding_ledger_head_in_transaction(db, key)
+        cursor_count = db.execute(
+            "SELECT COUNT(*) FROM paper_funding_cursors WHERE account_key=?", (key,)
+        ).fetchone()[0]
+        if head["ledger_version"] == 0 and cursor_count:
+            self._mark_funding_reconciliation_required_in_transaction(db, key)
+            current_state["funding_reconciliation_required"] = True
+            return None
         position["funding_ledger_version_at_open"] = head["ledger_version"]
         position["cumulative_funding_cashflow_at_open"] = head["cumulative_cashflow"]
         return head
@@ -3503,9 +3510,13 @@ class PaperOrderStateStore:
                 current_state["funding_reconciliation_required"] = True
                 return False
             empty_head = self._verify_funding_ledger_head_in_transaction(db, key)
+            cursor_count = db.execute(
+                "SELECT COUNT(*) FROM paper_funding_cursors WHERE account_key=?", (key,)
+            ).fetchone()[0]
             if (
                 empty_head["ledger_version"] != 0
                 or empty_head["cumulative_cashflow"] != "0"
+                or cursor_count
             ):
                 self._mark_funding_reconciliation_required_in_transaction(db, key)
                 current_state["funding_reconciliation_required"] = True
