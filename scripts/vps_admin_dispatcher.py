@@ -383,6 +383,16 @@ def research_snapshot_diagnostics() -> str:
     quote_total = total(diagnostics["three_day_quote_volume_status_counts"])
     grade_total = total(diagnostics["overall_grade_counts"])
     quality_total = total(diagnostics["data_quality_grade_counts"])
+    raw_distribution = diagnostics["raw_score_distribution"]
+    final_distribution = diagnostics["final_score_distribution"]
+    raw_score_count = raw_distribution.get("count") if isinstance(raw_distribution, dict) else None
+    final_score_count = final_distribution.get("count") if isinstance(final_distribution, dict) else None
+    direction_total = total(diagnostics["direction_counts"])
+    alert_count = diagnostics["full_scan_alert_count"]
+    component_counts = [
+        item.get("count") for item in (diagnostics["score_component_stats"] or {}).values()
+        if isinstance(item, dict)
+    ]
     checks = {
         "v2_not_above_source": v2_count <= source_count if v2_count is not None and source_count is not None else None,
         "scored_not_above_v2": scored_count <= v2_count if scored_count is not None and v2_count is not None else None,
@@ -391,6 +401,14 @@ def research_snapshot_diagnostics() -> str:
         "quote_volume_counts_match_v2": quote_total == v2_count if quote_total is not None and v2_count is not None else None,
         "grade_counts_not_above_v2": grade_total <= v2_count if grade_total is not None and v2_count is not None else None,
         "quality_counts_not_above_v2": quality_total <= v2_count if quality_total is not None and v2_count is not None else None,
+        "raw_score_count_not_above_scored": raw_score_count <= scored_count if raw_score_count is not None and scored_count is not None else None,
+        "final_score_count_not_above_scored": final_score_count <= scored_count if final_score_count is not None and scored_count is not None else None,
+        "direction_counts_match_v2": direction_total == v2_count if direction_total is not None and v2_count is not None else None,
+        "alert_count_not_above_source": alert_count <= source_count if alert_count is not None and source_count is not None else None,
+        "component_counts_not_above_scored": all(
+            value is not None and scored_count is not None and value <= scored_count
+            for value in component_counts
+        ) if component_counts else None,
     }
     results = snapshot.get("results")
     displayed_count = len(results) if isinstance(results, list) else None
