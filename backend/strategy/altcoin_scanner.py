@@ -18,6 +18,10 @@ from backend.market_data.binance_futures import (
 )
 from backend.market_data.kline_provider import BinanceKlineProvider
 from backend.strategy.altcoin_anomaly import analyze_altcoin_anomaly
+from backend.strategy.altcoin_anomaly_score_v2 import (
+    derive_price_volume_metrics,
+    score_altcoin_anomaly_v2,
+)
 
 
 class AltcoinAnomalyScanner:
@@ -173,6 +177,9 @@ class AltcoinAnomalyScanner:
             }
 
         analysis["symbol"] = symbol
+        analysis["research_price_metrics"] = derive_price_volume_metrics(
+            result["data"]
+        )
         analysis["alert"] = (
             analysis.get("status") == "success"
             and (
@@ -649,6 +656,58 @@ class AltcoinAnomalyScanner:
                             "long_short_ratio": None,
                             "message": str(error)[:240],
                         }
+
+        for item in result["results"]:
+            if item.get("status") != "success":
+                continue
+            price_context = item.get("research_price_metrics")
+            metrics = (
+                dict(price_context.get("metrics", {}))
+                if isinstance(price_context, dict)
+                and price_context.get("status") == "success"
+                else {}
+            )
+            timestamps = {}
+            if isinstance(price_context, dict) and price_context.get("timestamp_ms"):
+                timestamps["price_volume"] = price_context["timestamp_ms"]
+
+            leverage = item.get("leverage_context")
+            if isinstance(leverage, dict) and leverage.get("status") == "success":
+                metrics["open_interest_change_percent"] = leverage.get(
+                    "open_interest_change_percent"
+                )
+                metrics["funding_rate"] = leverage.get("funding_rate")
+                timestamps["open_interest"] = leverage.get(
+                    "open_interest_timestamp"
+                )
+                timestamps["funding"] = leverage.get("funding_timestamp")
+
+            crowding = item.get("crowding_context")
+            if isinstance(crowding, dict) and crowding.get("status") == "success":
+                metrics["long_short_ratio"] = crowding.get("long_short_ratio")
+                timestamps["crowding"] = crowding.get("timestamp")
+
+            order_book_context = item.get("order_book_context")
+            if (
+                isinstance(order_book_context, dict)
+                and order_book_context.get("status") == "success"
+                and isinstance(order_book_context.get("metrics"), dict)
+            ):
+                metrics.update({
+                    key: order_book_context["metrics"].get(key)
+                    for key in (
+                        "order_book_depth_change_percent",
+                        "spread_change_percent",
+                    )
+                })
+                snapshot = order_book_context.get("snapshot")
+                if isinstance(snapshot, dict):
+                    timestamps["order_book"] = snapshot.get("timestamp")
+
+            item["anomaly_v2"] = score_altcoin_anomaly_v2(
+                metrics,
+                timestamps_ms=timestamps,
+            )
 
         if (
             (leverage_context_errors or order_book_context_errors or crowding_context_errors)
