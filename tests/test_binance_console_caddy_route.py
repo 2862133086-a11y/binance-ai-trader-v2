@@ -224,5 +224,59 @@ class ConsoleCaddyRouteTests(unittest.TestCase):
             route.render_config(unsafe)
 
 
+    def test_probe_accepts_actual_research_console_html_and_checks_both_assets(self):
+        from unittest.mock import patch
+        import subprocess
+
+        actual_index_html = b\'''<!doctype html>
+<html lang="zh-CN">
+<head>
+  <link rel="stylesheet" href="./styles.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body><main id="app"></main></body>
+</html>\'''
+        calls = []
+
+        def command(argv, **kwargs):
+            calls.append(argv)
+            if argv[-1] == f"https://{route.DOMAIN}/console/":
+                return subprocess.CompletedProcess(argv, 0, actual_index_html, b"")
+            if argv[-1] in (f"https://{route.DOMAIN}/console/app.js", f"https://{route.DOMAIN}/console/styles.css"):
+                return subprocess.CompletedProcess(argv, 0, b"asset-content", b"")
+            return subprocess.CompletedProcess(argv, 0, b"", b"")
+
+        with patch.object(route, "_run", side_effect=command):
+            route._probe()
+
+        urls = [argv[-1] for argv in calls]
+        self.assertEqual(urls, [
+            f"https://{route.DOMAIN}/console/",
+            f"https://{route.DOMAIN}/console/app.js",
+            f"https://{route.DOMAIN}/console/styles.css",
+            f"https://{route.DOMAIN}/",
+            f"https://{route.DOMAIN}/research/altcoin-research.json",
+        ])
+
+    def test_probe_fails_closed_when_real_static_asset_reference_is_missing(self):
+        from unittest.mock import patch
+        import subprocess
+
+        page = b\'''<!doctype html><html><head>
+<link rel="stylesheet" href="./styles.css">
+<script type="module" src="./missing.js"></script>
+</head></html>\'''
+        calls = []
+
+        def command(argv, **kwargs):
+            calls.append(argv)
+            return subprocess.CompletedProcess(argv, 0, page, b"")
+
+        with patch.object(route, "_run", side_effect=command):
+            with self.assertRaises(route.RouteUpdateError):
+                route._probe()
+        self.assertEqual(len(calls), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
