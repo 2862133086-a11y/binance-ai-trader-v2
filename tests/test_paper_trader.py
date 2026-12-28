@@ -1710,6 +1710,58 @@ def test_paper_balance_and_closed_history_include_verified_funding_cashflow(
     assert trader.funding_reconciliation_required is False
 
 
+def test_nonzero_funding_event_without_trade_history_pauses_account(tmp_path):
+    import json
+
+    from backend.trading.paper_order_state import PaperOrderStateStore
+
+    store = PaperOrderStateStore(tmp_path / "funding-without-history.sqlite3")
+    trader = PaperTrader(
+        initial_balance=200, fee_rate=0, slippage_rate=0,
+        state_store=store, account_key="funding-without-history",
+    )
+    funding_timestamp_ms = int(time.time() * 1000) - 1000
+    with store._connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute(
+            """INSERT INTO paper_funding_events
+               (event_id, account_key, symbol, funding_timestamp_ms, funding_rate,
+                mark_price, signed_position_quantity, cashflow, payload_hash, created_at)
+               VALUES (?, ?, 'BTCUSDT', ?, '0.001', '100', '1', '0.1', ?, ?)""",
+            ("orphan-funding-event", "funding-without-history",
+             funding_timestamp_ms, "orphan-hash", time.time()),
+        )
+        db.execute(
+            """INSERT INTO paper_funding_ledger_entries
+               (event_id, account_key, ledger_version, cumulative_cashflow, created_at)
+               VALUES (?, ?, 1, '0.1', ?)""",
+            ("orphan-funding-event", "funding-without-history", time.time()),
+        )
+        db.execute(
+            """INSERT INTO paper_funding_ledger_accounts
+               (account_key, ledger_version, cumulative_cashflow, status, updated_at)
+               VALUES (?, 1, '0.1', 'healthy', ?)""",
+            ("funding-without-history", time.time()),
+        )
+        snapshot = db.execute(
+            "SELECT payload_json FROM paper_account_snapshots WHERE account_key=?",
+            ("funding-without-history",),
+        ).fetchone()
+        payload = json.loads(snapshot["payload_json"])
+        payload["balance"] += 0.1
+        db.execute(
+            "UPDATE paper_account_snapshots SET payload_json=? WHERE account_key=?",
+            (json.dumps(payload, sort_keys=True), "funding-without-history"),
+        )
+        db.commit()
+
+    refreshed = trader.refresh_from_store()
+    assert refreshed["funding_reconciliation_required"] is True
+    assert store.get_funding_ledger_state("funding-without-history")["status"] == (
+        "reconciliation_required"
+    )
+
+
 def test_funding_history_prefix_tampering_pauses_paper_account(tmp_path):
     import json
     from backend.trading.paper_order_state import PaperOrderStateStore
