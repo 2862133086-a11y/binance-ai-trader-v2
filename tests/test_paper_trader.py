@@ -2077,6 +2077,84 @@ def test_funding_history_replays_all_partial_close_fills_and_detects_missing_chu
     )
 
 
+def test_open_position_replays_partial_close_fills_and_detects_missing_evidence(
+    tmp_path,
+):
+    from backend.trading.paper_order_state import PaperOrderStateStore
+
+    store = PaperOrderStateStore(tmp_path / "open-position-close-replay.sqlite3")
+    trader = PaperTrader(
+        initial_balance=200, fee_rate=0.001, slippage_rate=0,
+        state_store=store, account_key="open-position-close-replay",
+    )
+    store.register_order_with_intent(
+        "open-replay-open", "BTCUSDT", "BUY", 0.1,
+        account_key="open-position-close-replay",
+        intent={
+            "intent_type": "OPEN", "symbol": "BTCUSDT", "side": "long",
+            "quantity": 0.1, "stop_loss": 95, "take_profit": None,
+            "is_altcoin": False, "short_approved": False,
+        },
+        created_at=time.time(),
+    )
+    submitted_open = store.apply_event(
+        "open-replay-open", event_id="open-replay-open-submit",
+        status="SUBMITTED", expected_version=0,
+    )
+    trader.open_position(
+        "BTCUSDT", "long", 0.1, 100, 95,
+        paper_order_id="open-replay-open",
+        paper_order_version=submitted_open.version,
+        paper_order_event_id="open-replay-open-fill",
+    )
+
+    close = store.register_order_with_intent(
+        "open-replay-close", "BTCUSDT", "SELL", 0.1,
+        account_key="open-position-close-replay",
+        intent={
+            "intent_type": "CLOSE", "symbol": "BTCUSDT", "side": "long",
+            "quantity": 0.1, "reason": "manual",
+            "position_identity": trader.position.position_id,
+        },
+    )
+    submitted_close = store.apply_event(
+        close.order_id, event_id="open-replay-close-submit",
+        status="SUBMITTED", expected_version=close.version,
+    )
+    position = Position(
+        **{**asdict(trader.position), "close_order_id": close.order_id}
+    )
+    trader._persist_state(position=position)
+    trader.position = position
+
+    result = trader.apply_partial_close_fill(
+        close.order_id, 0.04, 109,
+        expected_order_version=submitted_close.version,
+        event_id="open-replay-close-fill-1",
+        event_time=time.time() + 1,
+    )
+    assert result["status"] == "partially_closed"
+    assert trader.position is not None
+    assert math.isclose(trader.position.realized_quantity, 0.04, abs_tol=1e-12)
+    assert math.isclose(trader.position.realized_entry_fee, 0.004, abs_tol=1e-8)
+    assert math.isclose(trader.position.realized_exit_fee, 0.00436, abs_tol=1e-8)
+    assert trader.funding_reconciliation_required is False
+
+    with store._connect() as db:
+        db.execute("DROP TRIGGER paper_fill_evidence_no_delete")
+        db.execute(
+            "DELETE FROM paper_fill_evidence WHERE event_id=?",
+            ("open-replay-close-fill-1",),
+        )
+        db.commit()
+
+    refreshed = trader.refresh_from_store()
+    assert refreshed["funding_reconciliation_required"] is True
+    assert store.get_funding_ledger_state("open-position-close-replay")["status"] == (
+        "reconciliation_required"
+    )
+
+
 def test_paper_trader_atomic_open_failure_does_not_mutate_account_or_order(tmp_path):
     from backend.trading.paper_order_state import PaperOrderStateStore
 
