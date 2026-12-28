@@ -2843,10 +2843,19 @@ class PaperOrderStateStore:
                     initial_entry_fee = (
                         position_state["entry_fee"] + position_state["realized_entry_fee"]
                     )
+                    expected_realized_entry_fee = (
+                        open_fill["fee"] * position_state["realized_quantity"]
+                        / initial_quantity
+                    )
                     if (
                         not math.isclose(
                             open_fill["fill_quantity"], initial_quantity,
                             rel_tol=1e-9, abs_tol=1e-12,
+                        )
+                        or not math.isclose(
+                            position_state["realized_entry_fee"],
+                            expected_realized_entry_fee,
+                            rel_tol=1e-8, abs_tol=1e-8,
                         )
                         or not math.isclose(
                             open_fill["fill_price"], position_state["entry_price"],
