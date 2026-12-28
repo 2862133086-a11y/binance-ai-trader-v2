@@ -91,6 +91,7 @@ def derive_same_utc_slot_quote_volume_ratio(klines, now_ms=None):
     return {
         "status": "success",
         "ratio": ratio,
+        "metrics": {"same_utc_slot_quote_volume_ratio": ratio},
         "current_slot_quote_volume_usdt": current_volume,
         "prior_three_slot_quote_volume_usdt": prior,
         "prior_three_slot_average_quote_volume_usdt": baseline,
@@ -148,8 +149,8 @@ def derive_taker_flow_metrics(klines, now_ms=None):
     baseline_volumes = [item[0] for item in parsed[:-1]]
     baseline = statistics.median(baseline_volumes)
     current_quote, current_taker_buy_quote = parsed[-1]
-    if baseline <= 0 or current_quote <= 0:
-        return {"status": "incomplete", "metrics": None, "reason": "成交额基准或当前成交额为零"}
+    if baseline <= 0 or current_quote <= 0 or any(item[0] <= 0 for item in parsed[-4:]):
+        return {"status": "incomplete", "metrics": None, "reason": "成交额基准、当前成交额或最近四根K线成交额为零"}
     if current_taker_buy_quote > current_quote:
         return {"status": "invalid_data", "metrics": None, "reason": "主动买入成交额超过总成交额"}
 
