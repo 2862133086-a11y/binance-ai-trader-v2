@@ -184,9 +184,9 @@ def _probe() -> None:
     page = _run(["/usr/bin/curl", *base, f"https://{DOMAIN}/console/"])
     if page.returncode != 0:
         raise RouteUpdateError("console HTML failed the local HTTPS probe")
-    if not re.search(rb'href=["\\']\\./styles\\.css["\\']', page.stdout, re.IGNORECASE):
+    if not re.search(rb"""href=["']\\./styles\\.css["']""", page.stdout, re.IGNORECASE):
         raise RouteUpdateError("console stylesheet reference ./styles.css is missing")
-    if not re.search(rb'src=["\\']\\./app\\.js["\\']', page.stdout, re.IGNORECASE):
+    if not re.search(rb"""src=["']\\./app\\.js["']""", page.stdout, re.IGNORECASE):
         raise RouteUpdateError("console module script reference ./app.js is missing")
     js = _run(["/usr/bin/curl", *base, f"https://{DOMAIN}/console/app.js"])
     if js.returncode != 0 or not js.stdout:
