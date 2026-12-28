@@ -2493,6 +2493,66 @@ def test_atomic_funding_settlement_updates_snapshot_event_and_cursor(tmp_path):
     assert store.load_account_snapshot("funding-ledger")["version"] == 2
 
 
+def test_funding_ledger_head_verification_checks_immutable_event_prefixes(tmp_path):
+    store = make_store(tmp_path)
+    store.save_account_snapshot(
+        "funding-head-check",
+        _funding_account_state(1000, 1_800_000_000_000 - 1000),
+        expected_version=0,
+    )
+    result = store.commit_funding_settlement(
+        "funding-head-check",
+        _funding_account_state(999.8, 1_800_000_000_000, -0.2),
+        expected_account_version=1,
+        symbol="BTCUSDT",
+        funding_timestamp_ms=1_800_000_000_000,
+        funding_rate="0.001",
+        mark_price="100",
+        signed_position_quantity="2",
+        expected_cursor_timestamp_ms=None,
+    )
+    verified = store.verify_funding_ledger_head("funding-head-check")
+    assert verified == {
+        "account_key": "funding-head-check",
+        "ledger_version": 1,
+        "cumulative_cashflow": "-0.200",
+        "status": "healthy",
+    }
+
+    with sqlite3.connect(store.database_path) as db:
+        trigger_names = [
+            row[0] for row in db.execute(
+                "SELECT name FROM sqlite_master WHERE type='trigger' "
+                "AND tbl_name='paper_funding_ledger_entries'"
+            )
+        ]
+        for trigger_name in trigger_names:
+            db.execute(f'DROP TRIGGER "{trigger_name}"')
+        db.execute(
+            "UPDATE paper_funding_ledger_entries SET cumulative_cashflow='-0.199' "
+            "WHERE account_key=? AND ledger_version=1",
+            ("funding-head-check",),
+        )
+
+    with pytest.raises(RuntimeError, match="前缀累计金额"):
+        store.verify_funding_ledger_head("funding-head-check")
+
+
+def test_funding_ledger_head_verification_rejects_orphan_events(tmp_path):
+    store = make_store(tmp_path)
+    with sqlite3.connect(store.database_path) as db:
+        db.execute(
+            "INSERT INTO paper_funding_events "
+            "(event_id, account_key, symbol, funding_timestamp_ms, funding_rate, "
+            "mark_price, signed_position_quantity, cashflow, payload_hash, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            ("orphan", "funding-orphan", "BTCUSDT", 1800000000000,
+             "0", "1", "0", "0", "hash", time.time()),
+        )
+    with pytest.raises(RuntimeError, match="head缺失"):
+        store.verify_funding_ledger_head("funding-orphan")
+
+
 def test_funding_settlement_rejects_payload_conflict_and_cursor_gap(tmp_path):
     store = make_store(tmp_path)
     store.save_account_snapshot("funding-conflict", _funding_account_state(1000, 1_800_000_000_000 - 1000), expected_version=0)
