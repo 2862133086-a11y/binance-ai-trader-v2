@@ -84,3 +84,18 @@ Neither private key is committed, sent to ChatGPT, or installed on the VPS. The 
 - Caddy routing is a separate change requiring separate approval and validation of the existing PaperHarbor routes.
 
 The production trading configuration remains paper-only. No backend, database, trading service, API credential, or real-money execution setting is in scope.
+
+
+## Isolated research-console artifact
+
+`.github/workflows/research-console-release.yml` is the code-only release pipeline for the standalone altcoin research page. Its validation job runs the browser snapshot tests, installer/package tests, and static-scope checks. Manual release mode is restricted to the protected `main` ref, requires a successful `trader.yml` push run for the exact commit, and uses a separate protected GitHub Environment named `research-console-release`.
+
+The manual release job invokes the existing bounded package builder with `--dist research-console`. In this invocation the archive root is the contents of `research-console/`; it does not include `frontend/dist`. The builder still requires `index.html`, rejects symlinks and special files, rejects source maps and secret-like files, caps file count and uncompressed bytes, signs the canonical manifest with Ed25519, and emits the same three-entry outer bundle contract understood by the installer. A targeted test opens the generated gzip tar and asserts that only the research-console source files are present.
+
+The Environment must have required reviewers and exactly one release-signing secret for this build step:
+
+- `CONSOLE_RELEASE_SIGNING_PRIVATE_KEY`: Ed25519 PEM private key. Never commit it, send it in chat, or install it on the VPS.
+
+The workflow uploads the signed artifact to GitHub Actions for seven days. **It intentionally does not SSH to the VPS, invoke a receiver, run an installer, or activate a release.** This separation is deliberate: the existing console bootstrap creates a `vps-deploy` account, while the existing altcoin research deployment uses a different `altcoin-deploy` identity. Neither identity is assumed to be installed or safe to reuse for this page until the current host state has been independently checked.
+
+A later deployment change must first establish a dedicated and verified receiver/installer path and confirm the live host state. Caddy routing remains separate; the Draft Caddy route updater is not activated by this workflow. Any root bootstrap, SSH authorization, sudoers change, directory creation, or Caddy update requires a separate exact-scope approval. PaperTrader, Paper API, scheduler, database, PaperHarbor root page, and trading mode are outside this artifact pipeline.
