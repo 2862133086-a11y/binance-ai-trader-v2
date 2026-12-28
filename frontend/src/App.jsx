@@ -228,7 +228,7 @@ export default function App() {
         if (!response.ok) throw new Error(`研究快照暂不可用（HTTP ${response.status}）`);
         const payload = await response.json();
         if (
-          payload?.schema_version !== 1
+          payload?.schema_version !== 2
           || !Array.isArray(payload.results)
           || payload.results.length > 20
           || !payload.results.every((item) => (
@@ -237,6 +237,7 @@ export default function App() {
             && !Array.isArray(item)
             && typeof item.symbol === "string"
             && /^[A-Z0-9]{1,26}USDT$/.test(item.symbol)
+            && item.underlying_type === "COIN"
             && item.market !== null
             && typeof item.market === "object"
             && !Array.isArray(item.market)
