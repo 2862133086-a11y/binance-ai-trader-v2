@@ -81,6 +81,51 @@ def _validate_configuration(
         raise ValueError("rolling_volume_surge_threshold必须大于1")
 
 
+def _moving_average_deviation(klines, latest_close):
+    """Return a capped, direction-aware score for distance from closed-candle MAs.
+
+    MA20/50/100 each contribute equally to a 15-point factor. Their saturation
+    thresholds are 5%, 8%, and 12%, respectively. Missing longer windows are
+    omitted and the available weights are renormalized.
+    """
+    thresholds = ((20, 5.0), (50, 8.0), (100, 12.0))
+    deviations = {}
+    normalized_scores = []
+
+    for period, saturation_percent in thresholds:
+        if len(klines) < period:
+            continue
+        average = math.fsum(
+            float(candle["close"]) for candle in klines[-period:]
+        ) / period
+        if not math.isfinite(average) or average <= 0:
+            continue
+        deviation_percent = (latest_close / average - 1.0) * 100.0
+        if not math.isfinite(deviation_percent):
+            continue
+        normalized = min(abs(deviation_percent) / saturation_percent, 1.0)
+        component_score = normalized * 5.0
+        direction = (
+            "above" if deviation_percent > 0
+            else "below" if deviation_percent < 0
+            else "at"
+        )
+        deviations[f"MA{period}"] = {
+            "value": round(average, 8),
+            "deviation_percent": round(deviation_percent, 4),
+            "direction": direction,
+            "score": round(component_score, 2),
+            "max_score": 5.0,
+        }
+        normalized_scores.append(normalized)
+
+    score = (
+        math.fsum(normalized_scores) / len(normalized_scores) * 15.0
+        if normalized_scores else 0.0
+    )
+    return round(min(15.0, max(0.0, score)), 2), deviations
+
+
 def analyze_altcoin_anomaly(
     klines,
     lookback=12,
@@ -333,6 +378,9 @@ def analyze_altcoin_anomaly(
         15.0 if pump_detected and exhaustion_signal else 0.0
     )
     reversal_score = 15.0 if reversal_confirmed else 0.0
+    moving_average_score, moving_average_deviations = (
+        _moving_average_deviation(klines, latest_close)
+    )
     score = round(
         min(
             100.0,
@@ -341,7 +389,8 @@ def analyze_altcoin_anomaly(
             + rolling_volume_score
             + early_score
             + exhaustion_score
-            + reversal_score,
+            + reversal_score
+            + moving_average_score,
         ),
         2,
     )
@@ -363,6 +412,12 @@ def analyze_altcoin_anomaly(
             "early": round(early_score, 2),
             "exhaustion": round(exhaustion_score, 2),
             "reversal": round(reversal_score, 2),
+            "moving_average_deviation": moving_average_score,
+        },
+        "moving_average_deviation": {
+            "score": moving_average_score,
+            "max_score": 15.0,
+            "averages": moving_average_deviations,
         },
         "upper_wick_ratio": round(upper_wick_ratio, 4),
         "close_location": round(close_location, 4),
