@@ -1,4 +1,5 @@
 
+import hashlib
 import json
 import math
 import time
@@ -13,6 +14,24 @@ from backend.trading.paper_order_state import PaperOrderStateStore
 from backend.trading.paper_trader import (
     PaperTrader, Position, _reject_json_constant, _valid_number, _validate_json_values,
 )
+
+
+def _funding_event_payload_hash(
+    account_key, symbol, funding_timestamp_ms, funding_rate,
+    mark_price, signed_position_quantity, cashflow,
+):
+    normalized = {
+        "account_key": account_key,
+        "symbol": symbol,
+        "funding_timestamp_ms": funding_timestamp_ms,
+        "funding_rate": funding_rate,
+        "mark_price": mark_price,
+        "signed_position_quantity": signed_position_quantity,
+        "cashflow": cashflow,
+    }
+    return hashlib.sha256(
+        json.dumps(normalized, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
 
 
 def test_initial_balance():
@@ -1401,7 +1420,10 @@ def test_atomic_open_pauses_funding_ledger_when_funding_event_shares_fill_second
                 mark_price, signed_position_quantity, cashflow, payload_hash, created_at)
                VALUES (?, ?, 'BTCUSDT', ?, '0.001', '100', '0', '0', ?, ?)""",
             ("seed-funding-event", "funding-open-collision",
-             funding_timestamp_ms, "seed-hash", fixed_time),
+             funding_timestamp_ms, _funding_event_payload_hash(
+                  "funding-open-collision", "BTCUSDT", funding_timestamp_ms,
+                  "0.001", "100", "0", "0",
+              ), fixed_time),
         )
         db.execute(
             """INSERT INTO paper_funding_ledger_entries
@@ -1567,7 +1589,10 @@ def test_funding_history_verifier_detects_late_backfilled_prefix_event(
                 mark_price, signed_position_quantity, cashflow, payload_hash, created_at)
                VALUES (?, ?, 'BTCUSDT', ?, '0.001', '100', '1', '0.1', ?, ?)""",
             ("late-backfill-event", "funding-late-backfill",
-             funding_timestamp_ms, "late-backfill-hash", fixed_time),
+             funding_timestamp_ms, _funding_event_payload_hash(
+                  "funding-late-backfill", "BTCUSDT", funding_timestamp_ms,
+                  "0.001", "100", "1", "0.1",
+              ), fixed_time),
         )
         db.execute(
             """INSERT INTO paper_funding_ledger_entries
@@ -1729,7 +1754,10 @@ def test_nonzero_funding_event_without_trade_history_pauses_account(tmp_path):
                 mark_price, signed_position_quantity, cashflow, payload_hash, created_at)
                VALUES (?, ?, 'BTCUSDT', ?, '0.001', '100', '1', '0.1', ?, ?)""",
             ("orphan-funding-event", "funding-without-history",
-             funding_timestamp_ms, "orphan-hash", time.time()),
+             funding_timestamp_ms, _funding_event_payload_hash(
+                  "funding-without-history", "BTCUSDT", funding_timestamp_ms,
+                  "0.001", "100", "1", "0.1",
+              ), time.time()),
         )
         db.execute(
             """INSERT INTO paper_funding_ledger_entries
