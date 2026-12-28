@@ -10,7 +10,7 @@ readonly RECEIVER="${LIBEXEC}/binance_console_receiver.py"
 readonly HELPER="${LIBEXEC}/binance_console_caddy_route.py"
 readonly WRAPPER="/usr/local/sbin/binance-console-caddy-route"
 readonly SUDOERS="/etc/sudoers.d/vps-deploy-console-caddy"
-readonly EXPECTED_HELPER_BLOB="5cc53846a38523bb0186935d12688e833e28141d"
+readonly EXPECTED_HELPER_BLOB="29b444790c7c66297671d33f3400d381eb810cea"
 readonly EXPECTED_RECEIVER_BLOB="b986238cd4463ea790e9fed4c4cd20bb983246b6"
 
 if [[ $# -ne 2 || $EUID -ne 0 ]]; then
