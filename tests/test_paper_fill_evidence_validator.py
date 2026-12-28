@@ -73,6 +73,7 @@ def _row_with_context_changes(**context_changes):
     row["intent_payload_hash"] = hashlib.sha256(intent_json.encode("utf-8")).hexdigest()
     return row
 
+
 def test_valid_evidence_becomes_calibration_sample_without_mutating_source():
     rows = [_row()]
     original = copy.deepcopy(rows)
@@ -161,6 +162,17 @@ def test_decision_after_fill_is_rejected():
     assert report["rejection_reasons"] == {"decision_after_fill": 1}
 
 
+def test_decision_context_must_match_hashed_intent():
+    context = json.loads(_row()["decision_context_json"])
+    context["arrival_mid_price"] = 99.0
+    report = validate_paper_fill_evidence_rows([
+        _row(decision_context_json=json.dumps(context))
+    ])
+    assert report["rejection_reasons"] == {
+        "decision_context_intent_mismatch": 1
+    }
+
+
 def test_duplicate_json_keys_are_rejected():
     payload = '{"decision_context_version":1,"decision_context_version":1}'
     report = validate_paper_fill_evidence_rows([
@@ -186,6 +198,31 @@ def test_mixed_valid_and_invalid_rows_return_counts_and_reasons():
 
 
 @pytest.mark.parametrize("rows", [[], None, "not rows"])
+def test_duplicate_event_ids_and_calibration_timestamps_are_rejected():
+    duplicate_event = _row(event_id="paper-fill-001")
+    duplicate_timestamp = _row(event_id="paper-fill-002")
+    report = validate_paper_fill_evidence_rows([
+        _row(),
+        duplicate_event,
+        duplicate_timestamp,
+    ])
+    assert report["accepted_count"] == 1
+    assert report["rejected_count"] == 2
+    assert report["rejection_reasons"] == {
+        "duplicate_calibration_timestamp": 1,
+        "duplicate_event_id": 1,
+    }
+
+
+def test_empty_evidence_returns_zero_counts():
+    report = validate_paper_fill_evidence_rows([])
+    assert report["source_row_count"] == 0
+    assert report["accepted_count"] == 0
+    assert report["rejected_count"] == 0
+    assert report["calibration_samples"] == []
+
+
+@pytest.mark.parametrize("rows", [None, "not rows"])
 def test_invalid_collection_fails_closed(rows):
     with pytest.raises(ValueError):
         validate_paper_fill_evidence_rows(rows)
