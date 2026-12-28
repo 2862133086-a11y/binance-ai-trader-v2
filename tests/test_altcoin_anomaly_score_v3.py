@@ -92,6 +92,15 @@ class AltcoinAnomalyScoreV3Tests(unittest.TestCase):
         self.assertEqual(result["core_admission"], "excluded")
         self.assertFalse(result["ranking_eligible"])
 
+    def test_missing_auxiliary_metric_prevents_ranking_and_total(self):
+        metrics = complete_metrics()
+        del metrics["funding_rate"]
+        result = score_altcoin_anomaly_v3(metrics, data_quality_passed=True)
+        self.assertEqual(result["status"], "incomplete")
+        self.assertIsNone(result["total_score"])
+        self.assertFalse(result["ranking_eligible"])
+        self.assertIn("funding_rate", result["missing_auxiliary_metrics"])
+
     def test_quality_gate_is_mandatory(self):
         result = score_altcoin_anomaly_v3(complete_metrics(), data_quality_passed=False)
         self.assertEqual(result["core_score"], 100.0)
