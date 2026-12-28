@@ -181,7 +181,7 @@ class DispatcherTests(unittest.TestCase):
                     },
                     "untrusted_extra_field": {"secret": "must not pass"},
                 },
-                "direction_counts": {"up": 8, "down": 7, "neutral": 4, "unknown": 1, "extra": 99},
+                "direction_counts": {"up": 9, "down": 8, "neutral": 5, "unknown": 1, "extra": 99},
                 "full_scan_alert_count": 6,
             },
         }
@@ -199,7 +199,7 @@ class DispatcherTests(unittest.TestCase):
         self.assertEqual(result["diagnostics"]["score_component_stats"]["volume_anomaly"]["weight"], 14)
         self.assertEqual(result["diagnostics"]["score_component_stats"]["volume_anomaly"]["full_score_count"], 2)
         self.assertIsNone(result["diagnostics"]["score_component_stats"]["price_relative_strength"])
-        self.assertEqual(result["diagnostics"]["direction_counts"], {"up": 8, "down": 7, "neutral": 4, "unknown": 1})
+        self.assertEqual(result["diagnostics"]["direction_counts"], {"up": 9, "down": 8, "neutral": 5, "unknown": 1})
         self.assertEqual(result["diagnostics"]["full_scan_alert_count"], 6)
         self.assertNotIn("untrusted_extra_field", json.dumps(result))
         self.assertNotIn("extra", result["diagnostics"]["direction_counts"])
