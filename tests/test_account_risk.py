@@ -335,7 +335,7 @@ def test_positive_funding_cashflow_does_not_reset_trade_loss_streak():
         1, settlement_ms, has_open_position=True
     )
 
-    assert manager.daily_net_pnl == 0
+    assert manager.daily_net_pnl == 1
     assert manager.consecutive_losses == 2
     assert manager.daily_halted is False
 
