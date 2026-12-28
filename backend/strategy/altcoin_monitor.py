@@ -13,6 +13,7 @@ import signal
 import threading
 
 from backend.market_data.binance_futures import get_futures_contract_metadata
+from backend.market_data.order_book_history import OrderBookHistoryStore
 from backend.strategy.altcoin_scanner import AltcoinAnomalyScanner
 from backend.strategy.altcoin_public_snapshot import write_public_snapshot
 from backend.security.redaction import install_secret_redaction
@@ -36,8 +37,15 @@ def run_monitor(
 ):
     """按固定间隔扫描并追加保存结果，支持停止信号和有限迭代测试。"""
     if scanner is None:
+        order_book_history_store = None
+        if output_path is not None:
+            history_parent = Path(output_path).parent
+            order_book_history_store = OrderBookHistoryStore(
+                history_parent / "order_book_history.sqlite3"
+            )
         scanner = AltcoinAnomalyScanner(
             contract_metadata_source=get_futures_contract_metadata,
+            order_book_history_store=order_book_history_store,
         )
     if not isinstance(scanner, AltcoinAnomalyScanner):
         raise ValueError("scanner必须是AltcoinAnomalyScanner实例")
