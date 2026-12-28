@@ -366,6 +366,7 @@ class PaperTrader:
             if position_changed:
                 reconciliation_marker(self.account_key)
                 payload["funding_reconciliation_required"] = True
+                self.funding_reconciliation_required = True
 
         _validate_json_values(payload)
 
