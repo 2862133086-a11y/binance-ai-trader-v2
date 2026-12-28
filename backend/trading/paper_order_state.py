@@ -2404,7 +2404,7 @@ class PaperOrderStateStore:
                 entries = db.execute(
                     """SELECT e.event_id, e.ledger_version, e.cumulative_cashflow,
                               f.cashflow, f.funding_timestamp_ms, f.symbol,
-                              f.signed_position_quantity
+                              f.signed_position_quantity, f.created_at AS event_created_at
                        FROM paper_funding_ledger_entries e
                        JOIN paper_funding_events f ON f.event_id=e.event_id
                        WHERE e.account_key=? ORDER BY e.ledger_version""",
@@ -3224,8 +3224,6 @@ class PaperOrderStateStore:
                     )
                     active_timelines = []
                     for timeline in position_timelines:
-                        if timeline["symbol"] != event["symbol"]:
-                            continue
                         open_second = int(timeline["open_time"])
                         close_time = timeline["close_time"]
                         close_second = int(close_time) if close_time is not None else None
@@ -3236,8 +3234,9 @@ class PaperOrderStateStore:
                         for fill in timeline["close_fills"]:
                             if event_second == int(fill["fill_timestamp"]):
                                 return pause("funding_event_shares_partial_close_second")
-                        if event_second > open_second and (
-                            close_second is None or event_second < close_second
+                        if timeline["symbol"] == event["symbol"] and (
+                            event_second > open_second
+                            and (close_second is None or event_second < close_second)
                         ):
                             active_timelines.append(timeline)
 
@@ -3279,6 +3278,16 @@ class PaperOrderStateStore:
                         rel_tol=1e-9, abs_tol=1e-12,
                     ):
                         return pause("funding_event_signed_position_quantity_mismatch")
+                    later_fill = db.execute(
+                        """SELECT event_id FROM paper_fill_evidence
+                           WHERE account_key=?
+                             AND CAST(fill_timestamp AS INTEGER)>?
+                             AND created_at<=?
+                           LIMIT 1""",
+                        (key, event_second, event["event_created_at"]),
+                    ).fetchone()
+                    if later_fill is not None:
+                        return pause("funding_event_arrived_after_later_paper_fill")
 
                 db.commit()
                 return {
