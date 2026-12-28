@@ -15,7 +15,7 @@ def test_vps_admin_dispatcher_upgrade_script_has_valid_bash_syntax():
 
 def test_vps_admin_dispatcher_upgrade_is_pinned_and_scoped():
     content = Path("scripts/upgrade-vps-admin-dispatcher.sh").read_text(encoding="utf-8")
-    assert 'SOURCE_EXPECTED_SHA256="8d2b89e80f179cc24c84a205628759ab33b91273b2ff0c43ebcf8bc540236327"' in content
+    assert 'SOURCE_EXPECTED_SHA256="de6db58b2665bdc5ecaba0ff12d3920b9e8bfa232e1b62113c23c1f839621697"' in content
     assert 'TARGET="/usr/local/libexec/vps_admin_dispatcher.py"' in content
     assert 'BACKUP_ROOT="/var/backups"' in content
     assert '[[ -f "$TARGET" && ! -L "$TARGET" ]]' in content
