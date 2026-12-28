@@ -294,6 +294,56 @@ def research_snapshot_diagnostics() -> str:
         if not isinstance(value, dict):
             return None
         return {key: counter(value.get(key)) for key in keys}
+    def finite_number(value, minimum=0.0, maximum=100.0):
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        if not __import__("math").isfinite(value) or value < minimum or value > maximum:
+            return None
+        return round(float(value), 2)
+    def score_distribution(value):
+        if not isinstance(value, dict):
+            return None
+        return {
+            "count": counter(value.get("count")),
+            "mean": finite_number(value.get("mean")),
+            "median": finite_number(value.get("median")),
+            "min": finite_number(value.get("min")),
+            "max": finite_number(value.get("max")),
+            "buckets": counter_map(
+                value.get("buckets"),
+                ("0_19", "20_39", "40_59", "60_79", "80_100"),
+            ),
+        }
+    component_weights = {
+        "volume_anomaly": 14,
+        "price_relative_strength": 10,
+        "open_interest_change": 12,
+        "taker_flow": 13,
+        "order_book_depth_spread": 10,
+        "volatility_breakout": 12,
+        "ma_deviation": 10,
+        "three_day_quote_volume_expansion": 19,
+    }
+    def component_stats(value):
+        if not isinstance(value, dict):
+            return None
+        output = {}
+        for key, weight in component_weights.items():
+            item = value.get(key)
+            if not isinstance(item, dict):
+                output[key] = None
+                continue
+            output[key] = {
+                "weight": weight,
+                "count": counter(item.get("count")),
+                "mean": finite_number(item.get("mean"), 0, weight),
+                "mean_percent_of_weight": finite_number(item.get("mean_percent_of_weight")),
+                "min": finite_number(item.get("min"), 0, weight),
+                "max": finite_number(item.get("max"), 0, weight),
+                "zero_score_count": counter(item.get("zero_score_count")),
+                "full_score_count": counter(item.get("full_score_count")),
+            }
+        return output
     diagnostics = {
         "source_result_count": counter(source.get("source_result_count")),
         "v2_result_count": counter(source.get("v2_result_count")),
@@ -303,6 +353,11 @@ def research_snapshot_diagnostics() -> str:
         "overall_grade_counts": counter_map(source.get("overall_grade_counts"), ("S", "A", "B", "C", "D")),
         "data_quality_grade_counts": counter_map(source.get("data_quality_grade_counts"), ("A", "B", "C", "D")),
         "three_day_quote_volume_status_counts": counter_map(source.get("three_day_quote_volume_status_counts"), ("success", "incomplete", "missing")),
+        "raw_score_distribution": score_distribution(source.get("raw_score_distribution")),
+        "final_score_distribution": score_distribution(source.get("final_score_distribution")),
+        "score_component_stats": component_stats(source.get("score_component_stats")),
+        "direction_counts": counter_map(source.get("direction_counts"), ("up", "down", "neutral", "unknown")),
+        "full_scan_alert_count": counter(source.get("full_scan_alert_count")),
     }
     def parse_timestamp(value):
         if not isinstance(value, str) or len(value) > 64:
