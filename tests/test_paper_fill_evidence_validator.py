@@ -38,6 +38,8 @@ def _row(**changes):
     row = {
         "event_id": "paper-fill-001",
         "order_id": "paper-order-001",
+        "event_order_id": "paper-order-001",
+        "event_timestamp": 1_700_000_000.123,
         "account_key": "paper-main",
         "intent_account_key": "paper-main",
         "intent_schema_version": 1,
@@ -103,6 +105,8 @@ def test_valid_evidence_becomes_calibration_sample_without_mutating_source():
     ({"fill_quantity": 0}, "fill_quantity_must_be_positive"),
     ({"fill_price": float("inf")}, "fill_price_non_finite"),
     ({"fill_timestamp": None}, "fill_timestamp_missing_or_invalid"),
+    ({"event_order_id": "other-order"}, "event_order_mismatch"),
+    ({"event_timestamp": 1_700_000_000.122}, "fill_event_timestamp_mismatch"),
     ({"evidence_schema_version": 2}, "unsupported_evidence_schema_version"),
     ({"side": "SHORT"}, "side_invalid"),
     ({"symbol": "BTC/USDT"}, "symbol_invalid"),
