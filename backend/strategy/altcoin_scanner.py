@@ -15,7 +15,6 @@ from backend.market_data.binance_futures import (
     get_futures_leverage_context,
     get_futures_contract_metadata,
     get_futures_order_book,
-    get_futures_global_long_short_ratio,
 )
 from backend.market_data.kline_provider import BinanceKlineProvider
 from backend.strategy.altcoin_anomaly import analyze_altcoin_anomaly
