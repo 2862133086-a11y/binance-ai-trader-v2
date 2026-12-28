@@ -3,13 +3,13 @@ import pytest
 from backend.strategy.altcoin_liquidity_impact import evaluate_order_book_impact
 
 
-def book(timestamp=100000, bid_qty="100", ask_qty="100"):
+def book(timestamp=100000, bid_qty="100", ask_qty="100", second_qty="50"):
     return {
         "symbol": "DOGEUSDT",
         "timestamp": timestamp,
         "last_update_id": 1,
-        "bids": [["99.9", bid_qty], ["99.8", "50"]],
-        "asks": [["100.1", ask_qty], ["100.2", "50"]],
+        "bids": [["99.9", bid_qty], ["99.8", second_qty]],
+        "asks": [["100.1", ask_qty], ["100.2", second_qty]],
     }
 
 
@@ -29,7 +29,7 @@ def test_impact_estimates_buy_and_sell_from_displayed_levels():
 
 def test_notional_beyond_displayed_depth_is_not_extrapolated():
     result = evaluate_order_book_impact(
-        book(bid_qty="0.01", ask_qty="0.01").copy(),
+        book(bid_qty="0.01", ask_qty="0.01", second_qty="0.01"),
         notionals=[5000], now_ms=100000,
     )
     row = result["impact_by_notional"][0]
