@@ -102,12 +102,15 @@ def build_public_snapshot(record):
             or not symbol.endswith("USDT")
         ):
             continue
+        market = item.get("market_context")
+        if not isinstance(market, dict) or market.get("underlying_type") != "COIN":
+            # The public research feed is crypto-only. Enforce the contract
+            # classification again at publication, even if an upstream caller
+            # bypasses the scanner's Binance metadata filter.
+            continue
         stage = item.get("stage")
         if not isinstance(stage, str) or not _STAGE_RE.fullmatch(stage):
             stage = "unknown"
-        market = item.get("market_context")
-        if not isinstance(market, dict):
-            market = {}
         v2 = item.get("anomaly_v2")
         if not isinstance(v2, dict):
             v2 = {}
