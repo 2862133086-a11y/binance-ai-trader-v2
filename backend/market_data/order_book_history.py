@@ -6,6 +6,7 @@ It never connects to account endpoints and never submits orders.
 from __future__ import annotations
 
 import math
+from contextlib import closing
 import os
 from pathlib import Path
 import re
@@ -141,7 +142,7 @@ class OrderBookHistoryStore:
         return connection
 
     def _initialize(self):
-        with self._connect() as connection:
+        with closing(self._connect()) as connection, connection:
             connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS order_book_snapshots (
