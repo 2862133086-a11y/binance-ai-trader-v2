@@ -3387,8 +3387,9 @@ class PaperOrderStateStore:
         ):
             raise RuntimeError("OPEN成交与新持仓身份不匹配，拒绝写入资金费锚点")
         row = db.execute(
-            """SELECT e.event_id, e.order_id, e.account_key, e.fill_timestamp,
-                      e.fill_time_basis, o.symbol, o.status AS order_status,
+            """SELECT e.event_id, e.order_id, e.account_key, e.fill_quantity,
+                      e.fill_price, e.fill_timestamp, e.fill_time_basis,
+                      o.symbol, o.quantity AS order_quantity, o.status AS order_status,
                       i.intent_type, i.payload_json AS intent_json,
                       ev.to_status, ev.created_at AS event_timestamp
                FROM paper_fill_evidence e
@@ -3410,6 +3411,18 @@ class PaperOrderStateStore:
             or not math.isclose(
                 row["fill_timestamp"], row["event_timestamp"],
                 rel_tol=0, abs_tol=1e-9,
+            )
+            or not math.isclose(
+                row["fill_quantity"], row["order_quantity"],
+                rel_tol=1e-9, abs_tol=1e-12,
+            )
+            or not math.isclose(
+                row["fill_quantity"], position.get("quantity", -1),
+                rel_tol=1e-9, abs_tol=1e-12,
+            )
+            or not math.isclose(
+                row["fill_price"], position.get("entry_price", -1),
+                rel_tol=1e-9, abs_tol=1e-12,
             )
         ):
             raise RuntimeError("OPEN成交证据状态或时间基准无效，拒绝写入资金费锚点")
