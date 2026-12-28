@@ -1924,8 +1924,8 @@ class PaperOrderStateStore:
                 old_risk = old_state.get("account_risk")
                 new_risk = parsed_state.get("account_risk")
                 required_risk_fields = {
-                    "current_day", "daily_net_pnl", "consecutive_losses",
-                    "last_approved_trade_risk", "daily_halted",
+                    "current_day", "day_start_balance", "daily_net_pnl", "consecutive_losses",
+                    "last_approved_trade_risk", "daily_halted", "halt_reason",
                     "equity_tracking_enabled", "last_equity",
                     "last_equity_timestamp_ms", "daily_attribution_complete",
                 }
@@ -1944,9 +1944,12 @@ class PaperOrderStateStore:
                 ):
                     raise RuntimeError("资金费风险权益基准或风险日不一致，要求对账")
                 from datetime import datetime, timezone
-                funding_day = datetime.fromtimestamp(
-                    funding_timestamp_ms / 1000, tz=timezone.utc
-                ).date().isoformat()
+                try:
+                    funding_day = datetime.fromtimestamp(
+                        funding_timestamp_ms / 1000, tz=timezone.utc
+                    ).date().isoformat()
+                except (OverflowError, OSError, ValueError):
+                    raise ValueError("资金费结算时间超出风险日期范围") from None
                 if new_risk["current_day"] != funding_day:
                     raise RuntimeError("资金费风险日与结算时间不一致，要求对账")
 
@@ -1963,6 +1966,9 @@ class PaperOrderStateStore:
                 new_equity = risk_number(new_risk, "last_equity")
                 old_daily_pnl = risk_number(old_risk, "daily_net_pnl")
                 new_daily_pnl = risk_number(new_risk, "daily_net_pnl")
+                cashflow_float = float(cashflow)
+                if not math.isfinite(cashflow_float):
+                    raise ValueError("资金费现金流超出风险权益数值范围")
                 old_risk_timestamp = old_risk.get("last_equity_timestamp_ms")
                 new_risk_timestamp = new_risk.get("last_equity_timestamp_ms")
                 if (
@@ -1976,13 +1982,28 @@ class PaperOrderStateStore:
                 ):
                     raise RuntimeError("资金费风险权益时间戳不连续，要求对账")
                 if not math.isclose(
-                    new_equity, old_equity + float(cashflow),
+                    new_equity, old_equity + cashflow_float,
                     rel_tol=1e-9, abs_tol=1e-8,
                 ) or not math.isclose(
-                    new_daily_pnl, old_daily_pnl + float(cashflow),
+                    new_daily_pnl, old_daily_pnl + cashflow_float,
                     rel_tol=1e-9, abs_tol=1e-8,
                 ):
                     raise ValueError("风险权益或日内盈亏与资金费现金流不一致")
+                if (
+                    not isinstance(old_risk.get("daily_halted"), bool)
+                    or not isinstance(new_risk.get("daily_halted"), bool)
+                    or not isinstance(old_risk.get("daily_attribution_complete"), bool)
+                    or not isinstance(new_risk.get("daily_attribution_complete"), bool)
+                    or isinstance(old_risk.get("consecutive_losses"), bool)
+                    or not isinstance(old_risk.get("consecutive_losses"), int)
+                    or old_risk.get("consecutive_losses") < 0
+                    or new_risk.get("consecutive_losses") != old_risk.get("consecutive_losses")
+                ):
+                    raise RuntimeError("资金费风险状态字段无效或交易亏损计数被改变")
+                if new_risk.get("daily_halted") is True and not new_risk.get("halt_reason"):
+                    raise RuntimeError("资金费风险熔断原因缺失")
+                if old_risk.get("daily_attribution_complete") is False and new_risk.get("daily_attribution_complete") is not False:
+                    raise RuntimeError("资金费入账不能修复未经对账的日内归属状态")
                 for field in (
                     "day_start_balance", "consecutive_losses",
                     "last_approved_trade_risk", "daily_attribution_complete",
