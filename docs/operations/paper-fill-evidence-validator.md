@@ -25,16 +25,16 @@ SELECT
     e.evidence_schema_version,
     e.decision_context_json
 FROM paper_fill_evidence AS e
-JOIN paper_orders AS o
+LEFT JOIN paper_orders AS o
   ON o.order_id = e.order_id
-JOIN paper_order_intents AS i
+LEFT JOIN paper_order_intents AS i
   ON i.order_id = e.order_id
  AND i.account_key = e.account_key
 WHERE e.account_key = ?
 ORDER BY e.fill_timestamp, e.event_id;
 ```
 
-这里的 `fee` 是当前 Paper 记账中的 quote-currency 手续费；当前 USDT 结算市场按 USDT 解释。若未来支持其他结算资产，必须显式携带并验证费用资产，不能继续假定 USDT。
+当前证据表没有单独保存 fee asset，因此验证器仅接受以 `USDT` 结尾的交易对，将 `fee` 解释为 USDT quote fee；其他报价资产一律拒绝，不能从 symbol 猜测非 USDT 的手续费单位。若未来支持其他结算资产，必须先扩展证据schema显式记录并验证费用资产。两个 LEFT JOIN 是刻意的：缺失订单或 intent 的证据行必须进入拒绝计数，不能被 INNER JOIN 静默过滤。
 
 ## 准入规则
 
