@@ -27,6 +27,10 @@ done
 [[ -f "$RECEIVER" && "$(stat -c '%U:%G:%a' "$RECEIVER")" == "root:root:755" ]] || { echo "Existing receiver ownership or mode differs; refusing upgrade." >&2; exit 1; }
 [[ -f "$HELPER_SOURCE" && ! -L "$HELPER_SOURCE" && -f "$RECEIVER_SOURCE" && ! -L "$RECEIVER_SOURCE" ]] || { echo "Source files must be regular non-symlink files." >&2; exit 1; }
 getent passwd "$ACCOUNT" >/dev/null || { echo "Dedicated deploy account is missing." >&2; exit 1; }
+if id -nG "$ACCOUNT" | grep -Eq '(^|[[:space:]])(sudo|wheel|caddy|systemd-journal)([[:space:]]|$)'; then
+  echo "Unexpected privileged group membership." >&2
+  exit 1
+fi
 for path in "$HELPER" "$WRAPPER" "$SUDOERS"; do
   [[ ! -e "$path" && ! -L "$path" ]] || { echo "Refusing to overwrite existing path: $path" >&2; exit 1; }
 done
@@ -49,7 +53,7 @@ cleanup() {
   rc=$?
   rm -f "$helper_tmp" "$receiver_tmp" "$wrapper_tmp" "$sudoers_tmp"
   if [[ $rc -ne 0 && $installed -eq 1 ]]; then
-    [[ -f "$backup" ]] && install -o root -g root -m 0755 "$backup" "$RECEIVER"
+    if [[ -f "$backup" ]]; then install -o root -g root -m 0755 "$backup" "${RECEIVER}.rollback"; mv -fT "${RECEIVER}.rollback" "$RECEIVER"; fi
     rm -f "$HELPER" "$WRAPPER" "$SUDOERS"
     echo "CONSOLE_CADDY_UPGRADE_ROLLBACK_ATTEMPTED" >&2
   fi
@@ -63,6 +67,7 @@ printf '%s\\n' '#!/bin/sh' 'exec /usr/bin/python3 -I -S /usr/local/libexec/binan
 printf '%s ALL=(root) NOPASSWD: %s ""\\n' "$ACCOUNT" "$WRAPPER" > "$sudoers_tmp"
 chmod 0440 "$sudoers_tmp"
 visudo -cf "$sudoers_tmp" >/dev/null
+[[ ! -e "$backup" && ! -L "$backup" ]] || { echo "Backup path already exists; refusing overwrite." >&2; exit 1; }
 install -o root -g root -m 0600 "$RECEIVER" "$backup"
 installed=1
 install -o root -g root -m 0755 "$helper_tmp" "$HELPER"
