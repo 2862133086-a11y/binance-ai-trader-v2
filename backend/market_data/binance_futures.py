@@ -288,6 +288,7 @@ def get_futures_contract_metadata(symbol=None):
             status = item.get("status")
             contract_type = item.get("contractType")
             quote_asset = item.get("quoteAsset")
+            underlying_type = item.get("underlyingType")
             onboard = item.get("onboardDate")
             delivery = item.get("deliveryDate")
             filters = item.get("filters")
@@ -296,6 +297,7 @@ def get_futures_contract_metadata(symbol=None):
                     or not isinstance(status, str) or not status
                     or not isinstance(contract_type, str) or not contract_type
                     or not isinstance(quote_asset, str) or not quote_asset
+                    or not isinstance(underlying_type, str) or not underlying_type
                     or isinstance(onboard, bool) or not isinstance(onboard, int) or onboard < 0
                     or isinstance(delivery, bool) or not isinstance(delivery, int) or delivery < 0
                     or not isinstance(filters, list)):
@@ -314,9 +316,11 @@ def get_futures_contract_metadata(symbol=None):
                 if onboard > 0 and onboard <= server_time else None
             )
             perpetual_usdt = contract_type == "PERPETUAL" and quote_asset == "USDT"
-            trading = status == "TRADING" and perpetual_usdt and (delivery == 0 or delivery > server_time)
+            crypto_underlying = underlying_type == "COIN"
+            trading = status == "TRADING" and perpetual_usdt and crypto_underlying and (delivery == 0 or delivery > server_time)
             records.append({
                 "symbol": name, "status": status, "contract_type": contract_type,
+                "underlying_type": underlying_type,
                 "quote_asset": quote_asset, "base_asset": item.get("baseAsset"),
                 "margin_asset": item.get("marginAsset"),
                 "onboard_date_ms": onboard or None,
