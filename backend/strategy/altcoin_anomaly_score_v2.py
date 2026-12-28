@@ -493,7 +493,8 @@ def score_altcoin_anomaly_v2(
         }
 
     m = {key: float(metrics[key]) for key in REQUIRED_METRICS if key in metrics and key not in invalid and _finite(metrics[key])}
-    value = lambda key: m.get(key, 0.0)
+    def value(key):
+        return m.get(key, 0.0)
 
     volume_score = (
         7.0 * min(1.0, max(0.0, value("volume_ratio") - 1.0) / 4.0)
