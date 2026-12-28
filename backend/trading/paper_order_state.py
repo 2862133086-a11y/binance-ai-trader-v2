@@ -459,6 +459,7 @@ class PaperOrderStateStore:
             intent.get("decision_timestamp_unit") != "s"
             or intent.get("orderbook_snapshot_timestamp_unit") != "ms"
             or isinstance(intent.get("decision_context_version"), bool)
+            or not isinstance(intent.get("decision_context_version"), int)
             or intent.get("decision_context_version") != 1
         ):
             raise ValueError("OPEN v2决策上下文版本或时间单位无效")
@@ -484,6 +485,7 @@ class PaperOrderStateStore:
             raise ValueError("OPEN v2名义价值参考价格必须是arrival_mid")
         if (
             isinstance(intent.get("notional_calculation_version"), bool)
+            or not isinstance(intent.get("notional_calculation_version"), int)
             or intent.get("notional_calculation_version") != 1
         ):
             raise ValueError("OPEN v2名义价值计算版本无效")
