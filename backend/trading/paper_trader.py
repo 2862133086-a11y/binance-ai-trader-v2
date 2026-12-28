@@ -324,6 +324,19 @@ class PaperTrader:
 
         _validate_json_values(payload)
 
+        def sync_committed_fill_state(result, label):
+            persisted_state = result.get("account_state")
+            if not isinstance(persisted_state, dict):
+                raise RuntimeError(f"{label}缺少持久化账户快照")
+            version = result.get("account_version")
+            if isinstance(version, bool) or not isinstance(version, int) or version < 0:
+                raise RuntimeError(f"{label}返回无效账户版本")
+            # The SQLite transaction is authoritative. Reload its canonical
+            # snapshot after both fresh commits and idempotent replays so any
+            # transaction-local ledger/history updates reach in-memory state.
+            self._load_state(payload=persisted_state)
+            self._state_version = version
+
         if self.state_store is not None:
             if paper_order_registration is not None:
                 if paper_order_id is not None or paper_order_cancel:
@@ -389,14 +402,7 @@ class PaperTrader:
                         unified_pyramid_ledger=unified_pyramid_ledger,
                         unified_pyramid_fill=unified_pyramid_fill,
                     )
-                    if result.get("idempotent_replay", False):
-                        replay_state = result.get("account_state")
-                        if not isinstance(replay_state, dict):
-                            raise RuntimeError("增量成交幂等回放缺少账户快照")
-                        self._load_state(payload=replay_state)
-                        self._state_version = result["account_version"]
-                    else:
-                        self._state_version = result["account_version"]
+                    sync_committed_fill_state(result, "增量成交")
                     return result
                 if paper_order_id is not None:
                     result = self.state_store.commit_account_fill(
@@ -412,14 +418,7 @@ class PaperTrader:
                         event_time=time.time(),
                         lease_owner_id=self.account_lease_owner_id,
                     )
-                    if result.get("idempotent_replay", False):
-                        replay_state = result.get("account_state")
-                        if not isinstance(replay_state, dict):
-                            raise RuntimeError("原子成交幂等回放缺少账户快照")
-                        self._load_state(payload=replay_state)
-                        self._state_version = result["account_version"]
-                    else:
-                        self._state_version = result["account_version"]
+                    sync_committed_fill_state(result, "原子成交")
                     return result
                 else:
                     self._state_version = self.state_store.save_account_snapshot(
