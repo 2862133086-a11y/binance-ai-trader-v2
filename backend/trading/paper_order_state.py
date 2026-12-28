@@ -3492,6 +3492,7 @@ class PaperOrderStateStore:
             raise RuntimeError("最终平仓资金费锚点缺少原持仓快照")
         open_version = position.get("funding_ledger_version_at_open")
         open_cashflow = position.get("cumulative_funding_cashflow_at_open")
+        derived_empty_legacy_anchor = False
         if open_version is None and open_cashflow is None:
             # A zero baseline is safe only when the database proves the account ledger is empty.
             ledger_row = db.execute(
@@ -3513,6 +3514,7 @@ class PaperOrderStateStore:
             open_cashflow = "0"
             position["funding_ledger_version_at_open"] = open_version
             position["cumulative_funding_cashflow_at_open"] = open_cashflow
+            derived_empty_legacy_anchor = True
         if (
             isinstance(open_version, bool)
             or not isinstance(open_version, int)
@@ -3561,6 +3563,13 @@ class PaperOrderStateStore:
             raise RuntimeError("最终平仓历史记录无法唯一匹配持仓/订单身份，拒绝写入资金费锚点")
         trade = matches[0]
         if (
+            derived_empty_legacy_anchor
+            and trade.get("funding_ledger_version_at_open") is None
+            and trade.get("cumulative_funding_cashflow_at_open") is None
+        ):
+            trade["funding_ledger_version_at_open"] = open_version
+            trade["cumulative_funding_cashflow_at_open"] = open_cashflow
+        elif (
             trade.get("funding_ledger_version_at_open") != open_version
             or trade.get("cumulative_funding_cashflow_at_open") != open_cashflow
         ):
