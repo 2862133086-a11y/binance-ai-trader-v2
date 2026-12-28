@@ -3,6 +3,7 @@ import unittest
 from unittest.mock import patch
 from types import SimpleNamespace
 import stat
+import tempfile
 from pathlib import Path
 
 from scripts.vps_admin_dispatcher import _limit_output, dispatch, path_metadata
@@ -143,6 +144,58 @@ class DispatcherTests(unittest.TestCase):
             result = json.loads(path_metadata())
         self.assertTrue(all(item["exists"] is False for item in result["paths"]))
 
+
+    def test_exact_research_snapshot_diagnostics_operation(self):
+        with patch("scripts.vps_admin_dispatcher.research_snapshot_diagnostics", return_value='{"status":"success"}'):
+            operation, output = dispatch("research-snapshot-diagnostics")
+        self.assertEqual(operation, "research-snapshot-diagnostics")
+        self.assertEqual(json.loads(output)["status"], "success")
+
+    def test_research_snapshot_diagnostics_returns_only_aggregate_allowlist(self):
+        from scripts.vps_admin_dispatcher import research_snapshot_diagnostics
+        sample = {
+            "scanned_at": "2026-12-28T15:00:00+00:00",
+            "published_at": "2026-12-28T15:00:01+00:00",
+            "research_only": True,
+            "trading_enabled": False,
+            "results": [{"symbol": "PRIVATECOINUSDT"} for _ in range(20)],
+            "diagnostics": {
+                "source_result_count": 25, "v2_result_count": 23,
+                "scored_count": 20, "ranking_eligible_count": 18,
+                "status_counts": {"success": 20, "incomplete": 3, "stale_data": 0, "invalid_data": 0, "other": 0},
+                "overall_grade_counts": {"S": 1, "A": 4, "B": 6, "C": 5, "D": 2},
+                "data_quality_grade_counts": {"A": 12, "B": 5, "C": 4, "D": 2},
+                "three_day_quote_volume_status_counts": {"success": 22, "incomplete": 1, "missing": 0},
+            },
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "snapshot.json"
+            path.write_text(json.dumps(sample), encoding="utf-8")
+            with patch("scripts.vps_admin_dispatcher.RESEARCH_SNAPSHOT_PATH", str(path)):
+                result = json.loads(research_snapshot_diagnostics())
+        self.assertEqual(result["status"], "success")
+        self.assertEqual(result["diagnostics"]["source_result_count"], 25)
+        self.assertEqual(result["diagnostics"]["v2_result_count"], 23)
+        self.assertEqual(result["diagnostics"]["three_day_quote_volume_status_counts"]["success"], 22)
+        self.assertEqual(result["displayed_result_count"], 20)
+        self.assertTrue(all(value is True for value in result["consistency_checks"].values()))
+        self.assertTrue(result["research_only"])
+        self.assertFalse(result["trading_enabled"])
+        self.assertNotIn("PRIVATECOINUSDT", json.dumps(result))
+        self.assertNotIn("results", result)
+
+    def test_research_snapshot_diagnostics_handles_missing_and_invalid_files(self):
+        from scripts.vps_admin_dispatcher import research_snapshot_diagnostics
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "missing.json"
+            with patch("scripts.vps_admin_dispatcher.RESEARCH_SNAPSHOT_PATH", str(path)):
+                missing = json.loads(research_snapshot_diagnostics())
+            path.write_text("{not-json", encoding="utf-8")
+            with patch("scripts.vps_admin_dispatcher.RESEARCH_SNAPSHOT_PATH", str(path)):
+                invalid = json.loads(research_snapshot_diagnostics())
+        self.assertEqual(missing["status"], "missing")
+        self.assertEqual(invalid["status"], "invalid_json")
+
     def test_rejects_shell_and_unknown_commands(self):
         for command in (
             "true",
@@ -160,6 +213,8 @@ class DispatcherTests(unittest.TestCase):
             "backend-info --help",
             "backend-runtime-security; id",
             "backend-runtime-security --help",
+            "research-snapshot-diagnostics; id",
+            "research-snapshot-diagnostics --help",
         ):
             with self.subTest(command=command), self.assertRaises(ValueError):
                 dispatch(command)
