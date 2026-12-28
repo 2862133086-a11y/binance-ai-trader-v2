@@ -2160,9 +2160,23 @@ def test_open_position_replays_partial_close_fills_and_detects_missing_evidence(
     [(0.06, False), (0.1, True)],
 )
 def test_funding_event_quantity_matches_replayed_partial_close_position(
-    tmp_path, signed_position_quantity, expected_reconciliation,
+    tmp_path, monkeypatch, signed_position_quantity, expected_reconciliation,
 ):
+    from datetime import datetime, timezone
+
     from backend.trading.paper_order_state import PaperOrderStateStore
+
+    clock = {"now": time.time()}
+
+    class ClockDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls.fromtimestamp(clock["now"], tz or timezone.utc)
+
+    monkeypatch.setattr(
+        "backend.trading.paper_order_state.time.time", lambda: clock["now"]
+    )
+    monkeypatch.setattr("backend.risk.account_risk.datetime", ClockDateTime)
 
     account_key = "funding-position-quantity-replay"
     store = PaperOrderStateStore(tmp_path / "funding-position-quantity-replay.sqlite3")
@@ -2178,7 +2192,7 @@ def test_funding_event_quantity_matches_replayed_partial_close_position(
             "quantity": 0.1, "stop_loss": 95, "take_profit": None,
             "is_altcoin": False, "short_approved": False,
         },
-        created_at=time.time(),
+        created_at=clock["now"],
     )
     submitted_open = store.apply_event(
         "quantity-replay-open", event_id="quantity-replay-open-submit",
@@ -2213,13 +2227,13 @@ def test_funding_event_quantity_matches_replayed_partial_close_position(
         close.order_id, 0.04, 109,
         expected_order_version=submitted_close.version,
         event_id="quantity-replay-close-fill",
-        event_time=time.time() + 1,
+        event_time=clock["now"] + 1,
     )
     assert partial["status"] == "partially_closed"
 
     snapshot = store.load_account_snapshot(account_key)
     state = json.loads(json.dumps(snapshot["state"]))
-    funding_timestamp_ms = int((time.time() + 60) * 1000)
+    funding_timestamp_ms = int((clock["now"] + 60) * 1000)
     cashflow = -0.001 * 100 * signed_position_quantity
     state["balance"] += cashflow
     risk = state["account_risk"]
@@ -2238,6 +2252,7 @@ def test_funding_event_quantity_matches_replayed_partial_close_position(
         expected_cursor_timestamp_ms=None,
     )
     assert settlement["status"] == "success"
+    clock["now"] = funding_timestamp_ms / 1000
 
     refreshed = trader.refresh_from_store()
     assert refreshed["funding_reconciliation_required"] is expected_reconciliation
