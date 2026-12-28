@@ -743,6 +743,25 @@ class AltcoinAnomalyScanner:
                 item["anomaly_v2"]["direction"] = "unknown"
                 item["anomaly_v2"]["direction_method"] = "ma20_slope_over_1h_using_closed_5m_bars"
 
+            # V2.2 is the sole ranking and alert score; legacy stage labels remain
+            # descriptive metadata only and cannot create an alert.
+            v2_score = item["anomaly_v2"].get("anomaly_score")
+            item["anomaly_score"] = v2_score
+            item["alert"] = (
+                item["anomaly_v2"].get("status") == "success"
+                and isinstance(v2_score, (int, float))
+                and not isinstance(v2_score, bool)
+                and v2_score >= self.alert_score_threshold
+            )
+
+        result["alerts"] = [
+            item for item in result["results"] if item.get("alert") is True
+        ]
+        result["alerts"].sort(
+            key=lambda item: item.get("anomaly_v2", {}).get("anomaly_score", 0),
+            reverse=True,
+        )
+
         if (
             (leverage_context_errors or order_book_context_errors or crowding_context_errors)
             and result.get("status") == "success"
