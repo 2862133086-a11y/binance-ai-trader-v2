@@ -619,6 +619,8 @@ class PaperOrderStateStore:
         key, kind = self._validate_order_intent(account_key, intent)
         if kind != "CLOSE":
             raise ValueError("原子平仓注册只接受CLOSE intent")
+        if intent.get("intent_schema_version", 1) != 1:
+            raise ValueError("CLOSE intent schema v2尚未实现上下文采集")
         qty = _number(quantity, "quantity")
         if not isinstance(order_id, str) or not order_id.strip():
             raise ValueError("order_id不能为空")
