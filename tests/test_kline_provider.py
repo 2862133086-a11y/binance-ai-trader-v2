@@ -130,6 +130,26 @@ def test_parse_valid_kline():
     assert result["low"] == 90
     assert result["close"] == 105
     assert result["volume"] == 1000
+    assert result["taker_buy_base_volume"] == 500
+
+
+def test_parse_kline_rejects_invalid_taker_buy_volume():
+    negative = make_raw_kline()
+    negative[9] = "-1"
+    above_total = make_raw_kline()
+    above_total[9] = "1001"
+    non_finite = make_raw_kline()
+    non_finite[9] = "nan"
+
+    for raw in (negative, above_total, non_finite):
+        assert BinanceKlineProvider._parse_kline(raw) is None
+
+
+def test_parse_kline_without_taker_volume_keeps_legacy_compatibility():
+    raw = make_raw_kline()[:7]
+    result = BinanceKlineProvider._parse_kline(raw)
+    assert result is not None
+    assert result["taker_buy_base_volume"] is None
 
 
 def test_parse_invalid_kline():
