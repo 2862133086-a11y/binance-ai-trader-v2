@@ -149,6 +149,19 @@ def test_incomplete_or_inconsistent_context_is_rejected(context_changes, reason)
     assert report["rejection_reasons"] == {reason: 1}
 
 
+def test_versioned_regime_key_over_80_chars_is_rejected_for_calibrator_compatibility():
+    report = validate_paper_fill_evidence_rows([
+        _row_with_context_changes(
+            market_regime="r" * 40,
+            market_regime_version="v" * 40,
+        )
+    ])
+    assert report["accepted_count"] == 0
+    assert report["rejection_reasons"] == {
+        "calibration_regime_key_too_long": 1
+    }
+
+
 def test_missing_regime_is_never_inferred_or_backfilled():
     report = validate_paper_fill_evidence_rows([
         _row_with_context_changes(market_regime=None)
