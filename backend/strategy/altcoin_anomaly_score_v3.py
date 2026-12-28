@@ -96,7 +96,11 @@ def _grade(score: float) -> str:
     return "无明显异动"
 
 
-def score_altcoin_anomaly_v3(metrics: dict, *, data_quality_passed: bool = False) -> dict:
+def score_altcoin_anomaly_v3(
+    metrics: dict, *, data_quality_passed: bool = False,
+    market_cap_rank: int | None = None, market_cap_as_of_ms: int | None = None,
+    now_ms: int | None = None,
+) -> dict:
     """Score normalized metrics using the agreed V3.0 100+20 point model.
 
     All 15m core inputs must be based on closed 15m candles. 5m and 1h inputs
@@ -108,6 +112,47 @@ def score_altcoin_anomaly_v3(metrics: dict, *, data_quality_passed: bool = False
         raise ValueError("metrics must be a dict")
     if not isinstance(data_quality_passed, bool):
         raise ValueError("data_quality_passed must be bool")
+    # CoinGecko global market-cap rank is a hard universe gate. Missing, stale,
+    # malformed, or future-dated rank data fails closed before any score is run.
+    if (
+        isinstance(market_cap_rank, bool)
+        or not isinstance(market_cap_rank, int)
+        or market_cap_rank < 1
+        or isinstance(market_cap_as_of_ms, bool)
+        or not isinstance(market_cap_as_of_ms, int)
+        or market_cap_as_of_ms <= 0
+        or isinstance(now_ms, bool)
+        or not isinstance(now_ms, int)
+        or now_ms <= 0
+    ):
+        return {
+            "version": "3.0", "status": "universe_unverified",
+            "universe_filter": "coingecko_global_market_cap_top_10_exclusion",
+            "market_cap_rank": None, "core_score": None,
+            "auxiliary_score": None, "total_score": None,
+            "ranking_eligible": False, "research_only": True,
+            "trading_enabled": False,
+        }
+    rank_age_ms = now_ms - market_cap_as_of_ms
+    if rank_age_ms < -300_000 or rank_age_ms > 86_400_000:
+        return {
+            "version": "3.0", "status": "universe_unverified",
+            "universe_filter": "coingecko_global_market_cap_top_10_exclusion",
+            "market_cap_rank": market_cap_rank, "core_score": None,
+            "auxiliary_score": None, "total_score": None,
+            "ranking_eligible": False, "research_only": True,
+            "trading_enabled": False,
+        }
+    if market_cap_rank <= 10:
+        return {
+            "version": "3.0", "status": "excluded_top_10_market_cap",
+            "universe_filter": "coingecko_global_market_cap_top_10_exclusion",
+            "market_cap_source": "coingecko",
+            "market_cap_rank": market_cap_rank,
+            "core_score": None, "auxiliary_score": None, "total_score": None,
+            "ranking_eligible": False, "research_only": True,
+            "trading_enabled": False,
+        }
 
     missing_core = [key for key in CORE_REQUIRED if key not in metrics or metrics[key] is None]
     missing_aux = [key for key in AUX_REQUIRED if key not in metrics or metrics[key] is None]
@@ -221,6 +266,10 @@ def score_altcoin_anomaly_v3(metrics: dict, *, data_quality_passed: bool = False
         "status": "success" if core_complete and auxiliary_complete else "incomplete",
         "primary_interval": "15m",
         "closed_candles_only": True,
+        "universe_filter": "coingecko_global_market_cap_top_10_exclusion",
+        "market_cap_source": "coingecko",
+        "market_cap_rank": market_cap_rank,
+        "market_cap_rank_as_of_ms": market_cap_as_of_ms,
         "core_score": core_score,
         "core_max_score": 100.0,
         "auxiliary_score": auxiliary_score,
