@@ -499,8 +499,10 @@ class PaperOrderStateStore:
             if isinstance(value, bool) or not isinstance(value, int):
                 raise ValueError(f"OPEN v2字段{field}必须是整数")
         if (
-            reference_timestamp != decision_ms
+            decision_ms > 4_102_444_800_000
+            or reference_timestamp != decision_ms
             or book_timestamp <= 0
+            or book_timestamp > 4_102_444_800_000
             or book_age < 0
             or book_age > 60_000
             or abs(max(0, decision_ms - book_timestamp) - book_age) > 2
