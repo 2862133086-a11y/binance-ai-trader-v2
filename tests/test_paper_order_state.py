@@ -2130,7 +2130,7 @@ def test_atomic_funding_settlement_updates_snapshot_event_and_cursor(tmp_path):
     assert result["cashflow"] == "-0.200"
     assert result["account_version"] == 2
     assert result["account_state"]["balance"] == 999.8
-    event_id = "binance:futures:funding:BTCUSDT:1800000000000"
+    event_id = "paper:funding-ledger:binance:futures:funding:BTCUSDT:1800000000000"
     event = store.get_funding_event(event_id)
     assert event["cashflow"] == "-0.200"
     assert event["signed_position_quantity"] == "2"
@@ -2192,7 +2192,7 @@ def test_funding_settlement_balance_mismatch_rolls_back_everything(tmp_path):
             signed_position_quantity="2", expected_cursor_timestamp_ms=None,
         )
     assert store.load_account_snapshot("funding-rollback")["version"] == 1
-    assert store.get_funding_event("binance:futures:funding:BTCUSDT:1800000000000") is None
+    assert store.get_funding_event("paper:funding-ledger:binance:futures:funding:BTCUSDT:1800000000000") is None
     assert store.get_funding_cursor("funding-rollback", "BTCUSDT") is None
 
 
