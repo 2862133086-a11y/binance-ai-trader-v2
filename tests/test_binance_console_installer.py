@@ -315,5 +315,17 @@ class ConsoleInstallerTests(unittest.TestCase):
             self.assertEqual(current.resolve(), target.resolve())
 
 
+    def test_failed_release_cleanup_removes_release_when_current_pointer_is_absent(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            releases = root / "releases"
+            releases.mkdir()
+            target = releases / "new"
+            target.mkdir()
+            current = root / "current"
+            installer._cleanup_failed_release(releases, current, target)
+            self.assertFalse(target.exists())
+
+
 if __name__ == "__main__":
     unittest.main()
