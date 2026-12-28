@@ -149,7 +149,7 @@ def render_config(original: str) -> str:
     site = original[opening + 1:closing]
     region = _route_region(site)
     lines = _line_bounds(site, 0, len(site))
-    default_hits = [i for i, (_, _, line) in enumerate(lines) if re.match(r"^[ \\t]*handle[ \\t]*\\{[ \\t]*$", line)]
+    default_hits = [i for i, (_, _, line) in enumerate(lines) if re.match(r"^[ \t]*handle[ \t]*\{[ \t]*$", line)]
     if len(default_hits) != 1:
         raise RouteUpdateError("expected exactly one default site handler")
     default_start = lines[default_hits[0]][0]
