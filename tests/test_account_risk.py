@@ -288,3 +288,84 @@ def test_invalid_last_approved_trade_risk_is_rejected():
     state["last_approved_trade_risk"] = -0.1
     with pytest.raises(ValueError, match="上笔已批准交易风险"):
         manager.restore(state)
+
+
+def test_funding_cashflow_updates_equity_and_daily_pnl_without_trade_loss():
+    manager = AccountRiskManager(max_daily_loss_percent=0.02)
+    start = datetime(2026, 12, 28, 10, tzinfo=timezone.utc)
+    manager.record_equity(200, now=start)
+    settlement_ms = int((start + timedelta(minutes=1)).timestamp() * 1000)
+
+    result = manager.record_cashflow(
+        -3, settlement_ms, has_open_position=True
+    )
+
+    assert result["cashflow"] == -3
+    assert manager.last_equity == 197
+    assert manager.daily_net_pnl == -3
+    assert manager.consecutive_losses == 0
+    assert manager.daily_halted is False
+
+
+def test_funding_cashflow_can_trigger_daily_loss_limit():
+    manager = AccountRiskManager(max_daily_loss_percent=0.02)
+    start = datetime(2026, 12, 28, 10, tzinfo=timezone.utc)
+    manager.record_equity(200, now=start)
+    settlement_ms = int((start + timedelta(minutes=1)).timestamp() * 1000)
+
+    result = manager.record_cashflow(
+        -4, settlement_ms, has_open_position=True
+    )
+
+    assert result["halted"] is True
+    assert manager.daily_net_pnl == -4
+    assert manager.consecutive_losses == 0
+    assert "每日风险上限" in result["reason"]
+
+
+def test_positive_funding_cashflow_does_not_reset_trade_loss_streak():
+    manager = AccountRiskManager(max_consecutive_losses=3)
+    start = datetime(2026, 12, 28, 10, tzinfo=timezone.utc)
+    manager.record_equity(200, now=start)
+    manager.record_trade(-0.5, now=start)
+    manager.record_trade(-0.5, now=start)
+    settlement_ms = int((start + timedelta(minutes=1)).timestamp() * 1000)
+
+    manager.record_cashflow(
+        1, settlement_ms, has_open_position=True
+    )
+
+    assert manager.daily_net_pnl == 0
+    assert manager.consecutive_losses == 2
+    assert manager.daily_halted is False
+
+
+def test_funding_cashflow_rejects_missing_or_stale_risk_baseline():
+    manager = AccountRiskManager()
+    start = datetime(2026, 12, 28, 10, tzinfo=timezone.utc)
+    timestamp_ms = int(start.timestamp() * 1000)
+
+    with pytest.raises(RuntimeError, match="基准缺失"):
+        manager.record_cashflow(1, timestamp_ms, has_open_position=False)
+
+    manager.record_equity(200, now=start)
+    before = manager.snapshot()
+    with pytest.raises(RuntimeError, match="早于最近权益快照"):
+        manager.record_cashflow(
+            1, timestamp_ms - 1, has_open_position=False
+        )
+    assert manager.snapshot() == before
+
+
+def test_funding_cashflow_rejects_prior_risk_day():
+    manager = AccountRiskManager()
+    start = datetime(2026, 12, 28, 10, tzinfo=timezone.utc)
+    manager.record_equity(200, now=start)
+    before = manager.snapshot()
+    prior_day_ms = int(datetime(2026, 12, 27, 23, 59, tzinfo=timezone.utc).timestamp() * 1000)
+
+    with pytest.raises(RuntimeError, match="跨越当前风险日"):
+        manager.record_cashflow(
+            -1, prior_day_ms, has_open_position=True
+        )
+    assert manager.snapshot() == before
