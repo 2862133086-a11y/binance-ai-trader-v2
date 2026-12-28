@@ -120,11 +120,11 @@ def make_scanner(monkeypatch=None, results=None):
 
 
 
-def test_scan_symbol_fetches_extra_5m_candle_for_100_closed_bar_v2_window():
+def test_scan_symbol_fetches_three_day_5m_window_for_quote_volume_and_v2():
     now = int(time.time() * 1000)
     last_closed_time = (now // 300000) * 300000 - 1
     rows = []
-    for index in range(101):
+    for index in range(876):
         close = 100 + index * 0.01
         volume = 100 + index
         close_time = last_closed_time - (100 - index) * 300000
@@ -134,6 +134,7 @@ def test_scan_symbol_fetches_extra_5m_candle_for_100_closed_bar_v2_window():
             "low": close - 0.02,
             "close": close,
             "volume": volume,
+            "quote_volume": volume * close,
             "taker_buy_base_volume": volume * 0.6,
             "open_time": close_time - 299999,
             "close_time": close_time,
@@ -152,9 +153,10 @@ def test_scan_symbol_fetches_extra_5m_candle_for_100_closed_bar_v2_window():
     result = scanner.scan_symbol("DOGEUSDT", interval="5m", limit=100)
 
     assert result["status"] == "success"
-    assert calls["limit"] == 101
+    assert calls["limit"] == 876
     assert result["research_price_metrics"]["status"] == "success"
     assert len(rows[-100:]) == 100
+    assert result["three_day_quote_volume"]["status"] == "success"
     assert result["short_executable"] is False
 
 def test_scan_symbol_returns_research_alert_without_trade_permission(monkeypatch):
