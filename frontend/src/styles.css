@@ -314,3 +314,128 @@ footer { color: #777; }
 @media(min-width:621px) and (max-width:900px) {
   .function-nav { grid-template-columns: repeat(3,minmax(0,1fr)); }
 }
+
+
+/* App-style single-screen navigation */
+html, body, #root { width:100%; height:100%; min-height:0; overflow:hidden; }
+body { overscroll-behavior:none; }
+.shell {
+  box-sizing:border-box; width:100%; max-width:1440px; height:100dvh; min-height:0;
+  margin:0 auto; padding:clamp(10px,1.8vh,22px) clamp(12px,2vw,28px);
+  display:flex; flex-direction:column; gap:12px; overflow:hidden;
+}
+.topbar {
+  flex:0 0 auto; min-height:74px; margin:0; padding:12px 16px;
+  display:flex; align-items:center; justify-content:space-between; gap:12px;
+}
+.topbar-leading { display:flex; align-items:center; gap:13px; min-width:0; }
+.topbar-leading > div { min-width:0; }
+.topbar h1 { margin:2px 0; font-size:clamp(19px,2.2vw,27px); }
+.topbar .eyebrow { margin:0; font-size:9px; }
+.topbar .subhead { margin:2px 0 0; font-size:10px; }
+.back-button {
+  display:flex; align-items:center; justify-content:center; gap:5px;
+  min-width:64px; min-height:42px; padding:0 10px; border:1px solid #383838;
+  border-radius:12px; background:#202020; color:#f4f4f5; font-size:12px;
+}
+.back-button span:first-child { font-size:25px; line-height:1; }
+.back-button:hover { background:#2b2b2b; border-color:#55bd70; }
+.mode-tag { flex:0 0 auto; }
+.home-launcher { flex:1 1 auto; min-height:0; display:flex; flex-direction:column; gap:12px; }
+.launcher-heading { display:flex; align-items:end; justify-content:space-between; gap:12px; }
+.launcher-heading > div > span { color:#55bd70; font:600 9px "DM Mono",monospace; letter-spacing:.18em; }
+.launcher-heading h2 { margin:3px 0 0; font-size:17px; }
+.launcher-heading p { margin:0; color:#888; font-size:10px; }
+.launcher-grid {
+  flex:1 1 auto; min-height:0; display:grid;
+  grid-template-columns:repeat(5,minmax(0,1fr)); grid-template-rows:repeat(2,minmax(0,1fr));
+  gap:10px;
+}
+.launcher-card {
+  position:relative; min-width:0; min-height:0; display:flex; align-items:center; gap:12px;
+  padding:clamp(10px,1.4vw,17px); border:1px solid #303030; border-radius:15px;
+  background:linear-gradient(145deg,#202020,#151515); color:#f4f4f5; text-align:left;
+  transition:border-color .16s,background .16s,transform .16s;
+}
+.launcher-card:hover { background:#242b25; border-color:#438b55; transform:translateY(-2px); }
+.launcher-icon {
+  flex:0 0 38px; width:38px; height:38px; display:grid; place-items:center;
+  border:1px solid #31563a; border-radius:12px; background:#14251a; color:#69d783; font-size:20px;
+}
+.launcher-copy { min-width:0; display:grid; gap:5px; }
+.launcher-copy strong { font-size:clamp(11px,1vw,14px); }
+.launcher-copy small { color:#929292; font-size:clamp(8px,.8vw,10px); line-height:1.45; }
+.launcher-arrow { position:absolute; right:12px; top:10px; color:#68756b; font-size:13px; }
+.launcher-status {
+  flex:0 0 auto; display:flex; align-items:center; gap:8px; min-height:25px;
+  padding:0 3px; color:#888; font-size:9px;
+}
+.launcher-status > span:last-child { margin-left:auto; color:#55bd70; }
+.workspace-content {
+  flex:1 1 auto; min-height:0; overflow-y:auto; overflow-x:hidden;
+  overscroll-behavior:contain; scrollbar-width:thin; scrollbar-color:#444 transparent;
+}
+.workspace-content > .toolbar { padding:4px 3px 10px; }
+.shell[data-active-page="home"] .workspace-content { display:none; }
+.shell[data-active-page="home"] > footer { display:none; }
+.workspace-content .metric-grid,
+.workspace-content .panel { display:none; }
+.shell[data-active-page="overview"] #overview { display:grid; }
+.shell[data-active-page="market"] #market,
+.shell[data-active-page="market"] #cross-market,
+.shell[data-active-page="altcoin"] #altcoin-research,
+.shell[data-active-page="ai"] #ai-research,
+.shell[data-active-page="paper"] #paper-account,
+.shell[data-active-page="paper"] #paper-orders,
+.shell[data-active-page="risk"] #risk-control,
+.shell[data-active-page="strategy"] #strategy-scan,
+.shell[data-active-page="funding"] #funding-research,
+.shell[data-active-page="review"] #trade-review,
+.shell[data-active-page="system"] #system-monitor { display:block; }
+.shell[data-active-page="overview"] .workspace-content > .toolbar,
+.shell[data-active-page="market"] .workspace-content > .toolbar,
+.shell[data-active-page="altcoin"] .workspace-content > .toolbar,
+.shell[data-active-page="ai"] .workspace-content > .toolbar,
+.shell[data-active-page="paper"] .workspace-content > .toolbar,
+.shell[data-active-page="risk"] .workspace-content > .toolbar,
+.shell[data-active-page="strategy"] .workspace-content > .toolbar,
+.shell[data-active-page="funding"] .workspace-content > .toolbar,
+.shell[data-active-page="review"] .workspace-content > .toolbar,
+.shell[data-active-page="system"] .workspace-content > .toolbar { display:block; }
+.workspace-content .panel { margin-bottom:10px; }
+.workspace-content .panel:last-child { margin-bottom:0; }
+.shell[data-active-page="overview"] .workspace-content > .hint { display:block; }
+.shell[data-active-page="overview"] > footer { display:none; }
+@media(max-width:900px) {
+  .launcher-grid { grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:repeat(5,minmax(0,1fr)); }
+  .launcher-card { padding:10px 12px; }
+}
+@media(max-width:620px) {
+  .shell { padding:calc(env(safe-area-inset-top) + 8px) 10px calc(env(safe-area-inset-bottom) + 8px); gap:9px; }
+  .topbar { min-height:65px; padding:9px 11px; border-radius:15px; }
+  .topbar-leading { gap:8px; }
+  .topbar h1 { font-size:19px; }
+  .topbar .eyebrow { font-size:8px; }
+  .topbar .subhead { max-width:230px; font-size:9px; }
+  .back-button { min-width:52px; min-height:38px; padding:0 7px; font-size:10px; }
+  .mode-tag { padding:7px 9px; font-size:8px; }
+  .home-launcher { gap:9px; }
+  .launcher-heading h2 { font-size:15px; }
+  .launcher-heading p { font-size:9px; }
+  .launcher-grid { gap:8px; }
+  .launcher-card { gap:8px; padding:8px; border-radius:12px; }
+  .launcher-icon { flex-basis:31px; width:31px; height:31px; border-radius:9px; font-size:17px; }
+  .launcher-copy { gap:3px; }
+  .launcher-copy strong { font-size:10px; }
+  .launcher-copy small { font-size:8px; }
+  .launcher-arrow { right:7px; top:6px; font-size:10px; }
+  .launcher-status { font-size:8px; gap:5px; }
+  .workspace-content { padding-bottom:4px; }
+}
+@media(max-height:680px) {
+  .shell { gap:8px; padding-top:8px; padding-bottom:8px; }
+  .topbar { min-height:58px; }
+  .launcher-grid { gap:7px; }
+  .launcher-card { padding:7px 9px; }
+  .launcher-icon { width:29px; height:29px; flex-basis:29px; }
+}
