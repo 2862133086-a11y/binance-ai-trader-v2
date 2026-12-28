@@ -2465,6 +2465,8 @@ class _PyramidValidationStateStore:
             "account_key": account_key,
             "status": "reconciliation_required",
             "reason": "test_state_store_has_no_database",
+            "ledger_version": 0,
+            "cumulative_cashflow": "0",
         }
 
     def commit_account_fill(self, *args, **kwargs):
