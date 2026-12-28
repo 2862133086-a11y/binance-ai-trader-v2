@@ -159,3 +159,65 @@ footer { margin-top: 26px; text-align: center; color: #61758e; font-size: 10px; 
   .research-job-heading { flex-direction: column; }
   .research-job-heading .mono { text-align: left; }
 }
+
+
+/* Altcoin anomaly research V2 dashboard */
+.altcoin-v2-panel { padding: 0; overflow: hidden; }
+.altcoin-hero { display:flex; justify-content:space-between; align-items:flex-start; gap:18px; padding:22px 22px 18px; border-bottom:1px solid var(--border); background:linear-gradient(115deg,#172d46,#122238 62%,#142b35); }
+.altcoin-kicker,.altcoin-section-heading > div > span,.altcoin-detail-heading > div > span { color:#69d9bd; font:600 9px "DM Mono",monospace; letter-spacing:.15em; }
+.altcoin-hero h3 { margin:8px 0 4px; font-size:23px; letter-spacing:-.04em; }
+.altcoin-hero p { margin:0; color:#91a8c2; font-size:11px; }
+.altcoin-live-state { color:#9bdcc9; border:1px solid #286a5b; background:#12392f; padding:7px 10px; border-radius:99px; font-size:10px; white-space:nowrap; }
+.altcoin-live-state .live-dot { width:6px; height:6px; }
+.altcoin-overview { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; padding:16px 20px 8px; }
+.altcoin-overview-card { min-width:0; border:1px solid var(--border); border-radius:11px; padding:12px 13px; background:#0e1929; }
+.altcoin-overview-card span,.altcoin-overview-card small { display:block; color:var(--muted); font-size:10px; }
+.altcoin-overview-card strong { display:block; margin:5px 0 2px; color:#f0f5fc; font:600 23px "DM Mono",monospace; }
+.altcoin-overview-card strong i { color:#8298b2; font-size:12px; font-style:normal; }
+.altcoin-snapshot-meta { display:flex; flex-wrap:wrap; gap:8px 18px; padding:8px 21px 15px; color:#7f94ae; font:10px "DM Mono",monospace; }
+.altcoin-fresh { color:#83dfc1; }.altcoin-stale { color:#ffb879; }
+.altcoin-workspace { display:grid; grid-template-columns:minmax(260px,.78fr) minmax(0,1.6fr); gap:14px; padding:0 20px 18px; align-items:start; }
+.altcoin-ranking,.altcoin-detail { min-width:0; border:1px solid var(--border); border-radius:12px; background:#0e1929; padding:14px; }
+.altcoin-section-heading,.altcoin-detail-heading,.altcoin-subsection-heading { display:flex; justify-content:space-between; align-items:center; gap:12px; }
+.altcoin-section-heading { margin-bottom:10px; }.altcoin-section-heading h4,.altcoin-detail-heading h4 { margin:4px 0 0; font-size:15px; }
+.altcoin-section-heading > span,.altcoin-subsection-heading > span { color:#7187a2; font-size:9px; }
+.altcoin-ranking-list { display:grid; gap:5px; }
+.altcoin-ranking-item { display:grid; grid-template-columns:27px minmax(0,1fr) auto; align-items:center; gap:9px; width:100%; padding:9px 8px; border:1px solid transparent; border-radius:9px; background:transparent; color:#dce7f5; text-align:left; transition:background .15s,border-color .15s; }
+.altcoin-ranking-item:hover { transform:none!important; background:#17283d; }
+.altcoin-ranking-item.selected { background:#18334a; border-color:#397a82; }
+.altcoin-rank-number { color:#7187a2; font:10px "DM Mono",monospace; }
+.altcoin-rank-main,.altcoin-rank-score { display:grid; gap:4px; min-width:0; }
+.altcoin-rank-main strong { font-size:11px; }.altcoin-rank-main small,.altcoin-rank-score small { color:#8196b0; font-size:9px; }
+.altcoin-rank-score { text-align:right; }.altcoin-rank-score strong { font:600 12px "DM Mono",monospace; color:#e8f0fa; }
+.altcoin-detail-heading { padding-bottom:12px; border-bottom:1px solid #203149; }
+.altcoin-score-layout { display:grid; grid-template-columns:1.2fr 1fr 1fr; gap:8px; margin:12px 0 17px; }
+.altcoin-score-card,.altcoin-signal-card { min-width:0; padding:11px; border:1px solid #293e57; border-radius:10px; background:#132238; }
+.altcoin-score-card > span,.altcoin-signal-card > span { display:block; color:#8da2bb; font-size:9px; }
+.altcoin-score-card > strong { display:block; margin:4px 0 2px; font:600 28px "DM Mono",monospace; color:#83e0c4; }
+.altcoin-score-card > small,.altcoin-signal-card > small { color:#7e94ae; font-size:8px; }
+.altcoin-score-track,.altcoin-component-track { height:5px; border-radius:99px; overflow:hidden; background:#263a51; }
+.altcoin-score-track { margin-top:9px; }.altcoin-score-track i,.altcoin-component-track i { display:block; height:100%; border-radius:99px; background:linear-gradient(90deg,#3985d6,#58d6b2); }
+.altcoin-signal-card > strong { display:block; margin:7px 0 5px; font-size:16px; }.signal-up { color:#78dfb8; }.signal-down { color:#ff9b9f; }
+.altcoin-subsection-heading { margin:14px 0 10px; }.altcoin-subsection-heading h5 { margin:0; font-size:11px; }
+.altcoin-components { display:grid; grid-template-columns:1fr 1fr; gap:11px 16px; }
+.altcoin-component > div:first-child { display:flex; justify-content:space-between; gap:8px; margin-bottom:5px; color:#aebed1; font-size:9px; }
+.altcoin-component strong { white-space:nowrap; font:600 10px "DM Mono",monospace; color:#e2ebf6; }.altcoin-component strong small { color:#7187a2; font-size:8px; }
+.altcoin-component-track { height:4px; }.altcoin-component-track i { background:#5aa9ba; }
+.altcoin-market-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:7px; }
+.altcoin-market-grid > div { min-width:0; padding:9px; border-radius:8px; background:#14243a; }
+.altcoin-market-grid span { display:block; color:#8196b0; font-size:8px; margin-bottom:5px; }
+.altcoin-market-grid strong { display:block; color:#dce7f5; font:500 10px "DM Mono",monospace; overflow-wrap:anywhere; }
+.altcoin-data-warning { padding:9px 11px; border:1px solid #755b37; border-radius:8px; background:#2b261f; color:#edc98e; font-size:10px; line-height:1.6; }
+.altcoin-disclaimer { margin:0; padding:12px 20px 16px; border-top:1px solid var(--border); color:#758aa4; font-size:9px; line-height:1.6; }
+@media(max-width:900px) { .altcoin-workspace { grid-template-columns:1fr; }.altcoin-ranking-list { grid-template-columns:1fr 1fr; }.altcoin-ranking-item { grid-template-columns:22px minmax(0,1fr); }.altcoin-rank-score { grid-column:2; text-align:left; display:flex; gap:8px; align-items:center; } }
+@media(max-width:620px) {
+  .altcoin-hero { padding:17px 14px; }.altcoin-hero h3 { font-size:20px; }.altcoin-live-state { font-size:8px; padding:6px 8px; }
+  .altcoin-overview { grid-template-columns:repeat(2,minmax(0,1fr)); padding:12px 12px 6px; gap:7px; }
+  .altcoin-overview-card { padding:10px; }.altcoin-overview-card strong { font-size:20px; }
+  .altcoin-snapshot-meta { padding:8px 13px 12px; gap:7px 12px; font-size:9px; }
+  .altcoin-workspace { padding:0 12px 13px; gap:10px; }.altcoin-ranking,.altcoin-detail { padding:11px; }
+  .altcoin-ranking-list { grid-template-columns:1fr; }.altcoin-ranking-item { grid-template-columns:24px minmax(0,1fr) auto; }.altcoin-rank-score { grid-column:auto; display:grid; text-align:right; }
+  .altcoin-score-layout { grid-template-columns:1fr 1fr; }.altcoin-score-card { grid-column:1 / -1; }
+  .altcoin-components { grid-template-columns:1fr; gap:10px; }.altcoin-market-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .altcoin-disclaimer { padding:10px 13px 13px; }
+}
