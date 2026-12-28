@@ -209,6 +209,17 @@ def test_duplicate_quality_flags_are_deducted_once_and_severe_flags_block_rankin
     assert blocked["data_quality_deduction"] == 20
     assert blocked["data_quality_grade"] == "D"
 
+    capped = score_altcoin_anomaly_v2(
+        complete_metrics(), timestamps_ms=complete_timestamps(),
+        now_ms=NOW,
+        quality_flags={
+            "trade_kline_mismatch": 20,
+            "suspected_manipulation": 30,
+        },
+    )
+    assert capped["data_quality_deduction"] == 30
+    assert capped["ranking_eligible"] is False
+
 def test_score_rejects_stale_and_future_source_timestamps():
     timestamps = complete_timestamps()
     timestamps["order_book"] -= 91_000
@@ -266,7 +277,7 @@ def test_derive_price_volume_metrics_includes_ma_direction_and_breakout():
     assert result["timestamp_ms"] == candles[-1]["close_time"]
 
 
-def test_derive_price_volume_metrics_requires_taker_buy_volume():
+def test_derive_price_volume_metrics_keeps_core_data_when_taker_buy_volume_missing():
     candles = make_closed_klines()
     candles[-1]["taker_buy_base_volume"] = None
     result = derive_price_volume_metrics(candles)
