@@ -31,7 +31,7 @@ if id -nG "$ACCOUNT" | grep -Eq '(^|[[:space:]])(sudo|wheel|caddy|systemd-journa
   echo "Unexpected privileged group membership." >&2
   exit 1
 fi
-for path in "$HELPER" "$WRAPPER" "$SUDOERS"; do
+for path in "$HELPER" "$WRAPPER" "$SUDOERS" "${RECEIVER}.new" "${RECEIVER}.rollback"; do
   [[ ! -e "$path" && ! -L "$path" ]] || { echo "Refusing to overwrite existing path: $path" >&2; exit 1; }
 done
 
@@ -51,9 +51,12 @@ backup="${RECEIVER}.pre-caddy-route.$(date -u +%Y%m%dT%H%M%SZ).bak"
 installed=0
 cleanup() {
   rc=$?
-  rm -f "$helper_tmp" "$receiver_tmp" "$wrapper_tmp" "$sudoers_tmp"
+  rm -f "$helper_tmp" "$receiver_tmp" "$wrapper_tmp" "$sudoers_tmp" "${RECEIVER}.new" "${RECEIVER}.rollback"
   if [[ $rc -ne 0 && $installed -eq 1 ]]; then
-    if [[ -f "$backup" ]]; then install -o root -g root -m 0755 "$backup" "${RECEIVER}.rollback"; mv -fT "${RECEIVER}.rollback" "$RECEIVER"; fi
+    if [[ -f "$backup" ]]; then
+      install -o root -g root -m 0755 "$backup" "${RECEIVER}.rollback"
+      mv -fT "${RECEIVER}.rollback" "$RECEIVER"
+    fi
     rm -f "$HELPER" "$WRAPPER" "$SUDOERS"
     echo "CONSOLE_CADDY_UPGRADE_ROLLBACK_ATTEMPTED" >&2
   fi
@@ -64,7 +67,7 @@ trap cleanup EXIT
 install -o root -g root -m 0600 "$HELPER_SOURCE" "$helper_tmp"
 install -o root -g root -m 0600 "$RECEIVER_SOURCE" "$receiver_tmp"
 printf '%s\n' '#!/bin/sh' 'exec /usr/bin/python3 -I -S /usr/local/libexec/binance_console_caddy_route.py' > "$wrapper_tmp"
-printf '%s\n' '#!/bin/sh' 'exec /usr/bin/python3 -I -S /usr/local/libexec/binance_console_caddy_route.py' > "$wrapper_tmp"
+printf '%s ALL=(root) NOPASSWD: %s ""\n' "$ACCOUNT" "$WRAPPER" > "$sudoers_tmp"
 chmod 0440 "$sudoers_tmp"
 visudo -cf "$sudoers_tmp" >/dev/null
 [[ ! -e "$backup" && ! -L "$backup" ]] || { echo "Backup path already exists; refusing overwrite." >&2; exit 1; }
@@ -73,12 +76,12 @@ installed=1
 install -o root -g root -m 0755 "$helper_tmp" "$HELPER"
 install -o root -g root -m 0755 "$wrapper_tmp" "$WRAPPER"
 install -o root -g root -m 0440 "$sudoers_tmp" "$SUDOERS"
-install -o root -g root -m 0755 "$receiver_tmp" "$RECEIVER"
-installed=1
+install -o root -g root -m 0755 "$receiver_tmp" "${RECEIVER}.new"
+mv -fT "${RECEIVER}.new" "$RECEIVER"
 visudo -cf "$SUDOERS" >/dev/null
 sudo_listing="$(sudo -l -U "$ACCOUNT" 2>/dev/null)"
 grep -F "$WRAPPER" <<< "$sudo_listing" >/dev/null || { echo "Exact Caddy wrapper sudo rule is missing." >&2; exit 1; }
-printf '%s ALL=(root) NOPASSWD: %s ""\n' "$ACCOUNT" "$WRAPPER" > "$sudoers_tmp"
+if grep -qE 'NOPASSWD:[[:space:]]*ALL|ALL=[[:space:]]*\(ALL\)' <<< "$sudo_listing"; then
   echo "Unexpected broad sudo permission detected." >&2
   exit 1
 fi
