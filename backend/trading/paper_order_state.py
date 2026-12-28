@@ -2334,10 +2334,6 @@ class PaperOrderStateStore:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
-                ledger_row = db.execute(
-                    "SELECT status FROM paper_funding_ledger_accounts WHERE account_key=?",
-                    (key,),
-                ).fetchone()
                 try:
                     head = self._verify_funding_ledger_head_in_transaction(
                         db, key, allow_reconciliation_required=True
