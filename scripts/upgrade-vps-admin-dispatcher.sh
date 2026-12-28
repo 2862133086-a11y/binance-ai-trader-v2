@@ -4,7 +4,7 @@
 set -Eeuo pipefail
 umask 077
 
-readonly SOURCE_EXPECTED_SHA256="a0db148fc4aa1c04ff69832264f285a3de38d879a1ac8122c6eb7dd62bc1d93a"
+readonly SOURCE_EXPECTED_SHA256="dbf53fed19325fe99ef6484d1daeb0c1f9cc61eed1d8fcccea99409b6c487a1f"
 readonly TARGET="/usr/local/libexec/vps_admin_dispatcher.py"
 readonly BACKUP_ROOT="/var/backups"
 
