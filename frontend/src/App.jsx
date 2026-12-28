@@ -607,7 +607,7 @@ export default function App() {
                           <div className="altcoin-score-card">
                             <span>异动强度</span>
                             <strong>{selectedAltcoin.anomaly_v2?.status === "success" ? formatNumber(selectedAltcoin.anomaly_v2.anomaly_score, 2) : "—"}</strong>
-                            <small>最终分 · 原始 {formatNumber(selectedAltcoin.anomaly_v2?.raw_score, 2)} − 质量扣分 {formatNumber(selectedAltcoin.anomaly_v2?.data_quality_deduction, 0)}</small>
+                            <small>最终分 · 原始 {formatNumber(selectedAltcoin.anomaly_v2?.raw_score, 2)} − 质量扣分 {formatNumber(selectedAltcoin.anomaly_v2?.data_quality_deduction, 0)} · 等级 {selectedAltcoin.anomaly_v2?.overall_grade || "—"}</small>
                             {selectedAltcoin.anomaly_v2?.status === "success" && (
                               <div className="altcoin-score-track"><i style={{ width: `${Math.max(0, Math.min(100, selectedAltcoin.anomaly_v2.anomaly_score))}%` }} /></div>
                             )}
