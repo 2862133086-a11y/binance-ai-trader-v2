@@ -2431,6 +2431,7 @@ class PaperOrderStateStore:
                 db.commit()
                 return {
                     "account_version": new_account_version,
+                    "account_state": _load_strict_json(payload),
                     "order": self._from_row(updated_order),
                     "idempotent_replay": False,
                     "unified_pyramid": (
@@ -2666,6 +2667,7 @@ class PaperOrderStateStore:
                 db.commit()
                 return {
                     "account_version": new_account_version,
+                    "account_state": _load_strict_json(payload),
                     "order": self._from_row(updated),
                     "idempotent_replay": False,
                     "unified_pyramid": (

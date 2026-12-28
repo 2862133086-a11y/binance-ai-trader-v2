@@ -615,6 +615,9 @@ def test_account_and_order_fill_commit_atomically_and_is_idempotent(tmp_path):
         event_time=12,
     )
     assert result["account_version"] == 2
+    assert result["account_state"] == {
+        "balance": 199.95, "position": {"symbol": "BTCUSDT", "quantity": 0.5}
+    }
     assert result["order"].status == "FILLED"
     assert result["idempotent_replay"] is False
     with store._connect() as db:
@@ -816,6 +819,9 @@ def test_atomic_account_partial_fill_commits_snapshot_and_order_together(tmp_pat
 
     assert result["idempotent_replay"] is False
     assert result["account_version"] == 2
+    assert result["account_state"] == {
+        "balance": 199.95, "position_qty": 0.5
+    }
     assert result["order"].status == "PARTIALLY_FILLED"
     assert result["order"].filled_quantity == pytest.approx(0.5)
     assert result["order"].remaining_quantity == pytest.approx(0.5)
