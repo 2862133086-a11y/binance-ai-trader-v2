@@ -1942,19 +1942,6 @@ class PaperOrderStateStore:
                         "account_state": _load_strict_json(snapshot["payload_json"]),
                     }
 
-                cursor = db.execute(
-                    "SELECT last_funding_timestamp_ms, status FROM paper_funding_cursors "
-                    "WHERE account_key=? AND symbol=?",
-                    (key, symbol),
-                ).fetchone()
-                actual_cursor = cursor["last_funding_timestamp_ms"] if cursor else None
-                if cursor is not None and cursor["status"] != "healthy":
-                    raise RuntimeError("资金费账户游标要求对账，停止结算")
-                if actual_cursor != expected_cursor_timestamp_ms:
-                    raise RuntimeError("资金费游标版本冲突，拒绝跳过或覆盖事件")
-                if actual_cursor is not None and funding_timestamp_ms <= actual_cursor:
-                    raise RuntimeError("资金费结算时间倒退或重复，要求对账")
-
                 same_second_fill = db.execute(
                     """SELECT e.event_id FROM paper_fill_evidence e
                        JOIN paper_orders o ON o.order_id=e.order_id
@@ -1974,6 +1961,19 @@ class PaperOrderStateStore:
                         "event_id": event_id,
                         "reason": "funding_timestamp_shares_unresolvable_unix_second_with_paper_fill",
                     }
+
+                cursor = db.execute(
+                    "SELECT last_funding_timestamp_ms, status FROM paper_funding_cursors "
+                    "WHERE account_key=? AND symbol=?",
+                    (key, symbol),
+                ).fetchone()
+                actual_cursor = cursor["last_funding_timestamp_ms"] if cursor else None
+                if cursor is not None and cursor["status"] != "healthy":
+                    raise RuntimeError("资金费账户游标要求对账，停止结算")
+                if actual_cursor != expected_cursor_timestamp_ms:
+                    raise RuntimeError("资金费游标版本冲突，拒绝跳过或覆盖事件")
+                if actual_cursor is not None and funding_timestamp_ms <= actual_cursor:
+                    raise RuntimeError("资金费结算时间倒退或重复，要求对账")
 
                 ledger = db.execute(
                     "SELECT ledger_version, cumulative_cashflow, status "
