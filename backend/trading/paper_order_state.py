@@ -306,6 +306,26 @@ class PaperOrderStateStore:
                 );
                 CREATE INDEX IF NOT EXISTS idx_paper_funding_ledger_entries_account
                     ON paper_funding_ledger_entries(account_key, ledger_version);
+                CREATE TABLE IF NOT EXISTS paper_funding_history_migrations (
+                    account_key TEXT PRIMARY KEY,
+                    migration_version INTEGER NOT NULL CHECK(migration_version = 1),
+                    source_payload_sha256 TEXT NOT NULL,
+                    migrated_payload_sha256 TEXT NOT NULL,
+                    ledger_version INTEGER NOT NULL CHECK(ledger_version >= 0),
+                    history_rows_migrated INTEGER NOT NULL CHECK(history_rows_migrated >= 0),
+                    position_anchor_migrated INTEGER NOT NULL CHECK(position_anchor_migrated IN (0, 1)),
+                    migrated_at REAL NOT NULL
+                );
+                CREATE TRIGGER IF NOT EXISTS paper_funding_history_migrations_no_update
+                BEFORE UPDATE ON paper_funding_history_migrations
+                BEGIN
+                    SELECT RAISE(ABORT, 'paper funding history migrations are immutable');
+                END;
+                CREATE TRIGGER IF NOT EXISTS paper_funding_history_migrations_no_delete
+                BEFORE DELETE ON paper_funding_history_migrations
+                BEGIN
+                    SELECT RAISE(ABORT, 'paper funding history migrations are immutable');
+                END;
                 CREATE TRIGGER IF NOT EXISTS paper_funding_ledger_entries_no_update
                 BEFORE UPDATE ON paper_funding_ledger_entries
                 BEGIN
