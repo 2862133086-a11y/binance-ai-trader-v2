@@ -77,3 +77,39 @@ The first observation intentionally remains incomplete while the baseline is
 being accumulated. Public snapshots expose only allowlisted score components,
 direction and liquidity metrics; raw funding and account-level context remain
 private.
+
+
+## V2.2 revised eight-factor specification
+
+The active score has eight factors and totals 100 points. The former
+"anomaly authenticity and risk quality" factor is removed from the raw score;
+manipulation checks and data-quality gates remain separate eligibility controls.
+
+| Factor | Weight |
+|---|---:|
+| Multi-window volume anomaly | 14 |
+| Price move and relative strength | 10 |
+| Contract open-interest change | 12 |
+| Aggressive buy/sell flow | 13 |
+| Order-book depth and spread | 10 |
+| Volatility and breakout structure | 12 |
+| MA20/MA50 price deviation | 10 |
+| Three-day same-window USDT quote-volume expansion | 19 |
+| **Total** | **100** |
+
+For factor 8, score MA20 and MA50 independently using the 10/8/6/4/2/0
+distance bands (at most 0.5%, 0.5–1%, 1–2%, 2–3%, 3–5%, and above 5%),
+then take their arithmetic mean.
+
+For factor 9, compare the latest completed one-hour quote volume (12 completed
+5m candles) with the average of the three completed one-hour windows at the
+same UTC time on the prior three days. The ratio R receives zero at or below
+1x, increases linearly as 19*(R-1)/2 between 1x and 3x, and is capped at 19
+for R at or above 3x. No additional deduction applies below 1x. The input
+requires 876 consecutive completed 5m candles and Binance quote-asset volume;
+missing or invalid history makes this factor unavailable rather than zero.
+
+Data-quality deductions remain separate from the 100-point raw score and are
+capped at 30 points. Missing/stale source data must not be silently zero-filled
+or have its weight redistributed. Final rank eligibility is controlled
+separately from the score.
