@@ -117,7 +117,7 @@ def test_valid_evidence_becomes_calibration_sample_without_mutating_source():
     ({"evidence_schema_version": None}, "evidence_schema_version_missing_or_invalid"),
     ({"intent_account_key": "paper-other"}, "intent_account_mismatch"),
     ({"intent_payload_hash": "0" * 64}, "intent_payload_hash_mismatch"),
-    ({"intent_schema_version": 2}, "unsupported_intent_schema_version"),
+    ({"intent_schema_version": 3}, "unsupported_intent_schema_version"),
     ({"side": "SELL"}, "intent_order_side_mismatch"),
 ])
 def test_invalid_row_is_rejected_with_reason(changes, reason):
