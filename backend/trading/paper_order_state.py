@@ -3055,7 +3055,12 @@ class PaperOrderStateStore:
                         except (TypeError, ValueError):
                             return "open_position_active_close_order_intent_invalid"
                         if (
-                            order["symbol"] != symbol
+                            not is_finite_number(order["quantity"])
+                            or order["quantity"] <= 0
+                            or not is_finite_number(order["filled_quantity"])
+                            or order["filled_quantity"] < 0
+                            or order["filled_quantity"] > order["quantity"] + 1e-12
+                            or order["symbol"] != symbol
                             or order["side"] != ("SELL" if side == "long" else "BUY")
                             or order["status"] not in {
                                 "SUBMITTED", "PARTIALLY_FILLED", "CANCEL_PENDING",
@@ -3145,9 +3150,12 @@ class PaperOrderStateStore:
                     open_version = position.get("funding_ledger_version_at_open")
                     open_cashflow = position.get("cumulative_funding_cashflow_at_open")
                     entry_order_id = position.get("entry_order_id")
+                    position_id = position.get("position_id")
                     symbol = position.get("symbol")
                     if (
                         open_version is None or open_cashflow is None
+                        or not isinstance(position_id, str) or not position_id.strip()
+                        or position.get("side") not in {"long", "short"}
                         or not isinstance(entry_order_id, str) or not entry_order_id.strip()
                         or not isinstance(symbol, str) or not symbol
                     ):
@@ -3168,7 +3176,7 @@ class PaperOrderStateStore:
                     if reason:
                         return pause(reason)
                     reason = replay_open_position_close_fills(
-                        position, position.get("position_id"), symbol,
+                        position, position_id, symbol,
                         position.get("side"), open_rows[0]["fill_timestamp"],
                         open_rows[0],
                     )
