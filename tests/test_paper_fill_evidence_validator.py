@@ -73,6 +73,7 @@ def test_valid_evidence_becomes_calibration_sample_without_mutating_source():
     ({"side": "SHORT"}, "side_invalid"),
     ({"symbol": "BTC/USDT"}, "symbol_invalid"),
     ({"symbol": "比特币USDT"}, "symbol_invalid"),
+    ({"symbol": "BTCUSDC"}, "fee_quote_asset_unverified"),
     ({"evidence_schema_version": None}, "evidence_schema_version_missing_or_invalid"),
     ({"intent_account_key": "paper-other"}, "intent_account_mismatch"),
 ])
