@@ -186,12 +186,12 @@ def derive_price_volume_metrics(klines):
 def derive_three_day_quote_volume_ratio(klines):
     """Compare the latest closed 1h quote volume with the same UTC hour on 3 prior days.
 
-    Input must contain at least 876 consecutive closed 5m candles. Binance
+    Input must contain at least 292 consecutive closed 15m candles. Binance
     quote_volume is USDT notional (quote asset volume), never base-asset volume.
     """
-    if not isinstance(klines, list) or len(klines) < 876:
-        return {"status": "incomplete", "ratio": None, "missing": ["876_closed_5m_klines"]}
-    candles = klines[-876:]
+    if not isinstance(klines, list) or len(klines) < 292:
+        return {"status": "incomplete", "ratio": None, "missing": ["292_closed_15m_klines"]}
+    candles = klines[-292:]
     quote_values = []
     close_times = []
     for candle in candles:
@@ -205,17 +205,17 @@ def derive_three_day_quote_volume_ratio(klines):
             return {"status": "invalid_data", "ratio": None}
         quote_values.append(float(value))
         close_times.append(close_time)
-    expected_step = 5 * 60 * 1000
+    expected_step = 15 * 60 * 1000
     if any(
         close_times[index] - close_times[index - 1] != expected_step
         for index in range(1, len(close_times))
     ):
-        return {"status": "invalid_data", "ratio": None, "reason": "nonconsecutive_5m_candles"}
-    current_window = math.fsum(quote_values[-12:])
+        return {"status": "invalid_data", "ratio": None, "reason": "nonconsecutive_15m_candles"}
+    current_window = math.fsum(quote_values[-4:])
     historical_windows = [
-        math.fsum(quote_values[-300:-288]),
-        math.fsum(quote_values[-588:-576]),
-        math.fsum(quote_values[-876:-864]),
+        math.fsum(quote_values[-100:-96]),
+        math.fsum(quote_values[-196:-192]),
+        math.fsum(quote_values[-292:-288]),
     ]
     baseline = math.fsum(historical_windows) / 3.0
     if baseline <= 0:
@@ -228,8 +228,10 @@ def derive_three_day_quote_volume_ratio(klines):
         "ratio": ratio,
         "current_window_quote_usdt": current_window,
         "three_day_same_window_average_usdt": baseline,
+        "daily_same_window_quote_usdt": historical_windows,
         "window_close_time_ms": close_times[-1],
         "historical_window_count": 3,
+        "candle_interval": "15m",
     }
 
 
