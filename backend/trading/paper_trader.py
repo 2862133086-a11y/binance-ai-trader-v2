@@ -262,6 +262,7 @@ class PaperTrader:
         paper_order_fill_price=None,
         paper_order_partial_fill_quantity=None,
         paper_order_partial_fill_price=None,
+        paper_order_partial_fill_fee=None,
         paper_order_event_time=None,
         paper_order_cancel=False,
         paper_order_registration=None,
@@ -380,6 +381,7 @@ class PaperTrader:
                         expected_order_version=paper_order_version,
                         fill_quantity=paper_order_partial_fill_quantity,
                         fill_price=paper_order_partial_fill_price,
+                        fill_fee=paper_order_partial_fill_fee,
                         event_id=paper_order_event_id,
                         event_time=paper_order_event_time,
                         lease_owner_id=self.account_lease_owner_id,
@@ -1122,6 +1124,7 @@ class PaperTrader:
                 paper_order_event_id=event_id,
                 paper_order_partial_fill_quantity=quantity,
                 paper_order_partial_fill_price=execution_price,
+                paper_order_partial_fill_fee=fill_fee,
                 paper_order_event_time=event_time,
             )
         except (ValueError, RuntimeError):
@@ -1559,6 +1562,7 @@ class PaperTrader:
                 paper_order_event_id=event_id,
                 paper_order_partial_fill_quantity=quantity,
                 paper_order_partial_fill_price=execution_price,
+                paper_order_partial_fill_fee=exit_fee_increment,
                 paper_order_event_time=event_time,
             )
         except (ValueError, RuntimeError):
