@@ -10,6 +10,7 @@ import io
 import json
 import math
 import os
+import re
 from pathlib import Path, PurePosixPath
 import pwd
 import grp
@@ -54,8 +55,12 @@ EXPECTED = {
 SECRET_PARTS = ("secret", "credential", "private", "token", "password", ".env", "key")
 
 
+class DeploymentFailure(RuntimeError):
+    pass
+
+
 def fail(message: str) -> None:
-    raise RuntimeError(message)
+    raise DeploymentFailure(message)
 
 
 def regular_file(path: Path, maximum: int) -> bytes:
@@ -396,6 +401,13 @@ def main() -> int:
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
-    except Exception:
-        print("ALTCOIN_RESEARCH_DEPLOY_FAILED", file=sys.stderr)
+    except DeploymentFailure as error:
+        detail = re.sub(r"[^A-Za-z0-9 _.-]", "_", str(error))[:160]
+        print(f"ALTCOIN_RESEARCH_DEPLOY_FAILED: {detail}", file=sys.stderr)
+        raise SystemExit(1)
+    except Exception as error:
+        print(
+            f"ALTCOIN_RESEARCH_DEPLOY_FAILED: unexpected_{type(error).__name__}",
+            file=sys.stderr,
+        )
         raise SystemExit(1)
