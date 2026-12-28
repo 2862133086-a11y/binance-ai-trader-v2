@@ -270,6 +270,43 @@ def build_public_snapshot(record):
             return 0
         return min(max(value, 0), 1000000)
 
+    # Aggregate diagnostics are computed over the full scan result before the
+    # public top-20 display cap is applied. Only fixed, non-sensitive counters
+    # are published; per-symbol details remain under the existing strict allowlist.
+    source_results = result.get("results") if isinstance(result.get("results"), list) else []
+    v2_rows = [
+        item.get("anomaly_v2") for item in source_results
+        if isinstance(item, dict) and isinstance(item.get("anomaly_v2"), dict)
+    ]
+    status_counts = {
+        key: 0 for key in ("success", "incomplete", "stale_data", "invalid_data", "other")
+    }
+    grade_counts = {key: 0 for key in ("S", "A", "B", "C", "D")}
+    quality_counts = {key: 0 for key in ("A", "B", "C", "D")}
+    quote_volume_counts = {"success": 0, "incomplete": 0, "missing": 0}
+    eligible_count = 0
+    scored_count = 0
+    for item, v2 in zip(
+        (row for row in source_results if isinstance(row, dict) and isinstance(row.get("anomaly_v2"), dict)),
+        v2_rows,
+    ):
+        status_key = v2.get("status")
+        status_counts[status_key if status_key in status_counts else "other"] += 1
+        grade = v2.get("overall_grade")
+        if grade in grade_counts:
+            grade_counts[grade] += 1
+        quality = v2.get("data_quality_grade")
+        quality_counts[quality if quality in quality_counts else "D"] += 1
+        eligible_count += int(v2.get("ranking_eligible") is True)
+        score = _finite_number(v2.get("anomaly_score"))
+        scored_count += int(score is not None)
+        quote_source = item.get("three_day_quote_volume")
+        quote_status = quote_source.get("status") if isinstance(quote_source, dict) else None
+        quote_key = "success" if quote_status == "success" else (
+            "incomplete" if quote_status in {"incomplete", "invalid_data"} else "missing"
+        )
+        quote_volume_counts[quote_key] += 1
+
     snapshot = {
         "schema_version": 2,
         "scanned_at": scanned_at,
@@ -286,6 +323,16 @@ def build_public_snapshot(record):
             "leverage_context_error_count"
         ),
         "alert_count": sum(item["alert"] for item in public_results),
+        "diagnostics": {
+            "source_result_count": len(source_results),
+            "v2_result_count": len(v2_rows),
+            "scored_count": scored_count,
+            "ranking_eligible_count": eligible_count,
+            "status_counts": status_counts,
+            "overall_grade_counts": grade_counts,
+            "data_quality_grade_counts": quality_counts,
+            "three_day_quote_volume_status_counts": quote_volume_counts,
+        },
         "results": public_results,
         "research_only": True,
         "trading_enabled": False,
