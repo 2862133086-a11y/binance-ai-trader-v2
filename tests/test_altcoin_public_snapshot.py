@@ -221,3 +221,49 @@ def test_public_snapshot_places_missing_scores_after_scored_results():
         "BBB USDT".replace(" ", ""),
         "ZZZUSDT",
     ]
+
+
+def test_public_snapshot_exposes_only_allowlisted_v2_score_and_liquidity():
+    record = sample_record()
+    record["result"]["results"][0].update({
+        "anomaly_v2": {
+            "status": "success",
+            "model_version": 2,
+            "anomaly_score": 87.5,
+            "direction": "down",
+            "score_components": {
+                "price_volatility": 18,
+                "volume_anomaly": 17,
+                "moving_average_deviation": 12,
+                "open_interest_change": 19,
+                "taker_pressure": 9,
+                "crowding_funding": 4,
+                "order_book_liquidity_change": 8.5,
+                "private_field": "must-not-leak",
+            },
+            "source_timestamps_ms": {"private_field": 1},
+        },
+        "order_book_context": {
+            "status": "success",
+            "liquidity_quality": "poor",
+            "metrics": {
+                "current_spread_bps": 32.5,
+                "current_depth_usdt": 12000,
+                "order_book_depth_change_percent": -55,
+                "spread_change_percent": 90,
+                "book_imbalance": -0.4,
+                "private_field": "must-not-leak",
+            },
+        },
+    })
+    snapshot = build_public_snapshot(record)
+    item = snapshot["results"][0]
+
+    assert item["anomaly_v2"]["anomaly_score"] == 87.5
+    assert item["anomaly_v2"]["direction"] == "down"
+    assert item["liquidity"]["quality"] == "poor"
+    assert item["liquidity"]["spread_bps"] == 32.5
+    encoded = json.dumps(snapshot, ensure_ascii=False)
+    assert "private_field" not in encoded
+    assert "must-not-leak" not in encoded
+    assert "funding_rate" not in encoded

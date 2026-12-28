@@ -72,6 +72,36 @@ def build_public_snapshot(record):
         market = item.get("market_context")
         if not isinstance(market, dict):
             market = {}
+        v2 = item.get("anomaly_v2")
+        if not isinstance(v2, dict):
+            v2 = {}
+        v2_status = v2.get("status")
+        if v2_status not in {"success", "incomplete", "stale_data", "invalid_data"}:
+            v2_status = "incomplete"
+        allowed_components = {
+            "price_volatility",
+            "volume_anomaly",
+            "moving_average_deviation",
+            "open_interest_change",
+            "taker_pressure",
+            "crowding_funding",
+            "order_book_liquidity_change",
+        }
+        raw_components = v2.get("score_components")
+        score_components = {
+            key: _finite_number(raw_components.get(key))
+            for key in allowed_components
+        } if isinstance(raw_components, dict) else {}
+        order_book_context = item.get("order_book_context")
+        if not isinstance(order_book_context, dict):
+            order_book_context = {}
+        order_book_metrics = order_book_context.get("metrics")
+        if not isinstance(order_book_metrics, dict):
+            order_book_metrics = {}
+        liquidity_quality = order_book_context.get("liquidity_quality")
+        if liquidity_quality not in {"good", "fair", "poor"}:
+            liquidity_quality = "unrated"
+
         public_item = {
             "symbol": symbol,
             "underlying_type": (
@@ -85,6 +115,48 @@ def build_public_snapshot(record):
             else "error",
             "stage": stage,
             "anomaly_score": _finite_number(item.get("anomaly_score")),
+            "anomaly_v2": {
+                "status": v2_status,
+                "model_version": 2 if v2.get("model_version") == 2 else None,
+                "anomaly_score": (
+                    _finite_number(v2.get("anomaly_score"))
+                    if v2_status == "success" else None
+                ),
+                "direction": (
+                    v2.get("direction")
+                    if v2.get("direction") in {"up", "down", "neutral"}
+                    else "unknown"
+                ),
+                "score_components": score_components,
+                "missing_metrics": [
+                    key for key in v2.get("missing_metrics", [])
+                    if isinstance(key, str) and key in {
+                        "price_change_percent", "realized_volatility_ratio",
+                        "volume_ratio", "moving_average_deviation_percent",
+                        "open_interest_change_percent", "taker_buy_ratio",
+                        "funding_rate", "long_short_ratio",
+                        "order_book_depth_change_percent", "spread_change_percent",
+                        "taker_buy_base_volume", "price_volume_timestamp",
+                        "nonzero_volatility_or_volume_baseline",
+                    }
+                ] if isinstance(v2.get("missing_metrics"), list) else [],
+                "missing_timestamps": [
+                    key for key in v2.get("missing_timestamps", [])
+                    if key in {"price_volume", "open_interest", "funding", "crowding", "order_book"}
+                ] if isinstance(v2.get("missing_timestamps"), list) else [],
+            },
+            "liquidity": {
+                "quality": liquidity_quality,
+                "spread_bps": _finite_number(order_book_metrics.get("current_spread_bps")),
+                "depth_usdt": _finite_number(order_book_metrics.get("current_depth_usdt")),
+                "depth_change_percent": _finite_number(
+                    order_book_metrics.get("order_book_depth_change_percent")
+                ),
+                "spread_change_percent": _finite_number(
+                    order_book_metrics.get("spread_change_percent")
+                ),
+                "book_imbalance": _finite_number(order_book_metrics.get("book_imbalance")),
+            },
             "alert": item.get("status") == "success" and item.get("alert") is True,
             "early_move_detected": item.get("early_move_detected") is True,
             "pump_detected": item.get("pump_detected") is True,

@@ -146,7 +146,7 @@ class BinanceKlineProvider:
         if any(
             isinstance(raw[index], bool)
             for index in (0, 1, 2, 3, 4, 5, 6)
-        ):
+        ) or (len(raw) > 9 and isinstance(raw[9], bool)):
             return None
 
         try:
@@ -158,12 +158,23 @@ class BinanceKlineProvider:
                 "close": float(raw[4]),
                 "volume": float(raw[5]),
                 "close_time": int(raw[6]),
+                "taker_buy_base_volume": (
+                    float(raw[9]) if len(raw) > 9 and raw[9] is not None else None
+                ),
             }
 
         except (TypeError, ValueError, OverflowError):
             return None
 
         if not validate_kline(kline):
+            return None
+
+        taker_buy_volume = kline["taker_buy_base_volume"]
+        if taker_buy_volume is not None and (
+            not math.isfinite(taker_buy_volume)
+            or taker_buy_volume < 0
+            or taker_buy_volume > kline["volume"]
+        ):
             return None
 
         if kline["open_time"] < 0:
