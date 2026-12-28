@@ -196,20 +196,20 @@ class AltcoinAnomalyScanner:
         analysis["research_price_metrics"] = derive_price_volume_metrics(
             result["data"]
         )
-        # The 3-day same-UTC-hour metric always uses closed 5m candles,
-        # regardless of the scanner's primary interval (which may be 15m/1h).
-        # Reuse the primary response only when it is already a complete 5m window.
+        # The 3-day same-UTC-hour metric always uses closed 15m candles,
+        # independently of the scanner's primary interval.
+        # Reuse the primary response only when it is already a complete 15m window.
         quote_volume_klines = (
             result["data"]
-            if interval == "5m" and len(result["data"]) >= 876
+            if interval == "15m" and len(result["data"]) >= 292
             else None
         )
         if quote_volume_klines is None:
             try:
                 quote_volume_result = self.kline_provider.fetch_and_cache(
                     symbol=symbol,
-                    interval="5m",
-                    limit=877,
+                    interval="15m",
+                    limit=293,
                 )
                 if (
                     isinstance(quote_volume_result, dict)
