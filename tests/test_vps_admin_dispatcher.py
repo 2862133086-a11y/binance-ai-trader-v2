@@ -3,6 +3,7 @@ import unittest
 from unittest.mock import patch
 from types import SimpleNamespace
 import stat
+from pathlib import Path
 
 from scripts.vps_admin_dispatcher import _limit_output, dispatch, path_metadata
 
@@ -170,6 +171,23 @@ class DispatcherTests(unittest.TestCase):
 
     def test_keeps_small_output_unchanged(self):
         self.assertEqual(_limit_output("status=active"), "status=active")
+
+    def test_static_deploy_workflow_locks_are_job_scoped(self):
+        workflows = {
+            ".github/workflows/vps-console-deploy.yml": "deploy-console",
+            ".github/workflows/vps-console-test-deploy.yml": "deploy-console-test",
+            ".github/workflows/vps-research-console-deploy.yml": "deploy-research-console",
+        }
+        for filename, job_name in workflows.items():
+            content = Path(filename).read_text(encoding="utf-8")
+            self.assertNotIn("\\nconcurrency:\\n", content)
+            expected = (
+                f"  {job_name}:\\n"
+                "    concurrency:\\n"
+                "      group: vps-binance-console-deploy\\n"
+                "      cancel-in-progress: false"
+            )
+            self.assertIn(expected, content)
 
 
 if __name__ == "__main__":
