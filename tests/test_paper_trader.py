@@ -1596,6 +1596,98 @@ def test_funding_history_verifier_detects_late_backfilled_prefix_event(
     )
 
 
+def test_paper_balance_and_closed_history_include_verified_funding_cashflow(
+    monkeypatch, tmp_path
+):
+    from backend.trading.paper_order_state import PaperOrderStateStore
+
+    clock = {"now": time.time()}
+    monkeypatch.setattr(
+        "backend.trading.paper_order_state.time.time", lambda: clock["now"]
+    )
+    store = PaperOrderStateStore(tmp_path / "funding-balance.sqlite3")
+    trader = PaperTrader(
+        initial_balance=200, fee_rate=0, slippage_rate=0,
+        state_store=store, account_key="funding-balance",
+    )
+    store.register_order_with_intent(
+        "balance-open", "BTCUSDT", "BUY", 0.1,
+        account_key="funding-balance",
+        intent={
+            "intent_type": "OPEN", "symbol": "BTCUSDT", "side": "long",
+            "quantity": 0.1, "stop_loss": 95, "take_profit": None,
+            "is_altcoin": False, "short_approved": False,
+        },
+        created_at=clock["now"],
+    )
+    submitted_open = store.apply_event(
+        "balance-open", event_id="balance-open-submit",
+        status="SUBMITTED", expected_version=0,
+    )
+    trader.open_position(
+        "BTCUSDT", "long", 0.1, 100, 95,
+        paper_order_id="balance-open",
+        paper_order_version=submitted_open.version,
+        paper_order_event_id="balance-open-fill",
+    )
+
+    funding_timestamp_ms = int(clock["now"] * 1000) + 60_000
+    snapshot = store.load_account_snapshot("funding-balance")
+    funding_state = dict(snapshot["state"])
+    cashflow = 0.01
+    risk_state = dict(funding_state["account_risk"])
+    risk_state["last_equity"] += cashflow
+    risk_state["daily_net_pnl"] += cashflow
+    risk_state["last_equity_timestamp_ms"] = funding_timestamp_ms
+    funding_state["balance"] += cashflow
+    funding_state["account_risk"] = risk_state
+    settled = store.commit_funding_settlement(
+        "funding-balance",
+        funding_state,
+        expected_account_version=snapshot["version"],
+        symbol="BTCUSDT",
+        funding_timestamp_ms=funding_timestamp_ms,
+        funding_rate="-0.001",
+        mark_price="100",
+        signed_position_quantity="0.1",
+        expected_cursor_timestamp_ms=None,
+    )
+    assert settled["status"] == "settled"
+    refreshed = trader.refresh_from_store()
+    assert math.isclose(refreshed["balance"], 200.01, abs_tol=1e-9)
+    assert refreshed["funding_reconciliation_required"] is False
+
+    clock["now"] = funding_timestamp_ms / 1000 + 1
+    close = store.register_order_with_intent(
+        "balance-close", "BTCUSDT", "SELL", 0.1,
+        account_key="funding-balance",
+        intent={
+            "intent_type": "CLOSE", "symbol": "BTCUSDT", "side": "long",
+            "quantity": 0.1, "reason": "manual",
+            "position_identity": trader.position.position_id,
+        },
+        created_at=clock["now"],
+    )
+    submitted_close = store.apply_event(
+        close.order_id, event_id="balance-close-submit",
+        status="SUBMITTED", expected_version=close.version,
+    )
+    position = Position(
+        **{**asdict(trader.position), "close_order_id": close.order_id}
+    )
+    trader._persist_state(position=position)
+    trader.position = position
+    trader.close_position(
+        110, paper_order_id=close.order_id,
+        paper_order_version=submitted_close.version,
+        paper_order_event_id="balance-close-fill",
+    )
+    assert math.isclose(trader.balance, 201.01, abs_tol=1e-9)
+    assert trader.history[0]["cumulative_funding_cashflow_at_close"] == "0.01"
+    assert math.isclose(trader.history[0]["balance"], 201.01, abs_tol=1e-9)
+    assert trader.funding_reconciliation_required is False
+
+
 def test_funding_history_prefix_tampering_pauses_paper_account(tmp_path):
     import json
     from backend.trading.paper_order_state import PaperOrderStateStore
