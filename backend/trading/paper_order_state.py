@@ -3216,7 +3216,24 @@ class PaperOrderStateStore:
                         "close_fills": close_fills,
                     })
 
+                ordered_timelines = sorted(
+                    position_timelines, key=lambda item: item["open_time"]
+                )
+                for timeline_index in range(1, len(ordered_timelines)):
+                    previous_timeline = ordered_timelines[timeline_index - 1]
+                    next_timeline = ordered_timelines[timeline_index]
+                    if (
+                        previous_timeline["close_time"] is None
+                        or next_timeline["open_time"] <= previous_timeline["close_time"]
+                    ):
+                        return pause("funding_position_timelines_overlap_or_touch")
+
                 for event in entries:
+                    if (
+                        not is_finite_number(event["event_created_at"])
+                        or event["event_created_at"] <= 0
+                    ):
+                        return pause("funding_event_creation_timestamp_invalid")
                     event_second = event["funding_timestamp_ms"] // 1000
                     signed_quantity = parse_amount(
                         event["signed_position_quantity"],
