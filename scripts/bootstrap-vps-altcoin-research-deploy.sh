@@ -6,8 +6,8 @@ ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 SIGNING_KEY="$1"; SSH_KEY="$2"
 RECEIVER_SOURCE="$ROOT/scripts/binance_altcoin_research_receiver.py"
 INSTALLER_SOURCE="$ROOT/deploy/binance_altcoin_research_installer.py"
-EXPECTED_RECEIVER_GIT_BLOB="0ff8e0a81b0291945497af4a7fcefae6a795e2f0"
-EXPECTED_INSTALLER_GIT_BLOB="1653ff1f2c2585a01822ce2c6c7dae89b50f6740"
+EXPECTED_RECEIVER_GIT_BLOB="fe882cf49d1e10ea7d03cadff19d70dc685595b3"
+EXPECTED_INSTALLER_GIT_BLOB="f8f3508165d85adf2211c0b69d0fcf52e44c25db"
 [[ -f "$SIGNING_KEY" && ! -L "$SIGNING_KEY" && -f "$SSH_KEY" && ! -L "$SSH_KEY" ]] || { echo "公钥文件无效。" >&2; exit 1; }
 [[ -f "$RECEIVER_SOURCE" && ! -L "$RECEIVER_SOURCE" && -f "$INSTALLER_SOURCE" && ! -L "$INSTALLER_SOURCE" ]] || { echo "部署源码缺失。" >&2; exit 1; }
 [[ "$(python3 -c 'import hashlib,sys;d=sys.stdin.buffer.read();print(hashlib.sha1(b"blob "+str(len(d)).encode()+b"\0"+d).hexdigest())' < "$RECEIVER_SOURCE")" == "$EXPECTED_RECEIVER_GIT_BLOB" ]] || { echo "receiver Git blob SHA-1校验失败。" >&2; exit 1; }
