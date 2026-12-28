@@ -780,6 +780,50 @@ class PaperTrader:
         )
 
         for index, trade in enumerate(history):
+            open_version = trade.get("funding_ledger_version_at_open")
+            open_cashflow = trade.get("cumulative_funding_cashflow_at_open")
+            close_version = trade.get("funding_ledger_version_at_close")
+            close_cashflow = trade.get("cumulative_funding_cashflow_at_close")
+            close_event_id = trade.get("close_fill_event_id")
+            close_time_basis = trade.get("close_fill_time_basis")
+            if (open_version is None) != (open_cashflow is None):
+                raise ValueError(f"第{index + 1}笔持久化交易开仓资金费锚点不完整")
+            if open_version is not None:
+                try:
+                    open_amount = float(open_cashflow)
+                except (TypeError, ValueError, OverflowError):
+                    raise ValueError(f"第{index + 1}笔持久化交易开仓资金费金额无效") from None
+                if (
+                    isinstance(open_version, bool)
+                    or not isinstance(open_version, int)
+                    or open_version < 0
+                    or not isinstance(open_cashflow, str)
+                    or not math.isfinite(open_amount)
+                ):
+                    raise ValueError(f"第{index + 1}笔持久化交易开仓资金费锚点无效")
+            close_fields = (
+                close_version, close_cashflow, close_event_id, close_time_basis,
+            )
+            if any(value is not None for value in close_fields):
+                if (
+                    open_version is None
+                    or any(value is None for value in close_fields)
+                    or isinstance(close_version, bool)
+                    or not isinstance(close_version, int)
+                    or close_version < open_version
+                    or not isinstance(close_cashflow, str)
+                    or not isinstance(close_event_id, str)
+                    or not close_event_id.strip()
+                    or close_time_basis != "paper_engine_event_time_seconds"
+                ):
+                    raise ValueError(f"第{index + 1}笔持久化交易平仓资金费锚点无效")
+                try:
+                    close_amount = float(close_cashflow)
+                except (TypeError, ValueError, OverflowError):
+                    raise ValueError(f"第{index + 1}笔持久化交易平仓资金费金额无效") from None
+                if not math.isfinite(close_amount):
+                    raise ValueError(f"第{index + 1}笔持久化交易平仓资金费金额非有限值")
+
             accounting_fields = (
                 "gross_pnl",
                 "entry_fee",
