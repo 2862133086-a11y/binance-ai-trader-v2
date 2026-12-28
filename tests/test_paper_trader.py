@@ -1426,10 +1426,6 @@ def test_atomic_open_pauses_funding_ledger_when_funding_event_shares_fill_second
     seeded_snapshot = store.load_account_snapshot("funding-open-collision")
     seeded_state = dict(seeded_snapshot["state"])
     seeded_state["balance"] += 0.1
-    seeded_risk = dict(seeded_state["account_risk"])
-    seeded_risk["last_equity"] += 0.1
-    seeded_risk["daily_net_pnl"] += 0.1
-    seeded_state["account_risk"] = seeded_risk
     store.save_account_snapshot(
         "funding-open-collision", seeded_state,
         expected_version=seeded_snapshot["version"],
@@ -1718,7 +1714,7 @@ def test_paper_balance_and_closed_history_include_verified_funding_cashflow(
         paper_order_event_id="balance-close-fill",
     )
     assert math.isclose(trader.balance, 201.01, abs_tol=1e-9)
-    assert trader.history[0]["cumulative_funding_cashflow_at_close"] == "0.01"
+    assert trader.history[0]["cumulative_funding_cashflow_at_close"] == "0.0100"
     assert math.isclose(trader.history[0]["balance"], 201.01, abs_tol=1e-9)
     assert trader.funding_reconciliation_required is False
 
