@@ -115,6 +115,8 @@ class Position:
     close_order_id: str | None = None
     close_order_filled_quantity: float = 0.0
     position_id: str = field(default_factory=lambda: uuid.uuid4().hex)
+    funding_ledger_version_at_open: int | None = None
+    cumulative_funding_cashflow_at_open: str | None = None
 
 
 @dataclass
@@ -321,6 +323,48 @@ class PaperTrader:
             "history": selected_history,
             "account_risk": selected_risk_state,
         }
+
+        if (
+            self.state_store is not None
+            and paper_order_id is None
+            and paper_order_registration is None
+        ):
+            snapshot_loader = getattr(self.state_store, "load_account_snapshot", None)
+            reconciliation_marker = getattr(
+                self.state_store, "mark_funding_ledger_reconciliation_required", None
+            )
+            if not callable(snapshot_loader) or not callable(reconciliation_marker):
+                raise RuntimeError(
+                    "无订单成交证据的Paper持仓变更要求支持资金费账本对账标记"
+                )
+            previous_snapshot = snapshot_loader(self.account_key)
+            previous_state = (
+                previous_snapshot.get("state")
+                if isinstance(previous_snapshot, dict) else None
+            )
+            previous_position = (
+                previous_state.get("position")
+                if isinstance(previous_state, dict) else None
+            )
+            next_position = payload["position"]
+            lifecycle_fields = (
+                "position_id", "symbol", "side", "quantity", "entry_price",
+                "entry_fee", "entry_reference_price", "entry_slippage",
+                "realized_gross_pnl", "realized_quantity", "realized_entry_fee",
+                "realized_exit_fee", "realized_entry_slippage",
+                "realized_exit_slippage", "entry_order_id",
+                "close_order_filled_quantity", "funding_ledger_version_at_open",
+                "cumulative_funding_cashflow_at_open",
+            )
+            position_changed = (previous_position is None) != (next_position is None)
+            if previous_position is not None and next_position is not None:
+                position_changed = any(
+                    previous_position.get(field) != next_position.get(field)
+                    for field in lifecycle_fields
+                )
+            if position_changed:
+                reconciliation_marker(self.account_key)
+                payload["funding_reconciliation_required"] = True
 
         _validate_json_values(payload)
 
@@ -585,6 +629,24 @@ class PaperTrader:
             ):
                 raise ValueError("持久化持仓信息无效")
 
+            anchor_version = position.funding_ledger_version_at_open
+            anchor_cashflow = position.cumulative_funding_cashflow_at_open
+            if (anchor_version is None) != (anchor_cashflow is None):
+                raise ValueError("持久化持仓资金费开仓锚点不完整")
+            if anchor_version is not None:
+                try:
+                    anchor_amount = float(anchor_cashflow)
+                except (TypeError, ValueError, OverflowError):
+                    raise ValueError("持久化持仓资金费开仓金额无效") from None
+                if (
+                    isinstance(anchor_version, bool)
+                    or not isinstance(anchor_version, int)
+                    or anchor_version < 0
+                    or not isinstance(anchor_cashflow, str)
+                    or not math.isfinite(anchor_amount)
+                ):
+                    raise ValueError("持久化持仓资金费开仓锚点无效")
+
             numeric_values = (
                 position.quantity,
                 position.entry_price,
@@ -760,6 +822,50 @@ class PaperTrader:
         )
 
         for index, trade in enumerate(history):
+            open_version = trade.get("funding_ledger_version_at_open")
+            open_cashflow = trade.get("cumulative_funding_cashflow_at_open")
+            close_version = trade.get("funding_ledger_version_at_close")
+            close_cashflow = trade.get("cumulative_funding_cashflow_at_close")
+            close_event_id = trade.get("close_fill_event_id")
+            close_time_basis = trade.get("close_fill_time_basis")
+            if (open_version is None) != (open_cashflow is None):
+                raise ValueError(f"第{index + 1}笔持久化交易开仓资金费锚点不完整")
+            if open_version is not None:
+                try:
+                    open_amount = float(open_cashflow)
+                except (TypeError, ValueError, OverflowError):
+                    raise ValueError(f"第{index + 1}笔持久化交易开仓资金费金额无效") from None
+                if (
+                    isinstance(open_version, bool)
+                    or not isinstance(open_version, int)
+                    or open_version < 0
+                    or not isinstance(open_cashflow, str)
+                    or not math.isfinite(open_amount)
+                ):
+                    raise ValueError(f"第{index + 1}笔持久化交易开仓资金费锚点无效")
+            close_fields = (
+                close_version, close_cashflow, close_event_id, close_time_basis,
+            )
+            if any(value is not None for value in close_fields):
+                if (
+                    open_version is None
+                    or any(value is None for value in close_fields)
+                    or isinstance(close_version, bool)
+                    or not isinstance(close_version, int)
+                    or close_version < open_version
+                    or not isinstance(close_cashflow, str)
+                    or not isinstance(close_event_id, str)
+                    or not close_event_id.strip()
+                    or close_time_basis != "paper_engine_event_time_seconds"
+                ):
+                    raise ValueError(f"第{index + 1}笔持久化交易平仓资金费锚点无效")
+                try:
+                    close_amount = float(close_cashflow)
+                except (TypeError, ValueError, OverflowError):
+                    raise ValueError(f"第{index + 1}笔持久化交易平仓资金费金额无效") from None
+                if not math.isfinite(close_amount):
+                    raise ValueError(f"第{index + 1}笔持久化交易平仓资金费金额非有限值")
+
             accounting_fields = (
                 "gross_pnl",
                 "entry_fee",
@@ -1499,6 +1605,8 @@ class PaperTrader:
                 "position_id": p.position_id,
                 "entry_order_id": p.entry_order_id,
                 "close_order_id": p.close_order_id,
+                "funding_ledger_version_at_open": p.funding_ledger_version_at_open,
+                "cumulative_funding_cashflow_at_open": p.cumulative_funding_cashflow_at_open,
                 "symbol": p.symbol,
                 "side": p.side,
                 "quantity": p.quantity + p.realized_quantity,
@@ -1881,9 +1989,10 @@ class PaperTrader:
             raise
 
         self.balance = new_balance
-        self.position = position
+        if not (self.state_store is not None and paper_order_id is not None):
+            self.position = position
 
-        return position
+        return self.position
 
     @_synchronized
     def add_trend_position(
@@ -2119,6 +2228,8 @@ class PaperTrader:
             "position_id": p.position_id,
             "entry_order_id": p.entry_order_id,
             "close_order_id": paper_order_id or p.close_order_id,
+            "funding_ledger_version_at_open": p.funding_ledger_version_at_open,
+            "cumulative_funding_cashflow_at_open": p.cumulative_funding_cashflow_at_open,
             "symbol": p.symbol,
             "side": p.side,
             "quantity": p.quantity,

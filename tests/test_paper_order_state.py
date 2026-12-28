@@ -807,8 +807,11 @@ def test_account_and_order_fill_commit_atomically_and_is_idempotent(tmp_path):
     )
     assert result["account_version"] == 2
     assert result["account_state"] == {
-        "balance": 199.95, "position": {"symbol": "BTCUSDT", "quantity": 0.5}
+        "balance": 199.95,
+        "position": {"symbol": "BTCUSDT", "quantity": 0.5},
+        "funding_reconciliation_required": True,
     }
+    assert store.get_funding_ledger_state("paper-main")["status"] == "reconciliation_required"
     assert result["order"].status == "FILLED"
     assert result["idempotent_replay"] is False
     with store._connect() as db:
@@ -832,7 +835,9 @@ def test_account_and_order_fill_commit_atomically_and_is_idempotent(tmp_path):
     assert replay["idempotent_replay"] is True
     assert replay["account_version"] == 2
     assert replay["account_state"] == {
-        "balance": 199.95, "position": {"symbol": "BTCUSDT", "quantity": 0.5}
+        "balance": 199.95,
+        "position": {"symbol": "BTCUSDT", "quantity": 0.5},
+        "funding_reconciliation_required": True,
     }
     assert store.load_account_snapshot("paper-main")["state"]["balance"] == 199.95
     with pytest.raises(ValueError, match="event_id"):
@@ -2511,6 +2516,88 @@ def test_atomic_funding_settlement_updates_snapshot_event_and_cursor(tmp_path):
     assert replay["account_state"]["account_risk"]["last_equity"] == 999.8
     assert replay["account_state"]["account_risk"]["daily_net_pnl"] == -0.2
     assert store.load_account_snapshot("funding-ledger")["version"] == 2
+
+
+def test_funding_settlement_pauses_ledger_when_fill_shares_unix_second(tmp_path):
+    store = make_store(tmp_path)
+    funding_timestamp_ms = int(time.time()) * 1000 - 1000
+    fill_timestamp = funding_timestamp_ms / 1000
+    store.save_account_snapshot(
+        "funding-same-second",
+        _funding_account_state(1000, funding_timestamp_ms - 1000),
+        expected_version=0,
+    )
+    order = store.register_order_with_intent(
+        "same-second-fill", "BTCUSDT", "BUY", 1,
+        account_key="funding-same-second",
+        intent={
+            "intent_type": "OPEN", "symbol": "BTCUSDT", "side": "long",
+            "quantity": 1, "stop_loss": 95, "take_profit": None,
+            "is_altcoin": False, "short_approved": False,
+        },
+        created_at=fill_timestamp - 10,
+    )
+    submitted = store.apply_event(
+        order.order_id, event_id="same-second-submit",
+        status="SUBMITTED", expected_version=order.version,
+    )
+    later_cursor_timestamp_ms = funding_timestamp_ms + 8 * 60 * 60 * 1000
+    with store._connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute(
+            """INSERT INTO paper_funding_cursors
+               (account_key, symbol, last_funding_timestamp_ms, status, updated_at)
+               VALUES (?, 'BTCUSDT', ?, 'healthy', ?)""",
+            ("funding-same-second", later_cursor_timestamp_ms, fill_timestamp),
+        )
+        db.execute(
+            """UPDATE paper_orders SET status='FILLED', filled_quantity=1,
+               average_fill_price=100, updated_at=?, version=version+1
+               WHERE order_id=? AND version=?""",
+            (fill_timestamp, order.order_id, submitted.version),
+        )
+        db.execute(
+            """INSERT INTO paper_order_events
+               (event_id, order_id, payload_hash, from_status, to_status, created_at)
+               VALUES (?, ?, ?, 'SUBMITTED', 'FILLED', ?)""",
+            ("same-second-fill-event", order.order_id, "test-hash", fill_timestamp),
+        )
+        db.execute(
+            """INSERT INTO paper_fill_evidence
+               (event_id, order_id, account_key, fill_quantity, fill_price,
+                fee, fill_timestamp, decision_context_json, fill_time_basis, created_at)
+               VALUES (?, ?, ?, 1, 100, 0, ?, '{}',
+                       'paper_engine_event_time_seconds', ?)""",
+            ("same-second-fill-event", order.order_id, "funding-same-second",
+             fill_timestamp, fill_timestamp),
+        )
+        db.commit()
+
+    result = store.commit_funding_settlement(
+        "funding-same-second",
+        _funding_account_state(999.8, funding_timestamp_ms, -0.2),
+        expected_account_version=1,
+        symbol="BTCUSDT",
+        funding_timestamp_ms=funding_timestamp_ms,
+        funding_rate="0.001",
+        mark_price="100",
+        signed_position_quantity="2",
+        expected_cursor_timestamp_ms=later_cursor_timestamp_ms,
+    )
+    assert result["status"] == "reconciliation_required"
+    assert result["reason"] == (
+        "funding_timestamp_shares_unresolvable_unix_second_with_paper_fill"
+    )
+    ledger = store.get_funding_ledger_state("funding-same-second")
+    assert ledger["ledger_version"] == 0
+    assert ledger["status"] == "reconciliation_required"
+    cursor = store.get_funding_cursor("funding-same-second", "BTCUSDT")
+    assert cursor["status"] == "reconciliation_required"
+    assert cursor["last_funding_timestamp_ms"] == later_cursor_timestamp_ms
+    assert store.get_funding_event(
+        "paper:funding-same-second:binance:futures:funding:BTCUSDT:1800000000000"
+    ) is None
+    assert store.load_account_snapshot("funding-same-second")["version"] == 1
 
 
 def test_funding_ledger_transaction_verifier_keeps_caller_transaction_open(tmp_path):
