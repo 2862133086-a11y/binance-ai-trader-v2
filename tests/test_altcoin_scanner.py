@@ -144,8 +144,9 @@ def test_scan_symbol_fetches_full_utc_day_15m_window_for_quote_volume_and_v2(mon
     rows_5m = []
     for index in range(877):
         close_time = last_closed_5m - (876 - index) * 300000
+        close = 100.0 + index * 0.01
         rows_5m.append({
-            "open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0,
+            "open": close - 0.1, "high": close + 1.0, "low": close - 1.0, "close": close,
             "volume": 100.0, "quote_volume": 10000.0,
             "taker_buy_base_volume": 60.0,
             "open_time": close_time - 299999, "close_time": close_time,
