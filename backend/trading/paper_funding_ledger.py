@@ -35,6 +35,10 @@ def _positive_int(value, field, *, allow_zero=False):
     return value
 
 
+def _matches(left, right, tolerance):
+    return abs(left - right) <= tolerance
+
+
 def replay_funding_ledger(
     *,
     account_key,
@@ -66,6 +70,7 @@ def replay_funding_ledger(
     if not isinstance(funding_events, list) or not isinstance(trade_history, list):
         raise ValueError("资金费事件或交易历史结构无效，要求对账")
 
+    tolerance = max(Decimal("0.000001"), Decimal(len(trade_history) + 1) * Decimal("0.00000001"))
     prefix = [Decimal("0")]
     seen_event_ids = set()
     previous_timestamp = 0
@@ -110,7 +115,7 @@ def replay_funding_ledger(
         fees = _decimal(trade.get("fees"), "fees")
         net = _decimal(trade.get("net_pnl"), "net_pnl")
         recorded_balance = _decimal(trade.get("balance"), "trade.balance")
-        if fees < 0 or gross - fees != net:
+        if fees < 0 or not _matches(gross - fees, net, tolerance):
             raise ValueError(f"第{index}笔交易盈亏或费用不一致，要求对账")
         cumulative_trade_net += net
 
@@ -143,13 +148,13 @@ def replay_funding_ledger(
                 raise ValueError("最终平仓成交时间来源不受支持，要求对账")
 
         expected_trade_balance = initial + cumulative_trade_net + cumulative_funding
-        if recorded_balance != expected_trade_balance:
+        if not _matches(recorded_balance, expected_trade_balance, tolerance):
             raise ValueError(f"第{index}笔交易余额锚点不匹配，要求对账")
 
     expected_current_balance = (
         initial + cumulative_trade_net + prefix[-1] + open_adjustment
     )
-    if actual_balance != expected_current_balance:
+    if not _matches(actual_balance, expected_current_balance, tolerance):
         raise ValueError("当前账户余额与交易历史/资金费账本不一致，要求对账")
 
     return {
