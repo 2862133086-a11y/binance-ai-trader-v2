@@ -2208,7 +2208,9 @@ class PaperOrderStateStore:
                 db.rollback()
                 raise
 
-    def _verify_funding_ledger_head_in_transaction(self, db, account_key: str) -> dict[str, Any]:
+    def _verify_funding_ledger_head_in_transaction(
+        self, db, account_key: str, *, allow_reconciliation_required: bool = False
+    ) -> dict[str, Any]:
         """Verify a funding ledger using the caller's active SQLite transaction."""
         from decimal import Decimal, InvalidOperation
 
@@ -2242,7 +2244,13 @@ class PaperOrderStateStore:
         version = head["ledger_version"]
         if isinstance(version, bool) or not isinstance(version, int) or version < 0:
             raise RuntimeError("资金费账本head版本无效，要求对账")
-        if head["status"] != "healthy":
+        if (
+            head["status"] != "healthy"
+            and not (
+                allow_reconciliation_required
+                and head["status"] == "reconciliation_required"
+            )
+        ):
             raise RuntimeError("资金费账本已暂停，要求对账")
         if event_count != version or entry_count != version:
             raise RuntimeError("资金费账本head版本与事件/条目数量不一致，要求对账")
@@ -2291,7 +2299,7 @@ class PaperOrderStateStore:
             "account_key": key,
             "ledger_version": version,
             "cumulative_cashflow": format(head_total, "f"),
-            "status": "healthy",
+            "status": head["status"],
         }
 
     def verify_funding_ledger_head(self, account_key: str) -> dict[str, Any]:
@@ -2330,15 +2338,10 @@ class PaperOrderStateStore:
                     "SELECT status FROM paper_funding_ledger_accounts WHERE account_key=?",
                     (key,),
                 ).fetchone()
-                if ledger_row is not None and ledger_row["status"] != "healthy":
-                    db.commit()
-                    return {
-                        "account_key": key,
-                        "status": "reconciliation_required",
-                        "reason": "funding_ledger_already_paused",
-                    }
                 try:
-                    head = self._verify_funding_ledger_head_in_transaction(db, key)
+                    head = self._verify_funding_ledger_head_in_transaction(
+                        db, key, allow_reconciliation_required=True
+                    )
                 except RuntimeError:
                     self._mark_funding_reconciliation_required_in_transaction(db, key)
                     db.commit()
@@ -2346,6 +2349,16 @@ class PaperOrderStateStore:
                         "account_key": key,
                         "status": "reconciliation_required",
                         "reason": "funding_ledger_integrity_failed",
+                    }
+
+                if head["status"] == "reconciliation_required":
+                    db.commit()
+                    return {
+                        "account_key": key,
+                        "status": "reconciliation_required",
+                        "reason": "funding_ledger_already_paused",
+                        "ledger_version": head["ledger_version"],
+                        "cumulative_cashflow": head["cumulative_cashflow"],
                     }
 
                 entries = db.execute(
@@ -2364,6 +2377,8 @@ class PaperOrderStateStore:
                         "account_key": key,
                         "status": "reconciliation_required",
                         "reason": reason,
+                        "ledger_version": head["ledger_version"],
+                        "cumulative_cashflow": head["cumulative_cashflow"],
                     }
 
                 def parse_amount(value, label):
@@ -2588,6 +2603,7 @@ class PaperOrderStateStore:
                     "account_key": key,
                     "status": "healthy",
                     "ledger_version": head["ledger_version"],
+                    "cumulative_cashflow": head["cumulative_cashflow"],
                     "verified_history_rows": len(history),
                     "verified_open_position": position is not None,
                 }
