@@ -272,6 +272,9 @@ export default function App() {
       return item?.anomaly_v2?.anomaly_score;
     };
     return [...altcoinSnapshot.results].sort((left, right) => {
+      const leftEligible = left?.anomaly_v2?.ranking_eligible === true;
+      const rightEligible = right?.anomaly_v2?.ranking_eligible === true;
+      if (leftEligible !== rightEligible) return leftEligible ? -1 : 1;
       const leftValue = valueFor(left);
       const rightValue = valueFor(right);
       const leftValid = typeof leftValue === "number" && Number.isFinite(leftValue);
@@ -286,7 +289,7 @@ export default function App() {
   }, [altcoinSnapshot, altcoinSort]);
 
   const selectedAltcoin = sortedAltcoinResults.find((item) => item.symbol === selectedAltcoinSymbol) || sortedAltcoinResults[0] || null;
-  const completeAltcoinCount = sortedAltcoinResults.filter((item) => item?.anomaly_v2?.status === "success").length;
+  const completeAltcoinCount = sortedAltcoinResults.filter((item) => item?.anomaly_v2?.ranking_eligible === true).length;
   const toggleAltcoinSort = (key) => {
     setAltcoinSort((current) => ({
       key,
@@ -571,19 +574,21 @@ export default function App() {
                         const selected = selectedAltcoin?.symbol === item.symbol;
                         const direction = item.anomaly_v2?.direction;
                         const quality = item.liquidity?.quality;
+                        const dataQuality = item.anomaly_v2?.data_quality_grade || "D";
+                        const rankEligible = item.anomaly_v2?.ranking_eligible === true;
                         return (
                           <button type="button" key={item.symbol}
                             className={`altcoin-ranking-item ${selected ? "selected" : ""}`}
                             onClick={() => setSelectedAltcoinSymbol(item.symbol)}
                             aria-pressed={selected}>
-                            <span className="altcoin-rank-number">{String(index + 1).padStart(2, "0")}</span>
+                            <span className="altcoin-rank-number">{rankEligible ? String(index + 1).padStart(2, "0") : "—"}</span>
                             <span className="altcoin-rank-main">
                               <strong>{item.symbol}</strong>
                               <small>{direction === "up" ? "近1小时向上" : direction === "down" ? "近1小时向下" : direction === "neutral" ? "近1小时中性" : "方向不可用"}</small>
                             </span>
                             <span className="altcoin-rank-score">
                               <strong>{scoreStatus === "success" ? formatNumber(score, 2) : scoreStatus === "stale_data" ? "过期" : "采集中"}</strong>
-                              <small>{quality === "good" ? "流动性良好" : quality === "fair" ? "流动性一般" : quality === "poor" ? "流动性很差" : "流动性待校准"}</small>
+                              <small>数据质量 {dataQuality} · {quality === "good" ? "流动性良好" : quality === "fair" ? "流动性一般" : quality === "poor" ? "流动性很差" : "流动性待校准"}</small>
                             </span>
                           </button>
                         );
@@ -602,7 +607,7 @@ export default function App() {
                           <div className="altcoin-score-card">
                             <span>异动强度</span>
                             <strong>{selectedAltcoin.anomaly_v2?.status === "success" ? formatNumber(selectedAltcoin.anomaly_v2.anomaly_score, 2) : "—"}</strong>
-                            <small>/ 100 · 仅衡量异常程度</small>
+                            <small>最终分 · 原始 {formatNumber(selectedAltcoin.anomaly_v2?.raw_score, 2)} − 质量扣分 {formatNumber(selectedAltcoin.anomaly_v2?.data_quality_deduction, 0)}</small>
                             {selectedAltcoin.anomaly_v2?.status === "success" && (
                               <div className="altcoin-score-track"><i style={{ width: `${Math.max(0, Math.min(100, selectedAltcoin.anomaly_v2.anomaly_score))}%` }} /></div>
                             )}
@@ -613,6 +618,11 @@ export default function App() {
                               {selectedAltcoin.anomaly_v2?.direction === "up" ? "↑ 向上" : selectedAltcoin.anomaly_v2?.direction === "down" ? "↓ 向下" : selectedAltcoin.anomaly_v2?.direction === "neutral" ? "→ 中性" : "不可用"}
                             </strong>
                             <small>按5分钟已收盘K线计算MA20，并比较与1小时前的均线值</small>
+                          </div>
+                          <div className="altcoin-signal-card">
+                            <span>数据质量 · {selectedAltcoin.anomaly_v2?.data_quality_grade || "D"}</span>
+                            <strong>{selectedAltcoin.anomaly_v2?.ranking_eligible === true ? "允许排名" : "取消排名"}</strong>
+                            <small>质量扣分 {formatNumber(selectedAltcoin.anomaly_v2?.data_quality_deduction, 0)} · 独立于原始100分</small>
                           </div>
                           <div className="altcoin-signal-card">
                             <span>流动性质量</span>
