@@ -57,6 +57,7 @@ class AltcoinAnomalyScoreV3Tests(unittest.TestCase):
         self.assertEqual(result["total_score"], 120.0)
         self.assertTrue(result["ranking_eligible"])
         self.assertEqual(result["primary_interval"], "15m")
+        self.assertEqual(result["market_impact_notional_usdt"], 1000.0)
 
     def test_missing_core_metric_is_not_zero_filled(self):
         metrics = complete_metrics()
