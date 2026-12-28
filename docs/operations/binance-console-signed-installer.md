@@ -99,3 +99,14 @@ The Environment must have required reviewers and exactly one release-signing sec
 The workflow uploads the signed artifact to GitHub Actions for seven days. **It intentionally does not SSH to the VPS, invoke a receiver, run an installer, or activate a release.** This separation is deliberate: the existing console bootstrap creates a `vps-deploy` account, while the existing altcoin research deployment uses a different `altcoin-deploy` identity. Neither identity is assumed to be installed or safe to reuse for this page until the current host state has been independently checked.
 
 A later deployment change must first establish a dedicated and verified receiver/installer path and confirm the live host state. Caddy routing remains separate; the Draft Caddy route updater is not activated by this workflow. Any root bootstrap, SSH authorization, sudoers change, directory creation, or Caddy update requires a separate exact-scope approval. PaperTrader, Paper API, scheduler, database, PaperHarbor root page, and trading mode are outside this artifact pipeline.
+
+
+## Research-console-only signed artifact pipeline
+
+The separate workflow `.github/workflows/research-console-release.yml` validates the browser page and installer tests on pull requests and main pushes. Its manual release mode is restricted to `main`, requires a successful `trader.yml` push run for the exact commit, and uses the protected `research-console-release` GitHub Environment.
+
+The dedicated `deploy/package_research_console_release.py` packager scans the complete `research-console/` tree for symlinks, special files, source maps, and secret-like files, then stages exactly three allowlisted files: `index.html`, `app.js`, and `styles.css`. It passes that staging directory to the existing bounded package/signature implementation. README files, browser tests, and all other repository files are excluded. Tests inspect the generated archive and assert the exact three-file payload, plus rejection of symlinks, source maps, and secret-like files.
+
+The protected Environment requires `CONSOLE_RELEASE_SIGNING_PRIVATE_KEY` (Ed25519 PEM). The workflow uploads the signed bundle as a seven-day GitHub Actions artifact. **It does not SSH to the VPS, call any receiver, run a root installer, or activate a release.**
+
+This is intentionally not a deployment workflow yet. The current console bootstrap creates `vps-deploy`, while the altcoin research deployment uses `altcoin-deploy`; the live VPS state and installed receiver/installer identities have not been verified as suitable for this page. Caddy routing remains a separate change and the Draft route updater is not activated. Any host bootstrap, account/key/sudoers changes, release activation, or Caddy update requires a separate exact-scope approval. PaperHarbor root page, research JSON endpoint, Paper API, PaperTrader, scheduler, database, and trading mode remain untouched.
