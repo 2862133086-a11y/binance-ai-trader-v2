@@ -6,6 +6,7 @@ or changes execution parameters.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 from collections import Counter
 from decimal import Decimal, InvalidOperation
@@ -21,20 +22,20 @@ class _EvidenceError(ValueError):
         self.reason = reason
 
 
-def _strict_object(payload: Any) -> dict[str, Any]:
+def _strict_object(payload: Any, *, prefix: str = "decision_context") -> dict[str, Any]:
     if isinstance(payload, dict):
         return payload
     if not isinstance(payload, str) or not payload:
-        raise _EvidenceError("decision_context_missing_or_invalid")
+        raise _EvidenceError(f"{prefix}_missing_or_invalid")
 
     def reject_constant(_value: str):
-        raise _EvidenceError("decision_context_non_finite")
+        raise _EvidenceError(f"{prefix}_non_finite")
 
     def reject_duplicates(pairs):
         result = {}
         for key, value in pairs:
             if key in result:
-                raise _EvidenceError("decision_context_duplicate_key")
+                raise _EvidenceError(f"{prefix}_duplicate_key")
             result[key] = value
         return result
 
@@ -47,9 +48,9 @@ def _strict_object(payload: Any) -> dict[str, Any]:
     except _EvidenceError:
         raise
     except (TypeError, ValueError, json.JSONDecodeError):
-        raise _EvidenceError("decision_context_invalid_json") from None
+        raise _EvidenceError(f"{prefix}_invalid_json") from None
     if not isinstance(value, dict):
-        raise _EvidenceError("decision_context_not_object")
+        raise _EvidenceError(f"{prefix}_not_object")
     return value
 
 
@@ -96,6 +97,28 @@ def _validate_one(row: dict[str, Any]) -> dict[str, Any]:
     )
     if account_key != intent_account_key:
         raise _EvidenceError("intent_account_mismatch")
+    intent_schema_version = _integer(
+        row.get("intent_schema_version"), "intent_schema_version", positive=True
+    )
+    if intent_schema_version != 1:
+        raise _EvidenceError("unsupported_intent_schema_version")
+    intent_type = row.get("intent_type")
+    if intent_type not in ("OPEN", "CLOSE"):
+        raise _EvidenceError("intent_type_invalid")
+    intent_payload_json = row.get("intent_payload_json")
+    intent_payload_hash = _required_text(
+        row.get("intent_payload_hash"), "intent_payload_hash", max_length=64
+    )
+    if (len(intent_payload_hash) != 64
+            or any(char not in "0123456789abcdef" for char in intent_payload_hash)):
+        raise _EvidenceError("intent_payload_hash_invalid")
+    if not isinstance(intent_payload_json, str) or not intent_payload_json:
+        raise _EvidenceError("intent_payload_missing_or_invalid")
+    if hashlib.sha256(intent_payload_json.encode("utf-8")).hexdigest() != intent_payload_hash:
+        raise _EvidenceError("intent_payload_hash_mismatch")
+    intent_payload = _strict_object(intent_payload_json, prefix="intent_payload")
+    if intent_payload.get("intent_type") != intent_type:
+        raise _EvidenceError("intent_type_mismatch")
     symbol = _required_text(row.get("symbol"), "symbol", max_length=40).upper()
     if not symbol.isascii() or not symbol.isalnum():
         raise _EvidenceError("symbol_invalid")
@@ -104,6 +127,23 @@ def _validate_one(row: dict[str, Any]) -> dict[str, Any]:
     side = row.get("side")
     if side not in ("BUY", "SELL"):
         raise _EvidenceError("side_invalid")
+    intent_side = intent_payload.get("side")
+    expected_order_side = (
+        ("BUY" if intent_side == "long" else "SELL")
+        if intent_type == "OPEN"
+        else ("SELL" if intent_side == "long" else "BUY")
+    )
+    if intent_side not in ("long", "short") or side != expected_order_side:
+        raise _EvidenceError("intent_order_side_mismatch")
+    intent_symbol = intent_payload.get("symbol")
+    if intent_symbol != symbol:
+        raise _EvidenceError("intent_symbol_mismatch")
+    order_quantity = _number(row.get("order_quantity"), "order_quantity", positive=True)
+    intent_quantity = _number(
+        intent_payload.get("quantity"), "intent_quantity", positive=True
+    )
+    if order_quantity != intent_quantity:
+        raise _EvidenceError("intent_order_quantity_mismatch")
 
     schema_version = _integer(
         row.get("evidence_schema_version"),
@@ -127,6 +167,15 @@ def _validate_one(row: dict[str, Any]) -> dict[str, Any]:
         raise _EvidenceError("fill_timestamp_invalid")
 
     context = _strict_object(row.get("decision_context_json"))
+    for field in (
+        "decision_timestamp", "decision_timestamp_unit", "arrival_mid_price",
+        "market_regime", "market_regime_version",
+        "orderbook_snapshot_timestamp", "orderbook_snapshot_timestamp_unit",
+        "orderbook_snapshot_age_ms", "spread_bps", "bid_depth_usdt",
+        "ask_depth_usdt", "decision_context_version",
+    ):
+        if context.get(field) != intent_payload.get(field):
+            raise _EvidenceError("decision_context_intent_mismatch")
     context_version = _integer(
         context.get("decision_context_version"), "decision_context_version", positive=True
     )
@@ -202,9 +251,10 @@ def _validate_one(row: dict[str, Any]) -> dict[str, Any]:
 def validate_paper_fill_evidence_rows(rows: list[dict[str, Any]]) -> dict[str, Any]:
     """Validate joined evidence rows without modifying or exporting source data.
 
-    Required row fields include event_id/order_id, account_key and matching
-    intent_account_key, symbol/side from paper_orders, fill fields, context,
-    and evidence_schema_version. The intent join must be account-scoped. The fee is
+    Required row fields include event/order/account identifiers, matching
+    intent_account_key, intent schema/type/payload/hash, order symbol/side/quantity,
+    fill fields, context, and evidence_schema_version. The intent join must be
+    account-scoped and its payload hash is re-verified. The fee is
     interpreted as quote-currency fee (USDT for current supported markets).
     """
     if not isinstance(rows, list) or not rows or len(rows) > MAX_EVIDENCE_ROWS:
