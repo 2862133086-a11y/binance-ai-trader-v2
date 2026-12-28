@@ -2536,8 +2536,15 @@ def test_funding_settlement_pauses_ledger_when_fill_shares_unix_second(tmp_path)
         order.order_id, event_id="same-second-submit",
         status="SUBMITTED", expected_version=order.version,
     )
+    later_cursor_timestamp_ms = funding_timestamp_ms + 8 * 60 * 60 * 1000
     with store._connect() as db:
         db.execute("BEGIN IMMEDIATE")
+        db.execute(
+            """INSERT INTO paper_funding_cursors
+               (account_key, symbol, last_funding_timestamp_ms, status, updated_at)
+               VALUES (?, 'BTCUSDT', ?, 'healthy', ?)""",
+            ("funding-same-second", later_cursor_timestamp_ms, fill_timestamp),
+        )
         db.execute(
             """UPDATE paper_orders SET status='FILLED', filled_quantity=1,
                average_fill_price=100, updated_at=?, version=version+1
@@ -2570,7 +2577,7 @@ def test_funding_settlement_pauses_ledger_when_fill_shares_unix_second(tmp_path)
         funding_rate="0.001",
         mark_price="100",
         signed_position_quantity="2",
-        expected_cursor_timestamp_ms=None,
+        expected_cursor_timestamp_ms=later_cursor_timestamp_ms,
     )
     assert result["status"] == "reconciliation_required"
     assert result["reason"] == (
@@ -2581,7 +2588,7 @@ def test_funding_settlement_pauses_ledger_when_fill_shares_unix_second(tmp_path)
     assert ledger["status"] == "reconciliation_required"
     cursor = store.get_funding_cursor("funding-same-second", "BTCUSDT")
     assert cursor["status"] == "reconciliation_required"
-    assert cursor["last_funding_timestamp_ms"] == funding_timestamp_ms
+    assert cursor["last_funding_timestamp_ms"] == later_cursor_timestamp_ms
     assert store.get_funding_event(
         "paper:funding-same-second:binance:futures:funding:BTCUSDT:1800000000000"
     ) is None
