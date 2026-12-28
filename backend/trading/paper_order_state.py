@@ -2642,6 +2642,16 @@ class PaperOrderStateStore:
                         if intent["position_identity"] != position_id:
                             continue
                         if (
+                            intent.get("side") != side
+                            or not is_finite_number(intent.get("quantity"))
+                            or not is_finite_number(row["order_quantity"])
+                            or not math.isclose(
+                                intent["quantity"], row["order_quantity"],
+                                rel_tol=1e-9, abs_tol=1e-12,
+                            )
+                        ):
+                            return "history_close_intent_order_mismatch"
+                        if (
                             row["fill_time_basis"] != "paper_engine_event_time_seconds"
                             or row["order_side"] != (
                                 "SELL" if side == "long" else "BUY"
