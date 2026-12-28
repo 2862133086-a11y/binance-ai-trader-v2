@@ -118,13 +118,14 @@ def build_public_snapshot(record):
         if v2_status not in {"success", "incomplete", "stale_data", "invalid_data"}:
             v2_status = "incomplete"
         allowed_components = {
-            "price_volatility",
             "volume_anomaly",
-            "moving_average_deviation",
+            "price_relative_strength",
             "open_interest_change",
-            "taker_pressure",
-            "crowding_funding",
-            "order_book_liquidity_change",
+            "taker_flow",
+            "order_book_depth_spread",
+            "volatility_breakout",
+            "ma_deviation",
+            "three_day_quote_volume_expansion",
         }
         raw_components = v2.get("score_components")
         score_components = {
@@ -156,32 +157,71 @@ def build_public_snapshot(record):
             "anomaly_score": _finite_number(item.get("anomaly_score")),
             "anomaly_v2": {
                 "status": v2_status,
-                "model_version": 2 if v2.get("model_version") == 2 else None,
+                "model_version": "2.2" if v2.get("model_version") == "2.2" else None,
                 "anomaly_score": (
                     _finite_number(v2.get("anomaly_score"))
-                    if v2_status == "success" else None
+                    if v2_status == "success" and v2.get("ranking_eligible") is True else None
                 ),
+                "raw_score": _finite_number(v2.get("raw_score")),
+                "final_score": _finite_number(v2.get("final_score")),
+                "overall_grade": (
+                    v2.get("overall_grade")
+                    if v2.get("overall_grade") in {"S", "A", "B", "C", "D"} else None
+                ),
+                "data_quality_deduction": _finite_number(v2.get("data_quality_deduction")),
+                "data_quality_grade": (
+                    v2.get("data_quality_grade")
+                    if v2.get("data_quality_grade") in {"A", "B", "C", "D"} else "D"
+                ),
+                "ranking_eligible": v2.get("ranking_eligible") is True,
+                "data_quality_issues": [
+                    issue for issue in v2.get("data_quality_issues", [])
+                    if issue in {
+                        "critical_source_anomaly", "critical_metric_missing",
+                        "noncritical_metric_incomplete", "non_core_delay",
+                        "multiple_non_core_delays", "market_anomaly",
+                        "trade_kline_mismatch", "source_unverified",
+                        "suspected_manipulation",
+                    }
+                ] if isinstance(v2.get("data_quality_issues"), list) else [],
                 "direction": (
                     v2.get("direction")
                     if v2.get("direction") in {"up", "down", "neutral"}
                     else "unknown"
                 ),
                 "score_components": score_components,
+                "factor_metrics": {
+                    key: _finite_number(v2.get("factor_metrics", {}).get(key))
+                    for key in {
+                        "volume_ratio", "volume_change_ratio", "price_change_percent",
+                        "relative_strength_percent", "open_interest_change_percent",
+                        "taker_buy_ratio", "order_book_depth_change_percent",
+                        "spread_change_percent", "realized_volatility_ratio",
+                        "range_breakout_percent", "ma20_deviation_percent",
+                        "ma50_deviation_percent", "three_day_quote_volume_ratio",
+                    }
+                } if isinstance(v2.get("factor_metrics"), dict) else {},
+                "direction_method": (
+                    v2.get("direction_method")
+                    if v2.get("direction_method") == "ma20_slope_over_1h_using_closed_5m_bars"
+                    else None
+                ),
                 "missing_metrics": [
                     key for key in v2.get("missing_metrics", [])
                     if isinstance(key, str) and key in {
                         "price_change_percent", "realized_volatility_ratio",
-                        "volume_ratio", "moving_average_deviation_percent",
+                        "volume_ratio", "volume_change_ratio", "relative_strength_percent",
                         "open_interest_change_percent", "taker_buy_ratio",
-                        "funding_rate", "long_short_ratio",
                         "order_book_depth_change_percent", "spread_change_percent",
+                        "ma20_deviation_percent", "ma50_deviation_percent",
+                        "range_breakout_percent", "three_day_quote_volume_ratio",
                         "taker_buy_base_volume", "price_volume_timestamp",
                         "nonzero_volatility_or_volume_baseline",
                     }
                 ] if isinstance(v2.get("missing_metrics"), list) else [],
                 "missing_timestamps": [
                     key for key in v2.get("missing_timestamps", [])
-                    if key in {"price_volume", "open_interest", "funding", "crowding", "order_book"}
+                    if key in {"price_volume", "open_interest", "order_book", "quote_volume_3d"}
                 ] if isinstance(v2.get("missing_timestamps"), list) else [],
             },
             "liquidity": {

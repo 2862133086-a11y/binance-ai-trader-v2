@@ -144,8 +144,8 @@ class BinanceKlineProvider:
 
         # bool是int的子类，必须在数值转换前拒绝，避免True被当作1.0价格。
         if any(
-            isinstance(raw[index], bool)
-            for index in (0, 1, 2, 3, 4, 5, 6)
+            index < len(raw) and isinstance(raw[index], bool)
+            for index in (0, 1, 2, 3, 4, 5, 6, 7)
         ) or (len(raw) > 9 and isinstance(raw[9], bool)):
             return None
 
@@ -157,6 +157,7 @@ class BinanceKlineProvider:
                 "low": float(raw[3]),
                 "close": float(raw[4]),
                 "volume": float(raw[5]),
+                "quote_volume": float(raw[7]) if len(raw) > 7 and raw[7] is not None else None,
                 "close_time": int(raw[6]),
                 "taker_buy_base_volume": (
                     float(raw[9]) if len(raw) > 9 and raw[9] is not None else None
@@ -167,6 +168,12 @@ class BinanceKlineProvider:
             return None
 
         if not validate_kline(kline):
+            return None
+
+        quote_volume = kline["quote_volume"]
+        if quote_volume is not None and (
+            not math.isfinite(quote_volume) or quote_volume < 0
+        ):
             return None
 
         taker_buy_volume = kline["taker_buy_base_volume"]

@@ -120,11 +120,11 @@ def make_scanner(monkeypatch=None, results=None):
 
 
 
-def test_scan_symbol_fetches_extra_5m_candle_for_100_closed_bar_v2_window():
+def test_scan_symbol_fetches_three_day_5m_window_for_quote_volume_and_v2():
     now = int(time.time() * 1000)
     last_closed_time = (now // 300000) * 300000 - 1
     rows = []
-    for index in range(101):
+    for index in range(876):
         close = 100 + index * 0.01
         volume = 100 + index
         close_time = last_closed_time - (100 - index) * 300000
@@ -134,6 +134,7 @@ def test_scan_symbol_fetches_extra_5m_candle_for_100_closed_bar_v2_window():
             "low": close - 0.02,
             "close": close,
             "volume": volume,
+            "quote_volume": volume * close,
             "taker_buy_base_volume": volume * 0.6,
             "open_time": close_time - 299999,
             "close_time": close_time,
@@ -152,9 +153,10 @@ def test_scan_symbol_fetches_extra_5m_candle_for_100_closed_bar_v2_window():
     result = scanner.scan_symbol("DOGEUSDT", interval="5m", limit=100)
 
     assert result["status"] == "success"
-    assert calls["limit"] == 101
+    assert calls["limit"] == 877
     assert result["research_price_metrics"]["status"] == "success"
     assert len(rows[-100:]) == 100
+    assert result["three_day_quote_volume"]["status"] == "success"
     assert result["short_executable"] is False
 
 def test_scan_symbol_returns_research_alert_without_trade_permission(monkeypatch):
@@ -164,7 +166,9 @@ def test_scan_symbol_returns_research_alert_without_trade_permission(monkeypatch
 
     assert result["status"] == "success"
     assert result["symbol"] == "DOGEUSDT"
-    assert result["alert"] is True
+    assert result["alert"] is False
+    assert result["anomaly_score"] is None
+    assert result["legacy_anomaly_score"] > 0
     assert result["stage"] == "pump_detected"
     assert result["short_executable"] is False
     assert "executed" not in result
@@ -180,10 +184,9 @@ def test_scan_symbols_deduplicates_and_sorts_alerts(monkeypatch):
 
     assert result["status"] == "success"
     assert result["scanned"] == 2
-    assert len(result["alerts"]) == 2
-    assert result["alerts"][0]["anomaly_score"] >= (
-        result["alerts"][1]["anomaly_score"]
-    )
+    assert result["alerts"] == []
+    assert all(item["alert"] is False for item in result["results"])
+    assert all(item["anomaly_score"] is None for item in result["results"])
     assert all(
         item["short_executable"] is False
         for item in result["results"]
@@ -226,7 +229,7 @@ def test_scan_symbols_reports_partial_failures(monkeypatch):
     assert result["status"] == "partial"
     assert result["scanned"] == 2
     assert result["error_count"] == 1
-    assert len(result["alerts"]) == 1
+    assert result["alerts"] == []
 
 
 def test_scan_symbols_rejects_more_than_maximum(monkeypatch):
@@ -269,7 +272,7 @@ def test_scanner_rejects_invalid_alert_threshold(threshold):
 
 
 
-def test_scanner_alerts_on_early_watch_before_full_pump():
+def test_legacy_early_watch_stage_does_not_create_v22_alert():
     provider = BinanceKlineProvider()
     monkeypatch_results = {
         "EARLYUSDT": {
@@ -289,7 +292,9 @@ def test_scanner_alerts_on_early_watch_before_full_pump():
 
     assert result["status"] == "success"
     assert result["stage"] == "early_watch"
-    assert result["alert"] is True
+    assert result["alert"] is False
+    assert result["anomaly_score"] is None
+    assert result["legacy_anomaly_score"] is not None
     assert result["pump_detected"] is False
     assert result["short_executable"] is False
 
@@ -378,7 +383,7 @@ def test_scan_market_filters_and_prioritizes_liquid_altcoins():
     )
 
 
-def test_scan_market_attaches_funding_and_open_interest_context():
+def test_scan_market_skips_unused_oi_and_funding_without_research_store():
     scanner = make_scanner(monkeypatch=None)
     scanner._rolling_volume_change_ratio = lambda symbol: 3.0
     result = scanner.scan_market(
@@ -389,8 +394,8 @@ def test_scan_market_attaches_funding_and_open_interest_context():
     assert result["status"] == "success"
     assert result["leverage_context_error_count"] == 0
     context = result["results"][0]["leverage_context"]
-    assert context["status"] == "success"
-    assert context["leverage_signal"] == "neutral"
+    assert context["status"] == "not_requested"
+    assert result["results"][0]["alert"] is False
 
 
 def test_scan_market_reports_partial_when_leverage_context_is_unavailable():
@@ -417,12 +422,29 @@ def test_scan_market_reports_partial_when_leverage_context_is_unavailable():
         },
     )
 
+    class FakeOrderBookStore:
+        def record(self, payload):
+            return {
+                "status": "baseline_pending",
+                "symbol": payload["symbol"],
+                "metrics": None,
+            }
+
+    scanner.order_book_history_store = FakeOrderBookStore()
+    scanner.order_book_source = lambda symbol, limit: {
+        "status": "success",
+        "symbol": symbol,
+        "timestamp": int(time.time() * 1000),
+        "bids": [["0.199", "100"]],
+        "asks": [["0.201", "100"]],
+    }
     scanner._rolling_volume_change_ratio = lambda symbol: 3.0
     result = scanner.scan_market(min_quote_volume=0, max_symbols=1)
 
     assert result["status"] == "partial"
     assert result["leverage_context_error_count"] == 1
-    assert result["results"][0]["alert"] is True
+    assert result["results"][0]["alert"] is False
+    assert result["results"][0]["anomaly_v2"]["status"] == "incomplete"
     assert result["results"][0]["leverage_context"]["status"] == "error"
 
 
@@ -830,18 +852,19 @@ def test_scan_market_builds_v2_score_when_all_fresh_sources_are_available():
 
     def candles(symbol, **kwargs):
         rows = []
-        for index in range(100):
-            close = 100 + index * 0.02 + (index % 5) * 0.01
-            volume = 200 if index >= 88 else 100
+        for index in range(877):
+            close = 100 + index * 0.002 + (index % 5) * 0.001
+            volume = 200 if index >= 865 else 100
             rows.append({
                 "open": close - 0.01,
                 "high": close + 0.02,
                 "low": close - 0.02,
                 "close": close,
                 "volume": volume,
+                "quote_volume": close * volume,
                 "taker_buy_base_volume": volume * 0.6,
-                "open_time": now - (99 - index) * 300000 - 299999,
-                "close_time": now - (99 - index) * 300000,
+                "open_time": now - (876 - index) * 300000 - 299999,
+                "close_time": now - (876 - index) * 300000,
             })
         return {"status": "success", "symbol": symbol, "data": rows}
 

@@ -228,19 +228,34 @@ def test_public_snapshot_exposes_only_allowlisted_v2_score_and_liquidity():
     record["result"]["results"][0].update({
         "anomaly_v2": {
             "status": "success",
-            "model_version": 2,
+            "model_version": "2.2",
             "anomaly_score": 87.5,
+            "raw_score": 90.5,
+            "final_score": 87.5,
+            "overall_grade": "A",
+            "data_quality_deduction": 3,
+            "data_quality_grade": "B",
+            "ranking_eligible": True,
+            "data_quality_issues": ["noncritical_metric_incomplete"],
             "direction": "down",
             "score_components": {
-                "price_volatility": 18,
-                "volume_anomaly": 17,
-                "moving_average_deviation": 12,
-                "open_interest_change": 19,
-                "taker_pressure": 9,
-                "crowding_funding": 4,
-                "order_book_liquidity_change": 8.5,
+                "volume_anomaly": 12,
+                "price_relative_strength": 8,
+                "open_interest_change": 10,
+                "taker_flow": 11,
+                "order_book_depth_spread": 7,
+                "volatility_breakout": 9,
+                "ma_deviation": 10,
+                "three_day_quote_volume_expansion": 19,
                 "private_field": "must-not-leak",
             },
+            "factor_metrics": {
+                "ma20_deviation_percent": 0.4,
+                "ma50_deviation_percent": 0.8,
+                "three_day_quote_volume_ratio": 2.2,
+                "private_field": "must-not-leak",
+            },
+            "direction_method": "ma20_slope_over_1h_using_closed_5m_bars",
             "source_timestamps_ms": {"private_field": 1},
         },
         "order_book_context": {
@@ -260,7 +275,14 @@ def test_public_snapshot_exposes_only_allowlisted_v2_score_and_liquidity():
     item = snapshot["results"][0]
 
     assert item["anomaly_v2"]["anomaly_score"] == 87.5
+    assert item["anomaly_v2"]["raw_score"] == 90.5
+    assert item["anomaly_v2"]["data_quality_deduction"] == 3
+    assert item["anomaly_v2"]["data_quality_grade"] == "B"
+    assert item["anomaly_v2"]["ranking_eligible"] is True
     assert item["anomaly_v2"]["direction"] == "down"
+    assert item["anomaly_v2"]["model_version"] == "2.2"
+    assert item["anomaly_v2"]["factor_metrics"]["ma20_deviation_percent"] == 0.4
+    assert "private_field" not in json.dumps(item["anomaly_v2"], ensure_ascii=False)
     assert item["liquidity"]["quality"] == "poor"
     assert item["liquidity"]["spread_bps"] == 32.5
     encoded = json.dumps(snapshot, ensure_ascii=False)

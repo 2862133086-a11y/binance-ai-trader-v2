@@ -7,6 +7,7 @@
 import argparse
 import json
 import math
+import statistics
 import sys
 
 from backend.market_data.binance_futures import (
@@ -14,7 +15,6 @@ from backend.market_data.binance_futures import (
     get_futures_leverage_context,
     get_futures_contract_metadata,
     get_futures_order_book,
-    get_futures_global_long_short_ratio,
 )
 from backend.market_data.kline_provider import BinanceKlineProvider
 from backend.strategy.altcoin_anomaly import analyze_altcoin_anomaly
@@ -22,6 +22,7 @@ from backend.strategy.altcoin_liquidity_impact import evaluate_order_book_impact
 from backend.strategy.altcoin_anomaly_score_v2 import (
     derive_price_volume_metrics,
     score_altcoin_anomaly_v2,
+    derive_three_day_quote_volume_ratio,
 )
 
 
@@ -134,7 +135,7 @@ class AltcoinAnomalyScanner:
             # extra 5m candle for v2's 100-closed-bar feature window.
             fetch_limit = limit
             if interval == "5m" and isinstance(limit, int) and not isinstance(limit, bool) and limit >= 100:
-                fetch_limit = min(limit + 1, 1500)
+                fetch_limit = min(max(limit + 2, 877), 1500)
             result = self.kline_provider.fetch_and_cache(
                 symbol=symbol,
                 interval=interval,
@@ -195,14 +196,15 @@ class AltcoinAnomalyScanner:
         analysis["research_price_metrics"] = derive_price_volume_metrics(
             result["data"]
         )
-        analysis["alert"] = (
-            analysis.get("status") == "success"
-            and (
-                analysis.get("anomaly_score", 0)
-                >= self.alert_score_threshold
-                or analysis.get("stage") == "early_watch"
-            )
+        analysis["three_day_quote_volume"] = derive_three_day_quote_volume_ratio(
+            result["data"]
         )
+        # Preserve legacy stage metadata for continuity, but retire its score
+        # from ranking and alerts. Only the complete V2.2 market pipeline may
+        # populate anomaly_score or emit an alert.
+        analysis["legacy_anomaly_score"] = analysis.get("anomaly_score")
+        analysis["anomaly_score"] = None
+        analysis["alert"] = False
         analysis["short_executable"] = False
         return analysis
 
@@ -586,23 +588,11 @@ class AltcoinAnomalyScanner:
                 not isinstance(leverage_context, dict)
                 or leverage_context.get("status") != "success"
                 or leverage_context.get("symbol") != item["symbol"]
-                or not all(
-                    isinstance(value, (int, float))
-                    and not isinstance(value, bool)
-                    and math.isfinite(value)
-                    for value in (
-                        leverage_context.get(
-                            "open_interest_change_percent"
-                        ),
-                        leverage_context.get("funding_rate"),
-                    )
+                or not isinstance(
+                    leverage_context.get("open_interest_change_percent"), (int, float)
                 )
-                or leverage_context.get("leverage_signal") not in {
-                    "long_leverage_crowded",
-                    "short_leverage_crowded",
-                    "open_interest_falling",
-                    "neutral",
-                }
+                or isinstance(leverage_context.get("open_interest_change_percent"), bool)
+                or not math.isfinite(leverage_context.get("open_interest_change_percent"))
             ):
                 leverage_context_errors += 1
                 item["leverage_context"] = {
@@ -619,62 +609,19 @@ class AltcoinAnomalyScanner:
             else:
                 item["leverage_context"] = leverage_context
 
-            if self.order_book_history_store is not None:
-                if self.global_long_short_ratio_source is None:
-                    item["crowding_context"] = {
-                        "status": "not_configured",
-                        "long_short_ratio": None,
-                    }
-                else:
-                    try:
-                        crowding = self.global_long_short_ratio_source(
-                            item["symbol"],
-                            period=leverage_period,
-                            limit=12,
-                        )
-                        latest = (
-                            crowding.get("latest")
-                            if isinstance(crowding, dict) else None
-                        )
-                        ratio = (
-                            latest.get("long_short_ratio")
-                            if isinstance(latest, dict) else None
-                        )
-                        timestamp = (
-                            latest.get("timestamp")
-                            if isinstance(latest, dict) else None
-                        )
-                        if (
-                            not isinstance(crowding, dict)
-                            or crowding.get("status") != "success"
-                            or crowding.get("symbol") != item["symbol"]
-                            or not isinstance(ratio, (int, float))
-                            or isinstance(ratio, bool)
-                            or not math.isfinite(ratio)
-                            or ratio <= 0
-                            or isinstance(timestamp, bool)
-                            or not isinstance(timestamp, int)
-                            or timestamp <= 0
-                        ):
-                            raise ValueError(
-                                crowding.get("message", "全市场多空比数据无效")
-                                if isinstance(crowding, dict)
-                                else "全市场多空比返回格式无效"
-                            )
-                        item["crowding_context"] = {
-                            "status": "success",
-                            "long_short_ratio": float(ratio),
-                            "long_account": latest.get("long_account"),
-                            "short_account": latest.get("short_account"),
-                            "timestamp": timestamp,
-                        }
-                    except Exception as error:
-                        crowding_context_errors += 1
-                        item["crowding_context"] = {
-                            "status": "error",
-                            "long_short_ratio": None,
-                            "message": str(error)[:240],
-                        }
+
+        price_changes = [
+            item.get("research_price_metrics", {}).get("metrics", {}).get("price_change_percent")
+            for item in result["results"]
+            if item.get("status") == "success"
+            and isinstance(item.get("research_price_metrics"), dict)
+            and item["research_price_metrics"].get("status") == "success"
+            and isinstance(item["research_price_metrics"].get("metrics"), dict)
+            and isinstance(item["research_price_metrics"]["metrics"].get("price_change_percent"), (int, float))
+            and not isinstance(item["research_price_metrics"]["metrics"].get("price_change_percent"), bool)
+            and math.isfinite(item["research_price_metrics"]["metrics"]["price_change_percent"])
+        ]
+        market_median_change = statistics.median(price_changes) if price_changes else None
 
         for item in result["results"]:
             if item.get("status") != "success":
@@ -682,29 +629,31 @@ class AltcoinAnomalyScanner:
             price_context = item.get("research_price_metrics")
             metrics = (
                 dict(price_context.get("metrics", {}))
-                if isinstance(price_context, dict)
-                and price_context.get("status") == "success"
+                if isinstance(price_context, dict) and price_context.get("status") == "success"
                 else {}
             )
             timestamps = {}
             if isinstance(price_context, dict) and price_context.get("timestamp_ms"):
                 timestamps["price_volume"] = price_context["timestamp_ms"]
 
+            market_context = item.get("market_context")
+            if isinstance(market_context, dict):
+                metrics["volume_change_ratio"] = market_context.get("volume_change_ratio")
+
+            if market_median_change is not None and metrics.get("price_change_percent") is not None:
+                metrics["relative_strength_percent"] = (
+                    metrics["price_change_percent"] - market_median_change
+                )
+
+            quote_volume_context = item.get("three_day_quote_volume")
+            if isinstance(quote_volume_context, dict) and quote_volume_context.get("status") == "success":
+                metrics["three_day_quote_volume_ratio"] = quote_volume_context.get("ratio")
+                timestamps["quote_volume_3d"] = quote_volume_context.get("window_close_time_ms")
+
             leverage = item.get("leverage_context")
             if isinstance(leverage, dict) and leverage.get("status") == "success":
-                metrics["open_interest_change_percent"] = leverage.get(
-                    "open_interest_change_percent"
-                )
-                metrics["funding_rate"] = leverage.get("funding_rate")
-                timestamps["open_interest"] = leverage.get(
-                    "open_interest_timestamp"
-                )
-                timestamps["funding"] = leverage.get("funding_timestamp")
-
-            crowding = item.get("crowding_context")
-            if isinstance(crowding, dict) and crowding.get("status") == "success":
-                metrics["long_short_ratio"] = crowding.get("long_short_ratio")
-                timestamps["crowding"] = crowding.get("timestamp")
+                metrics["open_interest_change_percent"] = leverage.get("open_interest_change_percent")
+                timestamps["open_interest"] = leverage.get("open_interest_timestamp")
 
             order_book_context = item.get("order_book_context")
             if (
@@ -723,10 +672,36 @@ class AltcoinAnomalyScanner:
                 if isinstance(snapshot, dict):
                     timestamps["order_book"] = snapshot.get("timestamp")
 
-            item["anomaly_v2"] = score_altcoin_anomaly_v2(
-                metrics,
-                timestamps_ms=timestamps,
+            item["anomaly_v2"] = score_altcoin_anomaly_v2(metrics, timestamps_ms=timestamps)
+            if (
+                isinstance(price_context, dict)
+                and price_context.get("status") == "success"
+                and price_context.get("direction") in {"up", "down", "neutral"}
+            ):
+                item["anomaly_v2"]["direction"] = price_context["direction"]
+                item["anomaly_v2"]["direction_method"] = price_context.get("direction_method")
+            else:
+                item["anomaly_v2"]["direction"] = "unknown"
+                item["anomaly_v2"]["direction_method"] = "ma20_slope_over_1h_using_closed_5m_bars"
+
+            # V2.2 is the sole ranking and alert score; legacy stage labels remain
+            # descriptive metadata only and cannot create an alert.
+            v2_score = item["anomaly_v2"].get("anomaly_score")
+            item["anomaly_score"] = v2_score
+            item["alert"] = (
+                item["anomaly_v2"].get("status") == "success"
+                and isinstance(v2_score, (int, float))
+                and not isinstance(v2_score, bool)
+                and v2_score >= self.alert_score_threshold
             )
+
+        result["alerts"] = [
+            item for item in result["results"] if item.get("alert") is True
+        ]
+        result["alerts"].sort(
+            key=lambda item: item.get("anomaly_v2", {}).get("anomaly_score", 0),
+            reverse=True,
+        )
 
         if (
             (leverage_context_errors or order_book_context_errors or crowding_context_errors)
@@ -755,7 +730,7 @@ class AltcoinAnomalyScanner:
         rolling_volume_change_ratios=None,
         **analyzer_options,
     ):
-        """顺序扫描最多50个观察名单交易对，按评分排序输出预警。"""
+        """顺序扫描最多50个观察名单交易对；完整V2.2评分由市场扫描流程统一生成。"""
         if not isinstance(symbols, (list, tuple)) or not symbols:
             return {
                 "status": "error",

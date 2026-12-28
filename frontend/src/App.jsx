@@ -121,9 +121,9 @@ function StatusPill({ value }) {
   return <span className={`pill ${kind}`} title={raw}>{translateStatus(raw)}</span>;
 }
 
-function Panel({ title, action, children, className = "" }) {
+function Panel({ title, action, children, className = "", id }) {
   return (
-    <section className={`panel ${className}`}>
+    <section id={id} className={`panel ${className}`}>
       <div className="panel-heading">
         <h2>{title}</h2>
         {action}
@@ -272,6 +272,9 @@ export default function App() {
       return item?.anomaly_v2?.anomaly_score;
     };
     return [...altcoinSnapshot.results].sort((left, right) => {
+      const leftEligible = left?.anomaly_v2?.ranking_eligible === true;
+      const rightEligible = right?.anomaly_v2?.ranking_eligible === true;
+      if (leftEligible !== rightEligible) return leftEligible ? -1 : 1;
       const leftValue = valueFor(left);
       const rightValue = valueFor(right);
       const leftValid = typeof leftValue === "number" && Number.isFinite(leftValue);
@@ -286,7 +289,7 @@ export default function App() {
   }, [altcoinSnapshot, altcoinSort]);
 
   const selectedAltcoin = sortedAltcoinResults.find((item) => item.symbol === selectedAltcoinSymbol) || sortedAltcoinResults[0] || null;
-  const completeAltcoinCount = sortedAltcoinResults.filter((item) => item?.anomaly_v2?.status === "success").length;
+  const completeAltcoinCount = sortedAltcoinResults.filter((item) => item?.anomaly_v2?.ranking_eligible === true).length;
   const toggleAltcoinSort = (key) => {
     setAltcoinSort((current) => ({
       key,
@@ -444,6 +447,19 @@ export default function App() {
         <div className="mode-tag"><span /> 模拟模式</div>
       </header>
 
+      <nav className="function-nav" aria-label="功能导航">
+        <a href="#overview"><span aria-hidden="true">▦</span>总览</a>
+        <a href="#market"><span aria-hidden="true">◫</span>行情</a>
+        <a href="#altcoin-research"><span aria-hidden="true">⌁</span>山寨币研究</a>
+        <a href="#ai-research"><span aria-hidden="true">✳</span>AI决策</a>
+        <a href="#paper-account"><span aria-hidden="true">▣</span>模拟交易</a>
+        <a href="#risk-control"><span aria-hidden="true">⬡</span>风险控制</a>
+        <a href="#strategy-scan"><span aria-hidden="true">☷</span>策略管理</a>
+        <a href="#funding-research"><span aria-hidden="true">▤</span>资金管理</a>
+        <a href="#trade-review"><span aria-hidden="true">▧</span>交易复盘</a>
+        <a href="#system-monitor"><span aria-hidden="true">⌁</span>系统监控</a>
+      </nav>
+
       <>
           <div className="toolbar">
             <div className="connection"><span className="live-dot" /> 控制 API 自动连接 · 每15秒刷新</div>
@@ -452,7 +468,7 @@ export default function App() {
             <p className="hint">控制 API 已连接；请确认模拟运行时状态。</p>
           )}
 
-          <div className="metric-grid">
+          <div className="metric-grid" id="overview">
             <div className="metric-card">
               <span>模拟账户余额</span>
               <strong>{account ? formatNumber(account.balance) : "—"} <small>USDT</small></strong>
@@ -475,7 +491,7 @@ export default function App() {
             </div>
           </div>
 
-          <Panel title="美股市场观察（只读行情）" className="review-panel">
+          <Panel id="market" title="市场行情观察（只读）" className="review-panel">
             {equityQuotes.length ? (
               <>
                 <div className="table-wrap">
@@ -520,12 +536,12 @@ export default function App() {
           </Panel>
 
 
-          <Panel title="山寨币异动研究 V2" className="review-panel altcoin-v2-panel">
+          <Panel id="altcoin-research" title="山寨币异动研究 V2" className="review-panel altcoin-v2-panel">
             <div className="altcoin-hero">
               <div>
                 <div className="altcoin-kicker">BINANCE PERPETUALS · COIN ONLY · RESEARCH</div>
                 <h3>市场异动雷达</h3>
-                <p>100分制七项模型 · 异动强度、方向与流动性独立评估</p>
+                <p>100分制八项 V2.2 模型 · 异动强度、均线方向与数据质量独立评估</p>
               </div>
               <div className="altcoin-live-state"><span className="live-dot" />公开行情只读</div>
             </div>
@@ -534,8 +550,8 @@ export default function App() {
                 <div className="altcoin-overview">
                   <div className="altcoin-overview-card"><span>本轮扫描</span><strong>{altcoinSnapshot.scanned ?? 0}</strong><small>个合约</small></div>
                   <div className="altcoin-overview-card"><span>候选池</span><strong>{altcoinSnapshot.candidate_count ?? 0}</strong><small>个 COIN 合约</small></div>
-                  <div className="altcoin-overview-card"><span>评分完整</span><strong>{completeAltcoinCount}<i> / {sortedAltcoinResults.length}</i></strong><small>七项数据齐全</small></div>
-                  <div className="altcoin-overview-card"><span>研究预警</span><strong>{altcoinSnapshot.alert_count ?? 0}</strong><small>旧版预警规则</small></div>
+                  <div className="altcoin-overview-card"><span>可排名候选</span><strong>{completeAltcoinCount}<i> / {sortedAltcoinResults.length}</i></strong><small>数据质量通过排名门槛</small></div>
+                  <div className="altcoin-overview-card"><span>研究预警</span><strong>{altcoinSnapshot.alert_count ?? 0}</strong><small>研究预警</small></div>
                 </div>
                 <div className="altcoin-snapshot-meta">
                   <span>最近扫描：{altcoinSnapshot.scanned_at || "—"}</span>
@@ -558,19 +574,21 @@ export default function App() {
                         const selected = selectedAltcoin?.symbol === item.symbol;
                         const direction = item.anomaly_v2?.direction;
                         const quality = item.liquidity?.quality;
+                        const dataQuality = item.anomaly_v2?.data_quality_grade || "D";
+                        const rankEligible = item.anomaly_v2?.ranking_eligible === true;
                         return (
                           <button type="button" key={item.symbol}
                             className={`altcoin-ranking-item ${selected ? "selected" : ""}`}
                             onClick={() => setSelectedAltcoinSymbol(item.symbol)}
                             aria-pressed={selected}>
-                            <span className="altcoin-rank-number">{String(index + 1).padStart(2, "0")}</span>
+                            <span className="altcoin-rank-number">{rankEligible ? String(index + 1).padStart(2, "0") : "—"}</span>
                             <span className="altcoin-rank-main">
                               <strong>{item.symbol}</strong>
                               <small>{direction === "up" ? "近1小时向上" : direction === "down" ? "近1小时向下" : direction === "neutral" ? "近1小时中性" : "方向不可用"}</small>
                             </span>
                             <span className="altcoin-rank-score">
                               <strong>{scoreStatus === "success" ? formatNumber(score, 2) : scoreStatus === "stale_data" ? "过期" : "采集中"}</strong>
-                              <small>{quality === "good" ? "流动性良好" : quality === "fair" ? "流动性一般" : quality === "poor" ? "流动性很差" : "流动性待校准"}</small>
+                              <small>数据质量 {dataQuality} · {quality === "good" ? "流动性良好" : quality === "fair" ? "流动性一般" : quality === "poor" ? "流动性很差" : "流动性待校准"}</small>
                             </span>
                           </button>
                         );
@@ -589,7 +607,7 @@ export default function App() {
                           <div className="altcoin-score-card">
                             <span>异动强度</span>
                             <strong>{selectedAltcoin.anomaly_v2?.status === "success" ? formatNumber(selectedAltcoin.anomaly_v2.anomaly_score, 2) : "—"}</strong>
-                            <small>/ 100 · 仅衡量异常程度</small>
+                            <small>最终分 · 原始 {formatNumber(selectedAltcoin.anomaly_v2?.raw_score, 2)} − 质量扣分 {formatNumber(selectedAltcoin.anomaly_v2?.data_quality_deduction, 0)} · 等级 {selectedAltcoin.anomaly_v2?.overall_grade || "—"}</small>
                             {selectedAltcoin.anomaly_v2?.status === "success" && (
                               <div className="altcoin-score-track"><i style={{ width: `${Math.max(0, Math.min(100, selectedAltcoin.anomaly_v2.anomaly_score))}%` }} /></div>
                             )}
@@ -599,7 +617,12 @@ export default function App() {
                             <strong className={selectedAltcoin.anomaly_v2?.direction === "up" ? "signal-up" : selectedAltcoin.anomaly_v2?.direction === "down" ? "signal-down" : ""}>
                               {selectedAltcoin.anomaly_v2?.direction === "up" ? "↑ 向上" : selectedAltcoin.anomaly_v2?.direction === "down" ? "↓ 向下" : selectedAltcoin.anomaly_v2?.direction === "neutral" ? "→ 中性" : "不可用"}
                             </strong>
-                            <small>根据最近12根已收盘5分钟K线</small>
+                            <small>按5分钟已收盘K线计算MA20，并比较与1小时前的均线值</small>
+                          </div>
+                          <div className="altcoin-signal-card">
+                            <span>数据质量 · {selectedAltcoin.anomaly_v2?.data_quality_grade || "D"}</span>
+                            <strong>{selectedAltcoin.anomaly_v2?.ranking_eligible === true ? "允许排名" : "取消排名"}</strong>
+                            <small>质量扣分 {formatNumber(selectedAltcoin.anomaly_v2?.data_quality_deduction, 0)} · 独立于原始100分</small>
                           </div>
                           <div className="altcoin-signal-card">
                             <span>流动性质量</span>
@@ -607,16 +630,17 @@ export default function App() {
                             <small>独立于异动强度评分</small>
                           </div>
                         </div>
-                        <div className="altcoin-subsection-heading"><h5>七项评分拆解</h5><span>各项贡献分 / 权重上限</span></div>
+                        <div className="altcoin-subsection-heading"><h5>V2.2 八项评分拆解</h5><span>各项贡献分 / 权重上限</span></div>
                         <div className="altcoin-components">
                           {[
-                            ["price_volatility", "价格异动与波动率", 20],
-                            ["volume_anomaly", "成交量异动", 20],
-                            ["moving_average_deviation", "均线偏离", 15],
-                            ["open_interest_change", "持仓量变化（OI）", 20],
-                            ["taker_pressure", "主动买卖力量", 10],
-                            ["crowding_funding", "多空拥挤及资金费率", 5],
-                            ["order_book_liquidity_change", "订单簿流动性变化", 10],
+                            ["volume_anomaly", "多窗口成交量异动", 14],
+                            ["price_relative_strength", "价格异动与相对强度", 10],
+                            ["open_interest_change", "合约持仓量变化（OI）", 12],
+                            ["taker_flow", "主动买卖资金流", 13],
+                            ["order_book_depth_spread", "订单簿深度与价差", 10],
+                            ["volatility_breakout", "波动率与区间突破", 12],
+                            ["ma_deviation", "MA20 / MA50 偏离", 10],
+                            ["three_day_quote_volume_expansion", "三日同时间窗 USDT 成交额", 19],
                           ].map(([key, label, weight]) => {
                             const value = selectedAltcoin.anomaly_v2?.score_components?.[key];
                             const valid = typeof value === "number" && Number.isFinite(value);
@@ -638,6 +662,10 @@ export default function App() {
                           <div><span>深度变化</span><strong>{selectedAltcoin.liquidity?.depth_change_percent == null ? "—" : `${formatNumber(selectedAltcoin.liquidity.depth_change_percent)}%`}</strong></div>
                           <div><span>价差变化</span><strong>{selectedAltcoin.liquidity?.spread_change_percent == null ? "—" : `${formatNumber(selectedAltcoin.liquidity.spread_change_percent)}%`}</strong></div>
                           <div><span>买卖盘失衡</span><strong>{selectedAltcoin.liquidity?.book_imbalance == null ? "—" : formatNumber(selectedAltcoin.liquidity.book_imbalance, 3)}</strong></div>
+                          <div><span>MA20 偏离</span><strong>{selectedAltcoin.anomaly_v2?.factor_metrics?.ma20_deviation_percent == null ? "—" : `${formatNumber(selectedAltcoin.anomaly_v2.factor_metrics.ma20_deviation_percent, 2)}%`}</strong></div>
+                          <div><span>MA50 偏离</span><strong>{selectedAltcoin.anomaly_v2?.factor_metrics?.ma50_deviation_percent == null ? "—" : `${formatNumber(selectedAltcoin.anomaly_v2.factor_metrics.ma50_deviation_percent, 2)}%`}</strong></div>
+                          <div><span>三日同窗成交额倍数</span><strong>{selectedAltcoin.anomaly_v2?.factor_metrics?.three_day_quote_volume_ratio == null ? "—" : `${formatNumber(selectedAltcoin.anomaly_v2.factor_metrics.three_day_quote_volume_ratio, 2)}x`}</strong></div>
+                          <div><span>区间突破幅度</span><strong>{selectedAltcoin.anomaly_v2?.factor_metrics?.range_breakout_percent == null ? "—" : `${formatNumber(selectedAltcoin.anomaly_v2.factor_metrics.range_breakout_percent, 2)}%`}</strong></div>
                         </div>
                         {selectedAltcoin.anomaly_v2?.status !== "success" && (
                           <p className="altcoin-data-warning">评分尚未完整：缺失指标 {selectedAltcoin.anomaly_v2?.missing_metrics?.length ?? 0} 项，缺失时间戳 {selectedAltcoin.anomaly_v2?.missing_timestamps?.length ?? 0} 项。不会补零或重新分配权重。</p>
@@ -654,7 +682,7 @@ export default function App() {
             <p className="altcoin-disclaimer">研究用途 · 仅公开行情只读 · 不提供可执行开仓/做空信号 · 不触发模拟订单或实盘订单。异动分不代表上涨概率；流动性等级未完成校准前保持“待校准”。</p>
           </Panel>
 
-          <Panel title="最近策略扫描" className="review-panel">
+          <Panel id="strategy-scan" title="最近策略扫描" className="review-panel">
             {scanResults.length ? (
               <div className="table-wrap">
                 <table>
@@ -682,7 +710,7 @@ export default function App() {
           </Panel>
 
           <div className="content-grid">
-            <Panel title="账户与持仓">
+            <Panel id="paper-account" title="账户与持仓">
               {accountPosition ? (
                 <dl className="details">
                   <div><dt>交易对</dt><dd>{accountPosition.symbol}</dd></div>
@@ -699,7 +727,7 @@ export default function App() {
               </div>
             </Panel>
 
-            <Panel title="行情健康">
+            <Panel id="system-monitor" title="行情健康">
               {marketSymbols.length ? (
                 <div className="symbol-list">
                   {marketSymbols.map(([symbol, data]) => (
@@ -725,7 +753,7 @@ export default function App() {
             </Panel>
           </div>
 
-          <Panel title="人工风险控制" className="admin-panel">
+          <Panel id="risk-control" title="人工风险控制" className="admin-panel">
             <div className="admin-controls">
               <p className="hint">人工操作已停用：尚未配置经批准的替代身份认证。</p>
               <div className="admin-buttons">
@@ -743,7 +771,7 @@ export default function App() {
             <p className="hint">暂停不会自动撤销已有订单或平仓。紧急平仓仅使用新鲜有效公开REST报价执行模拟平仓；行情无效、过期或不可用时拒绝操作。为防止未认证操作，暂停、恢复、紧急平仓和研究审批均暂时关闭。</p>
           </Panel>
 
-          <Panel title="AI研究作业人工审批（仅回测）" className="review-panel">
+          <Panel id="ai-research" title="AI研究作业人工审批（仅回测）" className="review-panel">
             <div className="research-toolbar">
               <p className="hint">研究审批接口暂时关闭。批准只会将任务放入回测队列，不会修改风控参数、晋级策略、部署或下单。</p>
               <button className="button-secondary" disabled={researchLoading} onClick={loadResearchJobs}>
@@ -812,7 +840,7 @@ export default function App() {
             )}
           </Panel>
 
-          <Panel title="证据化交易复盘" className="review-panel">
+          <Panel id="trade-review" title="证据化交易复盘" className="review-panel">
             <div className="review-summary">
               <div><span>已平仓交易</span><strong>{review?.total_trades ?? 0}</strong></div>
               <div><span>净盈亏</span><strong>{formatNumber(review?.summary?.net_pnl)} USDT</strong></div>
@@ -835,7 +863,7 @@ export default function App() {
             <p className="hint">报告只总结已平仓交易证据并提出待验证假设，不推断因果，也不会自动修改策略。</p>
           </Panel>
 
-          <Panel title="资金费率套利研究（只读）" className="review-panel">
+          <Panel id="funding-research" title="资金费率套利研究（只读）" className="review-panel">
             {fundingError ? (
               <p className="empty">研究数据暂不可用：{fundingError}</p>
             ) : fundingOpportunities.length ? (
@@ -864,7 +892,7 @@ export default function App() {
             <p className="hint">研究候选不等于可执行交易；该扫描器不创建模拟仓位，不执行双腿订单，也不接入实盘。</p>
           </Panel>
 
-          <Panel title="最近模拟订单">
+          <Panel id="paper-orders" title="最近模拟订单">
             {orders.length ? (
               <div className="table-wrap">
                 <table>

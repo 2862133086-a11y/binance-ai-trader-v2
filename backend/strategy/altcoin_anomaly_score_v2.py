@@ -6,39 +6,41 @@ import statistics
 import time
 
 WEIGHTS = {
-    "price_volatility": 20.0,
-    "volume_anomaly": 20.0,
-    "moving_average_deviation": 15.0,
-    "open_interest_change": 20.0,
-    "taker_pressure": 10.0,
-    "crowding_funding": 5.0,
-    "order_book_liquidity_change": 10.0,
+    "volume_anomaly": 14.0,
+    "price_relative_strength": 10.0,
+    "open_interest_change": 12.0,
+    "taker_flow": 13.0,
+    "order_book_depth_spread": 10.0,
+    "volatility_breakout": 12.0,
+    "ma_deviation": 10.0,
+    "three_day_quote_volume_expansion": 19.0,
 }
 REQUIRED_METRICS = (
-    "price_change_percent",
-    "realized_volatility_ratio",
     "volume_ratio",
-    "moving_average_deviation_percent",
+    "volume_change_ratio",
+    "price_change_percent",
+    "relative_strength_percent",
     "open_interest_change_percent",
     "taker_buy_ratio",
-    "funding_rate",
-    "long_short_ratio",
     "order_book_depth_change_percent",
     "spread_change_percent",
+    "realized_volatility_ratio",
+    "range_breakout_percent",
+    "ma20_deviation_percent",
+    "ma50_deviation_percent",
+    "three_day_quote_volume_ratio",
 )
 REQUIRED_TIMESTAMP_SOURCES = (
     "price_volume",
     "open_interest",
-    "funding",
-    "crowding",
     "order_book",
+    "quote_volume_3d",
 )
 MAX_AGE_MS = {
     "price_volume": 10 * 60 * 1000,
     "open_interest": 15 * 60 * 1000,
-    "funding": 24 * 60 * 60 * 1000,
-    "crowding": 15 * 60 * 1000,
     "order_book": 90 * 1000,
+    "quote_volume_3d": 10 * 60 * 1000,
 }
 
 
@@ -57,8 +59,9 @@ def _clamp_ratio(value, threshold):
 def derive_price_volume_metrics(klines):
     """Derive 1h price move, realized-vol ratio, volume ratio, MA distance and taker ratio.
 
-    Requires 100 closed candles with Binance taker-buy base volume. All
-    calculations use closed-candle records from the normalized Kline provider.
+    Requires 100 closed candles. Taker-buy base volume is optional; missing
+    flow is handled as a non-critical data-quality issue. All calculations use
+    closed-candle records from the normalized Kline provider.
     """
     if not isinstance(klines, list) or len(klines) < 100:
         return {
@@ -68,20 +71,26 @@ def derive_price_volume_metrics(klines):
             "missing_metrics": ["at_least_100_closed_klines"],
         }
     candles = klines[-100:]
-    closes, volumes, taker_volumes = [], [], []
+    closes, highs, lows, volumes, taker_volumes = [], [], [], [], []
     for index, candle in enumerate(candles):
         if not isinstance(candle, dict):
             return {"status": "invalid_data", "metrics": {}, "timestamp_ms": None}
         close = candle.get("close")
+        high = candle.get("high")
+        low = candle.get("low")
         volume = candle.get("volume")
         taker = candle.get("taker_buy_base_volume")
-        if not _finite(close) or not _finite(volume) or close <= 0 or volume < 0:
+        if (not _finite(close) or not _finite(high) or not _finite(low)
+                or not _finite(volume) or close <= 0 or low <= 0 or high < low
+                or close < low or close > high or volume < 0):
             return {"status": "invalid_data", "metrics": {}, "timestamp_ms": None}
         if taker is not None and (
             not _finite(taker) or taker < 0 or taker > volume
         ):
             return {"status": "invalid_data", "metrics": {}, "timestamp_ms": None}
         closes.append(float(close))
+        highs.append(float(high))
+        lows.append(float(low))
         volumes.append(float(volume))
         taker_volumes.append(None if taker is None else float(taker))
 
@@ -116,19 +125,29 @@ def derive_price_volume_metrics(klines):
             "timestamp_ms": timestamp,
             "missing_metrics": ["nonzero_volatility_or_volume_baseline"],
         }
-    if any(value is None for value in taker_volumes[-12:]):
-        return {
-            "status": "incomplete",
-            "metrics": {},
-            "timestamp_ms": timestamp,
-            "missing_metrics": ["taker_buy_base_volume"],
-        }
-
     current_close = closes[-1]
-    ma_distances = []
-    for period in (20, 50, 100):
-        average = math.fsum(closes[-period:]) / period
-        ma_distances.append(abs(current_close / average - 1.0) * 100.0)
+    ma_averages = {
+        period: math.fsum(closes[-period:]) / period
+        for period in (20, 50, 100)
+    }
+    ma_distances = {
+        period: abs(current_close / average - 1.0) * 100.0
+        for period, average in ma_averages.items()
+    }
+    current_ma20 = ma_averages[20]
+    prior_high = max(highs[-49:-1])
+    prior_low = min(lows[-49:-1])
+    range_breakout_percent = (
+        (current_close / prior_high - 1.0) * 100.0 if current_close > prior_high
+        else (prior_low / current_close - 1.0) * 100.0 if current_close < prior_low
+        else 0.0
+    )
+    prior_ma20 = math.fsum(closes[-32:-12]) / 20
+    ma20_direction = (
+        "up" if current_ma20 > prior_ma20
+        else "down" if current_ma20 < prior_ma20
+        else "neutral"
+    )
     total_recent_volume = math.fsum(volumes[-12:])
     if total_recent_volume <= 0:
         return {
@@ -137,150 +156,395 @@ def derive_price_volume_metrics(klines):
             "timestamp_ms": timestamp,
             "missing_metrics": ["nonzero_recent_volume"],
         }
-    taker_ratio = math.fsum(taker_volumes[-12:]) / total_recent_volume
+    taker_ratio = (
+        math.fsum(taker_volumes[-12:]) / total_recent_volume
+        if all(value is not None for value in taker_volumes[-12:]) else None
+    )
     metrics = {
         "price_change_percent": (current_close / closes[-13] - 1.0) * 100.0,
         "realized_volatility_ratio": recent_rv / baseline_rv,
         "volume_ratio": recent_volume / baseline_volume,
-        "moving_average_deviation_percent": max(ma_distances),
+        "moving_average_deviation_percent": max(ma_distances.values()),
+        "ma20_deviation_percent": ma_distances[20],
+        "ma50_deviation_percent": ma_distances[50],
+        "range_breakout_percent": range_breakout_percent,
         "taker_buy_ratio": taker_ratio,
     }
-    if not all(_finite(value) for value in metrics.values()):
+    if not all(_finite(value) for value in metrics.values() if value is not None):
         return {"status": "invalid_data", "metrics": {}, "timestamp_ms": timestamp}
     return {
         "status": "success",
         "metrics": metrics,
+        "direction": ma20_direction,
+        "direction_method": "ma20_slope_over_1h_using_closed_5m_bars",
         "timestamp_ms": timestamp,
         "calculation_profile": "closed_5m_bars_12_48_20_ma20_50_100",
     }
 
 
-def score_altcoin_anomaly_v2(metrics, timestamps_ms=None, now_ms=None):
-    """Return a fresh-data-only 0-100 research score, direction and components.
 
-    Percent fields are percentage points (3 means 3%); funding_rate is a
-    decimal rate (0.0001 means 0.01%); taker_buy_ratio is in [0, 1].
+def derive_three_day_quote_volume_ratio(klines):
+    """Compare the latest closed 1h quote volume with the same UTC hour on 3 prior days.
+
+    Input must contain at least 876 consecutive closed 5m candles. Binance
+    quote_volume is USDT notional (quote asset volume), never base-asset volume.
     """
+    if not isinstance(klines, list) or len(klines) < 876:
+        return {"status": "incomplete", "ratio": None, "missing": ["876_closed_5m_klines"]}
+    candles = klines[-876:]
+    quote_values = []
+    close_times = []
+    for candle in candles:
+        if not isinstance(candle, dict):
+            return {"status": "invalid_data", "ratio": None}
+        value = candle.get("quote_volume")
+        close_time = candle.get("close_time")
+        if not _finite(value) or value < 0:
+            return {"status": "incomplete", "ratio": None, "missing": ["quote_volume"]}
+        if isinstance(close_time, bool) or not isinstance(close_time, int) or close_time <= 0:
+            return {"status": "invalid_data", "ratio": None}
+        quote_values.append(float(value))
+        close_times.append(close_time)
+    expected_step = 5 * 60 * 1000
+    if any(
+        close_times[index] - close_times[index - 1] != expected_step
+        for index in range(1, len(close_times))
+    ):
+        return {"status": "invalid_data", "ratio": None, "reason": "nonconsecutive_5m_candles"}
+    current_window = math.fsum(quote_values[-12:])
+    historical_windows = [
+        math.fsum(quote_values[-300:-288]),
+        math.fsum(quote_values[-588:-576]),
+        math.fsum(quote_values[-876:-864]),
+    ]
+    baseline = math.fsum(historical_windows) / 3.0
+    if baseline <= 0:
+        return {"status": "incomplete", "ratio": None, "missing": ["nonzero_three_day_quote_baseline"]}
+    ratio = current_window / baseline
+    if not math.isfinite(ratio):
+        return {"status": "invalid_data", "ratio": None}
+    return {
+        "status": "success",
+        "ratio": ratio,
+        "current_window_quote_usdt": current_window,
+        "three_day_same_window_average_usdt": baseline,
+        "window_close_time_ms": close_times[-1],
+        "historical_window_count": 3,
+    }
+
+
+CRITICAL_METRIC_SOURCES = {
+    "price_change_percent": "price_volume",
+    "volume_ratio": "price_volume",
+    "open_interest_change_percent": "open_interest",
+    "order_book_depth_change_percent": "order_book",
+    "spread_change_percent": "order_book",
+    "three_day_quote_volume_ratio": "quote_volume_3d",
+}
+NONCRITICAL_METRIC_SOURCES = {
+    "relative_strength_percent": "price_volume",
+    "taker_buy_ratio": "price_volume",
+    "realized_volatility_ratio": "price_volume",
+    "range_breakout_percent": "price_volume",
+    "ma20_deviation_percent": "price_volume",
+    "ma50_deviation_percent": "price_volume",
+}
+SOURCE_ROOTS = {
+    "price_volume": "kline_5m",
+    "quote_volume_3d": "kline_5m",
+    "open_interest": "open_interest",
+    "order_book": "order_book",
+}
+QUALITY_FLAG_DEDUCTIONS = {
+    "non_core_delay": 2,
+    "multiple_non_core_delays": 5,
+    "market_anomaly": 15,
+    "trade_kline_mismatch": 20,
+    "source_unverified": 20,
+}
+
+
+def _ma_distance_score(distance):
+    if distance <= 0.5:
+        return 10.0
+    if distance <= 1.0:
+        return 8.0
+    if distance <= 2.0:
+        return 6.0
+    if distance <= 3.0:
+        return 4.0
+    if distance <= 5.0:
+        return 2.0
+    return 0.0
+
+
+def _overall_grade(score):
+    if score >= 90:
+        return "S"
+    if score >= 80:
+        return "A"
+    if score >= 70:
+        return "B"
+    if score >= 60:
+        return "C"
+    return "D"
+
+
+def _data_quality_result(
+    missing_metrics, invalid_metrics, missing_timestamps,
+    invalid_timestamps, stale_sources, future_sources, quality_flags=None,
+):
+    """Apply distinct data-quality issues once; critical sources fail ranking closed."""
+    critical_sources = {
+        SOURCE_ROOTS.get(CRITICAL_METRIC_SOURCES[key], CRITICAL_METRIC_SOURCES[key])
+        for key in set(missing_metrics) | set(invalid_metrics)
+        if key in CRITICAL_METRIC_SOURCES
+    }
+    critical_sources.update(SOURCE_ROOTS.get(source, source) for source in missing_timestamps)
+    critical_sources.update(SOURCE_ROOTS.get(source, source) for source in invalid_timestamps)
+    critical_sources.update(SOURCE_ROOTS.get(source, source) for source in stale_sources)
+    critical_sources.update(SOURCE_ROOTS.get(source, source) for source in future_sources)
+
+    noncritical_issues = {
+        key for key in (set(missing_metrics) | set(invalid_metrics))
+        if key not in CRITICAL_METRIC_SOURCES
+        and SOURCE_ROOTS.get(NONCRITICAL_METRIC_SOURCES.get(key), NONCRITICAL_METRIC_SOURCES.get(key)) not in critical_sources
+    }
+    deductions = {}
+    issues = []
+
+    source_anomaly = bool(set(stale_sources) | set(future_sources) | set(invalid_timestamps))
+    critical_invalid = any(
+        key in CRITICAL_METRIC_SOURCES for key in invalid_metrics
+    )
+    if source_anomaly or critical_invalid:
+        deductions["critical_source_anomaly"] = 15
+        issues.append("critical_source_anomaly")
+    elif critical_sources:
+        amount = 8 if len(critical_sources) == 1 else 12
+        deductions["critical_metric_missing"] = amount
+        issues.append("critical_metric_missing")
+
+    if noncritical_issues:
+        amount = 3 if len(noncritical_issues) == 1 else 5
+        deductions["noncritical_metric_incomplete"] = amount
+        issues.append("noncritical_metric_incomplete")
+
+    flags = {}
+    if isinstance(quality_flags, dict):
+        flags = quality_flags
+    elif isinstance(quality_flags, (list, tuple, set)):
+        flags = {flag: None for flag in quality_flags if isinstance(flag, str)}
+
+    severe_flags = {
+        "market_anomaly", "trade_kline_mismatch",
+        "source_unverified", "suspected_manipulation",
+    }
+    if severe_flags & set(flags):
+        # A specific severe finding supersedes the generic missing/stale-source
+        # deduction when both describe the same underlying source problem.
+        deductions.pop("critical_source_anomaly", None)
+        deductions.pop("critical_metric_missing", None)
+        issues = [
+            issue for issue in issues
+            if issue not in {"critical_source_anomaly", "critical_metric_missing"}
+        ]
+    for flag in sorted(set(flags)):
+        if flag == "non_core_delay" and noncritical_issues:
+            # The incomplete-metric deduction is already the stronger single-issue rule.
+            continue
+        if flag == "multiple_non_core_delays" and noncritical_issues:
+            deductions["noncritical_metric_incomplete"] = max(
+                deductions.get("noncritical_metric_incomplete", 0), 5
+            )
+            continue
+        if flag == "suspected_manipulation":
+            supplied = flags[flag]
+            amount = supplied if _finite(supplied) else 20
+            amount = min(30, max(20, float(amount)))
+        elif flag in QUALITY_FLAG_DEDUCTIONS:
+            amount = QUALITY_FLAG_DEDUCTIONS[flag]
+        else:
+            continue
+        # A detected source anomaly and its missing fields are one root cause.
+        if flag == "market_anomaly" and "critical_source_anomaly" in deductions:
+            continue
+        deductions[flag] = amount
+        issues.append(flag)
+
+    deduction = min(30, sum(deductions.values()))
+    ranking_eligible = not critical_sources and not any(
+        flag in severe_flags for flag in flags
+    )
+    if not ranking_eligible:
+        grade = "D"
+    elif deduction == 0:
+        grade = "A"
+    elif deduction <= 3:
+        grade = "B"
+    else:
+        grade = "C"
+    return {
+        "data_quality_deduction": deduction,
+        "data_quality_grade": grade,
+        "ranking_eligible": ranking_eligible,
+        "data_quality_issues": issues,
+    }
+
+
+def score_altcoin_anomaly_v2(
+    metrics, timestamps_ms=None, now_ms=None, quality_flags=None,
+):
+    """Score the eight-factor V2.2 model and apply separate data-quality deductions."""
     if not isinstance(metrics, dict):
         raise ValueError("metrics必须是字典")
+    if quality_flags is not None and not isinstance(quality_flags, (dict, list, tuple, set)):
+        raise ValueError("quality_flags必须是字典或字符串集合")
+    if isinstance(quality_flags, dict) and not all(isinstance(key, str) for key in quality_flags):
+        raise ValueError("quality_flags键必须是字符串")
+    if isinstance(quality_flags, (list, tuple, set)) and not all(
+        isinstance(flag, str) for flag in quality_flags
+    ):
+        raise ValueError("quality_flags必须只包含字符串")
 
-    missing = [key for key in REQUIRED_METRICS if key not in metrics or metrics[key] is None]
+    missing = [
+        key for key in REQUIRED_METRICS
+        if key not in metrics or metrics[key] is None
+    ]
+    invalid = [key for key in REQUIRED_METRICS if key in metrics and metrics[key] is not None and not _finite(metrics[key])]
     missing_timestamps = [
         key for key in REQUIRED_TIMESTAMP_SOURCES
         if not isinstance(timestamps_ms, dict) or timestamps_ms.get(key) is None
     ]
-    components = {key: None for key in WEIGHTS}
-    if missing or missing_timestamps:
-        return {
-            "status": "incomplete",
-            "anomaly_score": None,
-            "score_components": components,
-            "missing_metrics": missing,
-            "missing_timestamps": missing_timestamps,
-            "direction": "unknown",
-            "short_executable": False,
-            "research_only": True,
-        }
-
-    invalid = [key for key in REQUIRED_METRICS if not _finite(metrics[key])]
     invalid_timestamps = [
         key for key in REQUIRED_TIMESTAMP_SOURCES
-        if isinstance(timestamps_ms.get(key), bool)
-        or not isinstance(timestamps_ms.get(key), int)
-        or timestamps_ms[key] <= 0
+        if isinstance(timestamps_ms, dict)
+        and timestamps_ms.get(key) is not None
+        and (
+            isinstance(timestamps_ms.get(key), bool)
+            or not isinstance(timestamps_ms.get(key), int)
+            or timestamps_ms[key] <= 0
+        )
     ]
-    if invalid or invalid_timestamps:
-        return {
-            "status": "invalid_data",
-            "anomaly_score": None,
-            "score_components": components,
-            "invalid_metrics": invalid,
-            "invalid_timestamps": invalid_timestamps,
-            "direction": "unknown",
-            "short_executable": False,
-            "research_only": True,
-        }
 
     now_ms = int(time.time() * 1000) if now_ms is None else now_ms
     if isinstance(now_ms, bool) or not isinstance(now_ms, int) or now_ms <= 0:
         raise ValueError("now_ms无效")
-    stale = []
-    future = []
-    for source in REQUIRED_TIMESTAMP_SOURCES:
-        observed = timestamps_ms[source]
-        if observed > now_ms + 60_000:
-            future.append(source)
-        elif now_ms - observed > MAX_AGE_MS[source]:
-            stale.append(source)
-    if stale or future:
+    stale, future = [], []
+    if isinstance(timestamps_ms, dict):
+        for source in REQUIRED_TIMESTAMP_SOURCES:
+            observed = timestamps_ms.get(source)
+            if source in missing_timestamps or source in invalid_timestamps:
+                continue
+            if observed > now_ms + 60_000:
+                future.append(source)
+            elif now_ms - observed > MAX_AGE_MS[source]:
+                stale.append(source)
+
+    invalid_ranges = {
+        "volume_ratio": lambda value: value < 0,
+        "volume_change_ratio": lambda value: value < 0,
+        "taker_buy_ratio": lambda value: value < 0 or value > 1,
+        "realized_volatility_ratio": lambda value: value < 0,
+        "three_day_quote_volume_ratio": lambda value: value < 0,
+        "order_book_depth_change_percent": lambda value: value < -100,
+        "spread_change_percent": lambda value: value < -100,
+        "ma20_deviation_percent": lambda value: value < 0,
+        "ma50_deviation_percent": lambda value: value < 0,
+        "range_breakout_percent": lambda value: value < 0,
+    }
+    for key, invalid_check in invalid_ranges.items():
+        if key in metrics and _finite(metrics[key]) and invalid_check(metrics[key]):
+            invalid.append(key)
+    invalid = sorted(set(invalid))
+    missing = sorted(set(missing) - set(invalid))
+
+    quality = _data_quality_result(
+        missing, invalid, missing_timestamps, invalid_timestamps,
+        stale, future, quality_flags,
+    )
+    critical_invalid = any(key in CRITICAL_METRIC_SOURCES for key in invalid)
+    critical_missing = any(key in CRITICAL_METRIC_SOURCES for key in missing)
+    quality_flag_set = set(quality_flags or ())
+    severe_quality_flag = bool(quality_flag_set & {
+        "market_anomaly", "trade_kline_mismatch",
+        "source_unverified", "suspected_manipulation",
+    })
+    critical_block = (
+        critical_missing or critical_invalid or missing_timestamps
+        or invalid_timestamps or stale or future or severe_quality_flag
+    )
+    if critical_block:
+        status = (
+            "stale_data" if stale or future
+            else "invalid_data" if critical_invalid or invalid_timestamps or severe_quality_flag
+            else "incomplete"
+        )
         return {
-            "status": "stale_data",
-            "anomaly_score": None,
-            "score_components": components,
-            "stale_sources": stale,
-            "future_sources": future,
-            "direction": "unknown",
-            "short_executable": False,
-            "research_only": True,
+            "status": status, "model_version": "2.2",
+            "anomaly_score": None, "raw_score": None, "final_score": None,
+            "score_components": {key: None for key in WEIGHTS},
+            "missing_metrics": missing, "invalid_metrics": invalid,
+            "missing_timestamps": missing_timestamps,
+            "invalid_timestamps": invalid_timestamps,
+            "stale_sources": stale, "future_sources": future,
+            "direction": "unknown", "short_executable": False,
+            "research_only": True, **quality,
         }
 
-    m = {key: float(metrics[key]) for key in REQUIRED_METRICS}
-    if (
-        m["realized_volatility_ratio"] < 0
-        or m["volume_ratio"] < 0
-        or m["taker_buy_ratio"] < 0
-        or m["taker_buy_ratio"] > 1
-        or m["long_short_ratio"] <= 0
-        or m["order_book_depth_change_percent"] < -100
-        or m["spread_change_percent"] < -100
-    ):
-        return {
-            "status": "invalid_data",
-            "anomaly_score": None,
-            "score_components": components,
-            "invalid_metrics": ["metric_out_of_range"],
-            "direction": "unknown",
-            "short_executable": False,
-            "research_only": True,
-        }
+    m = {key: float(metrics[key]) for key in REQUIRED_METRICS if key in metrics and key not in invalid and _finite(metrics[key])}
+    def value(key):
+        return m.get(key, 0.0)
 
-    # Initial calibration profile; not yet empirically validated.
-    price_part = _clamp_ratio(m["price_change_percent"], 20.0)
-    volatility_part = _clamp_ratio(m["realized_volatility_ratio"] - 1.0, 2.0)
-    volume_part = _clamp_ratio(m["volume_ratio"] - 1.0, 4.0)
-    ma_part = _clamp_ratio(m["moving_average_deviation_percent"], 15.0)
-    oi_part = _clamp_ratio(m["open_interest_change_percent"], 20.0)
-    taker_part = min(1.0, abs(m["taker_buy_ratio"] - 0.5) / 0.25)
-    funding_part = _clamp_ratio(m["funding_rate"], 0.001)
-    crowd_ratio_part = _clamp_ratio(m["long_short_ratio"] - 1.0, 1.5)
-    depth_part = _clamp_ratio(m["order_book_depth_change_percent"], 50.0)
-    spread_part = _clamp_ratio(m["spread_change_percent"], 100.0)
+    volume_score = (
+        7.0 * min(1.0, max(0.0, value("volume_ratio") - 1.0) / 4.0)
+        + 7.0 * min(1.0, max(0.0, value("volume_change_ratio") - 1.0) / 4.0)
+    )
+    price_strength_score = (
+        5.0 * _clamp_ratio(value("price_change_percent"), 20.0)
+        + 5.0 * _clamp_ratio(value("relative_strength_percent"), 10.0)
+    )
+    oi_score = 12.0 * _clamp_ratio(value("open_interest_change_percent"), 20.0)
+    taker_score = 13.0 * min(1.0, abs(value("taker_buy_ratio") - 0.5) / 0.25)
+    book_score = (
+        5.0 * _clamp_ratio(value("order_book_depth_change_percent"), 50.0)
+        + 5.0 * _clamp_ratio(value("spread_change_percent"), 100.0)
+    )
+    volatility_breakout_score = (
+        6.0 * min(1.0, max(0.0, value("realized_volatility_ratio") - 1.0) / 2.0)
+        + 6.0 * _clamp_ratio(value("range_breakout_percent"), 3.0)
+    )
+    ma_score = (
+        _ma_distance_score(value("ma20_deviation_percent"))
+        + _ma_distance_score(value("ma50_deviation_percent"))
+    ) / 2.0
+    quote_ratio = value("three_day_quote_volume_ratio")
+    quote_score = 0.0 if quote_ratio <= 1.0 else (
+        19.0 if quote_ratio >= 3.0 else 19.0 * (quote_ratio - 1.0) / 2.0
+    )
 
     components = {
-        "price_volatility": round((price_part + volatility_part) * 10.0, 2),
-        "volume_anomaly": round(volume_part * 20.0, 2),
-        "moving_average_deviation": round(ma_part * 15.0, 2),
-        "open_interest_change": round(oi_part * 20.0, 2),
-        "taker_pressure": round(taker_part * 10.0, 2),
-        "crowding_funding": round((funding_part + crowd_ratio_part) * 2.5, 2),
-        "order_book_liquidity_change": round((depth_part + spread_part) * 5.0, 2),
+        "volume_anomaly": round(volume_score, 2),
+        "price_relative_strength": round(price_strength_score, 2),
+        "open_interest_change": round(oi_score, 2),
+        "taker_flow": round(taker_score, 2),
+        "order_book_depth_spread": round(book_score, 2),
+        "volatility_breakout": round(volatility_breakout_score, 2),
+        "ma_deviation": round(ma_score, 2),
+        "three_day_quote_volume_expansion": round(quote_score, 2),
     }
-    score = round(math.fsum(components.values()), 2)
-    direction = (
-        "up" if m["price_change_percent"] > 0
-        else "down" if m["price_change_percent"] < 0
-        else "neutral"
-    )
+    raw_score = round(math.fsum(components.values()), 2)
+    final_score = round(max(0.0, raw_score - quality["data_quality_deduction"]), 2)
     return {
-        "status": "success",
-        "model_version": 2,
-        "anomaly_score": min(100.0, max(0.0, score)),
-        "score_components": components,
-        "direction": direction,
+        "status": "success", "model_version": "2.2",
+        "anomaly_score": final_score, "raw_score": raw_score,
+        "final_score": final_score, "overall_grade": _overall_grade(final_score),
+        "score_components": components, "direction": "unknown",
+        "factor_metrics": {key: m[key] for key in m},
         "source_timestamps_ms": {
             key: timestamps_ms[key] for key in REQUIRED_TIMESTAMP_SOURCES
         },
-        "short_executable": False,
-        "research_only": True,
-        "threshold_profile": "initial_v1",
+        "missing_metrics": missing, "invalid_metrics": invalid,
+        "short_executable": False, "research_only": True,
+        "threshold_profile": "v2.2_initial_calibration", **quality,
     }

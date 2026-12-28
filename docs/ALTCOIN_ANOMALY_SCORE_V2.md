@@ -1,79 +1,70 @@
-# Altcoin anomaly score v2 (research-only)
+# Binance altcoin anomaly score V2.2 (research-only)
 
-The v2 model is a separate, versioned scorer. It does not replace the legacy
-anomaly detector, change alert thresholds, or feed TradingEngine.
+V2.2 is the only active altcoin ranking and alert score. The previous seven-factor score is retired from ranking. Legacy stage labels may remain as descriptive metadata, but they cannot generate a V2.2 score or alert.
 
-| Factor | Weight |
+| Factor | Weight | Initial scoring calibration |
+|---|---:|---|
+| Multi-window volume anomaly | 14 | 7 points each for recent 1h/5m volume ratio and rolling 24h volume ratio; each reaches cap at 5x |
+| Price move and relative strength | 10 | 5 points for absolute 1h price move (20% cap); 5 for cross-sectional strength vs the scanned COIN-USDT universe (10 percentage-point cap) |
+| Contract open-interest change | 12 | Absolute OI change; 20% reaches cap |
+| Aggressive buy/sell flow | 13 | Taker-buy share deviation from 50%; 25 percentage points reaches cap |
+| Order-book depth and spread | 10 | 5 points each; absolute depth change 50% and spread change 100% reach their caps |
+| Volatility and breakout structure | 12 | 6 points for realized-volatility expansion (3x baseline); 6 for breakout/breakdown beyond the prior 48 closed 5m candle range (3% cap) |
+| MA20/MA50 price deviation | 10 | Score each MA independently using the exact 10/8/6/4/2/0 bands; final factor score is their arithmetic mean |
+| Three-day same-window USDT quote-volume expansion | 19 | R<=1: 0; 1<R<3: 19*(R-1)/2; R>=3: 19 |
+| **Total** | **100** | |
+
+## Input and time-window contract
+
+- Price, volatility, volume, MA20/MA50, taker flow and breakout features use closed 5-minute candles only.
+- The one-hour price move uses the latest 12 closed 5-minute candles.
+- MA20 direction compares the current MA20 with the MA20 calculated from the 20 closed candles ending 12 bars earlier. Direction is independent from score and latest candle direction.
+- The 24h volume comparison uses the latest 24 completed hourly candles versus the preceding 24 completed hourly candles.
+- The three-day quote-volume factor compares the latest completed one-hour window (12 completed 5m candles) with the average of the three completed one-hour windows at the same UTC time on the prior three days.
+- Binance Kline quote-asset volume (field index 7) is used for USDT notional; base-asset volume is not a substitute. At least 876 consecutive closed 5m candles are required for this factor.
+- Relative strength is the candidate's one-hour price move minus the median one-hour move of the selected COIN-USDT scan universe. If the universe baseline is unavailable, that sub-factor receives no points and a separate data-quality deduction applies; the remaining factor weights are not increased.
+
+## Missing data and freshness
+
+Critical factor inputs and all four source timestamps are required for ranking. Missing critical data, stale/future critical sources or invalid critical observations cancel ranking. Non-critical missing/invalid sub-factors contribute zero within their fixed factor weight and incur a transparent separate data-quality deduction; no other factor is reweighted.
+
+Freshness limits: price/volume and three-day quote-volume windows 10 minutes; open interest 15 minutes; order book 90 seconds. Observations more than 60 seconds in the future are rejected.
+
+The three-day quote-volume factor has no below-baseline deduction: R<=1 contributes zero points, not a penalty. The score itself is not a probability forecast.
+
+## Data quality and eligibility
+
+The raw anomaly score remains 0–100. The final score is
+max(0, raw_score - data_quality_deduction); the deduction is capped at 30
+and never changes the eight factor weights.
+
+| Data-quality issue | Deduction |
 |---|---:|
-| Price move + realized volatility | 20 |
-| Volume anomaly | 20 |
-| Moving-average distance | 15 |
-| Open-interest change | 20 |
-| Taker buy/sell imbalance | 10 |
-| Long/short crowding + funding | 5 |
-| Order-book depth/spread change | 10 |
-| **Total** | **100** |
+| One non-core metric slightly delayed | 2 |
+| One metric incomplete | 3 |
+| Multiple metrics delayed | 5 |
+| One critical metric/source missing | 8 |
+| Multiple critical metrics/sources missing | 12 |
+| Obvious market-data anomaly or critical source stale/invalid | 15 |
+| Severe trade-data / Kline inconsistency | 20 |
+| Data source cannot be verified | 20 |
+| Suspected price/volume manipulation | 20–30 |
 
-## Input contract
+The same root issue is counted once; total deductions never exceed 30. Real
+market sell pressure is a market signal, not a data-quality defect.
 
-All inputs are required. Percentage fields use percentage points (3 means 3%);
-funding_rate is a decimal rate (0.0001 means 0.01%); taker_buy_ratio is in
-[0, 1]; volume_ratio, realized_volatility_ratio and long_short_ratio are
-positive multiples/ratios. The order-book fields compare current observations
-with a recorded baseline.
+The final-score grade is S (90–100), A (80–89), B (70–79), C (60–69), or
+D (below 60). This overall grade is distinct from the data-quality grade.
 
-If any input is missing, the scorer returns status=incomplete and a null total.
-Invalid values return status=invalid_data and a null total. No missing field is
-silently converted to zero and weights are not redistributed.
+Quality grades: A means complete, fresh and reliable (normal ranking); B means
+a slight delay or one non-core omission (eligible); C means multiple non-core
+incompletions (eligible with lower confidence); D means abnormal or critical
+data unavailable (excluded from ranking). Missing real-time price or quote
+volume, or a critical market-source anomaly, cancels ranking until data recovers.
+Liquidity quality is displayed separately from anomaly strength.
 
-## Initial calibration profile (not yet empirically validated)
+## Safety and validation
 
-- Price movement: absolute 20% reaches its 10-point sub-cap.
-- Realized volatility: 3x baseline reaches its 10-point sub-cap.
-- Volume: 5x baseline reaches 20 points.
-- MA distance: absolute 15% reaches 15 points.
-- OI change: absolute 20% reaches 20 points.
-- Taker imbalance: 25 percentage points from a balanced 50/50 split reaches 10.
-- Funding: absolute 0.10% reaches half of the 5-point factor; long/short ratio
-  distance of 1.5 from parity reaches the other half.
-- Depth change: absolute 50% reaches half of the 10-point factor; spread change
-  of 100% reaches the other half.
+The scanner is public-market-data research only. It does not submit exchange orders, invoke TradingEngine, or change Paper/Live settings. High scores are not automatic trade instructions.
 
-These are explicit starting thresholds, not claims of optimal predictive power.
-They must be calibrated on historical data and tested out of sample. The
-direction field is derived separately from signed price movement; score measures
-magnitude, not probability. Liquidity quality is a separate presentation field
-and must not be inferred from the anomaly score.
-
-## Data collection still required before dashboard integration
-
-The current public scanner already has OHLCV, a rolling-volume comparison, OI
-history, funding-rate context, and a one-shot order-book endpoint. It does not
-yet persist a time series of order-book depth/spread snapshots, does not include
-taker-buy volume in its normalized Kline contract, and only fetches OI/funding
-for alerting symbols. A collector/history baseline and freshness checks must be
-added before this scorer can produce production dashboard rows.
-
-This package is research-only. It does not submit orders or change Paper/Live
-execution settings.
-
-
-## Data freshness gates
-
-A total score is emitted only when all five source timestamps are present and
-fresh: price/volume (10 minutes), open interest (15 minutes), funding (24 hours),
-global long/short account ratio (15 minutes), and order book (90 seconds).
-Timestamps more than 60 seconds in the future are rejected. Missing fields yield
-an incomplete score; stale or future observations yield stale_data. Weights are
-never redistributed.
-
-## Integrated collection path
-
-The scheduled read-only monitor now provisions a private SQLite database beside
-its private JSONL scan log. For each selected contract it records a top-20
-order-book snapshot and requests OI/funding plus public global long/short ratio.
-After a five-minute baseline is available, the scanner assembles the v2 score.
-The first observation intentionally remains incomplete while the baseline is
-being accumulated. Public snapshots expose only allowlisted score components,
-direction and liquidity metrics; raw funding and account-level context remain
-private.
+Thresholds are an initial calibration profile, not evidence of predictive performance. Historical backtests and out-of-sample validation must measure Top-3/5/10 hit rates, fees/slippage, MAE and probability calibration before any decision-use. Forecast probabilities must not be displayed until independently calibrated.
