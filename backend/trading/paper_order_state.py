@@ -14,7 +14,7 @@ import sqlite3
 import tempfile
 import time
 import uuid
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, localcontext
 from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import Enum
@@ -22,6 +22,25 @@ from pathlib import Path
 from typing import Any
 
 from backend.security.sqlite_filesystem import assert_local_sqlite_filesystem
+
+
+def _decimal_add_exact(left: Decimal, right: Decimal) -> Decimal:
+    """Add finite Decimals without rounding under the process-wide context."""
+    exponent = min(left.as_tuple().exponent, right.as_tuple().exponent)
+    left_digits = len(left.as_tuple().digits) + left.as_tuple().exponent - exponent
+    right_digits = len(right.as_tuple().digits) + right.as_tuple().exponent - exponent
+    with localcontext() as context:
+        context.prec = max(1, left_digits, right_digits) + 1
+        return left + right
+
+
+def _decimal_multiply_exact(left: Decimal, right: Decimal) -> Decimal:
+    """Multiply finite Decimals without rounding under the process-wide context."""
+    with localcontext() as context:
+        context.prec = max(
+            1, len(left.as_tuple().digits) + len(right.as_tuple().digits)
+        )
+        return left * right
 
 
 class PaperTradingPausedError(RuntimeError):
@@ -1875,7 +1894,7 @@ class PaperOrderStateStore:
         rate = decimal_value(funding_rate, "funding_rate")
         price = decimal_value(mark_price, "mark_price", positive=True)
         quantity = decimal_value(signed_position_quantity, "signed_position_quantity")
-        cashflow = -(rate * price * quantity)
+        cashflow = -_decimal_multiply_exact(_decimal_multiply_exact(rate, price), quantity)
         if not cashflow.is_finite():
             raise ValueError("资金费现金流计算无效")
         event_id = f"paper:{key}:binance:futures:funding:{symbol}:{funding_timestamp_ms}"
@@ -1970,7 +1989,7 @@ class PaperOrderStateStore:
                     ):
                         raise RuntimeError("账户级资金费账本版本损坏，要求对账")
                 next_ledger_version = ledger_version + 1
-                next_cumulative_cashflow = cumulative_cashflow + cashflow
+                next_cumulative_cashflow = _decimal_add_exact(cumulative_cashflow, cashflow)
                 if not next_cumulative_cashflow.is_finite():
                     raise RuntimeError("账户级累计资金费溢出，要求对账")
 
@@ -2219,7 +2238,9 @@ class PaperOrderStateStore:
                     ):
                         raise RuntimeError("资金费账本事件身份或版本序列不连续，要求对账")
                     seen_event_ids.add(row["event_id"])
-                    running_total += amount(row["cashflow"], "资金费事件现金流")
+                    running_total = _decimal_add_exact(
+                        running_total, amount(row["cashflow"], "资金费事件现金流")
+                    )
                     entry_total = amount(
                         row["cumulative_cashflow"], "资金费账本前缀累计金额"
                     )
