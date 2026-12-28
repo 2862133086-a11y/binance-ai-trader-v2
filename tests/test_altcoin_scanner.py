@@ -931,3 +931,56 @@ def test_scan_market_builds_v2_score_when_all_fresh_sources_are_available():
     assert 0 <= item["anomaly_v2"]["anomaly_score"] <= 100
     assert item["anomaly_v2"]["research_only"] is True
     assert item["anomaly_v2"]["short_executable"] is False
+
+
+def test_three_day_quote_volume_always_uses_dedicated_5m_window_for_hourly_scan():
+    now = int(time.time() * 1000)
+    last_closed_time = (now // 300000) * 300000 - 1
+    calls = []
+    rows_5m = []
+    for index in range(877):
+        close_time = last_closed_time - (876 - index) * 300000
+        close = 100 + index * 0.001
+        rows_5m.append({
+            "open": close - 0.01,
+            "high": close + 0.02,
+            "low": close - 0.02,
+            "close": close,
+            "volume": 100 + index,
+            "quote_volume": (100 + index) * close,
+            "taker_buy_base_volume": (100 + index) * 0.55,
+            "open_time": close_time - 299999,
+            "close_time": close_time,
+        })
+    rows_1h = [
+        {
+            "open": 100 + index * 0.01,
+            "high": 101 + index * 0.01,
+            "low": 99 + index * 0.01,
+            "close": 100 + index * 0.01,
+            "volume": 1000 + index,
+            "quote_volume": (1000 + index) * (100 + index * 0.01),
+            "taker_buy_base_volume": (1000 + index) * 0.5,
+            "open_time": now - (100 - index) * 3600000,
+            "close_time": now - (99 - index) * 3600000 - 1,
+        }
+        for index in range(100)
+    ]
+
+    provider = BinanceKlineProvider()
+
+    def fake_fetch(symbol, **kwargs):
+        calls.append(dict(kwargs))
+        data = rows_5m if kwargs["interval"] == "5m" else rows_1h
+        return {"status": "success", "symbol": symbol, "data": data}
+
+    provider.fetch_and_cache = fake_fetch
+    scanner = AltcoinAnomalyScanner(kline_provider=provider)
+    result = scanner.scan_symbol("DOGEUSDT", interval="1h", limit=100)
+
+    assert result["status"] == "success"
+    assert any(call["interval"] == "5m" and call["limit"] == 877 for call in calls)
+    assert result["three_day_quote_volume"]["status"] == "success"
+    assert result["three_day_quote_volume"]["historical_window_count"] == 3
+    assert result["three_day_quote_volume"]["current_window_quote_usdt"] > 0
+    assert result["three_day_quote_volume"]["three_day_same_window_average_usdt"] > 0
