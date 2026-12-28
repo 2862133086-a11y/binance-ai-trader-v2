@@ -125,10 +125,21 @@ def derive_price_volume_metrics(klines):
         }
 
     current_close = closes[-1]
-    ma_distances = []
-    for period in (20, 50, 100):
-        average = math.fsum(closes[-period:]) / period
-        ma_distances.append(abs(current_close / average - 1.0) * 100.0)
+    ma_averages = {
+        period: math.fsum(closes[-period:]) / period
+        for period in (20, 50, 100)
+    }
+    ma_distances = {
+        period: abs(current_close / average - 1.0) * 100.0
+        for period, average in ma_averages.items()
+    }
+    current_ma20 = ma_averages[20]
+    prior_ma20 = math.fsum(closes[-32:-12]) / 20
+    ma20_direction = (
+        "up" if current_ma20 > prior_ma20
+        else "down" if current_ma20 < prior_ma20
+        else "neutral"
+    )
     total_recent_volume = math.fsum(volumes[-12:])
     if total_recent_volume <= 0:
         return {
@@ -142,7 +153,7 @@ def derive_price_volume_metrics(klines):
         "price_change_percent": (current_close / closes[-13] - 1.0) * 100.0,
         "realized_volatility_ratio": recent_rv / baseline_rv,
         "volume_ratio": recent_volume / baseline_volume,
-        "moving_average_deviation_percent": max(ma_distances),
+        "moving_average_deviation_percent": max(ma_distances.values()),\n        "ma20_deviation_percent": ma_distances[20],\n        "ma50_deviation_percent": ma_distances[50],
         "taker_buy_ratio": taker_ratio,
     }
     if not all(_finite(value) for value in metrics.values()):
@@ -150,6 +161,8 @@ def derive_price_volume_metrics(klines):
     return {
         "status": "success",
         "metrics": metrics,
+        "direction": ma20_direction,
+        "direction_method": "ma20_slope_over_1h_using_closed_5m_bars",
         "timestamp_ms": timestamp,
         "calculation_profile": "closed_5m_bars_12_48_20_ma20_50_100",
     }
