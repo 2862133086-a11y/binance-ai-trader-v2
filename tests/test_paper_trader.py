@@ -1688,6 +1688,10 @@ def test_paper_trader_restores_sqlite_account_snapshot(tmp_path):
         symbol="BTCUSDT", side="long", quantity=0.1,
         entry_price=100, stop_loss=95,
     )
+    assert store.get_funding_ledger_state("paper-restart")["status"] == (
+        "reconciliation_required"
+    )
+    assert trader.position.funding_ledger_version_at_open is None
     restored = PaperTrader(
         initial_balance=200, fee_rate=0, slippage_rate=0,
         state_store=PaperOrderStateStore(path), account_key="paper-restart",
