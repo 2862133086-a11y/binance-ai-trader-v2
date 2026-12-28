@@ -112,7 +112,7 @@ function render(snapshot) {
 
 export async function readBoundedResponse(response, limit = MAX_BYTES) {
   const declaredLength = response.headers?.get?.("content-length");
-  if (declaredLength && /^\\d+$/.test(declaredLength) && Number(declaredLength) > limit) {
+  if (declaredLength && /^\d+$/.test(declaredLength) && Number(declaredLength) > limit) {
     throw new Error("快照超过大小限制");
   }
   if (!response.body?.getReader) {
