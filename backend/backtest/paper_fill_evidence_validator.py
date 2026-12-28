@@ -7,7 +7,6 @@ or changes execution parameters.
 from __future__ import annotations
 
 import json
-import math
 from collections import Counter
 from decimal import Decimal, InvalidOperation
 from typing import Any
