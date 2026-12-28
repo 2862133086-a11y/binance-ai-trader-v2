@@ -189,7 +189,7 @@ class DispatcherTests(unittest.TestCase):
             expected = (
                 f"  {job_name}:\n"
                 "    concurrency:\n"
-                f"      group: ${{ github.event.comment.body == '{command}' && 'vps-binance-console-deploy' || '{noop_group}' }}\n"
+                f"      group: ${{{{ github.event.comment.body == '{command}' && 'vps-binance-console-deploy' || '{noop_group}' }}}}\n"
                 "      cancel-in-progress: false"
             )
             self.assertIn(expected, content)
