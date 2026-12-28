@@ -202,6 +202,18 @@ class ConsoleCaddyRouteTests(unittest.TestCase):
             self.assertEqual([call[1] for call in calls], ["validate", "reload", "is-active"])
             probe.assert_called_once()
 
+    def test_rejects_console_route_after_default_spa_handler(self):
+        unsafe = EXISTING_UNMANAGED.replace(
+            "    @consoleRoot path /console\\n    redir @consoleRoot /console/ 308\\n    handle_path /console/* {\\n        root * /var/www/binance-console/current\\n        try_files {path} /index.html\\n        file_server\\n    }\\n",
+            "",
+        )
+        unsafe = unsafe.replace(
+            "    handle {\\n        try_files {path} /index.html\\n        file_server\\n    }\\n",
+            "    handle {\\n        try_files {path} /index.html\\n        file_server\\n    }\\n    @consoleRoot path /console\\n    redir @consoleRoot /console/ 308\\n    handle_path /console/* {\\n        root * /var/www/binance-console/current\\n        try_files {path} /index.html\\n        file_server\\n    }\\n",
+        )
+        with self.assertRaises(route.RouteUpdateError):
+            route.render_config(unsafe)
+
 
 if __name__ == "__main__":
     unittest.main()
