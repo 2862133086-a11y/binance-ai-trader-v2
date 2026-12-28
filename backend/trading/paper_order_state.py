@@ -2141,6 +2141,7 @@ class PaperOrderStateStore:
     def get_fill_event_replay(
         self, account_key: str, order_id: str, fill_quantity: float,
         fill_price: float, event_id: str, unified_pyramid_fill: dict[str, Any] | None = None,
+        fill_fee: float | None = None,
     ) -> dict[str, Any] | None:
         """检查增量成交事件是否已提交，并原子读取对应账户快照。"""
         key = self._account_key(account_key)
@@ -2156,6 +2157,8 @@ class PaperOrderStateStore:
             "fill_quantity": increment,
             "fill_price": price,
         }
+        if fill_fee is not None:
+            digest_payload["fill_fee"] = _number(fill_fee, "fill_fee", allow_zero=True)
         if unified_pyramid_fill is not None:
             digest_payload["unified_pyramid_fill"] = unified_pyramid_fill
         digest = hashlib.sha256(json.dumps(
