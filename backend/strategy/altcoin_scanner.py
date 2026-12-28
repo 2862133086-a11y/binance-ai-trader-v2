@@ -730,7 +730,7 @@ class AltcoinAnomalyScanner:
         rolling_volume_change_ratios=None,
         **analyzer_options,
     ):
-        """顺序扫描最多50个观察名单交易对，按评分排序输出预警。"""
+        """顺序扫描最多50个观察名单交易对；完整V2.2评分由市场扫描流程统一生成。"""
         if not isinstance(symbols, (list, tuple)) or not symbols:
             return {
                 "status": "error",
