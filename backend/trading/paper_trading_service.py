@@ -765,31 +765,17 @@ class PaperTradingService:
                 },
             })
 
-        if risk.get("consecutive_losses", 0) >= trader.max_consecutive_losses:
+        if risk.get("daily_halted"):
             events.append({
-                "category": "consecutive_loss_limit",
+                "category": "account_risk_halt",
                 "severity": "critical",
                 "symbol": symbol,
-                "message": "模拟账户连续亏损达到风控上限，已暂停新开仓",
-                "details": {
-                    "account_key": self.account_key,
-                    "consecutive_losses": risk["consecutive_losses"],
-                    "limit": trader.max_consecutive_losses,
-                },
-            })
-
-        if risk.get("daily_halted") and (
-            risk.get("consecutive_losses", 0) < trader.max_consecutive_losses
-        ):
-            events.append({
-                "category": "daily_loss_limit",
-                "severity": "critical",
-                "symbol": symbol,
-                "message": "模拟账户当日累计亏损达到风控上限，已暂停新开仓",
+                "message": "模拟账户触发账户级风险熔断，已暂停新开仓",
                 "details": {
                     "account_key": self.account_key,
                     "daily_net_pnl": risk.get("daily_net_pnl"),
                     "day_start_balance": risk.get("day_start_balance"),
+                    "consecutive_losses": risk.get("consecutive_losses"),
                     "halt_reason": risk.get("halt_reason"),
                 },
             })

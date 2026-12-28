@@ -1,7 +1,8 @@
 """账户级风险保护模块。
 
-控制每日盯市净值回撤和连续亏损次数。模块状态保存在进程内存；PaperTrader启用
-本地状态存储时会将风险快照与余额、持仓、订单状态一起原子持久化。
+控制每日盯市净值回撤。连续亏损次数仅保留为诊断指标，不再作为当日停开仓条件。
+模块状态保存在进程内存；PaperTrader启用本地状态存储时会将风险快照与余额、
+持仓、订单状态一起原子持久化。
 """
 
 import math
@@ -24,8 +25,8 @@ def _valid_number(value):
 class AccountRiskManager:
     """账户级风险熔断器。
 
-    默认每日最大盯市亏损为当日开始账户权益的 2%，
-    连续亏损达到 3 笔后暂停当日新开仓。
+    Paper 模拟不按日内亏损比例或连续亏损笔数暂停开仓。
+    仅在跨日权益归属不完整等账务/数据完整性问题时 fail closed。
     """
 
     def __init__(
@@ -124,26 +125,9 @@ class AccountRiskManager:
                 "跨日持仓盯市间隔超过5分钟，日内盈亏归属不完整，暂停新开仓"
             )
             return
-        if self.consecutive_losses >= self.max_consecutive_losses:
-            self.daily_halted = True
-            self.halt_reason = (
-                f"连续亏损达到{self.max_consecutive_losses}笔，"
-                "暂停当日新开仓"
-            )
-            return
-
-        if self.day_start_balance is not None:
-            loss_limit = (
-                self.day_start_balance
-                * self.max_daily_loss_percent
-            )
-
-            if self.daily_net_pnl <= -loss_limit:
-                self.daily_halted = True
-                self.halt_reason = (
-                    "当日累计亏损达到每日风险上限，"
-                    "暂停当日新开仓"
-                )
+        # Paper trading is a research environment: daily PnL thresholds do not
+        # disable entries. Keep attribution-integrity halts above; live trading
+        # must introduce its own separately approved account-level loss breaker.
 
 
     def snapshot(self):
@@ -238,7 +222,19 @@ class AccountRiskManager:
             or last_equity_timestamp_ms <= 0
         ):
             raise ValueError("最近权益盯市时间无效")
-        daily_attribution_complete = state.get("daily_attribution_complete", True)
+        if "daily_attribution_complete" in state:
+            daily_attribution_complete = state["daily_attribution_complete"]
+        else:
+            # Older snapshots predate the explicit attribution flag. Preserve
+            # a legacy data-integrity halt, while clearing only loss-threshold halts.
+            legacy_attribution_halt = daily_halted and isinstance(
+                halt_reason, str
+            ) and (
+                "跨日持仓盯市间隔" in halt_reason
+                or "日内盈亏归属不完整" in halt_reason
+                or "cross-day equity attribution" in halt_reason.lower()
+            )
+            daily_attribution_complete = not legacy_attribution_halt
         if not isinstance(daily_attribution_complete, bool):
             raise ValueError("日内盈亏归属状态无效")
         if equity_tracking_enabled and (
@@ -253,8 +249,14 @@ class AccountRiskManager:
         self.daily_net_pnl = daily_net_pnl
         self.consecutive_losses = consecutive_losses
         self.last_approved_trade_risk = last_approved_trade_risk
-        self.daily_halted = daily_halted
-        self.halt_reason = halt_reason
+        # Clear legacy Paper loss-threshold halts when restoring old snapshots.
+        # Only incomplete cross-day equity attribution remains an entry blocker.
+        self.daily_halted = not daily_attribution_complete
+        self.halt_reason = (
+            "跨日持仓盯市间隔超过5分钟，日内盈亏归属不完整，暂停新开仓"
+            if not daily_attribution_complete
+            else None
+        )
         self.equity_tracking_enabled = equity_tracking_enabled
         self.last_equity = last_equity
         self.last_equity_timestamp_ms = last_equity_timestamp_ms

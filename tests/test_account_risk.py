@@ -15,10 +15,10 @@ def test_account_risk_allows_opening_initially():
     assert result["daily_net_pnl"] == 0
 
 
-def test_daily_loss_limit_blocks_new_positions():
+def test_daily_loss_percentage_does_not_block_paper_entries():
     manager = AccountRiskManager(
         max_daily_loss_percent=0.02,
-        max_consecutive_losses=10,
+        max_consecutive_losses=3,
     )
     now = datetime(2026, 12, 24, 10, tzinfo=timezone.utc)
 
@@ -29,11 +29,11 @@ def test_daily_loss_limit_blocks_new_positions():
 
     result = manager.can_open(196, now=now)
 
-    assert result["allowed"] is False
-    assert "每日风险上限" in result["reason"]
+    assert result["allowed"] is True
+    assert result["daily_net_pnl"] == pytest.approx(-4)
 
 
-def test_consecutive_losses_trigger_daily_pause():
+def test_three_consecutive_losses_do_not_trigger_daily_pause():
     manager = AccountRiskManager(max_consecutive_losses=3)
     now = datetime(2026, 12, 24, 10, tzinfo=timezone.utc)
 
@@ -42,9 +42,9 @@ def test_consecutive_losses_trigger_daily_pause():
     manager.record_trade(-0.5, now=now)
     state = manager.record_trade(-0.5, now=now)
 
-    assert state["halted"] is True
+    assert state["halted"] is False
     assert state["consecutive_losses"] == 3
-    assert manager.can_open(198.5, now=now)["allowed"] is False
+    assert manager.can_open(198.5, now=now)["allowed"] is True
 
 
 def test_profitable_trade_resets_consecutive_losses():
@@ -72,7 +72,7 @@ def test_breakeven_trade_does_not_break_loss_streak():
     assert state["consecutive_losses"] == 1
 
 
-def test_new_utc_day_resets_daily_pause():
+def test_new_utc_day_resets_daily_pnl_tracking():
     manager = AccountRiskManager(
         max_daily_loss_percent=0.02,
         max_consecutive_losses=3,
@@ -81,17 +81,16 @@ def test_new_utc_day_resets_daily_pause():
     day_two = day_one + timedelta(minutes=2)
 
     manager.can_open(200, now=day_one)
-    manager.record_trade(-0.5, now=day_one)
-    manager.record_trade(-0.5, now=day_one)
-    manager.record_trade(-0.5, now=day_one)
+    manager.record_trade(-2.0, now=day_one)
+    manager.record_trade(-2.0, now=day_one)
 
-    assert manager.can_open(198.5, now=day_one)["allowed"] is False
-    assert manager.can_open(198.5, now=day_two)["allowed"] is True
+    assert manager.can_open(196.0, now=day_one)["allowed"] is True
+    assert manager.can_open(196.0, now=day_two)["allowed"] is True
     assert manager.consecutive_losses == 0
     assert manager.daily_net_pnl == 0
 
 
-def test_daily_loss_uses_utc_date_for_rollover():
+def test_daily_pnl_uses_utc_date_for_rollover():
     manager = AccountRiskManager()
     late_utc = datetime(2026, 12, 24, 23, 30, tzinfo=timezone.utc)
     next_utc = datetime(2026, 12, 25, 0, 30, tzinfo=timezone.utc)
@@ -145,7 +144,7 @@ def test_naive_datetime_is_rejected():
     assert "参数无效" in result["reason"]
 
 
-def test_mark_to_market_unrealized_loss_counts_toward_daily_limit():
+def test_mark_to_market_unrealized_loss_is_tracked_without_paper_halt():
     manager = AccountRiskManager(max_daily_loss_percent=0.02)
     before_midnight = datetime(2026, 12, 24, 23, 55, tzinfo=timezone.utc)
 
@@ -166,12 +165,11 @@ def test_mark_to_market_unrealized_loss_counts_toward_daily_limit():
         now=before_midnight + timedelta(minutes=3),
         has_open_position=True,
     )
-    assert result["allowed"] is False
+    assert result["allowed"] is True
     assert result["daily_net_pnl"] == pytest.approx(-5)
-    assert "每日风险上限" in result["reason"]
 
 
-def test_cross_day_open_position_uses_last_pre_midnight_equity_as_baseline():
+def test_cross_day_open_position_tracks_loss_without_paper_halt():
     manager = AccountRiskManager(max_daily_loss_percent=0.02)
     before_midnight = datetime(2026, 12, 24, 23, 59, tzinfo=timezone.utc)
     after_midnight = datetime(2026, 12, 25, 0, 2, tzinfo=timezone.utc)
@@ -187,7 +185,7 @@ def test_cross_day_open_position_uses_last_pre_midnight_equity_as_baseline():
 
     assert state["daily_attribution_complete"] is True
     assert state["daily_net_pnl"] == pytest.approx(-5)
-    assert state["halted"] is True
+    assert state["halted"] is False
 
 
 def test_cross_day_mark_gap_over_five_minutes_fails_closed_until_next_day():
@@ -249,6 +247,40 @@ def test_equity_tracking_state_round_trips_and_legacy_state_is_supported():
         "halt_reason": None,
     })
     assert legacy.equity_tracking_enabled is False
+
+
+def test_restore_clears_legacy_paper_loss_threshold_halts():
+    manager = AccountRiskManager()
+    manager.restore({
+        "current_day": "2026-12-24",
+        "day_start_balance": 200,
+        "daily_net_pnl": -8,
+        "consecutive_losses": 3,
+        "daily_halted": True,
+        "halt_reason": "连续亏损达到3笔，暂停当日新开仓",
+        "daily_attribution_complete": True,
+    })
+
+    assert manager.daily_halted is False
+    assert manager.halt_reason is None
+    assert manager.can_open(192)["allowed"] is True
+
+
+def test_restore_preserves_legacy_cross_day_attribution_halt_without_flag():
+    manager = AccountRiskManager()
+    manager.restore({
+        "current_day": "2026-12-24",
+        "day_start_balance": 200,
+        "daily_net_pnl": -2,
+        "consecutive_losses": 0,
+        "daily_halted": True,
+        "halt_reason": "跨日持仓盯市间隔超过5分钟，日内盈亏归属不完整，暂停新开仓",
+    })
+
+    assert manager.daily_attribution_complete is False
+    assert manager.daily_halted is True
+    same_day = datetime(2026, 12, 24, 10, tzinfo=timezone.utc)
+    assert manager.can_open(198, now=same_day)["allowed"] is False
 
 
 def test_legacy_open_position_without_equity_baseline_blocks_new_entries():

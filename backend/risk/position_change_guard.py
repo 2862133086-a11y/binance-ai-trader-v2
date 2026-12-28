@@ -54,8 +54,8 @@ def evaluate_risk_increase(*, action: str, current_notional: float,
                     raise ValueError("trade risk cannot be negative")
                 if proposed > previous + 1e-9:
                     breaches.append("post_loss_risk_escalation_forbidden")
-            if consecutive_losses >= max_consecutive_losses:
-                breaches.append("consecutive_loss_cooldown_required")
+            # Consecutive losses do not impose a fixed trade-count lockout.
+            # Post-loss risk escalation remains forbidden until a profitable trade.
     if action == "reduce_position":
         if proposed_notional > current_notional + 1e-9:
             breaches.append("risk_reduction_cannot_increase_notional")

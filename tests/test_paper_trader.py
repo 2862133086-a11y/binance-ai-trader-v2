@@ -709,12 +709,13 @@ def test_failed_close_keeps_account_position_and_history_unchanged():
     assert trader.history == history_before
 
 
-def test_paper_trader_blocks_new_positions_after_consecutive_losses():
+def test_paper_trader_allows_new_position_after_three_actual_stop_losses_at_same_risk():
     trader = PaperTrader(
         initial_balance=200,
         fee_rate=0,
         slippage_rate=0,
         max_consecutive_losses=3,
+        cooldown_seconds=0,
     )
 
     for _ in range(3):
@@ -725,27 +726,30 @@ def test_paper_trader_blocks_new_positions_after_consecutive_losses():
             entry_price=100,
             stop_loss=95,
         )
-        trader.close_position(exit_price=90)
+        result = trader.update_price("BTCUSDT", 94)
+        assert result["reason"] == "stop_loss"
 
     assert trader.account_risk_manager.consecutive_losses == 3
 
-    with pytest.raises(ValueError, match="连续亏损"):
-        trader.open_position(
-            symbol="BTCUSDT",
-            side="long",
-            quantity=0.1,
-            entry_price=100,
-            stop_loss=95,
-        )
+    position = trader.open_position(
+        symbol="BTCUSDT",
+        side="long",
+        quantity=0.1,
+        entry_price=100,
+        stop_loss=95,
+    )
+    assert position is not None
+    assert trader.account_risk_manager.consecutive_losses == 3
 
 
-def test_paper_trader_blocks_new_positions_at_daily_loss_limit():
+def test_paper_trader_allows_new_positions_after_daily_loss_threshold():
     trader = PaperTrader(
         initial_balance=200,
         fee_rate=0,
         slippage_rate=0,
         max_daily_loss_percent=0.02,
         max_consecutive_losses=10,
+        cooldown_seconds=0,
     )
 
     for _ in range(4):
@@ -760,14 +764,14 @@ def test_paper_trader_blocks_new_positions_at_daily_loss_limit():
 
     assert trader.account_risk_manager.daily_net_pnl == pytest.approx(-4)
 
-    with pytest.raises(ValueError, match="每日风险上限"):
-        trader.open_position(
-            symbol="BTCUSDT",
-            side="long",
-            quantity=0.1,
-            entry_price=100,
-            stop_loss=95,
-        )
+    position = trader.open_position(
+        symbol="BTCUSDT",
+        side="long",
+        quantity=0.1,
+        entry_price=100,
+        stop_loss=95,
+    )
+    assert position is not None
 
 
 def test_paper_trader_restores_open_position_and_balance(tmp_path):
@@ -815,13 +819,14 @@ def test_paper_trader_restores_open_position_and_balance(tmp_path):
     assert reloaded.balance == pytest.approx(restored.balance)
 
 
-def test_paper_trader_persists_account_risk_halt(tmp_path):
+def test_paper_trader_persists_diagnostics_without_loss_halt(tmp_path):
     state_file = tmp_path / "paper_account.json"
     trader = PaperTrader(
         initial_balance=200,
         fee_rate=0,
         slippage_rate=0,
         max_consecutive_losses=2,
+        cooldown_seconds=0,
         state_file=state_file,
     )
 
@@ -840,17 +845,20 @@ def test_paper_trader_persists_account_risk_halt(tmp_path):
         fee_rate=0,
         slippage_rate=0,
         max_consecutive_losses=2,
+        cooldown_seconds=0,
         state_file=state_file,
     )
 
-    with pytest.raises(ValueError, match="连续亏损"):
-        restored.open_position(
-            symbol="BTCUSDT",
-            side="long",
-            quantity=0.1,
-            entry_price=100,
-            stop_loss=95,
-        )
+    position = restored.open_position(
+        symbol="BTCUSDT",
+        side="long",
+        quantity=0.1,
+        entry_price=100,
+        stop_loss=95,
+    )
+    assert position is not None
+    assert restored.account_risk_manager.consecutive_losses == 2
+    assert restored.account_risk_manager.daily_halted is False
 
 
 def test_paper_trader_rejects_corrupted_state_file(tmp_path):
@@ -1891,11 +1899,11 @@ def test_paper_trader_daily_risk_uses_liquidation_equity_not_only_closed_trades(
     assert closed["daily_net_pnl"] == pytest.approx(trader.balance - 200)
 
 
-def test_unrealized_daily_risk_halt_is_persisted_before_process_restart(tmp_path):
+def test_unrealized_daily_loss_is_tracked_without_paper_halt_after_restart(tmp_path):
     store = PaperOrderStateStore(str(tmp_path / "daily-risk.sqlite3"))
     trader = PaperTrader(
         initial_balance=200,
-        max_daily_loss_percent=0.001,
+        max_daily_loss_percent=0.0001,
         fee_rate=0.001,
         slippage_rate=0.0005,
         state_store=store,
@@ -1908,27 +1916,27 @@ def test_unrealized_daily_risk_halt_is_persisted_before_process_restart(tmp_path
         stop_loss=90,
     )
 
-    # This loss exceeds the 2% daily equity limit but does not hit the stop.
+    # This loss exceeds the configured legacy daily threshold but stays above the stop.
     trader.update_price("BTCUSDT", 97)
     saved = store.load_account_snapshot("paper-main")
     assert saved is not None
     risk = saved["state"]["account_risk"]
-    assert risk["daily_halted"] is True
-    assert risk["daily_net_pnl"] <= -0.2
+    assert risk["daily_halted"] is False
+    assert risk["daily_net_pnl"] <= -0.02
     assert risk["equity_tracking_enabled"] is True
 
     restored = PaperTrader(
         initial_balance=200,
-        max_daily_loss_percent=0.001,
+        max_daily_loss_percent=0.0001,
         fee_rate=0.001,
         slippage_rate=0.0005,
         state_store=store,
     )
     assert restored.position is not None
-    assert restored.account_risk_manager.daily_halted is True
+    assert restored.account_risk_manager.daily_halted is False
     assert restored.account_risk_manager.can_open(
         restored.balance,
-    )["allowed"] is False
+    )["allowed"] is True
 
 
 def test_trend_pyramid_requires_profit_confirmation_small_size_and_tighter_stop():

@@ -4214,7 +4214,7 @@ def test_service_market_alert_dispatch_rejects_invalid_dispatcher(monkeypatch):
 
 
 
-def test_account_risk_alert_dispatch_reports_pause_bankruptcy_and_loss_limit(tmp_path):
+def test_account_risk_alert_dispatch_reports_pause_and_bankruptcy_not_loss_count(tmp_path):
     service, trader, store = make_store_backed_service(tmp_path)
     sent = []
     dispatcher = MarketAlertDispatcher(sent.append, cooldown_seconds=0)
@@ -4229,23 +4229,23 @@ def test_account_risk_alert_dispatch_reports_pause_bankruptcy_and_loss_limit(tmp
     assert categories == {
         "account_bankrupt",
         "account_trading_paused",
-        "consecutive_loss_limit",
     }
-    assert len(results) == 3
+    assert len(results) == 2
     assert all(event["severity"] in {"warning", "critical"} for event in sent)
     assert store.get_account_control(service.account_key)["paused"] is True
     assert trader.bankrupt is True
     assert trader.account_risk_manager.consecutive_losses == trader.max_consecutive_losses
 
 
-def test_account_daily_loss_alert_is_read_only(tmp_path):
+def test_cross_day_attribution_halt_alert_is_read_only(tmp_path):
     service, trader, _ = make_store_backed_service(tmp_path)
     risk = trader.account_risk_manager
+    risk.daily_attribution_complete = False
     risk.daily_halted = True
     risk.daily_net_pnl = -4.0
     risk.day_start_balance = 200.0
     risk.consecutive_losses = 1
-    risk.halt_reason = "daily loss limit reached"
+    risk.halt_reason = "跨日持仓盯市间隔超过5分钟，日内盈亏归属不完整，暂停新开仓"
     before = risk.snapshot()
     sent = []
 
@@ -4254,7 +4254,7 @@ def test_account_daily_loss_alert_is_read_only(tmp_path):
     )
 
     assert len(sent) == 1
-    assert sent[0]["category"] == "daily_loss_limit"
+    assert sent[0]["category"] == "account_risk_halt"
     assert sent[0]["severity"] == "critical"
     assert risk.snapshot() == before
 
@@ -4265,9 +4265,11 @@ def test_account_risk_alert_dispatch_rejects_invalid_dispatcher(tmp_path):
         service.dispatch_account_risk_alerts(object())
 
 
-def test_account_risk_alert_sink_failure_does_not_change_account_state(tmp_path):
+def test_account_risk_halt_alert_sink_failure_does_not_change_account_state(tmp_path):
     service, trader, _ = make_store_backed_service(tmp_path)
-    trader.account_risk_manager.consecutive_losses = trader.max_consecutive_losses
+    trader.account_risk_manager.daily_attribution_complete = False
+    trader.account_risk_manager.daily_halted = True
+    trader.account_risk_manager.halt_reason = "跨日持仓盯市间隔超过5分钟，日内盈亏归属不完整，暂停新开仓"
     before = trader.account_risk_manager.snapshot()
 
     def fail_sink(_event):
