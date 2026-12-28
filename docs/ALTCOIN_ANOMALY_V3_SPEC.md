@@ -2,6 +2,14 @@
 
 Status: first isolated scorer implementation; research-only; not connected to the production scanner, ranking, alerting, or execution path.
 
+## Universe exclusion: global market-cap top 10
+
+- Exclude assets ranked 1–10 by global market capitalization before V3.0 scoring; excluded assets receive no core score, auxiliary score, total score, or ranking eligibility.
+- Rank source: CoinGecko global market-cap ranking (USD), refreshed at least daily. The rank timestamp must be no more than 24 hours old and must not be materially future-dated.
+- If the rank is missing, stale, malformed, or cannot be verified, fail closed: do not score or rank the asset until the universe check is available.
+- Apply the exclusion to the underlying asset, not merely a specific USDT contract symbol, so all supported contracts for that asset are excluded together.
+- This is a V3.0 universe rule; it does not modify V2.2.
+
 ## Timeframe contract
 
 - 15m closed candles are the primary source for all five core scoring groups.
@@ -58,7 +66,9 @@ A missing core input makes the score incomplete; it is never silently converted 
 
 ## Normalized scorer input contract
 
-The pure scorer currently accepts a normalized metrics dictionary:
+The pure scorer currently accepts a normalized metrics dictionary plus a verified CoinGecko `market_cap_rank`, `market_cap_as_of_ms`, and evaluation `now_ms`. Ranks 1–10 are rejected before score calculation; missing or stale rank data fails closed. The live CoinGecko adapter and base-asset-to-asset-ID mapping remain integration work.
+
+The normalized metrics dictionary contains:
 - `same_utc_slot_quote_volume_ratio`, `quote_volume_vs_median_ratio`
 - `taker_buy_ratio`, `taker_net_flow_quote_usdt`, `baseline_quote_volume_median_usdt`, `taker_flow_last_4`
 - `oi_change_1h_percent`, `oi_change_last_4_percent`, `price_change_1h_percent`
