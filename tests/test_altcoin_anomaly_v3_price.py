@@ -44,6 +44,7 @@ class V3PriceMetricsTests(unittest.TestCase):
         result = derive_v3_price_metrics(target, btc, eth, now_ms=NOW)
         self.assertEqual(result["status"], "success")
         self.assertTrue(result["metrics"]["breakout_confirmed"])
+        self.assertEqual(result["metrics"]["target_direction"], "up")
         self.assertGreater(result["metrics"]["relative_strength_vs_btc_percent"], 0)
 
     def test_missing_history_fails_closed(self):
