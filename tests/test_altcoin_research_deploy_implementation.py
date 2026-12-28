@@ -243,8 +243,9 @@ def test_snapshot_validator_rejects_symlink_without_following_target(tmp_path):
     spec.loader.exec_module(module)
     target = tmp_path / "target.json"
     target.write_text(json.dumps({
-        "schema_version": 1, "research_only": True, "trading_enabled": False,
-        "status": "success", "scanned": 1, "results": [],
+        "schema_version": 2, "research_only": True, "trading_enabled": False,
+        "status": "success", "scanned": 1,
+        "results": [{"symbol": "DOGEUSDT", "underlying_type": "COIN", "anomaly_score": 1}],
     }), encoding="utf-8")
     link = tmp_path / "snapshot.json"
     link.symlink_to(target)
