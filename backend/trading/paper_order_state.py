@@ -1894,7 +1894,9 @@ class PaperOrderStateStore:
         rate = decimal_value(funding_rate, "funding_rate")
         price = decimal_value(mark_price, "mark_price", positive=True)
         quantity = decimal_value(signed_position_quantity, "signed_position_quantity")
-        cashflow = -_decimal_multiply_exact(_decimal_multiply_exact(rate, price), quantity)
+        cashflow = _decimal_multiply_exact(
+            _decimal_multiply_exact(rate, price), quantity
+        ).copy_negate()
         if not cashflow.is_finite():
             raise ValueError("资金费现金流计算无效")
         event_id = f"paper:{key}:binance:futures:funding:{symbol}:{funding_timestamp_ms}"
@@ -1989,7 +1991,9 @@ class PaperOrderStateStore:
                     ):
                         raise RuntimeError("账户级资金费账本版本损坏，要求对账")
                 next_ledger_version = ledger_version + 1
-                next_cumulative_cashflow = _decimal_add_exact(cumulative_cashflow, cashflow)
+                next_cumulative_cashflow = _decimal_add_exact(
+                    cumulative_cashflow, cashflow
+                )
                 if not next_cumulative_cashflow.is_finite():
                     raise RuntimeError("账户级累计资金费溢出，要求对账")
 
