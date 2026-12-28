@@ -807,8 +807,11 @@ def test_account_and_order_fill_commit_atomically_and_is_idempotent(tmp_path):
     )
     assert result["account_version"] == 2
     assert result["account_state"] == {
-        "balance": 199.95, "position": {"symbol": "BTCUSDT", "quantity": 0.5}
+        "balance": 199.95,
+        "position": {"symbol": "BTCUSDT", "quantity": 0.5},
+        "funding_reconciliation_required": True,
     }
+    assert store.get_funding_ledger_state("paper-main")["status"] == "reconciliation_required"
     assert result["order"].status == "FILLED"
     assert result["idempotent_replay"] is False
     with store._connect() as db:
@@ -832,7 +835,9 @@ def test_account_and_order_fill_commit_atomically_and_is_idempotent(tmp_path):
     assert replay["idempotent_replay"] is True
     assert replay["account_version"] == 2
     assert replay["account_state"] == {
-        "balance": 199.95, "position": {"symbol": "BTCUSDT", "quantity": 0.5}
+        "balance": 199.95,
+        "position": {"symbol": "BTCUSDT", "quantity": 0.5},
+        "funding_reconciliation_required": True,
     }
     assert store.load_account_snapshot("paper-main")["state"]["balance"] == 199.95
     with pytest.raises(ValueError, match="event_id"):
