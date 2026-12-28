@@ -1,0 +1,53 @@
+# Paper 成交证据严格验证器
+
+## 目的与边界
+
+`backend.backtest.paper_fill_evidence_validator` 是只读、纯内存验证器。调用方负责在 Paper 数据库原有 owner 身份下本地查询，并将 account-scoped join 的行传入验证器。验证器本身不打开 SQLite、不写数据库、不修改原始证据、不调用研究服务、不更新撮合/滑点参数，也不授权交易。
+
+**禁止**给研究服务增加 Paper DB 读取权限，禁止把原始成交记录或账户历史上传到研究服务。验证和校准应在已有 Paper DB owner 的本地离线流程中执行；如以后需要展示，只能另行设计经过审查的 allowlisted 聚合报告。
+
+## 本地查询输入
+
+查询必须限定单一账户，并通过 intent 的账户键做等值连接。使用参数绑定，不要拼接账户键：
+
+```sql
+SELECT
+    e.event_id,
+    e.order_id,
+    e.account_key,
+    i.account_key AS intent_account_key,
+    o.symbol,
+    o.side,
+    e.fill_quantity,
+    e.fill_price,
+    e.fee,
+    e.fill_timestamp,
+    e.evidence_schema_version,
+    e.decision_context_json
+FROM paper_fill_evidence AS e
+JOIN paper_orders AS o
+  ON o.order_id = e.order_id
+JOIN paper_order_intents AS i
+  ON i.order_id = e.order_id
+ AND i.account_key = e.account_key
+WHERE e.account_key = ?
+ORDER BY e.fill_timestamp, e.event_id;
+```
+
+这里的 `fee` 是当前 Paper 记账中的 quote-currency 手续费；当前 USDT 结算市场按 USDT 解释。若未来支持其他结算资产，必须显式携带并验证费用资产，不能继续假定 USDT。
+
+## 准入规则
+
+- 必须匹配 evidence schema version 1；缺少费用、成交时间、订单/账户归属或 intent join 的记录拒绝。
+- 必须有正数成交量、成交价、arrival mid；费用、spread、盘口深度和盘口年龄必须是有限且非负数。
+- 决策时间单位必须为秒，盘口快照时间单位必须为毫秒；成交时间按数据库现有秒单位解释。
+- 决策时间不能晚于成交时间；盘口快照时间与记录的盘口年龄必须在 2ms 容差内一致。
+- 必须同时存在真实记录的 market regime 与 regime version。缺失值不补齐、不推断、不回填。
+- regime 版本会并入校准器使用的 `regime` 分组键（`label@version`），避免不同分类器版本混合；原始 label/version 也分别保留。
+- 验证失败逐行拒绝并统计稳定的拒绝原因；不丢弃原始数据库记录。
+
+## 调用约定
+
+调用方将上述 SQL 的行转换为字典列表，调用 `validate_paper_fill_evidence_rows(rows)`。只有返回的 `calibration_samples` 可以传给滑点评估器。报告会给出 source/accepted/rejected 数量、拒绝原因，并明确 `raw_evidence_modified=false`、`parameter_updates_applied=false`、`trading_authorized=false`。
+
+验证器只检查记录内部的一致性，不会证明 PaperTrader 模拟成交等于真实市场成交。仍需使用独立公开 aggTrade 与订单簿回放进行交叉验证；在完成独立样本外验证前，流动性等级保持 `unrated`。
