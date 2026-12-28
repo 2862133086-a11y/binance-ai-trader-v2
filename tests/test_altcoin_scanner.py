@@ -153,7 +153,7 @@ def test_scan_symbol_fetches_three_day_5m_window_for_quote_volume_and_v2():
     result = scanner.scan_symbol("DOGEUSDT", interval="5m", limit=100)
 
     assert result["status"] == "success"
-    assert calls["limit"] == 876
+    assert calls["limit"] == 877
     assert result["research_price_metrics"]["status"] == "success"
     assert len(rows[-100:]) == 100
     assert result["three_day_quote_volume"]["status"] == "success"
