@@ -847,6 +847,18 @@ def test_v2_open_intent_storage_round_trip_and_backup_restore(tmp_path):
         "notional_reference_price_kind": "arrival_mid",
         "notional_reference_timestamp_ms": 1700000000000,
         "notional_calculation_version": 1,
+        "decision_timestamp": 1700000000,
+        "decision_timestamp_unit": "s",
+        "arrival_mid_price": 90000,
+        "market_regime": "trend_normal",
+        "market_regime_version": "market_regime_v1",
+        "orderbook_snapshot_timestamp": 1700000000000,
+        "orderbook_snapshot_timestamp_unit": "ms",
+        "orderbook_snapshot_age_ms": 0,
+        "spread_bps": 2,
+        "bid_depth_usdt": 10000,
+        "ask_depth_usdt": 10000,
+        "decision_context_version": 1,
     }
     store.register_order_with_intent(
         "intent-v2-roundtrip", "BTCUSDT", "BUY", 0.1,
@@ -879,6 +891,18 @@ def test_atomic_open_registration_persists_v2_schema_version(tmp_path):
         "notional_reference_price_kind": "arrival_mid",
         "notional_reference_timestamp_ms": 1700000000000,
         "notional_calculation_version": 1,
+        "decision_timestamp": 1700000000,
+        "decision_timestamp_unit": "s",
+        "arrival_mid_price": 90000,
+        "market_regime": "trend_normal",
+        "market_regime_version": "market_regime_v1",
+        "orderbook_snapshot_timestamp": 1700000000000,
+        "orderbook_snapshot_timestamp_unit": "ms",
+        "orderbook_snapshot_age_ms": 0,
+        "spread_bps": 2,
+        "bid_depth_usdt": 10000,
+        "ask_depth_usdt": 10000,
+        "decision_context_version": 1,
     }
     store.register_open_order_with_intent(
         "intent-v2-atomic", "BTCUSDT", "BUY", 0.1,
@@ -1892,3 +1916,64 @@ def test_atomic_full_fill_rolls_back_snapshot_order_event_and_evidence_on_eviden
         assert db.execute(
             "SELECT COUNT(*) FROM paper_fill_evidence WHERE event_id='full-evidence-fail'"
         ).fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("registration", ["regular", "atomic"])
+@pytest.mark.parametrize("mutation", [
+    "missing_market_regime",
+    "missing_market_regime_version",
+    "missing_arrival_mid_price",
+    "missing_orderbook_timestamp",
+    "notional_mismatch",
+])
+def test_v2_open_intent_requires_complete_consistent_decision_evidence(
+    tmp_path, registration, mutation,
+):
+    store = make_store(tmp_path)
+    intent = {
+        "intent_type": "OPEN", "intent_schema_version": 2,
+        "symbol": "BTCUSDT", "side": "long", "quantity": 0.1,
+        "stop_loss": 90000, "take_profit": None,
+        "is_altcoin": False, "short_approved": False,
+        "target_notional_quote": "9000",
+        "notional_quote_asset": "USDT",
+        "notional_reference_price": "90000",
+        "notional_reference_price_kind": "arrival_mid",
+        "notional_reference_timestamp_ms": 1700000000000,
+        "notional_calculation_version": 1,
+        "decision_timestamp": 1700000000,
+        "decision_timestamp_unit": "s",
+        "arrival_mid_price": 90000,
+        "market_regime": "trend_normal",
+        "market_regime_version": "market_regime_v1",
+        "orderbook_snapshot_timestamp": 1700000000000,
+        "orderbook_snapshot_timestamp_unit": "ms",
+        "orderbook_snapshot_age_ms": 0,
+        "spread_bps": 2,
+        "bid_depth_usdt": 10000,
+        "ask_depth_usdt": 10000,
+        "decision_context_version": 1,
+    }
+    if mutation == "missing_market_regime":
+        intent.pop("market_regime")
+    elif mutation == "missing_market_regime_version":
+        intent.pop("market_regime_version")
+    elif mutation == "missing_arrival_mid_price":
+        intent.pop("arrival_mid_price")
+    elif mutation == "missing_orderbook_timestamp":
+        intent.pop("orderbook_snapshot_timestamp")
+    elif mutation == "notional_mismatch":
+        intent["target_notional_quote"] = "9000.01"
+
+    with pytest.raises(ValueError, match="OPEN v2"):
+        if registration == "regular":
+            store.register_order_with_intent(
+                "invalid-v2-order", "BTCUSDT", "BUY", 0.1,
+                account_key="paper-v2-invalid", intent=intent, created_at=10,
+            )
+        else:
+            store.register_open_order_with_intent(
+                "invalid-v2-order", "BTCUSDT", "BUY", 0.1,
+                account_key="paper-v2-invalid", intent=intent,
+                expected_account_version=0, created_at=10,
+            )
