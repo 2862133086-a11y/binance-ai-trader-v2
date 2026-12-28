@@ -253,7 +253,7 @@ NONCRITICAL_METRIC_SOURCES = {
 }
 SOURCE_ROOTS = {
     "price_volume": "kline_5m",
-    "quote_volume_3d": "kline_5m",
+    "quote_volume_3d": "kline_15m",
     "open_interest": "open_interest",
     "order_book": "order_book",
 }
