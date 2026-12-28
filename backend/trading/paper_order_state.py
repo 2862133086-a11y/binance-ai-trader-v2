@@ -210,6 +210,11 @@ class PaperOrderStateStore:
                     fill_timestamp REAL NOT NULL,
                     decision_context_json TEXT NOT NULL,
                     evidence_schema_version INTEGER NOT NULL DEFAULT 1,
+                    fill_time_basis TEXT NOT NULL DEFAULT 'legacy_unclassified'
+                        CHECK(fill_time_basis IN (
+                            'legacy_unclassified',
+                            'paper_engine_event_time_seconds'
+                        )),
                     created_at REAL NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_paper_fill_evidence_account_time
@@ -279,6 +284,23 @@ class PaperOrderStateStore:
                     SELECT RAISE(ABORT, 'account control audit events are immutable');
                 END;
             """)
+            # Existing databases predate explicit fill-time provenance. Preserve
+            # their records as unclassified; never infer exchange timestamps.
+            fill_columns = {
+                row["name"] for row in db.execute(
+                    "PRAGMA table_info(paper_fill_evidence)"
+                ).fetchall()
+            }
+            if "fill_time_basis" not in fill_columns:
+                db.execute(
+                    """ALTER TABLE paper_fill_evidence
+                       ADD COLUMN fill_time_basis TEXT NOT NULL
+                       DEFAULT 'legacy_unclassified'
+                       CHECK(fill_time_basis IN (
+                           'legacy_unclassified',
+                           'paper_engine_event_time_seconds'
+                       ))"""
+                )
 
     @staticmethod
     def _from_row(row: sqlite3.Row) -> PaperOrder:
@@ -1924,12 +1946,13 @@ class PaperOrderStateStore:
                 db.execute(
                     """INSERT INTO paper_fill_evidence
                        (event_id, order_id, account_key, fill_quantity, fill_price,
-                        fee, fill_timestamp, decision_context_json, created_at)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        fee, fill_timestamp, decision_context_json, fill_time_basis, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (
                         event_id, order_id, key, fill_qty, fill_price, fee_value,
                         timestamp,
                         json.dumps(decision_context, sort_keys=True, separators=(",", ":"), allow_nan=False),
+                        "paper_engine_event_time_seconds",
                         time.time(),
                     ),
                 )
@@ -2158,12 +2181,13 @@ class PaperOrderStateStore:
                 db.execute(
                     """INSERT INTO paper_fill_evidence
                        (event_id, order_id, account_key, fill_quantity, fill_price,
-                        fee, fill_timestamp, decision_context_json, created_at)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        fee, fill_timestamp, decision_context_json, fill_time_basis, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (
                         event_id, order_id, key, increment, price, fee_value,
                         timestamp,
                         json.dumps(decision_context, sort_keys=True, separators=(",", ":"), allow_nan=False),
+                        "paper_engine_event_time_seconds",
                         time.time(),
                     ),
                 )
@@ -2556,7 +2580,8 @@ class PaperOrderStateStore:
         query = (
             "SELECT e.event_id, e.order_id, e.account_key, o.symbol, o.side, "
             "i.intent_type, e.fill_quantity, e.fill_price, e.fee, "
-            "e.fill_timestamp, e.decision_context_json, e.evidence_schema_version "
+            "e.fill_timestamp, e.fill_time_basis, "
+            "e.decision_context_json, e.evidence_schema_version "
             "FROM paper_fill_evidence e "
             "JOIN paper_orders o ON o.order_id=e.order_id "
             "JOIN paper_order_intents i ON i.order_id=e.order_id "
