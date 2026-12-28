@@ -399,7 +399,8 @@ class AltcoinAnomalyScanner:
             contract = None
             if contract_by_symbol is not None:
                 contract = contract_by_symbol.get(symbol)
-                if contract is None or contract.get("tradable") is not True:
+                if (contract is None or contract.get("tradable") is not True
+                        or contract.get("underlying_type") != "COIN"):
                     continue
                 listing_age = contract.get("listing_age_days")
                 if listing_age is None or listing_age < min_listing_age_days:
