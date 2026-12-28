@@ -1,6 +1,7 @@
 import os
 import stat
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 
 from deploy import binance_console_caddy_route as route
