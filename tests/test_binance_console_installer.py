@@ -11,6 +11,7 @@ import subprocess
 from unittest.mock import patch
 
 from deploy.package_console_release import package
+from deploy.package_research_console_release import package_research_console
 import deploy.binance_console_installer as installer
 
 from deploy.binance_console_installer import (
@@ -203,6 +204,73 @@ class ConsoleInstallerTests(unittest.TestCase):
             signing_key.chmod(0o600)
             with self.assertRaises(ValueError):
                 package(dist, root / "bundle.tar", "c" * 40, 1, signing_key)
+
+
+    def test_research_console_release_contains_only_allowlisted_static_files(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "research-console"
+            source.mkdir()
+            (source / "index.html").write_text("<html>research</html>", encoding="utf-8")
+            (source / "app.js").write_text("console.log('research')", encoding="utf-8")
+            (source / "styles.css").write_text("body{}", encoding="utf-8")
+            (source / "README.md").write_text("documentation is not shipped", encoding="utf-8")
+            (source / "app.test.js").write_text("tests are not shipped", encoding="utf-8")
+            key = root / "release.pem"
+            subprocess.run(
+                ["openssl", "genpkey", "-algorithm", "ED25519", "-out", str(key)],
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            key.chmod(0o600)
+            bundle_path = root / "research-console-release.tar"
+            package_research_console(source, bundle_path, "d" * 40, 789, key)
+            manifest_bytes, signature, artifact = _bundle_parts(bundle_path.read_bytes())
+            manifest = _validate_manifest(manifest_bytes, artifact)
+            self.assertEqual(manifest["file_count"], 3)
+            with tarfile.open(fileobj=io.BytesIO(artifact), mode="r:gz") as archive:
+                names = sorted(member.name for member in archive.getmembers() if member.isfile())
+            self.assertEqual(names, ["app.js", "index.html", "styles.css"])
+            self.assertEqual(len(signature), 64)
+
+    def test_research_console_packager_rejects_source_maps_and_secret_like_files(self):
+        for filename in ("app.js.map", ".env.production", "release.pem", "signing.key"):
+            with self.subTest(filename=filename), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                source = root / "research-console"
+                source.mkdir()
+                (source / "index.html").write_text("ok", encoding="utf-8")
+                (source / filename).write_text("forbidden", encoding="utf-8")
+                key = root / "signing.pem"
+                subprocess.run(
+                    ["openssl", "genpkey", "-algorithm", "ED25519", "-out", str(key)],
+                    check=True,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                key.chmod(0o600)
+                with self.assertRaises(ValueError):
+                    package_research_console(source, root / "bundle.tar", "e" * 40, 1, key)
+
+    def test_research_console_packager_rejects_symlink_anywhere_in_source(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "research-console"
+            source.mkdir()
+            for name in ("index.html", "app.js", "styles.css"):
+                (source / name).write_text("ok", encoding="utf-8")
+            (source / "unexpected-link").symlink_to(root / "outside")
+            key = root / "signing.pem"
+            subprocess.run(
+                ["openssl", "genpkey", "-algorithm", "ED25519", "-out", str(key)],
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            key.chmod(0o600)
+            with self.assertRaises(ValueError):
+                package_research_console(source, root / "bundle.tar", "f" * 40, 2, key)
 
 
 if __name__ == "__main__":

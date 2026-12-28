@@ -4,6 +4,9 @@ on:
   pull_request:
     paths:
       - "research-console/**"
+      - "deploy/package_console_release.py"
+      - "deploy/package_research_console_release.py"
+      - "tests/test_binance_console_installer.py"
       - ".github/workflows/research-console.yml"
   push:
     branches:
@@ -37,3 +40,5 @@ jobs:
           ! grep -Eiq '(/api/v1/|alpaca|paper_session|fetch\([^)]*(orders|account|pause|resume|close))' research-console/*
       - name: Run snapshot security tests
         run: node --test research-console/app.test.js
+      - name: Run signed static-release package tests
+        run: python -m unittest tests.test_binance_console_installer -v

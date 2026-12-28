@@ -84,3 +84,15 @@ Neither private key is committed, sent to ChatGPT, or installed on the VPS. The 
 - Caddy routing is a separate change requiring separate approval and validation of the existing PaperHarbor routes.
 
 The production trading configuration remains paper-only. No backend, database, trading service, API credential, or real-money execution setting is in scope.
+
+
+
+## Isolated research-console signed artifact pipeline
+
+The separate workflow `.github/workflows/research-console-release.yml` validates the browser page and package tests on pull requests and main pushes. Its manual release mode is restricted to `main`, requires a successful `trader.yml` push run for the exact commit, and uses the protected `research-console-release` GitHub Environment.
+
+The dedicated `deploy/package_research_console_release.py` packager scans the complete `research-console/` tree for symlinks, special files, source maps, and secret-like files, then stages exactly three allowlisted files: `index.html`, `app.js`, and `styles.css`. It passes that staging directory to the existing bounded package/signature implementation. README files, browser tests, and all other repository files are excluded. Tests inspect the generated gzip tar and assert the exact three-file payload, plus rejection of symlinks, source maps, and secret-like files.
+
+The protected Environment requires `CONSOLE_RELEASE_SIGNING_PRIVATE_KEY` (Ed25519 PEM). The workflow uploads the signed bundle as a seven-day GitHub Actions artifact. **It does not SSH to the VPS, call any receiver, run a root installer, or activate a release.**
+
+This is intentionally not a deployment workflow yet. The current console bootstrap creates `vps-deploy`, while the altcoin research deployment uses `altcoin-deploy`; the live VPS state and installed receiver/installer identities have not been verified as suitable for this page. Caddy routing remains separate and the Draft route updater is not activated. Any host bootstrap, account/key/sudoers changes, release activation, or Caddy update requires a separate exact-scope approval. PaperHarbor root page, research JSON endpoint, Paper API, PaperTrader, scheduler, database, and trading mode remain untouched.
