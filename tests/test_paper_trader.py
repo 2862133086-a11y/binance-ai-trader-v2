@@ -1371,10 +1371,81 @@ def test_paper_trader_commits_open_position_and_order_fill_atomically(tmp_path):
     assert store.get_order("atomic-open").status == "FILLED"
     snapshot = store.load_account_snapshot("paper-test")
     assert snapshot["state"]["position"]["symbol"] == "BTCUSDT"
+    assert snapshot["state"]["position"]["funding_ledger_version_at_open"] == 0
+    assert snapshot["state"]["position"]["cumulative_funding_cashflow_at_open"] == "0"
+    assert trader.position.funding_ledger_version_at_open == 0
     assert snapshot["version"] == 2
     assert [event["to_status"] for event in store.list_events("atomic-open")] == [
         "SUBMITTED", "FILLED"
     ]
+
+
+def test_funding_ledger_anchors_are_attached_to_atomic_open_and_final_close(tmp_path):
+    from backend.trading.paper_order_state import PaperOrderStateStore
+
+    store = PaperOrderStateStore(tmp_path / "funding-anchors.sqlite3")
+    trader = PaperTrader(
+        initial_balance=200, fee_rate=0, slippage_rate=0,
+        state_store=store, account_key="funding-anchors",
+    )
+    store.register_order_with_intent(
+        "anchor-open", "BTCUSDT", "BUY", 0.1,
+        account_key="funding-anchors",
+        intent={
+            "intent_type": "OPEN", "symbol": "BTCUSDT", "side": "long",
+            "quantity": 0.1, "stop_loss": 95, "take_profit": None,
+            "is_altcoin": False, "short_approved": False,
+        },
+        created_at=time.time(),
+    )
+    opened = store.apply_event(
+        "anchor-open", event_id="anchor-open-submit",
+        status="SUBMITTED", expected_version=0,
+    )
+    trader.open_position(
+        "BTCUSDT", "long", 0.1, 100, 95,
+        paper_order_id="anchor-open",
+        paper_order_version=opened.version,
+        paper_order_event_id="anchor-open-fill",
+    )
+    assert trader.position.funding_ledger_version_at_open == 0
+    assert trader.position.cumulative_funding_cashflow_at_open == "0"
+
+    close = store.register_order_with_intent(
+        "anchor-close", "BTCUSDT", "SELL", 0.1,
+        account_key="funding-anchors",
+        intent={
+            "intent_type": "CLOSE", "symbol": "BTCUSDT", "side": "long",
+            "quantity": 0.1, "reason": "manual",
+            "position_identity": trader.position.position_id,
+        },
+    )
+    submitted = store.apply_event(
+        close.order_id, event_id="anchor-close-submit",
+        status="SUBMITTED", expected_version=close.version,
+    )
+    position = Position(
+        **{**asdict(trader.position), "close_order_id": close.order_id}
+    )
+    trader._persist_state(position=position)
+    trader.position = position
+    result = trader.apply_partial_close_fill(
+        close.order_id, 0.1, 110,
+        expected_order_version=submitted.version,
+        event_id="anchor-close-fill",
+    )
+    assert result["status"] == "closed"
+    assert trader.position is None
+    assert len(trader.history) == 1
+    trade = trader.history[0]
+    assert trade["funding_ledger_version_at_open"] == 0
+    assert trade["cumulative_funding_cashflow_at_open"] == "0"
+    assert trade["funding_ledger_version_at_close"] == 0
+    assert trade["cumulative_funding_cashflow_at_close"] == "0"
+    assert trade["close_fill_event_id"] == "anchor-close-fill"
+    assert trade["close_fill_time_basis"] == "paper_engine_event_time_seconds"
+    canonical = store.load_account_snapshot("funding-anchors")
+    assert canonical["state"]["history"] == trader.history
 
 
 def test_paper_trader_atomic_open_failure_does_not_mutate_account_or_order(tmp_path):
