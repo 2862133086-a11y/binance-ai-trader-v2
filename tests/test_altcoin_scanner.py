@@ -120,33 +120,32 @@ def make_scanner(monkeypatch=None, results=None):
 
 
 
-def test_scan_symbol_fetches_dedicated_three_day_15m_quote_volume_window():
+def test_scan_symbol_fetches_full_utc_day_15m_window_for_quote_volume_and_v2():
     now = int(time.time() * 1000)
+    day_ms = 86400000
+    candle_ms = 900000
+    first_day = (now // day_ms) * day_ms - 4 * day_ms
     calls = []
-    def make_rows(interval_ms, count):
-        last_closed_time = (now // interval_ms) * interval_ms - 1
-        rows = []
-        for index in range(count):
-            close = 100 + index * 0.01
-            volume = 100 + index
-            close_time = last_closed_time - (count - 1 - index) * interval_ms
-            rows.append({
-                "open": close - 0.01,
-                "high": close + 0.02,
-                "low": close - 0.02,
-                "close": close,
-                "volume": volume,
-                "quote_volume": volume * close,
-                "taker_buy_base_volume": volume * 0.6,
-                "open_time": close_time - interval_ms + 1,
-                "close_time": close_time,
-            })
-        return rows
-
-    rows_5m = make_rows(300000, 877)
-    rows_15m = make_rows(900000, 293)
+    rows_15m = []
+    for index in range(384):
+        open_time = first_day + index * candle_ms
+        rows_15m.append({
+            "open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0,
+            "volume": 100.0, "quote_volume": 1000.0,
+            "taker_buy_base_volume": 60.0,
+            "open_time": open_time, "close_time": open_time + candle_ms - 1,
+        })
+    last_closed_5m = (now // 300000) * 300000 - 1
+    rows_5m = []
+    for index in range(877):
+        close_time = last_closed_5m - (876 - index) * 300000
+        rows_5m.append({
+            "open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0,
+            "volume": 100.0, "quote_volume": 10000.0,
+            "taker_buy_base_volume": 60.0,
+            "open_time": close_time - 299999, "close_time": close_time,
+        })
     provider = BinanceKlineProvider()
-
     def fake_fetch(symbol, **kwargs):
         calls.append(dict(kwargs))
         rows = rows_15m if kwargs["interval"] == "15m" else rows_5m
@@ -158,7 +157,7 @@ def test_scan_symbol_fetches_dedicated_three_day_15m_quote_volume_window():
 
     assert result["status"] == "success"
     assert any(call["interval"] == "5m" and call["limit"] == 877 for call in calls)
-    assert any(call["interval"] == "15m" and call["limit"] == 293 for call in calls)
+    assert any(call["interval"] == "15m" and call["limit"] == 481 for call in calls)
     assert result["research_price_metrics"]["status"] == "success"
     assert result["three_day_quote_volume"]["status"] == "success"
     assert result["three_day_quote_volume"]["candle_interval"] == "15m"
