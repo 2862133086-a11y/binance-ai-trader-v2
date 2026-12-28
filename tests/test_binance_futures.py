@@ -730,7 +730,7 @@ def test_get_futures_contract_metadata_marks_nontrading_contract_not_tradable():
         "symbols": [{
             "symbol": "OLDUSDT", "status": "SETTLING",
             "contractType": "PERPETUAL", "quoteAsset": "USDT",
-            "baseAsset": "OLD", "marginAsset": "USDT",
+            "underlyingType": "COIN", "baseAsset": "OLD", "marginAsset": "USDT",
             "onboardDate": server_time - 100 * 86_400_000,
             "deliveryDate": server_time + 86_400_000,
             "filters": [],
