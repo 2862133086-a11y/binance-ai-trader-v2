@@ -2814,6 +2814,273 @@ class PaperOrderStateStore:
                         return "history_close_trade_fill_totals_mismatch"
                     return final_close_time
 
+                def replay_open_position_close_fills(
+                    position_state, position_id, symbol, side, open_time, open_fill,
+                ):
+                    numeric_fields = (
+                        "quantity", "realized_quantity", "entry_price", "entry_fee",
+                        "realized_entry_fee", "realized_gross_pnl",
+                        "realized_exit_fee", "close_order_filled_quantity",
+                    )
+                    if any(
+                        not is_finite_number(position_state.get(name))
+                        for name in numeric_fields
+                    ):
+                        return "open_position_close_replay_numeric_state_invalid"
+                    if (
+                        position_state["quantity"] <= 0
+                        or position_state["realized_quantity"] < 0
+                        or position_state["entry_price"] <= 0
+                        or position_state["entry_fee"] < 0
+                        or position_state["realized_entry_fee"] < 0
+                        or position_state["realized_exit_fee"] < 0
+                        or position_state["close_order_filled_quantity"] < 0
+                    ):
+                        return "open_position_close_replay_numeric_state_out_of_range"
+                    initial_quantity = (
+                        position_state["quantity"] + position_state["realized_quantity"]
+                    )
+                    initial_entry_fee = (
+                        position_state["entry_fee"] + position_state["realized_entry_fee"]
+                    )
+                    if (
+                        not math.isclose(
+                            open_fill["fill_quantity"], initial_quantity,
+                            rel_tol=1e-9, abs_tol=1e-12,
+                        )
+                        or not math.isclose(
+                            open_fill["fill_price"], position_state["entry_price"],
+                            rel_tol=1e-8, abs_tol=1e-8,
+                        )
+                        or not math.isclose(
+                            open_fill["fee"], initial_entry_fee,
+                            rel_tol=1e-8, abs_tol=1e-8,
+                        )
+                    ):
+                        return "open_position_open_fill_totals_mismatch"
+
+                    candidates = fetch_close_fills(symbol)
+                    groups = {}
+                    active_order_ids = set()
+                    total_quantity = 0.0
+                    total_gross = 0.0
+                    total_fee = 0.0
+                    for row in candidates:
+                        try:
+                            intent = _load_strict_json(row["intent_json"])
+                        except (TypeError, ValueError):
+                            return "open_position_close_intent_json_invalid"
+                        if (
+                            not isinstance(intent, dict)
+                            or intent.get("intent_type") != "CLOSE"
+                            or intent.get("symbol") != symbol
+                            or not isinstance(intent.get("position_identity"), str)
+                            or not intent["position_identity"].strip()
+                        ):
+                            return "open_position_close_intent_identity_invalid"
+                        if intent["position_identity"] != position_id:
+                            continue
+                        if (
+                            intent.get("side") != side
+                            or not is_finite_number(intent.get("quantity"))
+                            or not is_finite_number(row["order_quantity"])
+                            or not math.isclose(
+                                intent["quantity"], row["order_quantity"],
+                                rel_tol=1e-9, abs_tol=1e-12,
+                            )
+                            or row["fill_time_basis"] != "paper_engine_event_time_seconds"
+                            or row["order_side"] != (
+                                "SELL" if side == "long" else "BUY"
+                            )
+                            or row["order_status"] not in {
+                                "FILLED", "CANCELLED", "PARTIALLY_FILLED", "CANCEL_PENDING",
+                            }
+                            or row["to_status"] not in {
+                                "PARTIALLY_FILLED", "CANCEL_PENDING", "FILLED",
+                            }
+                            or isinstance(row["fill_timestamp"], bool)
+                            or not isinstance(row["fill_timestamp"], (int, float))
+                            or not math.isfinite(float(row["fill_timestamp"]))
+                            or row["fill_timestamp"] < open_time
+                            or not math.isclose(
+                                row["fill_timestamp"], row["event_timestamp"],
+                                rel_tol=0, abs_tol=1e-9,
+                            )
+                            or isinstance(row["fill_quantity"], bool)
+                            or not isinstance(row["fill_quantity"], (int, float))
+                            or not math.isfinite(float(row["fill_quantity"]))
+                            or row["fill_quantity"] <= 0
+                            or row["fill_quantity"] > row["order_quantity"] + 1e-12
+                            or isinstance(row["fill_price"], bool)
+                            or not isinstance(row["fill_price"], (int, float))
+                            or not math.isfinite(float(row["fill_price"]))
+                            or row["fill_price"] <= 0
+                            or isinstance(row["fee"], bool)
+                            or not isinstance(row["fee"], (int, float))
+                            or not math.isfinite(float(row["fee"]))
+                            or row["fee"] < 0
+                        ):
+                            return "open_position_close_fill_evidence_invalid"
+                        if any(
+                            entry["funding_timestamp_ms"] // 1000
+                            == int(row["fill_timestamp"])
+                            for entry in entries
+                        ):
+                            return "open_position_close_fill_shares_unresolvable_funding_second"
+                        groups.setdefault(row["order_id"], []).append(row)
+
+                    for order_id, rows in groups.items():
+                        first = rows[0]
+                        if any(
+                            rows[row_index]["fill_timestamp"]
+                            <= rows[row_index - 1]["fill_timestamp"]
+                            for row_index in range(1, len(rows))
+                        ):
+                            return "open_position_close_fill_time_not_strictly_increasing"
+                        if any(
+                            row["order_status"] != first["order_status"]
+                            or row["order_quantity"] != first["order_quantity"]
+                            or row["filled_quantity"] != first["filled_quantity"]
+                            or row["order_average_fill_price"] != first["order_average_fill_price"]
+                            or row["order_side"] != first["order_side"]
+                            for row in rows
+                        ):
+                            return "open_position_close_order_snapshot_inconsistent"
+                        order_quantity = first["order_quantity"]
+                        order_filled = first["filled_quantity"]
+                        order_status = first["order_status"]
+                        if (
+                            not is_finite_number(order_quantity)
+                            or order_quantity <= 0
+                            or not is_finite_number(order_filled)
+                            or order_filled <= 0
+                            or order_filled > order_quantity + 1e-12
+                            or not is_finite_number(first["order_average_fill_price"])
+                            or first["order_average_fill_price"] <= 0
+                        ):
+                            return "open_position_close_order_totals_invalid"
+                        group_quantity = math.fsum(row["fill_quantity"] for row in rows)
+                        group_notional = math.fsum(
+                            row["fill_quantity"] * row["fill_price"] for row in rows
+                        )
+                        group_fee = math.fsum(row["fee"] for row in rows)
+                        if (
+                            not math.isclose(
+                                group_quantity, order_filled,
+                                rel_tol=1e-9, abs_tol=1e-12,
+                            )
+                            or not math.isclose(
+                                group_notional / group_quantity,
+                                first["order_average_fill_price"],
+                                rel_tol=1e-8, abs_tol=1e-8,
+                            )
+                        ):
+                            return "open_position_close_order_fill_aggregate_mismatch"
+                        filled_events = [
+                            row for row in rows if row["to_status"] == "FILLED"
+                        ]
+                        if order_status == "FILLED":
+                            if (
+                                not math.isclose(
+                                    order_filled, order_quantity,
+                                    rel_tol=1e-9, abs_tol=1e-12,
+                                )
+                                or len(filled_events) != 1
+                                or filled_events[0]["event_id"] != rows[-1]["event_id"]
+                            ):
+                                return "open_position_filled_close_order_evidence_invalid"
+                        elif order_status == "CANCELLED":
+                            if order_filled >= order_quantity - 1e-12 or filled_events:
+                                return "open_position_cancelled_close_order_evidence_invalid"
+                        elif order_status in {"PARTIALLY_FILLED", "CANCEL_PENDING"}:
+                            if order_filled >= order_quantity - 1e-12 or filled_events:
+                                return "open_position_active_close_order_evidence_invalid"
+                            active_order_ids.add(order_id)
+                        for row in rows:
+                            total_gross += (
+                                (row["fill_price"] - position_state["entry_price"])
+                                * row["fill_quantity"]
+                                if side == "long"
+                                else (position_state["entry_price"] - row["fill_price"])
+                                * row["fill_quantity"]
+                            )
+                        total_quantity += group_quantity
+                        total_fee += group_fee
+
+                    if (
+                        len(active_order_ids) > 1
+                        or not math.isclose(
+                            total_quantity, position_state["realized_quantity"],
+                            rel_tol=1e-9, abs_tol=1e-12,
+                        )
+                        or not math.isclose(
+                            total_gross, position_state["realized_gross_pnl"],
+                            rel_tol=1e-8, abs_tol=1e-8,
+                        )
+                        or not math.isclose(
+                            total_fee, position_state["realized_exit_fee"],
+                            rel_tol=1e-8, abs_tol=1e-8,
+                        )
+                    ):
+                        return "open_position_close_fill_totals_mismatch"
+
+                    close_order_id = position_state.get("close_order_id")
+                    close_order_filled = position_state["close_order_filled_quantity"]
+                    if close_order_id is None:
+                        if close_order_filled > 1e-12 or active_order_ids:
+                            return "open_position_active_close_order_identity_missing"
+                    else:
+                        if (
+                            not isinstance(close_order_id, str)
+                            or not close_order_id.strip()
+                            or (
+                                active_order_ids
+                                and active_order_ids != {close_order_id}
+                            )
+                        ):
+                            return "open_position_active_close_order_identity_mismatch"
+                        order = db.execute(
+                            """SELECT o.symbol, o.side, o.quantity, o.filled_quantity,
+                                      o.status, i.intent_type, i.payload_json
+                               FROM paper_orders o
+                               JOIN paper_order_intents i
+                                 ON i.order_id=o.order_id AND i.account_key=o.account_key
+                               WHERE o.order_id=? AND o.account_key=?""",
+                            (close_order_id, key),
+                        ).fetchone()
+                        if order is None:
+                            return "open_position_active_close_order_missing"
+                        try:
+                            intent = _load_strict_json(order["payload_json"])
+                        except (TypeError, ValueError):
+                            return "open_position_active_close_order_intent_invalid"
+                        if (
+                            order["symbol"] != symbol
+                            or order["side"] != ("SELL" if side == "long" else "BUY")
+                            or order["status"] not in {
+                                "SUBMITTED", "PARTIALLY_FILLED", "CANCEL_PENDING",
+                            }
+                            or order["intent_type"] != "CLOSE"
+                            or not isinstance(intent, dict)
+                            or intent.get("intent_type") != "CLOSE"
+                            or intent.get("symbol") != symbol
+                            or intent.get("side") != side
+                            or intent.get("position_identity") != position_id
+                            or not is_finite_number(intent.get("quantity"))
+                            or not math.isclose(
+                                intent["quantity"], order["quantity"],
+                                rel_tol=1e-9, abs_tol=1e-12,
+                            )
+                            or not math.isclose(
+                                order["filled_quantity"], close_order_filled,
+                                rel_tol=1e-9, abs_tol=1e-12,
+                            )
+                        ):
+                            return "open_position_active_close_order_state_mismatch"
+                        if close_order_id not in active_order_ids and close_order_filled > 1e-12:
+                            return "open_position_close_order_fill_evidence_missing"
+                    return None
+
                 for index, trade in enumerate(history):
                     if not isinstance(trade, dict):
                         return pause(f"history_{index}_not_mapping")
@@ -2897,6 +3164,13 @@ class PaperOrderStateStore:
                     reason = verify_prefix(
                         open_version, open_cashflow, open_rows[0]["fill_timestamp"],
                         "open_position",
+                    )
+                    if reason:
+                        return pause(reason)
+                    reason = replay_open_position_close_fills(
+                        position, position.get("position_id"), symbol,
+                        position.get("side"), open_rows[0]["fill_timestamp"],
+                        open_rows[0],
                     )
                     if reason:
                         return pause(reason)
