@@ -201,20 +201,71 @@ def test_mixed_valid_and_invalid_rows_return_counts_and_reasons():
     }
 
 
-def test_duplicate_event_ids_and_calibration_timestamps_are_rejected():
-    duplicate_event = _row(event_id="paper-fill-001")
-    duplicate_timestamp = _row(event_id="paper-fill-002")
+def test_duplicate_event_ids_are_rejected_without_hiding_timestamp_collision():
     report = validate_paper_fill_evidence_rows([
         _row(),
-        duplicate_event,
-        duplicate_timestamp,
+        _row(event_id="paper-fill-001"),
     ])
     assert report["accepted_count"] == 1
+    assert report["rejection_reasons"] == {"duplicate_event_id": 1}
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_entire_same_millisecond_bucket_is_quarantined_deterministically(reverse):
+    # Distinct orders can fill in the same millisecond.
+    first = _row()
+    second = _row(
+        event_id="paper-fill-002",
+        order_id="paper-order-002",
+        event_order_id="paper-order-002",
+    )
+    rows = [first, second]
+    if reverse:
+        rows.reverse()
+
+    report = validate_paper_fill_evidence_rows(rows)
+
+    assert report["accepted_count"] == 0
     assert report["rejected_count"] == 2
-    assert report["rejection_reasons"] == {
-        "duplicate_calibration_timestamp": 1,
-        "duplicate_event_id": 1,
+    assert report["rejection_reasons"] == {"timestamp_collision_bucket": 2}
+    assert {item["event_id"] for item in report["rejected_rows"]} == {
+        "paper-fill-001", "paper-fill-002"
     }
+
+
+def test_same_millisecond_partial_fills_quarantine_the_whole_order_bucket():
+    report = validate_paper_fill_evidence_rows([
+        _row(),
+        _row(event_id="paper-fill-partial-2", fill_quantity=0.25),
+    ])
+    assert report["accepted_count"] == 0
+    assert report["rejected_count"] == 2
+    assert report["rejection_reasons"] == {"timestamp_collision_bucket": 2}
+
+
+def test_close_intent_without_decision_context_has_explicit_reason():
+    row = _row(side="SELL", intent_type="CLOSE")
+    payload = {
+        "intent_type": "CLOSE",
+        "symbol": "BTCUSDT",
+        "side": "long",
+        "quantity": 0.5,
+        "reason": "take_profit",
+        "position_identity": "position-1",
+    }
+    encoded = json.dumps(
+        payload, ensure_ascii=False, allow_nan=False,
+        sort_keys=True, separators=(",", ":"),
+    )
+    row["intent_type"] = "CLOSE"
+    row["intent_payload_json"] = encoded
+    row["intent_payload_hash"] = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+    row["decision_context_json"] = "{}"
+
+    report = validate_paper_fill_evidence_rows([row])
+
+    assert report["accepted_count"] == 0
+    assert report["rejection_reasons"] == {"close_context_missing": 1}
 
 
 def test_empty_evidence_returns_zero_counts():
