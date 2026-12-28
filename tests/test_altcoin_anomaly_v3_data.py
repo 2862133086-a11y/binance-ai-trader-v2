@@ -11,7 +11,7 @@ NOW_MS = 1_800_000_000_000
 LATEST_OPEN = (NOW_MS // INTERVAL_MS) * INTERVAL_MS - INTERVAL_MS
 
 
-def candle(open_time, quote=1000.0, taker=600.0):
+def candle(open_time, quote=1000.0, taker=None):
     return {
         "open_time": open_time,
         "close_time": open_time + INTERVAL_MS - 1,
