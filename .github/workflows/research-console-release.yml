@@ -1,0 +1,116 @@
+name: Build signed isolated research-console release
+
+on:
+  pull_request:
+    paths:
+      - "research-console/**"
+      - "deploy/package_console_release.py"
+      - "tests/test_binance_console_installer.py"
+      - ".github/workflows/research-console-release.yml"
+  push:
+    branches: [main]
+    paths:
+      - "research-console/**"
+      - "deploy/package_console_release.py"
+      - "tests/test_binance_console_installer.py"
+      - ".github/workflows/research-console-release.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: research-console-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - name: Run isolated browser snapshot tests
+        run: node --test research-console/app.test.js
+      - name: Run signed installer and package tests
+        run: python -m unittest tests.test_binance_console_installer -v
+      - name: Verify the research console is static and isolated
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s research-console/index.html
+          test -s research-console/app.js
+          test -s research-console/styles.css
+          ! grep -Eiq '(/api/v1/|alpaca|paper_session|fetch\([^)]*(orders|account|pause|resume|close))' research-console/index.html research-console/app.js research-console/styles.css
+
+  signed-release:
+    if: github.event_name == 'workflow_dispatch'
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: research-console-release
+    steps:
+      - name: Require protected main branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = "refs/heads/main"
+          test "$GITHUB_REPOSITORY" = "2862133086-a11y/binance-ai-trader-v2"
+      - name: Checkout exact protected commit
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Require successful main CI for this exact commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "/repos/$GITHUB_REPOSITORY/actions/workflows/trader.yml/runs?head_sha=$GITHUB_SHA&event=push&per_page=20" \
+            | jq -e '.workflow_runs | any(.status == "completed" and .conclusion == "success")' >/dev/null
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - name: Re-run research-console tests on release commit
+        run: |
+          node --test research-console/app.test.js
+          python -m unittest tests.test_binance_console_installer -v
+      - name: Build signed research-console-only bundle
+        env:
+          CONSOLE_RELEASE_SIGNING_PRIVATE_KEY: ${{ secrets.CONSOLE_RELEASE_SIGNING_PRIVATE_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$CONSOLE_RELEASE_SIGNING_PRIVATE_KEY"
+          key_file="$RUNNER_TEMP/research-console-signing.pem"
+          bundle_file="$RUNNER_TEMP/research-console-release.tar"
+          trap 'rm -f "$key_file"' EXIT
+          printf '%s\n' "$CONSOLE_RELEASE_SIGNING_PRIVATE_KEY" > "$key_file"
+          chmod 600 "$key_file"
+          unset CONSOLE_RELEASE_SIGNING_PRIVATE_KEY
+          openssl pkey -in "$key_file" -pubout -out "$RUNNER_TEMP/research-console-signing-public.pem"
+          openssl pkey -pubin -in "$RUNNER_TEMP/research-console-signing-public.pem" -text -noout 2>/dev/null | grep -q "ED25519"
+          python deploy/package_console_release.py \
+            --dist research-console \
+            --output "$bundle_file" \
+            --commit "$GITHUB_SHA" \
+            --run-id "$GITHUB_RUN_ID" \
+            --signing-key "$key_file"
+          test -s "$bundle_file"
+          rm -f "$key_file" "$RUNNER_TEMP/research-console-signing-public.pem"
+      - name: Upload signed artifact for later controlled deployment
+        uses: actions/upload-artifact@v4
+        with:
+          name: research-console-signed-${{ github.sha }}
+          path: ${{ runner.temp }}/research-console-release.tar
+          if-no-files-found: error
+          retention-days: 7
