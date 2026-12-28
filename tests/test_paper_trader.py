@@ -1687,6 +1687,7 @@ def test_paper_balance_and_closed_history_include_verified_funding_cashflow(
         expected_cursor_timestamp_ms=None,
     )
     assert settled["status"] == "success"
+    clock["now"] = funding_timestamp_ms / 1000
     refreshed = trader.refresh_from_store()
     assert math.isclose(refreshed["balance"], 200.01, abs_tol=1e-9)
     assert refreshed["funding_reconciliation_required"] is False
