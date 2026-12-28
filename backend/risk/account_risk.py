@@ -354,9 +354,6 @@ class AccountRiskManager:
             or self.current_day is None
         ):
             raise RuntimeError("账户权益基准缺失，资金费现金流要求对账")
-        if funding_timestamp_ms < self.last_equity_timestamp_ms:
-            raise RuntimeError("资金费早于最近权益快照，历史归属不确定，要求对账")
-
         try:
             funding_time = datetime.fromtimestamp(
                 funding_timestamp_ms / 1000, tz=timezone.utc
@@ -365,6 +362,8 @@ class AccountRiskManager:
             raise ValueError("资金费结算时间无效") from None
         if funding_time.date() != self.current_day:
             raise RuntimeError("资金费跨越当前风险日，必须先完成历史风险归属对账")
+        if funding_timestamp_ms < self.last_equity_timestamp_ms:
+            raise RuntimeError("资金费早于最近权益快照，历史归属不确定，要求对账")
 
         amount = float(cashflow)
         try:
