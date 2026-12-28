@@ -1955,6 +1955,23 @@ class PaperOrderStateStore:
                 if actual_cursor is not None and funding_timestamp_ms <= actual_cursor:
                     raise RuntimeError("资金费结算时间倒退或重复，要求对账")
 
+                same_second_fill = db.execute(
+                    """SELECT e.event_id FROM paper_fill_evidence e
+                       JOIN paper_orders o ON o.order_id=e.order_id
+                       WHERE e.account_key=? AND o.symbol=?
+                         AND CAST(e.fill_timestamp AS INTEGER)=?
+                       LIMIT 1""",
+                    (key, symbol, funding_timestamp_ms // 1000),
+                ).fetchone()
+                if same_second_fill is not None:
+                    self._mark_funding_reconciliation_required_in_transaction(db, key)
+                    db.commit()
+                    return {
+                        "status": "reconciliation_required",
+                        "event_id": event_id,
+                        "reason": "funding_timestamp_shares_unresolvable_unix_second_with_paper_fill",
+                    }
+
                 ledger = db.execute(
                     "SELECT ledger_version, cumulative_cashflow, status "
                     "FROM paper_funding_ledger_accounts WHERE account_key=?",
@@ -3290,6 +3307,59 @@ class PaperOrderStateStore:
             "has_more": has_more,
         }
 
+    def _mark_funding_reconciliation_required_in_transaction(self, db, account_key):
+        """Pause the account ledger and all cursors without opening a nested transaction."""
+        key = self._account_key(account_key)
+        now = time.time()
+        ledger = db.execute(
+            "SELECT ledger_version FROM paper_funding_ledger_accounts WHERE account_key=?",
+            (key,),
+        ).fetchone()
+        if ledger is None:
+            prior_count = db.execute(
+                "SELECT COUNT(*) FROM paper_funding_events WHERE account_key=?", (key,)
+            ).fetchone()[0]
+            if prior_count:
+                raise RuntimeError("存在资金费事件但账户账本head缺失，无法安全标记对账")
+            db.execute(
+                "INSERT INTO paper_funding_ledger_accounts "
+                "(account_key, ledger_version, cumulative_cashflow, status, updated_at) "
+                "VALUES (?, 0, '0', 'reconciliation_required', ?)",
+                (key, now),
+            )
+            ledger_version = 0
+        else:
+            ledger_version = ledger["ledger_version"]
+            db.execute(
+                "UPDATE paper_funding_ledger_accounts "
+                "SET status='reconciliation_required', updated_at=? WHERE account_key=?",
+                (now, key),
+            )
+        db.execute(
+            "UPDATE paper_funding_cursors SET status='reconciliation_required', updated_at=? "
+            "WHERE account_key=?",
+            (now, key),
+        )
+        return {
+            "account_key": key,
+            "ledger_version": ledger_version,
+            "status": "reconciliation_required",
+        }
+
+    def _has_funding_event_in_fill_second(self, db, account_key, symbol, fill_timestamp):
+        if isinstance(fill_timestamp, bool) or not isinstance(fill_timestamp, (int, float)):
+            raise RuntimeError("Paper成交时间无效，无法判定资金费同秒边界")
+        if not math.isfinite(float(fill_timestamp)) or fill_timestamp < 0:
+            raise RuntimeError("Paper成交时间无效，无法判定资金费同秒边界")
+        second = int(fill_timestamp)
+        row = db.execute(
+            "SELECT event_id FROM paper_funding_events "
+            "WHERE account_key=? AND symbol=? AND CAST(funding_timestamp_ms / 1000 AS INTEGER)=? "
+            "LIMIT 1",
+            (self._account_key(account_key), symbol, second),
+        ).fetchone()
+        return row is not None
+
     def _attach_open_funding_anchor_in_transaction(
         self, db, *, account_key, symbol, order_id, event_id,
         previous_state, current_state,
@@ -3348,6 +3418,12 @@ class PaperOrderStateStore:
             or intent.get("side") != position.get("side")
         ):
             raise RuntimeError("OPEN成交intent与持仓不匹配，拒绝写入资金费锚点")
+        if self._has_funding_event_in_fill_second(
+            db, key, symbol, row["fill_timestamp"]
+        ):
+            self._mark_funding_reconciliation_required_in_transaction(db, key)
+            current_state["funding_reconciliation_required"] = True
+            return None
         head = self._verify_funding_ledger_head_in_transaction(db, key)
         position["funding_ledger_version_at_open"] = head["ledger_version"]
         position["cumulative_funding_cashflow_at_open"] = head["cumulative_cashflow"]
@@ -3383,6 +3459,18 @@ class PaperOrderStateStore:
         if not opening_amount.is_finite():
             raise RuntimeError("原持仓资金费开仓金额非有限值，要求对账")
 
+        if self._has_funding_event_in_fill_second(
+            db, key, position.get("symbol"), close_evidence.get("fill_timestamp")
+        ):
+            self._mark_funding_reconciliation_required_in_transaction(db, key)
+            current_state["funding_reconciliation_required"] = True
+            return False
+        ledger_row = db.execute(
+            "SELECT status FROM paper_funding_ledger_accounts WHERE account_key=?", (key,)
+        ).fetchone()
+        if ledger_row is not None and ledger_row["status"] != "healthy":
+            current_state["funding_reconciliation_required"] = True
+            return False
         head = self._verify_funding_ledger_head_in_transaction(db, key)
         history = current_state.get("history") if isinstance(current_state, dict) else None
         if not isinstance(history, list):
