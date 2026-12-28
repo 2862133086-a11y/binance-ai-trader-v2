@@ -1485,6 +1485,7 @@ def test_funding_ledger_anchors_are_attached_to_atomic_open_and_final_close(tmp_
     )
     assert trader.position.funding_ledger_version_at_open == 0
     assert trader.position.cumulative_funding_cashflow_at_open == "0"
+    assert trader.funding_reconciliation_required is False
 
     close = store.register_order_with_intent(
         "anchor-close", "BTCUSDT", "SELL", 0.1,
@@ -1521,6 +1522,58 @@ def test_funding_ledger_anchors_are_attached_to_atomic_open_and_final_close(tmp_
     assert trade["close_fill_time_basis"] == "paper_engine_event_time_seconds"
     canonical = store.load_account_snapshot("funding-anchors")
     assert canonical["state"]["history"] == trader.history
+
+
+def test_funding_history_prefix_tampering_pauses_paper_account(tmp_path):
+    import json
+    from backend.trading.paper_order_state import PaperOrderStateStore
+
+    store = PaperOrderStateStore(tmp_path / "funding-anchor-tamper.sqlite3")
+    trader = PaperTrader(
+        initial_balance=200, fee_rate=0, slippage_rate=0,
+        state_store=store, account_key="funding-anchor-tamper",
+    )
+    store.register_order_with_intent(
+        "tamper-open", "BTCUSDT", "BUY", 0.1,
+        account_key="funding-anchor-tamper",
+        intent={
+            "intent_type": "OPEN", "symbol": "BTCUSDT", "side": "long",
+            "quantity": 0.1, "stop_loss": 95, "take_profit": None,
+            "is_altcoin": False, "short_approved": False,
+        },
+        created_at=time.time(),
+    )
+    submitted = store.apply_event(
+        "tamper-open", event_id="tamper-open-submit",
+        status="SUBMITTED", expected_version=0,
+    )
+    trader.open_position(
+        "BTCUSDT", "long", 0.1, 100, 95,
+        paper_order_id="tamper-open",
+        paper_order_version=submitted.version,
+        paper_order_event_id="tamper-open-fill",
+    )
+    assert trader.funding_reconciliation_required is False
+
+    with store._connect() as db:
+        snapshot = db.execute(
+            "SELECT payload_json FROM paper_account_snapshots WHERE account_key=?",
+            ("funding-anchor-tamper",),
+        ).fetchone()
+        payload = json.loads(snapshot["payload_json"])
+        payload["position"]["cumulative_funding_cashflow_at_open"] = "0.1"
+        db.execute(
+            "UPDATE paper_account_snapshots SET payload_json=? WHERE account_key=?",
+            (json.dumps(payload, sort_keys=True), "funding-anchor-tamper"),
+        )
+        db.commit()
+
+    refreshed = trader.refresh_from_store()
+    assert refreshed["funding_reconciliation_required"] is True
+    assert trader.funding_reconciliation_required is True
+    assert store.get_funding_ledger_state("funding-anchor-tamper")["status"] == (
+        "reconciliation_required"
+    )
 
 
 def test_funding_ledger_anchors_are_attached_to_atomic_full_close(tmp_path):
