@@ -273,5 +273,47 @@ class ConsoleInstallerTests(unittest.TestCase):
                 package_research_console(source, root / "bundle.tar", "f" * 40, 2, key)
 
 
+    def test_failed_release_cleanup_preserves_release_when_current_points_to_it(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            releases = root / "releases"
+            releases.mkdir()
+            target = releases / "new"
+            target.mkdir()
+            current = root / "current"
+            current.symlink_to("releases/new")
+            with patch.object(installer, "_current_matches", return_value=True):
+                installer._cleanup_failed_release(releases, current, target)
+            self.assertTrue(target.is_dir())
+            self.assertEqual(current.resolve(), target.resolve())
+
+    def test_failed_release_cleanup_removes_release_when_current_is_elsewhere(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            releases = root / "releases"
+            releases.mkdir()
+            target = releases / "new"
+            target.mkdir()
+            current = root / "current"
+            current.symlink_to("releases/old")
+            with patch.object(installer, "_current_matches", return_value=False):
+                installer._cleanup_failed_release(releases, current, target)
+            self.assertFalse(target.exists())
+
+    def test_failed_release_cleanup_preserves_release_when_current_state_is_ambiguous(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            releases = root / "releases"
+            releases.mkdir()
+            target = releases / "new"
+            target.mkdir()
+            current = root / "current"
+            current.symlink_to("releases/new")
+            with patch.object(installer, "_current_matches", side_effect=OSError("unreadable current pointer")):
+                installer._cleanup_failed_release(releases, current, target)
+            self.assertTrue(target.is_dir())
+            self.assertEqual(current.resolve(), target.resolve())
+
+
 if __name__ == "__main__":
     unittest.main()
