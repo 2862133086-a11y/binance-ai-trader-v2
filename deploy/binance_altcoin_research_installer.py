@@ -269,6 +269,7 @@ def main() -> int:
         fail("deployment replay state is invalid")
     swapped = False
     stopped = False
+    service_was_active = False
     stage_context = None
     stage_backend = None
     try:
@@ -280,8 +281,15 @@ def main() -> int:
                        check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         subprocess.run(["/usr/sbin/runuser", "-u", "binance-altcoin-research", "--", "test", "-x", str(BACKEND)],
                        check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        if subprocess.run(["/usr/bin/systemctl", "is-active", "--quiet", SERVICE]).returncode != 0:
-            fail("research service must already be active before deployment")
+        service_was_active = subprocess.run(["/usr/bin/systemctl", "is-active", "--quiet", SERVICE]).returncode == 0
+        if not service_was_active:
+            service_result = subprocess.run(
+                ["/usr/bin/systemctl", "show", "-p", "Result", "--value", SERVICE],
+                check=True, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                text=True, timeout=10,
+            )
+            if service_result.stdout.strip() != "start-limit-hit":
+                fail("research service must be active or blocked only by start-limit-hit before deployment")
         stage_context = tempfile.TemporaryDirectory(prefix=".altcoin-stage-", dir=TARGET)
         stage_backend = Path(stage_context.name) / "backend"
         stage_backend.mkdir(mode=0o750)
@@ -305,9 +313,10 @@ def main() -> int:
                 os.fsync(output.fileno())
             os.chown(destination, 0, service_group.gr_gid)
             os.chmod(destination, 0o644)
-        subprocess.run(["/usr/bin/systemctl", "stop", SERVICE], check=True,
-                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45)
-        stopped = True
+        if service_was_active:
+            subprocess.run(["/usr/bin/systemctl", "stop", SERVICE], check=True,
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45)
+            stopped = True
         exchange_directories(BACKEND, stage_backend)
         swapped = True
         activated_at = time.time()
@@ -346,8 +355,17 @@ def main() -> int:
         print("ALTCOIN_RESEARCH_DEPLOY_OK")
         return 0
     except Exception:
-        needs_restart = stopped or swapped
+        needs_restart = service_was_active and (stopped or swapped)
         if swapped and stage_backend is not None:
+            if not service_was_active:
+                # The service was already unavailable before deployment. Do not
+                # bring the old, unfiltered scanner back after a failed attempt.
+                try:
+                    subprocess.run(["/usr/bin/systemctl", "stop", SERVICE], check=False,
+                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL, timeout=45)
+                except Exception:
+                    pass
             exchange_directories(BACKEND, stage_backend)
             swapped = False
         if needs_restart:
