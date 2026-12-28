@@ -2687,7 +2687,7 @@ class PaperOrderStateStore:
                     total_notional = 0.0
                     total_fee = 0.0
                     total_gross = 0.0
-                    final_event_rows = []
+                    all_close_rows = []
                     final_close_time = None
                     for order_id, rows in groups.items():
                         first = rows[0]
@@ -2713,6 +2713,13 @@ class PaperOrderStateStore:
                             or first["order_average_fill_price"] <= 0
                         ):
                             return "history_close_order_totals_invalid"
+                        if any(
+                            rows[row_index]["fill_timestamp"]
+                            <= rows[row_index - 1]["fill_timestamp"]
+                            for row_index in range(1, len(rows))
+                        ):
+                            return "history_close_order_fill_time_not_strictly_increasing"
+                        all_close_rows.extend(rows)
                         group_quantity = math.fsum(row["fill_quantity"] for row in rows)
                         group_notional = math.fsum(
                             row["fill_quantity"] * row["fill_price"] for row in rows
@@ -2754,7 +2761,6 @@ class PaperOrderStateStore:
                                 return "history_final_close_order_not_fully_filled"
                             if filled_events[0]["event_id"] != close_event_id:
                                 return "history_final_close_event_identity_mismatch"
-                            final_event_rows = filled_events
                             final_close_time = filled_events[0]["fill_timestamp"]
                         total_quantity += group_quantity
                         total_notional += group_notional
@@ -2785,6 +2791,14 @@ class PaperOrderStateStore:
                             rel_tol=1e-8, abs_tol=1e-8,
                         )
                         or final_close_time is None
+                        or final_close_time != max(
+                            row["fill_timestamp"] for row in all_close_rows
+                        )
+                        or any(
+                            row["event_id"] != close_event_id
+                            and row["fill_timestamp"] >= final_close_time
+                            for row in all_close_rows
+                        )
                     ):
                         return "history_close_trade_fill_totals_mismatch"
                     return final_close_time
