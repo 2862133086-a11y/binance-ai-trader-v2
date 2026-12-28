@@ -22,11 +22,11 @@ V2.2 is the only active altcoin ranking and alert score. The previous seven-fact
 - The 24h volume comparison uses the latest 24 completed hourly candles versus the preceding 24 completed hourly candles.
 - The three-day quote-volume factor compares the latest completed one-hour window (12 completed 5m candles) with the average of the three completed one-hour windows at the same UTC time on the prior three days.
 - Binance Kline quote-asset volume (field index 7) is used for USDT notional; base-asset volume is not a substitute. At least 876 consecutive closed 5m candles are required for this factor.
-- Relative strength is the candidate's one-hour price move minus the median one-hour move of the selected COIN-USDT scan universe. A missing universe baseline makes the score incomplete.
+- Relative strength is the candidate's one-hour price move minus the median one-hour move of the selected COIN-USDT scan universe. If the universe baseline is unavailable, that sub-factor receives no points and a separate data-quality deduction applies; the remaining factor weights are not increased.
 
 ## Missing data and freshness
 
-All 13 factor inputs and all four source timestamps are required. Missing fields are never zero-filled and weights are never redistributed. Invalid, stale, future-dated or non-consecutive observations fail closed.
+Critical factor inputs and all four source timestamps are required for ranking. Missing critical data, stale/future critical sources or invalid critical observations cancel ranking. Non-critical missing/invalid sub-factors contribute zero within their fixed factor weight and incur a transparent separate data-quality deduction; no other factor is reweighted.
 
 Freshness limits: price/volume and three-day quote-volume windows 10 minutes; open interest 15 minutes; order book 90 seconds. Observations more than 60 seconds in the future are rejected.
 
