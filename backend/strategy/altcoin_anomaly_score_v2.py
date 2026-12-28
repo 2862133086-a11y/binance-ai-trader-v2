@@ -245,6 +245,14 @@ CRITICAL_METRIC_SOURCES = {
     "spread_change_percent": "order_book",
     "three_day_quote_volume_ratio": "quote_volume_3d",
 }
+NONCRITICAL_METRIC_SOURCES = {
+    "relative_strength_percent": "price_volume",
+    "taker_buy_ratio": "price_volume",
+    "realized_volatility_ratio": "price_volume",
+    "range_breakout_percent": "price_volume",
+    "ma20_deviation_percent": "price_volume",
+    "ma50_deviation_percent": "price_volume",
+}
 QUALITY_FLAG_DEDUCTIONS = {
     "non_core_delay": 2,
     "multiple_non_core_delays": 5,
@@ -295,9 +303,11 @@ def _data_quality_result(
     critical_sources.update(stale_sources)
     critical_sources.update(future_sources)
 
-    noncritical_issues = (
-        set(missing_metrics) | set(invalid_metrics)
-    ) - set(CRITICAL_METRIC_SOURCES)
+    noncritical_issues = {
+        key for key in (set(missing_metrics) | set(invalid_metrics))
+        if key not in CRITICAL_METRIC_SOURCES
+        and NONCRITICAL_METRIC_SOURCES.get(key) not in critical_sources
+    }
     deductions = {}
     issues = []
 
@@ -328,6 +338,10 @@ def _data_quality_result(
         "market_anomaly", "trade_kline_mismatch",
         "source_unverified", "suspected_manipulation",
     }
+    if noncritical_issues and ({"non_core_delay", "multiple_non_core_delays"} & set(flags)):
+        # Avoid charging twice for the same incomplete/delayed non-core input.
+        deductions.pop("noncritical_metric_incomplete", None)
+        issues = [issue for issue in issues if issue != "noncritical_metric_incomplete"]
     for flag in sorted(set(flags)):
         if flag == "suspected_manipulation":
             supplied = flags[flag]
