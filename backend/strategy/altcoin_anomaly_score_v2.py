@@ -330,10 +330,6 @@ def _data_quality_result(
         "market_anomaly", "trade_kline_mismatch",
         "source_unverified", "suspected_manipulation",
     }
-    if noncritical_issues and ({"non_core_delay", "multiple_non_core_delays"} & set(flags)):
-        # Avoid charging twice for the same incomplete/delayed non-core input.
-        deductions.pop("noncritical_metric_incomplete", None)
-        issues = [issue for issue in issues if issue != "noncritical_metric_incomplete"]
     if severe_flags & set(flags):
         # A specific severe finding supersedes the generic missing/stale-source
         # deduction when both describe the same underlying source problem.
@@ -344,6 +340,14 @@ def _data_quality_result(
             if issue not in {"critical_source_anomaly", "critical_metric_missing"}
         ]
     for flag in sorted(set(flags)):
+        if flag == "non_core_delay" and noncritical_issues:
+            # The incomplete-metric deduction is already the stronger single-issue rule.
+            continue
+        if flag == "multiple_non_core_delays" and noncritical_issues:
+            deductions["noncritical_metric_incomplete"] = max(
+                deductions.get("noncritical_metric_incomplete", 0), 5
+            )
+            continue
         if flag == "suspected_manipulation":
             supplied = flags[flag]
             amount = supplied if _finite(supplied) else 20
