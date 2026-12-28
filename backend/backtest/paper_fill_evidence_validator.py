@@ -110,9 +110,9 @@ def _validate_one(row: dict[str, Any]) -> dict[str, Any]:
     fee = _number(row.get("fee"), "fee", nonnegative=True)
     fill_timestamp_s = _number(row.get("fill_timestamp"), "fill_timestamp", positive=True)
     fill_timestamp_ms_decimal = fill_timestamp_s * Decimal(1000)
-    if fill_timestamp_ms_decimal != fill_timestamp_ms_decimal.to_integral_value():
-        raise _EvidenceError("fill_timestamp_precision_invalid")
-    timestamp_ms = int(fill_timestamp_ms_decimal)
+    # SQLite stores epoch seconds as REAL; normalize sub-millisecond precision
+    # rather than rejecting ordinary time.time() values.
+    timestamp_ms = int(fill_timestamp_ms_decimal.to_integral_value())
     if timestamp_ms <= 0:
         raise _EvidenceError("fill_timestamp_invalid")
 
