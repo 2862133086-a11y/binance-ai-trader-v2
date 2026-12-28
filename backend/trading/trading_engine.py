@@ -1039,6 +1039,31 @@ class TradingEngine:
                     side=side,
                     quantity=sized["quantity"],
                     entry_price=reference_entry_price,
+                    decision_context={
+                        "decision_timestamp": float(entry_timestamp),
+                        "arrival_mid_price": float(order_book_audit["mid_price"]),
+                        "market_regime": analysis.get("market_regime"),
+                        "market_regime_version": analysis.get("market_regime_version"),
+                        "orderbook_snapshot_timestamp": order_book.get(
+                            "timestamp", order_book.get("E", order_book.get("T"))
+                        ),
+                        "orderbook_snapshot_age_ms": (
+                            max(0, int(float(entry_timestamp) * 1000) - int(
+                                order_book.get("timestamp", order_book.get("E", order_book.get("T")))
+                            ))
+                            if isinstance(
+                                order_book.get("timestamp", order_book.get("E", order_book.get("T"))),
+                                (int, float),
+                            ) and not isinstance(
+                                order_book.get("timestamp", order_book.get("E", order_book.get("T"))),
+                                bool,
+                            ) else None
+                        ),
+                        "spread_bps": float(order_book_audit["spread_ratio"]) * 10000,
+                        "bid_depth_usdt": float(order_book_audit["bid_depth_value"]),
+                        "ask_depth_usdt": float(order_book_audit["ask_depth_value"]),
+                        "decision_context_version": 1,
+                    },
                 )
 
             position = self.paper_trader.open_position(
