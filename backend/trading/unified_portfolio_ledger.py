@@ -142,22 +142,64 @@ class UnifiedPaperPortfolioLedger:
                     raise LegacyPortfolioSchemaError(
                         "portfolio schema version is missing or unsupported"
                     )
-                required_tables = {
-                    "portfolio_identity",
-                    "portfolio_cash",
-                    "portfolio_reservations",
-                    "portfolio_arbitrage_pairs",
-                    "portfolio_arbitrage_pair_metadata",
-                    "portfolio_events",
-                    "portfolio_fills",
-                    "portfolio_arbitrage_leg_fill_details",
-                    "portfolio_arbitrage_closures_v2",
+                required_columns = {
+                    "portfolio_identity": {
+                        "singleton", "account_id", "created_at_ms",
+                    },
+                    "portfolio_cash": {"currency", "balance", "reserved"},
+                    "portfolio_reservations": {
+                        "reservation_id", "asset_class", "currency", "amount",
+                        "remaining", "status", "created_at_ms",
+                    },
+                    "portfolio_arbitrage_pairs": {
+                        "pair_id", "reservation_id", "symbol", "max_leg_mismatch",
+                        "spot_filled", "perpetual_filled", "status",
+                        "created_at_ms", "updated_at_ms",
+                    },
+                    "portfolio_arbitrage_pair_metadata": {
+                        "pair_id", "event_id", "strategy_direction", "spot_side",
+                        "perpetual_side", "created_at_ms",
+                    },
+                    "portfolio_events": {
+                        "event_id", "event_type", "payload_hash", "payload_json",
+                        "created_at_ms",
+                    },
+                    "portfolio_fills": {
+                        "fill_id", "event_id", "payload_hash", "reservation_id",
+                        "created_at_ms",
+                    },
+                    "portfolio_arbitrage_leg_fill_details": {
+                        "fill_id", "pair_id", "leg", "quantity", "average_price",
+                        "notional", "event_id", "created_at_ms",
+                    },
+                    "portfolio_arbitrage_closures_v2": {
+                        "pair_id", "event_id", "spot_closed_quantity",
+                        "perpetual_closed_quantity", "cash_flows_json", "created_at_ms",
+                    },
                 }
-                missing_tables = required_tables - existing_tables
+                missing_tables = set(required_columns) - existing_tables
                 if missing_tables:
                     raise LegacyPortfolioSchemaError(
                         "versioned portfolio database is incomplete; explicit migration "
                         f"required (missing tables: {', '.join(sorted(missing_tables))})"
+                    )
+                malformed_tables = []
+                for table_name, expected_columns in required_columns.items():
+                    actual_columns = {
+                        row["name"]
+                        for row in db.execute(
+                            f"PRAGMA table_info({table_name})"
+                        ).fetchall()
+                    }
+                    missing_columns = expected_columns - actual_columns
+                    if missing_columns:
+                        malformed_tables.append(
+                            f"{table_name} missing columns: {', '.join(sorted(missing_columns))}"
+                        )
+                if malformed_tables:
+                    raise LegacyPortfolioSchemaError(
+                        "versioned portfolio database has incompatible tables; explicit "
+                        f"migration required ({'; '.join(malformed_tables)})"
                     )
             if self.database_path != ":memory:":
                 for attempt in range(20):
