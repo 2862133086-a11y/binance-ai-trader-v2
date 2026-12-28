@@ -1424,10 +1424,10 @@ def test_atomic_open_pauses_funding_ledger_when_funding_event_shares_fill_second
         db.commit()
 
     store.register_order_with_intent(
-        "collision-open", "BTCUSDT", "BUY", 0.1,
+        "collision-open", "ETHUSDT", "BUY", 0.1,
         account_key="funding-open-collision",
         intent={
-            "intent_type": "OPEN", "symbol": "BTCUSDT", "side": "long",
+            "intent_type": "OPEN", "symbol": "ETHUSDT", "side": "long",
             "quantity": 0.1, "stop_loss": 95, "take_profit": None,
             "is_altcoin": False, "short_approved": False,
         },
@@ -1438,7 +1438,7 @@ def test_atomic_open_pauses_funding_ledger_when_funding_event_shares_fill_second
         status="SUBMITTED", expected_version=0,
     )
     trader.open_position(
-        "BTCUSDT", "long", 0.1, 100, 95,
+        "ETHUSDT", "long", 0.1, 100, 95,
         paper_order_id="collision-open",
         paper_order_version=submitted.version,
         paper_order_event_id="collision-open-fill",
