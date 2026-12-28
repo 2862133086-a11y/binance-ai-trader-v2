@@ -221,3 +221,96 @@ footer { margin-top: 26px; text-align: center; color: #61758e; font-size: 10px; 
   .altcoin-components { grid-template-columns:1fr; gap:10px; }.altcoin-market-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .altcoin-disclaimer { padding:10px 13px 13px; }
 }
+
+
+/* Unified black-and-graphite Binance AI Trader console redesign */
+:root {
+  color-scheme: dark;
+  font-family: Inter, -apple-system, BlinkMacSystemFont, "SF Pro Display", "Noto Sans SC", sans-serif;
+  color: #f4f4f5;
+  background: #050505;
+  --panel: #171717;
+  --panel-soft: #222222;
+  --border: #303030;
+  --muted: #a1a1aa;
+  --accent: #45c568;
+  --danger: #ff7373;
+}
+html { scroll-behavior: smooth; scroll-padding-top: 18px; }
+body { background: #050505; color: #f4f4f5; }
+.shell { max-width: 1380px; padding: 30px 30px 42px; }
+.topbar {
+  align-items: center; gap: 18px; margin-bottom: 18px; padding: 22px 24px;
+  border: 1px solid #292929; border-radius: 22px; background: #090909;
+}
+.eyebrow { color: #55cb70; letter-spacing: .13em; }
+h1 { font-size: clamp(26px, 3.4vw, 38px); letter-spacing: -.045em; }
+.subhead { color: #999; }
+.mode-tag { border: 1px solid #174b29; background: #092112; color: #62d47e; padding: 10px 15px; font-size: 11px; }
+.mode-tag span,.live-dot { background: #4ac66a; box-shadow: 0 0 9px #4ac66a66; }
+.function-nav {
+  display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px;
+  margin: 0 0 20px; padding: 18px; border: 1px solid #292929;
+  border-radius: 20px; background: #090909;
+}
+.function-nav a {
+  display: flex; min-height: 94px; flex-direction: column; justify-content: center;
+  align-items: center; gap: 9px; padding: 13px 8px; border: 1px solid #292929;
+  border-radius: 15px; background: #222; color: #f4f4f5; text-decoration: none;
+  font-size: 14px; font-weight: 650; transition: background .16s,border-color .16s,transform .16s;
+}
+.function-nav a span { color: #f4f4f5; font-size: 25px; line-height: 1; }
+.function-nav a:hover { background: #2b2b2b; border-color: #4a4a4a; transform: translateY(-1px); }
+.toolbar { padding: 2px 3px 12px; }
+.connection { color: #a3a3a3; }
+.metric-grid { grid-template-columns: repeat(4,minmax(0,1fr)); gap: 12px; margin-bottom: 18px; }
+.metric-card { padding: 20px; border: 1px solid #292929; border-radius: 16px; background: #222; box-shadow: none; }
+.metric-card > span { color: #a3a3a3; font-size: 13px; }
+.metric-card strong { color: #f5f5f5; font-size: clamp(23px,2.5vw,32px); }
+.metric-card:first-child strong,.metric-card:nth-child(4) strong { color: #4bc66b; }
+.panel { padding: 21px; border: 1px solid #292929; border-radius: 18px; background: #0b0b0b; box-shadow: none; }
+.panel-heading { margin-bottom: 18px; }
+.panel h2 { color: #f5f5f5; font-size: 17px; }
+.content-grid { gap: 14px; }
+.details dt,.hint,.empty { color: #a1a1aa; }
+.metric-card em { color: #8b8b8b; }
+.pill.good { border-color: #1e6533; background: #0b2814; color: #6bd783; }
+.pill.warn { border-color: #70542a; background: #2a2114; color: #e8bd73; }
+button { background: #43bd62; color: #041408; }
+.button-secondary { background: #292929; color: #eee; border-color: #444; }
+.button-danger { background: #492326; color: #ffdfe0; border-color: #7d3a40; }
+input,.research-approval-fields select,.research-approval-fields textarea { background: #171717; border-color: #383838; color: #f4f4f5; }
+td { border-bottom-color: #292929; color: #d4d4d8; }
+th { border-bottom-color: #383838; color: #999; }
+.review-summary > div,.performance-chart,.research-job,.altcoin-ranking,.altcoin-detail { background: #171717; border-color: #303030; }
+.altcoin-hero { background: linear-gradient(110deg,#101a13,#111); border-color: #303030; }
+.altcoin-overview-card,.altcoin-score-card,.altcoin-signal-card,.altcoin-market-grid > div { background: #202020; border-color: #353535; }
+.altcoin-ranking-item.selected { background: #14271a; border-color: #39794b; }
+.altcoin-ranking-item:hover { background: #262626; }
+.altcoin-score-track,.altcoin-component-track { background: #3b3b3b; }
+.altcoin-score-track i { background: linear-gradient(90deg,#238d42,#57d878); }
+.altcoin-component-track i { background: #55bd70; }
+footer { color: #777; }
+@media(max-width:900px) {
+  .metric-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
+@media(max-width:620px) {
+  .shell { padding: 18px 12px 28px; }
+  .topbar { padding: 18px 16px; border-radius: 18px; margin-bottom: 14px; }
+  .topbar h1 { font-size: 25px; }
+  .subhead { font-size: 11px; }
+  .function-nav { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 9px; padding: 12px; border-radius: 17px; }
+  .function-nav a { min-height: 88px; gap: 8px; border-radius: 13px; font-size: 12px; }
+  .function-nav a span { font-size: 23px; }
+  .metric-grid { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 9px; }
+  .metric-card { min-height: 112px; padding: 15px 13px; border-radius: 14px; }
+  .metric-card > span { font-size: 11px; margin-bottom: 12px; }
+  .metric-card strong { font-size: clamp(20px,6vw,26px); }
+  .panel { padding: 15px; border-radius: 16px; }
+  .panel h2 { font-size: 15px; }
+  .admin-controls { grid-template-columns: 1fr; }
+  .admin-buttons { grid-column: auto; flex-wrap: wrap; }
+}
+@media(min-width:621px) and (max-width:900px) {
+  .function-nav { grid-template-columns: repeat(3,minmax(0,1fr)); }
+}
