@@ -72,6 +72,7 @@ def test_valid_evidence_becomes_calibration_sample_without_mutating_source():
     ({"evidence_schema_version": 2}, "unsupported_evidence_schema_version"),
     ({"side": "SHORT"}, "side_invalid"),
     ({"symbol": "BTC/USDT"}, "symbol_invalid"),
+    ({"symbol": "比特币USDT"}, "symbol_invalid"),
     ({"evidence_schema_version": None}, "evidence_schema_version_missing_or_invalid"),
     ({"intent_account_key": "paper-other"}, "intent_account_mismatch"),
 ])
@@ -96,6 +97,7 @@ def test_invalid_row_is_rejected_with_reason(changes, reason):
     ({"orderbook_snapshot_timestamp_unit": "s"}, "orderbook_timestamp_unit_invalid"),
     ({"orderbook_snapshot_age_ms": 999}, "orderbook_age_mismatch"),
     ({"decision_context_version": 99}, "unsupported_decision_context_version"),
+    ({"decision_context_version": True}, "decision_context_version_missing_or_invalid"),
 ])
 def test_incomplete_or_inconsistent_context_is_rejected(context_changes, reason):
     context = json.loads(_row()["decision_context_json"])
