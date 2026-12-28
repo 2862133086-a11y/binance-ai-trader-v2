@@ -53,7 +53,7 @@ ORDER BY e.fill_timestamp, e.event_id;
 - 决策时间单位必须为秒，盘口快照时间单位必须为毫秒；成交时间按数据库现有秒单位解释。
 - 决策时间不能晚于成交时间；盘口快照时间与记录的盘口年龄必须在 2ms 容差内一致。
 - 必须同时存在真实记录的 market regime 与 regime version。缺失值不补齐、不推断、不回填。
-- regime 版本会并入校准器使用的 `regime` 分组键（`label@version`），避免不同分类器版本混合；原始 label/version 也分别保留。
+- regime 版本会并入校准器使用的 `regime` 分组键（`label@version`），避免不同分类器版本混合；原始 label/version 也分别保留。由于下游校准器将分组键限制为 80 个字符，组合键超长时会以 `calibration_regime_key_too_long` 拒绝，不截断、不合并版本。
 - 重复 `event_id` 会被拒绝。同一 symbol/regime-version/side 分组内若多个不同成交共享同一毫秒时间戳，由于当前证据 schema 没有可信的亚毫秒事件序列键、下游校准器又要求时间戳严格递增，验证器会将**整个冲突时间桶**标记为 `timestamp_collision_bucket` 并全部排除；不会按输入顺序或 event_id 任意保留一笔。该策略可能降低可用覆盖率，但不会把合法同毫秒成交误当作重复成交，也不会制造不可靠的先后顺序。
 - 当前 `register_close_order` 写入的 CLOSE intent 尚未持久化决策时间、arrival mid、regime/version 和盘口快照上下文。因此这类平仓成交会明确计入 `close_context_missing` 并拒绝校准；当前样本范围仅包含上下文完整的成交，覆盖率对开/平仓方向存在结构性偏差，不能将 CLOSE 缺失视为随机缺失，也不能据此推断平仓成交成本。要纳入 CLOSE，必须先单独扩展并验证不可变 intent/evidence schema 与采集路径。
 - 验证失败逐行拒绝并统计稳定的拒绝原因；不丢弃原始数据库记录。`rejected_rows` 含 event_id，`calibration_samples` 含逐笔成交字段，两者均属于账户级原始证据处理输出，只能留在现有 Paper DB owner 的本地离线环境；不得上传、发布或交给 research service。任何跨服务展示只能另行实现经过审查的 allowlisted 聚合报告。空查询返回 0/0 计数，不调用要求非空输入的校准器。
