@@ -969,8 +969,10 @@ class PaperTrader:
             ):
                 raise ValueError("止盈方向与滑点后的成交价格不匹配")
 
+        fill_fee = execution_price * quantity * self.fee_rate
         replay = self.state_store.get_fill_event_replay(
             self.account_key, order_id, quantity, execution_price, event_id,
+            fill_fee=fill_fee,
         )
         if replay is not None:
             self._restore_replayed_account_snapshot(replay)
@@ -1032,7 +1034,6 @@ class PaperTrader:
         new_notional = previous_notional + execution_price * quantity
         average_entry = new_notional / new_quantity
         average_reference = (previous_reference_notional + reference_price * quantity) / new_quantity
-        fill_fee = execution_price * quantity * self.fee_rate
         new_entry_fee = previous_entry_fee + fill_fee
         fill_slippage = abs(execution_price - reference_price) * quantity
         new_entry_slippage = previous_entry_slippage + fill_slippage
@@ -1380,8 +1381,10 @@ class PaperTrader:
             1 - self.slippage_rate if order.side == "SELL"
             else 1 + self.slippage_rate
         )
+        exit_fee_increment = execution_price * quantity * self.fee_rate
         replay = self.state_store.get_fill_event_replay(
             self.account_key, order_id, quantity, execution_price, event_id,
+            fill_fee=exit_fee_increment,
         )
         if replay is not None:
             self._restore_replayed_account_snapshot(replay)
@@ -1424,7 +1427,6 @@ class PaperTrader:
             if p.side == "long"
             else (p.entry_price - execution_price) * quantity
         )
-        exit_fee_increment = execution_price * quantity * self.fee_rate
         exit_slippage_increment = abs(execution_price - reference_price) * quantity
         ratio = quantity / p.quantity
         entry_fee_allocated = p.entry_fee if math.isclose(
