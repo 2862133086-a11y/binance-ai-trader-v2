@@ -61,6 +61,13 @@ def patch_root_owned_config(testcase, config):
                 st_gid=0,
                 st_nlink=1,
             )
+        if Path(path) == config.parent:
+            return SimpleNamespace(
+                st_mode=stat.S_IFDIR | 0o755,
+                st_uid=0,
+                st_gid=0,
+                st_nlink=2,
+            )
         return real_lstat(path, *args, **kwargs)
 
     return patch.object(route.os, "lstat", side_effect=fake_lstat)
