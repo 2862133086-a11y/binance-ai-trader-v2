@@ -1413,6 +1413,38 @@ def test_paper_trader_atomic_open_failure_does_not_mutate_account_or_order(tmp_p
     assert store.load_account_snapshot("paper-test")["version"] == 1
 
 
+def test_sqlite_fill_commit_reloads_canonical_account_snapshot(monkeypatch, tmp_path):
+    from backend.trading.paper_order_state import PaperOrderStateStore
+
+    path = tmp_path / "canonical-fill.sqlite3"
+    store = PaperOrderStateStore(path)
+    trader = PaperTrader(
+        initial_balance=200, fee_rate=0, slippage_rate=0,
+        state_store=store, account_key="canonical-fill",
+    )
+    loaded = []
+    original_load = trader._load_state
+
+    def track_load(payload=None):
+        if payload is not None:
+            loaded.append(payload)
+        return original_load(payload=payload)
+
+    monkeypatch.setattr(trader, "_load_state", track_load)
+    trader.open_position(
+        symbol="BTCUSDT", side="long", quantity=0.1,
+        entry_price=100, stop_loss=95,
+    )
+
+    canonical = store.load_account_snapshot("canonical-fill")
+    assert canonical is not None
+    assert loaded
+    assert loaded[-1] == canonical["state"]
+    assert trader.position is not None
+    assert trader.position.quantity == 0.1
+    assert trader._state_version == canonical["version"]
+
+
 def test_paper_trader_restores_sqlite_account_snapshot(tmp_path):
     from backend.trading.paper_order_state import PaperOrderStateStore
 
