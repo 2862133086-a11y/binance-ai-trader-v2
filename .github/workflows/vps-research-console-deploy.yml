@@ -67,7 +67,7 @@ jobs:
           key_file="$RUNNER_TEMP/research-console-signing.pem"
           public_key_file="$RUNNER_TEMP/research-console-signing-public.pem"
           bundle_file="$RUNNER_TEMP/research-console-release.tar"
-          trap 'rm -f "$key_file" "$public_key_file" "$bundle_file"' EXIT
+          trap 'rm -f "$key_file" "$public_key_file"' EXIT
           printf '%s\n' "$CONSOLE_RELEASE_SIGNING_PRIVATE_KEY" > "$key_file"
           chmod 600 "$key_file"
           unset CONSOLE_RELEASE_SIGNING_PRIVATE_KEY
