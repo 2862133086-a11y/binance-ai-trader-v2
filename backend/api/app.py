@@ -152,6 +152,19 @@ def create_app(
     # server requires an AuthManager; direct factory use without one is retained
     # for isolated unit tests and dependency injection.
     @app.middleware("http")
+    async def limit_login_request_size(request: Request, call_next):
+        if request.url.path == "/api/v1/auth/login":
+            raw_length = request.headers.get("content-length")
+            if raw_length is not None:
+                try:
+                    content_length = int(raw_length)
+                except ValueError:
+                    return JSONResponse(status_code=400, content={"detail": "请求长度无效"}, headers={"Cache-Control": "no-store"})
+                if content_length < 0 or content_length > 8192:
+                    return JSONResponse(status_code=413, content={"detail": "登录请求过大"}, headers={"Cache-Control": "no-store"})
+        return await call_next(request)
+
+    @app.middleware("http")
     async def enforce_owner_authentication(request: Request, call_next):
         path = request.url.path
         if auth_manager is not None and path.startswith("/api/v1/"):
