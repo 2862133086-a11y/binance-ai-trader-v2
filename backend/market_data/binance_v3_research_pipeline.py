@@ -1,8 +1,7 @@
 """Safe handoff from Binance candidate discovery to V3 research collection.
 
-This pipeline stops after data-quality evaluation and metric assembly. It does
-not invoke the scorer because the required global market-cap exclusion has not
-yet been connected and approved.
+The CoinGecko global market-cap Top-10 gate runs before any candidate data is
+collected. This pipeline remains research-only and does not invoke the scorer.
 """
 from __future__ import annotations
 
@@ -27,7 +26,8 @@ def run_v3_research_collection_cycle(
 
     The supplied collector must already have a running depth WebSocket
     subscribed to the candidate symbols. No WebSocket lifecycle or scheduler
-    is started here. Market-cap filtering remains explicitly unevaluated.
+    is started here. CoinGecko Top-10 exclusion is mandatory before collection;
+    this function still does not score or rank candidates.
     """
     if not callable(getattr(collector, "collect_symbols", None)):
         raise ValueError("collector must provide collect_symbols")
@@ -147,8 +147,8 @@ def run_v3_research_collection_cycle(
             "universe": universe,
             "collection": None,
             "reason": "Candidate universe exceeded the hard 20-symbol cap",
-            "market_cap_filter_status": "not_evaluated",
-            "market_cap_exclusion_required_before_scoring": True,
+            "market_cap_filter_status": "passed",
+            "market_cap_exclusion_required_before_scoring": False,
             "scoring_allowed": False,
             "research_only": True,
             "trading_enabled": False,
@@ -162,8 +162,8 @@ def run_v3_research_collection_cycle(
                 "universe": universe,
                 "collection": None,
                 "reason": "Candidate record is malformed",
-                "market_cap_filter_status": "not_evaluated",
-                "market_cap_exclusion_required_before_scoring": True,
+                "market_cap_filter_status": "passed",
+                "market_cap_exclusion_required_before_scoring": False,
                 "scoring_allowed": False,
                 "research_only": True,
                 "trading_enabled": False,
@@ -180,8 +180,8 @@ def run_v3_research_collection_cycle(
                 "universe": universe,
                 "collection": None,
                 "reason": "Candidate symbol is invalid or not normalized",
-                "market_cap_filter_status": "not_evaluated",
-                "market_cap_exclusion_required_before_scoring": True,
+                "market_cap_filter_status": "passed",
+                "market_cap_exclusion_required_before_scoring": False,
                 "scoring_allowed": False,
                 "research_only": True,
                 "trading_enabled": False,
@@ -193,8 +193,8 @@ def run_v3_research_collection_cycle(
             "universe": universe,
             "collection": None,
             "reason": "Candidate universe contains duplicate symbols",
-            "market_cap_filter_status": "not_evaluated",
-            "market_cap_exclusion_required_before_scoring": True,
+            "market_cap_filter_status": "passed",
+            "market_cap_exclusion_required_before_scoring": False,
             "scoring_allowed": False,
             "research_only": True,
             "trading_enabled": False,
@@ -208,8 +208,8 @@ def run_v3_research_collection_cycle(
             "universe": universe,
             "collection": None,
             "reason": f"V3 public collection failed: {error}",
-            "market_cap_filter_status": "not_evaluated",
-            "market_cap_exclusion_required_before_scoring": True,
+            "market_cap_filter_status": "passed",
+            "market_cap_exclusion_required_before_scoring": False,
             "scoring_allowed": False,
             "research_only": True,
             "trading_enabled": False,
@@ -220,8 +220,8 @@ def run_v3_research_collection_cycle(
             "universe": universe,
             "collection": None,
             "reason": "Collector returned an invalid result",
-            "market_cap_filter_status": "not_evaluated",
-            "market_cap_exclusion_required_before_scoring": True,
+            "market_cap_filter_status": "passed",
+            "market_cap_exclusion_required_before_scoring": False,
             "scoring_allowed": False,
             "research_only": True,
             "trading_enabled": False,
@@ -240,8 +240,8 @@ def run_v3_research_collection_cycle(
             "universe": universe,
             "collection": collection,
             "reason": "Collector result failed research-only or symbol-set validation",
-            "market_cap_filter_status": "not_evaluated",
-            "market_cap_exclusion_required_before_scoring": True,
+            "market_cap_filter_status": "passed",
+            "market_cap_exclusion_required_before_scoring": False,
             "scoring_allowed": False,
             "research_only": True,
             "trading_enabled": False,
@@ -262,8 +262,8 @@ def run_v3_research_collection_cycle(
             "universe": universe,
             "collection": collection,
             "reason": "Collector ready_count does not match per-symbol results",
-            "market_cap_filter_status": "not_evaluated",
-            "market_cap_exclusion_required_before_scoring": True,
+            "market_cap_filter_status": "passed",
+            "market_cap_exclusion_required_before_scoring": False,
             "scoring_allowed": False,
             "research_only": True,
             "trading_enabled": False,
