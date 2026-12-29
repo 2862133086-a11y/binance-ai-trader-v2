@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from ipaddress import ip_address
 from dataclasses import asdict, is_dataclass
 from datetime import datetime, timezone
 from typing import Callable
@@ -19,6 +20,24 @@ from backend.trading.ai_review_report import generate_ai_review_report
 from backend.market_data.alert_audit_log import AlertAuditError
 from backend.market_data.cross_market_context import compare_synchronized_markets
 
+
+
+
+def _login_client_key(request, trusted_proxy_ips):
+    remote = request.client.host if request.client and request.client.host else "unknown"
+    try:
+        remote_ip = str(ip_address(remote))
+    except ValueError:
+        return remote
+    if remote_ip not in trusted_proxy_ips:
+        return remote_ip
+    forwarded = request.headers.get("x-forwarded-for", "")
+    for candidate in reversed(forwarded.split(",")):
+        try:
+            return str(ip_address(candidate.strip()))
+        except ValueError:
+            continue
+    return remote_ip
 
 class LoginRequest(BaseModel):
     password: str = Field(min_length=1, max_length=1024)
@@ -77,10 +96,12 @@ def create_app(
     rate_limit_max_clients=10_000,
     auth_manager=None,
     authentication_required=False,
+    trusted_proxy_ips=("127.0.0.1", "::1"),
 ):
     """创建注入式API；没有服务实例时，业务接口返回503而不是模拟成功。"""
     if authentication_required and auth_manager is None:
         raise ValueError("Paper API authentication is required but not configured")
+    trusted_proxies = {str(ip_address(item)) for item in trusted_proxy_ips}
     app = FastAPI(
         title="Binance AI Trader Paper API",
         version="1.0.0",
@@ -242,7 +263,7 @@ def create_app(
         allowed_origin = (write_allowed_origin or "").rstrip("/")
         if not allowed_origin or request.headers.get("origin") != allowed_origin:
             raise HTTPException(status_code=403, detail="登录来源验证失败")
-        client = request.client.host if request.client and request.client.host else "unknown"
+        client = _login_client_key(request, trusted_proxies)
         allowed, retry_after = login_limiter.allow_attempt(client)
         if not allowed:
             raise HTTPException(status_code=429, detail="登录尝试过多，请稍后重试", headers={"Retry-After": str(retry_after)})
