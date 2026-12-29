@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 
@@ -51,18 +52,22 @@ def _restart_and_check(release_name: str | None) -> bool:
         return not _systemctl("is-active", "--quiet", SERVICE)
     if not _systemctl("restart", SERVICE):
         return False
-    try:
-        request = urllib.request.Request(
-            HEALTH_URL,
-            headers={"Host": "paperharbor.duckdns.org", "Accept": "application/json"},
-        )
-        with urllib.request.urlopen(request, timeout=5) as response:
-            if response.status != 200:
-                return False
-            payload = json.loads(response.read(4096).decode("utf-8"))
-    except (OSError, urllib.error.URLError, TimeoutError, UnicodeDecodeError, json.JSONDecodeError):
-        return False
-    return payload == {"status": "ok", "mode": "paper_only"}
+    request = urllib.request.Request(
+        HEALTH_URL,
+        headers={"Host": "paperharbor.duckdns.org", "Accept": "application/json"},
+    )
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        try:
+            with urllib.request.urlopen(request, timeout=3) as response:
+                if response.status == 200:
+                    payload = json.loads(response.read(4096).decode("utf-8"))
+                    if payload == {"status": "ok", "mode": "paper_only"}:
+                        return True
+        except (OSError, urllib.error.URLError, TimeoutError, UnicodeDecodeError, json.JSONDecodeError):
+            pass
+        time.sleep(1)
+    return False
 
 
 def _remove_pending(expected: str) -> None:
