@@ -254,3 +254,36 @@ jobs:
           path: trivy-results.sarif
           if-no-files-found: error
           retention-days: 30
+
+  v3-release-preflight:
+    name: V3签名发布与部署边界预检（不部署）
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: 获取项目代码
+        uses: actions/checkout@v6
+
+      - name: 安装 Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: 验证 V3 bootstrap 与发布工作流语法
+        run: |
+          set -Eeuo pipefail
+          bash -n scripts/bootstrap-vps-binance-v3-research-deploy.sh
+          bash -n scripts/bootstrap-vps-binance-v3-research-deploy-existing.sh
+          python -m py_compile \
+            deploy/package_binance_v3_research_release.py \
+            deploy/binance_v3_research_installer.py \
+            scripts/binance_v3_research_receiver.py \
+            scripts/binance_v3_research_install_worker.py
+          ruby -e 'require "yaml"; YAML.parse_file(".github/workflows/vps-binance-v3-research-deploy.yml")'
+
+      - name: 运行 V3 发布白名单、签名与部署边界测试
+        run: |
+          set -Eeuo pipefail
+          python -m pip install --disable-pip-version-check pytest
+          python -m pytest -q \
+            tests/test_v3_research_release_allowlist.py \
+            tests/test_v3_research_deploy_security.py
