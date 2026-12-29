@@ -10,14 +10,15 @@ fi
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 SOURCE="$ROOT/deploy/binance_v3_research_installer.py"
 TARGET="/usr/local/sbin/binance-v3-research-install"
-BACKUP="${TARGET}.before-stage-permission-fix"
-EXPECTED_NEW_INSTALLER_GIT_BLOB="b41ec7665072e6dee24fc3223c6d1e98a75c48f4"
+BACKUP="${TARGET}.before-explicit-backend-package"
+EXPECTED_NEW_INSTALLER_GIT_BLOB="2224555f80a2af8ac3c4a62398a7f7ec6c68cd8e"
 ALLOWED_OLD_INSTALLER_GIT_BLOBS=(
   "65883e4f001f641998b07657f87bbcbedbd5f42b"
   "befffcc0b91f95c6bd1b909fc7434cd6d168da48"
   "605afbe34c7ae5aaf1f2feaa7df677c14a36b54e"
   "34f7b93ce3f95be2a5976b4a33b3598367d4c27f"
   "31a48ff646be1533abfbecdd20e2f98f8481f744"
+  "b41ec7665072e6dee24fc3223c6d1e98a75c48f4"
 )
 
 [[ -f "$SOURCE" && ! -L "$SOURCE" ]] || { echo "新版V3安装器源文件缺失或不安全。" >&2; exit 1; }
