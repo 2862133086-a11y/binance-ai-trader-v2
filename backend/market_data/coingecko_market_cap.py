@@ -66,7 +66,7 @@ def _normalize_records(records, now_ms):
         coin_id = item.get("id")
         symbol = item.get("symbol")
         rank = item.get("market_cap_rank")
-        market_cap = item.get("market_cap")
+        market_cap = item.get("market_cap", item.get("market_cap_usd"))
         if (
             not isinstance(coin_id, str)
             or not coin_id
@@ -93,7 +93,15 @@ def _normalize_records(records, now_ms):
         seen_ids.add(coin_id)
         seen_ranks.add(rank)
         try:
-            updated_at_ms = _timestamp_ms(item.get("last_updated"))
+            raw_updated_at_ms = item.get("last_updated_ms")
+            if (
+                isinstance(raw_updated_at_ms, int)
+                and not isinstance(raw_updated_at_ms, bool)
+                and raw_updated_at_ms > 0
+            ):
+                updated_at_ms = raw_updated_at_ms
+            else:
+                updated_at_ms = _timestamp_ms(item.get("last_updated"))
         except ValueError:
             if rank <= MARKET_CAP_TOP_N:
                 raise
@@ -130,6 +138,9 @@ def validate_coingecko_market_cap_snapshot(snapshot, *, now_ms):
         or fetched_at_ms > now_ms + FUTURE_SKEW_MS
     ):
         raise ValueError("CoinGecko snapshot fetch timestamp is invalid")
+    fetch_age_ms = now_ms - fetched_at_ms
+    if fetch_age_ms < -FUTURE_SKEW_MS or fetch_age_ms > MAX_SNAPSHOT_AGE_MS:
+        raise ValueError("CoinGecko snapshot fetch timestamp is older than 24 hours")
     records, top10 = _normalize_records(snapshot.get("coins"), now_ms)
     top10_as_of_ms = min(item["last_updated_ms"] for item in top10)
     age_ms = now_ms - top10_as_of_ms
