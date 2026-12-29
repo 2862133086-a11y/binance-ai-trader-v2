@@ -6,7 +6,6 @@ yet been connected and approved.
 """
 from __future__ import annotations
 
-from backend.market_data.binance_v3_collector import V3BinancePublicCollector
 from backend.market_data.binance_v3_universe import discover_v3_candidate_universe
 
 
@@ -23,8 +22,8 @@ def run_v3_research_collection_cycle(
     subscribed to the candidate symbols. No WebSocket lifecycle or scheduler
     is started here. Market-cap filtering remains explicitly unevaluated.
     """
-    if not isinstance(collector, V3BinancePublicCollector):
-        raise ValueError("collector must be a V3BinancePublicCollector")
+    if not callable(getattr(collector, "collect_symbols", None)):
+        raise ValueError("collector must provide collect_symbols")
     if not callable(universe_discoverer):
         raise ValueError("universe_discoverer must be callable")
 
@@ -133,7 +132,20 @@ def run_v3_research_collection_cycle(
             "trading_enabled": False,
         }
 
-    collection = collector.collect_symbols(symbols)
+    try:
+        collection = collector.collect_symbols(symbols)
+    except Exception as error:
+        return {
+            "status": "error",
+            "universe": universe,
+            "collection": None,
+            "reason": f"V3 public collection failed: {error}",
+            "market_cap_filter_status": "not_evaluated",
+            "market_cap_exclusion_required_before_scoring": True,
+            "scoring_allowed": False,
+            "research_only": True,
+            "trading_enabled": False,
+        }
     if not isinstance(collection, dict):
         return {
             "status": "invalid_data",
@@ -147,8 +159,20 @@ def run_v3_research_collection_cycle(
             "trading_enabled": False,
         }
     ready = collection.get("ready_count", 0)
+    if isinstance(ready, bool) or not isinstance(ready, int) or not 0 <= ready <= len(symbols):
+        return {
+            "status": "invalid_data",
+            "universe": universe,
+            "collection": collection,
+            "reason": "Collector ready_count is invalid",
+            "market_cap_filter_status": "not_evaluated",
+            "market_cap_exclusion_required_before_scoring": True,
+            "scoring_allowed": False,
+            "research_only": True,
+            "trading_enabled": False,
+        }
     return {
-        "status": "success" if collection.get("status") == "success" else "partial",
+        "status": "success" if collection.get("status") == "success" and ready == len(symbols) else "partial",
         "universe": universe,
         "collection": collection,
         "candidate_count": len(symbols),
