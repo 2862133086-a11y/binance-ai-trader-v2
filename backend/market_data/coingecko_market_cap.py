@@ -436,6 +436,8 @@ def filter_v3_candidates_by_market_cap(candidates, snapshot, *, now_ms):
                 "market_cap_mapping_method": mapping_method,
                 "market_cap_unit_multiplier": unit_multiplier,
                 "market_cap_scoring_eligible": True,
+                "market_cap_snapshot_as_of_ms": validated["as_of_ms"],
+                "market_cap_top10_exclusion_verified": True,
             })
         elif alias_identity_verified:
             enriched.update({
@@ -446,6 +448,8 @@ def filter_v3_candidates_by_market_cap(candidates, snapshot, *, now_ms):
                 "market_cap_mapping_method": mapping_method,
                 "market_cap_unit_multiplier": unit_multiplier,
                 "market_cap_scoring_eligible": True,
+                "market_cap_snapshot_as_of_ms": validated["as_of_ms"],
+                "market_cap_top10_exclusion_verified": True,
             })
         elif len(matches) > 1:
             enriched.update({
