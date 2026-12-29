@@ -7,7 +7,7 @@ from dataclasses import asdict, is_dataclass
 from datetime import datetime, timezone
 from typing import Callable
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
 from starlette.responses import JSONResponse
 
 from backend.api.rate_limit import InMemoryTokenBucketRateLimiter
@@ -17,6 +17,10 @@ from starlette.middleware.cors import CORSMiddleware
 from backend.trading.ai_review_report import generate_ai_review_report
 from backend.market_data.alert_audit_log import AlertAuditError
 from backend.market_data.cross_market_context import compare_synchronized_markets
+
+
+class LoginRequest(BaseModel):
+    password: str = Field(min_length=1, max_length=1024)
 
 
 class PauseRequest(BaseModel):
@@ -70,8 +74,12 @@ def create_app(
     rate_limit_requests_per_window=120,
     rate_limit_window_seconds=60.0,
     rate_limit_max_clients=10_000,
+    auth_manager=None,
+    authentication_required=False,
 ):
     """创建注入式API；没有服务实例时，业务接口返回503而不是模拟成功。"""
+    if authentication_required and auth_manager is None:
+        raise ValueError("Paper API authentication is required but not configured")
     app = FastAPI(
         title="Binance AI Trader Paper API",
         version="1.0.0",
@@ -90,6 +98,9 @@ def create_app(
             allow_methods=["GET", "POST"],
             allow_headers=["Content-Type"],
         )
+
+    from backend.api.auth import LoginAttemptLimiter
+    login_limiter = LoginAttemptLimiter()
 
     limiter = InMemoryTokenBucketRateLimiter(
         requests_per_window=rate_limit_requests_per_window,
@@ -137,28 +148,86 @@ def create_app(
             )
         return await call_next(request)
 
-    # This is a single-user, self-hosted Paper console. API-key authentication
-    # has intentionally been removed; the owner operates the console directly.
-    # Keep the deployment Paper-only and never expose exchange order credentials.
-    def require_read_access():
-        return True
+    # Protect every API path, including routes added in the future. The production
+    # server requires an AuthManager; direct factory use without one is retained
+    # for isolated unit tests and dependency injection.
+    @app.middleware("http")
+    async def enforce_owner_authentication(request: Request, call_next):
+        path = request.url.path
+        if auth_manager is not None and path.startswith("/api/v1/"):
+            if path not in {"/api/v1/auth/login", "/api/v1/auth/session"}:
+                session = auth_manager.verify_session(request.cookies.get("paper_session"))
+                if session is None:
+                    return JSONResponse(status_code=401, content={"detail": "需要登录"})
+                if request.method in {"POST", "PUT", "PATCH", "DELETE"} and not auth_manager.verify_csrf(session, request.headers.get("X-CSRF-Token")):
+                    return JSONResponse(status_code=403, content={"detail": "CSRF验证失败"})
+        response = await call_next(request)
+        if path.startswith("/api/v1/"):
+            response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+            response.headers["Pragma"] = "no-cache"
+        return response
 
-    def require_private_read_access():
-        return True
-
-    def require_admin_access():
+    def require_owner(request: Request):
+        if auth_manager is not None and auth_manager.verify_session(request.cookies.get("paper_session")) is None:
+            raise HTTPException(status_code=401, detail="需要登录")
         return "owner"
 
-    def require_alert_operator():
-        return "owner"
+    def require_read_access(request: Request):
+        return require_owner(request)
+
+    def require_private_read_access(request: Request):
+        return require_owner(request)
+
+    def require_admin_access(request: Request):
+        return require_owner(request)
+
+    def require_alert_operator(request: Request):
+        return require_owner(request)
 
     def require_service():
         if service is None:
             raise HTTPException(status_code=503, detail="PaperTradingService未连接")
         return service
 
-    def require_named_admin_operator():
-        return "owner"
+    def require_named_admin_operator(request: Request):
+        return require_owner(request)
+
+    @app.post("/api/v1/auth/login")
+    def auth_login(payload: LoginRequest, request: Request):
+        if auth_manager is None:
+            raise HTTPException(status_code=503, detail="认证服务未配置")
+        allowed_origin = (write_allowed_origin or "").rstrip("/")
+        if not allowed_origin or request.headers.get("origin") != allowed_origin:
+            raise HTTPException(status_code=403, detail="登录来源验证失败")
+        client = request.client.host if request.client and request.client.host else "unknown"
+        allowed, retry_after = login_limiter.allow_attempt(client)
+        if not allowed:
+            raise HTTPException(status_code=429, detail="登录尝试过多，请稍后重试", headers={"Retry-After": str(retry_after)})
+        if not auth_manager.verify_password(payload.password):
+            raise HTTPException(status_code=401, detail="用户名或密码错误")
+        login_limiter.succeeded(client)
+        token, csrf = auth_manager.create_session()
+        response = JSONResponse({"authenticated": True, "csrf_token": csrf})
+        response.set_cookie("paper_session", token, max_age=auth_manager.session_ttl, httponly=True, secure=True, samesite="lax", path="/")
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @app.get("/api/v1/auth/session")
+    def auth_session(request: Request):
+        session = auth_manager.verify_session(request.cookies.get("paper_session")) if auth_manager else None
+        if session is None:
+            return {"authenticated": False}
+        return {"authenticated": True, "csrf_token": session["csrf"]}
+
+    @app.post("/api/v1/auth/logout")
+    def auth_logout(request: Request):
+        session = auth_manager.verify_session(request.cookies.get("paper_session")) if auth_manager else None
+        if session is not None:
+            auth_manager.revoke_session(session)
+        response = JSONResponse({"authenticated": False})
+        response.delete_cookie("paper_session", path="/", secure=True, httponly=True, samesite="lax")
+        response.headers["Cache-Control"] = "no-store"
+        return response
 
     @app.get("/healthz")
     def healthz():
