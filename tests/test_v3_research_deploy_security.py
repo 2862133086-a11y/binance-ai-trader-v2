@@ -197,3 +197,32 @@ def test_v3_deploy_receiver_uses_atomic_request_marker_after_durable_bundle_writ
     request_directory_sync = text.index("os.fsync(directory_fd)", marker_replace)
     assert marker_write < marker_replace < request_directory_sync
     assert "fcntl.LOCK_EX | fcntl.LOCK_NB" in text
+
+
+def test_v3_existing_host_bootstrap_preserves_research_state_and_pins_sources():
+    script = ROOT / "scripts/bootstrap-vps-binance-v3-research-deploy-existing.sh"
+    subprocess.run(["bash", "-n", str(script)], check=True)
+    text = script.read_text(encoding="utf-8")
+    pins = {
+        "e6d689ddef62bc283074e5e018c1c56d0a038fbb": "scripts/binance_v3_research_receiver.py",
+        "72ddcb97e8c745a38b5e36d3c3032d6e54ccba93": "scripts/binance_v3_research_install_worker.py",
+        "605afbe34c7ae5aaf1f2feaa7df677c14a36b54e": "deploy/binance_v3_research_installer.py",
+        "b202cc2dfe61e6235cbdabaea5b996b28f5ea477": "deploy/systemd/binance-v3-research.service",
+        "36d9293483acc86fa6c3906c3d715f5ff8086b38": "deploy/systemd/binance-v3-research-install-worker.service",
+        "9ea482be0958a314501b02e139a5eb82c5361b96": "deploy/systemd/binance-v3-research-install.path",
+    }
+    match = re.search(r"EXPECTED=\(.*?\)\n", text, re.S)
+    assert match
+    for digest, relative in pins.items():
+        data = (ROOT / relative).read_bytes()
+        actual = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
+        assert digest == actual
+        assert digest in match.group(1)
+    assert "id binance-v3-research" in text
+    assert "/opt/binance-v3-research/venv/bin/python" in text
+    assert "systemctl enable --now binance-v3-research-install.path" in text
+    assert "systemctl enable --now binance-v3-research.service" not in text
+    assert "systemctl start binance-v3-research.service" not in text
+    assert "systemctl disable binance-v3-research.service" not in text
+    assert "sshd_config" not in text
+    assert "sudoers" not in text
