@@ -148,3 +148,18 @@ def test_fails_closed_on_dynamic_code_execution(tmp_path, expression):
     _write(tmp_path, "backend/api/server.py", expression + "\n")
     with pytest.raises(ImportClosureError, match="dynamic code execution"):
         build_import_closure(tmp_path)
+
+
+@pytest.mark.parametrize("source", [
+    "import importlib\ngetattr(importlib, 'import_module')(module_name)\n",
+    "import importlib as il\nloader = getattr(il, 'import_module')\nloader(module_name)\n",
+    "import builtins\ngetattr(builtins, 'exec')(source)\n",
+    "import builtins as bi\nrunner = bi.exec\nrun_again = runner\nrun_again(source)\n",
+    "from builtins import exec as run\nrun(source)\n",
+    "import builtins\ngetattr(builtins, '__import__')(module_name)\n",
+    "import builtins\nrunner = builtins.eval\nrunner(expression)\n",
+])
+def test_fails_closed_on_getattr_and_builtin_dynamic_loaders(tmp_path, source):
+    _write(tmp_path, "backend/api/server.py", source)
+    with pytest.raises(ImportClosureError):
+        build_import_closure(tmp_path)
