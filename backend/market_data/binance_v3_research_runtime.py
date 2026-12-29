@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import stat
 import tempfile
 import threading
 import time
@@ -187,7 +188,7 @@ def append_research_history(
     fd = os.open(target, flags, 0o600)
     try:
         info = os.fstat(fd)
-        if not __import__("stat").S_ISREG(info.st_mode):
+        if not stat.S_ISREG(info.st_mode):
             raise ValueError("research history target must be a regular file")
         os.fchmod(fd, 0o600)
         view = memoryview(payload)
