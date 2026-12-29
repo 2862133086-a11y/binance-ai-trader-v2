@@ -24,7 +24,7 @@ class ImportClosureError(ValueError):
 def _safe_source_path(root: Path, relative: str) -> Path:
     pure = PurePosixPath(relative)
     if pure.is_absolute() or not pure.parts or any(
-        part in {"", ".", ".."} or part in _FORBIDDEN_PARTS or part.lower().startswith(".env")
+        part in {"", ".", ".."} or part.casefold() in _FORBIDDEN_PARTS or part.casefold().startswith(".env")
         for part in pure.parts
     ):
         raise ImportClosureError(f"unsafe source path: {relative}")
