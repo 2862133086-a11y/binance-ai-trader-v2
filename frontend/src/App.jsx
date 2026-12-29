@@ -1,14 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { translateStatus } from "./i18n/zh-CN.js";
 
-const API_BASE = import.meta.env.PROD
-  ? import.meta.env.BASE_URL.replace(/\/$/, "")
-  : "";
-
 let activeCsrfToken = "";
 
 async function request(path, options = {}) {
-  const apiUrl = new URL(`${API_BASE}${path}`, window.location.origin);
+  const apiUrl = new URL(path, window.location.origin);
   if (apiUrl.origin !== window.location.origin) {
     throw new Error("API 地址必须与控制台同源");
   }
