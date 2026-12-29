@@ -80,10 +80,17 @@ class V3CandidateUniverseTests(unittest.TestCase):
         self.assertEqual(result["candidates"], [])
         self.assertFalse(result["scoring_allowed"])
 
-    def test_missing_metadata_fails_closed(self):
-        result = self.discover(metadata_fetcher=lambda: {"status": "error", "data": []})
+    def test_missing_metadata_fails_closed_and_preserves_safe_source_reason(self):
+        result = self.discover(
+            metadata_fetcher=lambda: {
+                "status": "error",
+                "message": "HTTP 请求失败：451",
+                "data": [],
+            }
+        )
         self.assertEqual(result["status"], "error")
         self.assertEqual(result["candidates"], [])
+        self.assertEqual(result["source_message"], "HTTP 请求失败：451")
 
     def test_invalid_ticker_record_fails_closed(self):
         bad = tickers()
