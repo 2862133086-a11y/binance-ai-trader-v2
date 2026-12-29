@@ -70,7 +70,7 @@ def test_v3_bootstrap_is_pinned_and_does_not_change_shared_ssh_or_system_configu
     assert "sshd_config" not in text or "尚未修改V2.2、PaperHarbor、Caddy、sshd_config" in text
     assert "/etc/sudoers " not in text
     assert "/etc/sudoers.d/binance-v3-research-deploy" in text
-    assert "systemctl enable binance-v3-research.service" in text
+    assert "systemctl enable" not in text
     assert "systemctl start " not in text
     assert "COINGECKO_DEMO_API_KEY" in text
     assert "BINANCE_V3_RESEARCH_BOOTSTRAP_OK" in text
