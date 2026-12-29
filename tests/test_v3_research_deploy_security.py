@@ -253,6 +253,7 @@ def test_v3_installer_upgrade_is_pinned_atomic_and_preserves_old_binary():
     assert match and match.group(1) == actual
     assert "65883e4f001f641998b07657f87bbcbedbd5f42b" in text
     assert "befffcc0b91f95c6bd1b909fc7434cd6d168da48" in text
+    assert "605afbe34c7ae5aaf1f2feaa7df677c14a36b54e" in text
     assert 'BACKUP="${TARGET}.before-signed-unit-v2"' in text
     assert 'cp -a -- "$TARGET" "$BACKUP"' in text
     assert "os.replace(source,target)" in text
