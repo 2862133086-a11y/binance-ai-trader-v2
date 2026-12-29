@@ -11,10 +11,10 @@
 
 ## API控制面部署
 
-当前Paper控制台采用单人自用模式：浏览器不输入API Key，API不使用Bearer/Cookie登录。API只绑定本机回环地址，由现有Caddy站点通过HTTPS反向代理；不要把8000端口暴露到公网。
+生产API采用Owner Auth认证。浏览器通过同源HTTPS访问控制台，使用服务端HttpOnly会话Cookie和CSRF令牌；不得再按旧版“无登录/API Key”说明配置。
 
 1. 按项目README准备Python虚拟环境、依赖和`binance-trader`非root系统用户。
-2. 创建`/etc/binance-ai-trader/paper-runtime.env`，至少设置：
+2. 创建`/etc/binance-ai-trader/paper-runtime.env`，配置Paper运行参数及Host白名单。至少保持：
 
 ```bash
 PAPER_RUNTIME_ENABLED=true
@@ -31,23 +31,22 @@ PAPER_API_RATE_LIMIT_WINDOW_SECONDS=60
 PAPER_API_RATE_LIMIT_MAX_CLIENTS=10000
 ```
 
-3. 环境文件权限设为`0640 root:binance-trader`，父目录权限设为`0750 root:binance-trader`。不要在该文件配置交易所私有API Key、实盘凭证或AI模型Key。
-4. 安装`deploy/systemd/binance-paper-api.service`，检查并启动：
+3. 单独创建`/etc/binance-ai-trader/auth.env`，只保存服务端认证配置，不得提交Git、写入前端构建产物或发送到聊天。配置项包括：
+   - `AUTH_PASSWORD_HASH`：按`backend/api/AUTHENTICATION.md`规定的scrypt格式离线生成；不要把明文密码写入shell历史、命令参数或日志。
+   - `AUTH_SESSION_SECRET`：至少32字节的密码学随机秘密。
+   - `API_WRITE_ALLOWED_ORIGIN`：精确的HTTPS来源，例如本部署使用的`https://paperharbor.duckdns.org`。
+   - `API_TRUSTED_PROXY_IPS`：仅填写实际直接连接API的可信代理IP；本机Caddy反代通常为`127.0.0.1,::1`。若代理拓扑不同，必须先核对实际连接地址，不能盲目照抄。
+   - 可选`AUTH_SESSION_TTL_SECONDS`，默认28800秒，允许范围300–86400秒。
 
-```bash
-sudo systemd-analyze verify /etc/systemd/system/binance-paper-api.service
-sudo systemctl daemon-reload
-sudo systemctl enable --now binance-paper-api.service
-sudo systemctl status binance-paper-api.service --no-pager
-```
-
-5. 只启动`binance-paper-api.service`。它在同一进程内管理一个PaperRuntime和FastAPI；不要再启动`binance-paper-runtime.service`，避免账户租约冲突。
-6. Caddy域名站点应使用以下路由原则：静态根目录指向`/opt/binance-ai-trader-v2/frontend/dist`；`/api`和`/api/*`反向代理到`127.0.0.1:8000`；`/healthz`反向代理到同一地址；其余路径使用SPA fallback。修改前备份Caddyfile，验证后执行reload，不要替换已有Caddy服务。
-7. API限流为进程内IP令牌桶，不跨worker/主机共享。CORS默认关闭；同源Caddy代理不需要额外开放CORS。
+4. 两个环境文件均设置为`0640 root:binance-trader`，父目录为`0750 root:binance-trader`。不要把交易所私有API Key、实盘凭证或AI模型Key放入Paper API认证文件。验证环境变量时只输出存在性/校验结果，不打印值。
+5. 安装`deploy/systemd/binance-paper-api.service`。该模板加载`paper-runtime.env`和独立的`auth.env`；认证文件缺失时服务应启动失败。先检查模板和文件权限，再按单独批准的变更计划执行systemd操作。
+6. API只监听`127.0.0.1:8000`，不得暴露8000公网端口。Caddy必须在静态文件/SPA fallback之前，将`/api`、`/api/*`和`/healthz`反向代理到`127.0.0.1:8000`，并保留原始路径。不要为同源控制台开放宽泛CORS。
+7. 生产Uvicorn固定单worker。会话与登录限流保存在进程内存，重启后所有会话失效；不得增加worker数，除非先将状态迁移到共享、原子存储。
+8. 部署后先验证登录、会话查询、CSRF写请求、退出登录、401/403行为、`Cache-Control: no-store`和Caddy转发，再开放控制台访问。部署、服务重启和环境文件修改必须另行取得明确批准。
 
 ## API功能边界与状态说明
 
-- Paper账户、订单、运行状态、暂停/恢复和紧急模拟平仓通过同源API提供；无真实交易下单路由。
+- Paper账户、订单、运行状态、暂停/恢复和紧急模拟平仓通过同源API提供；不提供真实交易下单路由。
 - 告警审计SQLite库由API创建并可查询/复核；当前未配置通知投递器或告警重试worker，因此不能宣称外部通知投递/重试已启用。
 - 统一现金账本目前仍是独立记账组件，尚未与普通策略成交、持仓和保证金状态实现同一事务原子集成。API对账接口会如实报告集成状态；不得把独立账本余额当作普通Paper账户的已同步余额，也不得绕过对账告警。
 - 美股行情仅在同时配置有效的`ALPACA_API_KEY`和`ALPACA_SECRET_KEY`后启用；未配置时接口返回不可用，不会伪造报价。
@@ -88,11 +87,12 @@ sudo systemctl restart binance-paper-api.service
 ## 前端与Caddy
 
 1. 在项目目录执行`cd frontend && npm ci && npm run build`。
-2. 将`frontend/dist`部署到Caddy可读取的目录；当前systemd/部署约定为`/opt/binance-ai-trader-v2/frontend/dist`。
-3. 继续使用服务器现有Caddy，不要并行安装Nginx或Certbot。域名站点将`/api`、`/api/*`和`/healthz`代理到`127.0.0.1:8000`，其余请求由静态文件服务和SPA fallback处理。
-4. 确保`paperharbor.duckdns.org`在`API_ALLOWED_HOSTS`中；修改Caddyfile后先运行`sudo caddy validate --config /etc/caddy/Caddyfile`，成功后执行`sudo systemctl reload caddy`。
-5. 不要把任何密钥写入前端构建变量或静态文件。浏览器无需API Key输入。
-
+2. 将`frontend/dist`部署到Caddy可读取的`/opt/binance-ai-trader-v2/frontend/dist`约定目录。
+3. 前端静态资源使用`/console/`基础路径，但API始终使用站点根路径`/api/...`；不要把`BASE_URL=/console/`拼接到API请求前缀。
+4. Caddy域名站点必须将`/api`、`/api/*`和`/healthz`反向代理到`127.0.0.1:8000`并保留请求路径；`/console/*`提供静态控制台和SPA fallback。API路由必须位于通用静态文件/SPA fallback之前。
+5. Caddy修改前备份配置，先执行`sudo caddy validate --config /etc/caddy/Caddyfile`；仅在验证成功且取得明确批准后reload。不得替换已有Caddy服务或覆盖PaperHarbor其他路由。
+6. 确保`paperharbor.duckdns.org`在`API_ALLOWED_HOSTS`中，`API_WRITE_ALLOWED_ORIGIN`与浏览器实际HTTPS来源完全一致。若Caddy前还有CDN/代理，必须单独核实可信代理链。
+7. 不要把任何密钥写入前端构建变量或静态文件。浏览器不持有API Key；登录密码只提交到同源HTTPS认证接口。
 
 ## 资金费率研究扫描器
 
