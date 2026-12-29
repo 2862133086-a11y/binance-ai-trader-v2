@@ -63,12 +63,17 @@ class _DepthManagedCollector:
         try:
             deadline = self.monotonic() + self.ready_timeout_seconds
             while self.monotonic() < deadline:
-                if all(
-                    isinstance(depth_client.get_book(symbol, max_age_ms=5000), dict)
-                    and depth_client.get_book(symbol, max_age_ms=5000).get("status") == "success"
-                    and depth_client.get_book(symbol, max_age_ms=5000).get("synchronized") is True
-                    for symbol in symbols
-                ):
+                books_ready = True
+                for symbol in symbols:
+                    book = depth_client.get_book(symbol, max_age_ms=5000)
+                    if (
+                        not isinstance(book, dict)
+                        or book.get("status") != "success"
+                        or book.get("synchronized") is not True
+                    ):
+                        books_ready = False
+                        break
+                if books_ready:
                     break
                 self.sleep(DEPTH_READY_POLL_SECONDS)
 
