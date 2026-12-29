@@ -353,6 +353,8 @@ def main():
             subprocess.run(["/usr/bin/systemctl", "daemon-reload"], check=False,
                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
             if was_active:
+                subprocess.run(["/usr/bin/systemctl", "reset-failed", SERVICE], check=False,
+                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
                 subprocess.run(["/usr/bin/systemctl", "start", SERVICE], check=False,
                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45)
             raise
