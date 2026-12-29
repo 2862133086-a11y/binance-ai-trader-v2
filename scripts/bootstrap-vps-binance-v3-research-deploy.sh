@@ -15,9 +15,9 @@ INSTALLER_SOURCE="$ROOT/deploy/binance_v3_research_installer.py"
 UNIT_SOURCE="$ROOT/deploy/systemd/binance-v3-research.service"
 
 # Filled with reviewed Git blob IDs before this bootstrap is merged.
-EXPECTED_RECEIVER_GIT_BLOB="TO_BE_PINNED"
-EXPECTED_INSTALLER_GIT_BLOB="TO_BE_PINNED"
-EXPECTED_UNIT_GIT_BLOB="TO_BE_PINNED"
+EXPECTED_RECEIVER_GIT_BLOB="836e2c5dbf2d2b90c256b38d60651eb13f7f648b"
+EXPECTED_INSTALLER_GIT_BLOB="08fbaccc41c2d5473dc9f350cd55f25d8e914894"
+EXPECTED_UNIT_GIT_BLOB="fc7108008d96a976fe6024bacef6a21cba01d269"
 
 for file in "$SIGNING_KEY" "$SSH_KEY" "$RECEIVER_SOURCE" "$INSTALLER_SOURCE" "$UNIT_SOURCE"; do
   [[ -f "$file" && ! -L "$file" ]] || { echo "V3部署文件缺失或不是普通文件。" >&2; exit 1; }
@@ -42,7 +42,7 @@ python3 - "$ENV_FILE" <<'PY'
 import os, re, stat, sys
 p=sys.argv[1]
 s=os.lstat(p)
-if not stat.S_ISREG(s.st_mode) or s.st_uid != 0 or stat.S_IMODE(s.st_mode) != 0o640:
+if not stat.S_ISREG(s.st_mode) or s.st_uid != 0 or s.st_gid != __import__("grp").getgrnam("binance-v3-research").gr_gid or stat.S_IMODE(s.st_mode) != 0o640:
     raise SystemExit("V3 environment file ownership/mode rejected")
 with open(p, encoding="utf-8") as f:
     lines=f.read().splitlines()
