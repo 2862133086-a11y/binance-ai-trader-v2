@@ -23,6 +23,8 @@ with restrictive permissions. The application never logs their values.
 
 ## Session and request controls
 
+- Login request bodies are capped at 8 KiB, including streamed/chunked bodies.
+
 - Random opaque session cookie; only an HMAC-derived nonce lookup is retained.
 - HttpOnly, Secure, SameSite=Lax, Path=/; default eight-hour lifetime.
 - Logout revokes the server-side session. Process restart invalidates all
