@@ -20,10 +20,12 @@ import time
 from backend.market_data.binance_depth_websocket import BinanceFuturesDepthWebSocket
 from backend.market_data.binance_v3_collector import V3BinancePublicCollector
 from backend.market_data.binance_v3_research_pipeline import run_v3_research_collection_cycle
+from backend.market_data.order_book_history import OrderBookHistoryStore
 
 DEFAULT_INTERVAL_SECONDS = 300
 DEFAULT_OUTPUT_PATH = "/var/lib/binance-v3-research/latest.json"
 DEFAULT_HISTORY_PATH = "/var/lib/binance-v3-research/history.jsonl"
+DEFAULT_ORDER_BOOK_HISTORY_PATH = "/var/lib/binance-v3-research/order_book_history.sqlite3"
 DEFAULT_HISTORY_MAX_BYTES = 50 * 1024 * 1024
 DEFAULT_HISTORY_BACKUP_COUNT = 3
 DEFAULT_MIN_QUOTE_VOLUME_USDT = 5_000_000.0
@@ -253,7 +255,15 @@ class V3ResearchRuntime:
             lambda symbols: BinanceFuturesDepthWebSocket(symbols)
         )
         self.collector_factory = collector_factory or (
-            lambda depth: V3BinancePublicCollector(depth_client=depth)
+            lambda depth: V3BinancePublicCollector(
+                depth_client=depth,
+                order_book_history_store=OrderBookHistoryStore(
+                    os.getenv(
+                        "V3_ORDER_BOOK_HISTORY_DB_PATH",
+                        DEFAULT_ORDER_BOOK_HISTORY_PATH,
+                    )
+                ),
+            )
         )
         self.cycle_runner = cycle_runner
         self.clock_ms = clock_ms or (lambda: int(time.time() * 1000))

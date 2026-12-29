@@ -142,6 +142,68 @@ class V3BinancePublicCollectorTests(unittest.TestCase):
         self.assertFalse(result["ranking_enabled"])
         self.assertFalse(result["trading_enabled"])
 
+    def test_order_book_history_is_persisted_and_attached_to_v3_metrics(self):
+        class HistoryStore:
+            def __init__(self):
+                self.recorded = None
+
+            def record(self, payload, *, now_ms):
+                self.recorded = (payload, now_ms)
+                return {
+                    "status": "success",
+                    "baseline_timestamp": NOW - 300_000,
+                    "metrics": {
+                        "order_book_depth_change_percent": 12.5,
+                        "spread_change_percent": -4.0,
+                        "current_depth_usdt": 20000.0,
+                        "current_spread_bps": 2.0,
+                        "book_imbalance": 0.1,
+                    },
+                }
+
+        store = HistoryStore()
+        collector = V3BinancePublicCollector(
+            kline_provider=FakeKlineProvider(),
+            depth_client=FakeDepthClient(),
+            oi_fetcher=fake_oi_fetcher,
+            premium_index_fetcher=fake_premium,
+            order_book_history_store=store,
+            clock_ms=lambda: NOW,
+        )
+        result = collector.collect_symbol("ABCUSDT")
+        self.assertEqual(result["status"], "success")
+        self.assertEqual(result["order_book_history"]["status"], "success")
+        self.assertEqual(store.recorded[0]["symbol"], "ABCUSDT")
+        self.assertEqual(store.recorded[0]["timestamp"], NOW - 500)
+        self.assertEqual(store.recorded[0]["last_update_id"], 12345)
+        self.assertEqual(
+            result["adapter_results"]["order_book"]["metrics"]["order_book_depth_change_percent"],
+            12.5,
+        )
+        self.assertEqual(
+            result["adapter_results"]["order_book"]["historical_status"],
+            "success",
+        )
+
+    def test_order_book_history_baseline_pending_blocks_v3_quality_gate(self):
+        class PendingHistoryStore:
+            def record(self, payload, *, now_ms):
+                return {"status": "baseline_pending", "metrics": None}
+
+        collector = V3BinancePublicCollector(
+            kline_provider=FakeKlineProvider(),
+            depth_client=FakeDepthClient(),
+            oi_fetcher=fake_oi_fetcher,
+            premium_index_fetcher=fake_premium,
+            order_book_history_store=PendingHistoryStore(),
+            clock_ms=lambda: NOW,
+        )
+        result = collector.collect_symbol("ABCUSDT")
+        self.assertEqual(result["order_book_history"]["status"], "baseline_pending")
+        self.assertEqual(result["status"], "incomplete")
+        self.assertFalse(result["data_quality"]["data_quality_passed"])
+        self.assertEqual(result["adapter_results"]["order_book"]["status"], "incomplete")
+
     def test_missing_depth_book_fails_closed(self):
         result = self.build_collector(depth_available=False).collect_symbol("ABCUSDT")
         self.assertEqual(result["status"], "incomplete")
