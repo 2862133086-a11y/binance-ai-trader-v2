@@ -134,7 +134,7 @@ def _auth_contract_valid() -> bool:
     return status(invalid_origin) == 403 and status(valid_origin_bad_type) == 415
 
 
-def _restart_and_check(release_name: str | None) -> bool:
+def _restart_and_check(release_name: str | None, *, require_auth: bool = True) -> bool:
     if release_name is None:
         if not _systemctl("stop", SERVICE):
             return False
@@ -152,7 +152,7 @@ def _restart_and_check(release_name: str | None) -> bool:
                 if response.status == 200:
                     payload = json.loads(response.read(4096).decode("utf-8"))
                     if payload == {"status": "ok", "mode": "paper_only"}:
-                        return _auth_contract_valid()
+                        return not require_auth or _auth_contract_valid()
         except (OSError, urllib.error.URLError, TimeoutError, UnicodeDecodeError, json.JSONDecodeError):
             pass
         time.sleep(1)
@@ -186,10 +186,18 @@ def main() -> int:
         previous = os.readlink(current)
         if not _RELEASE_NAME.fullmatch(previous):
             raise ActivationError("current rollback baseline is invalid")
+        def restart_and_check(release_name: str | None) -> bool:
+            # The previous baseline intentionally predates Owner Auth; rollback
+            # must prove service health/Paper-only mode, not require new auth routes.
+            return _restart_and_check(
+                release_name,
+                require_auth=release_name == target,
+            )
+
         result = activate_release(
             RELEASE_ROOT,
             target,
-            restart_and_check=_restart_and_check,
+            restart_and_check=restart_and_check,
         )
         _remove_pending(target)
         if result.healthy and not result.rolled_back:
