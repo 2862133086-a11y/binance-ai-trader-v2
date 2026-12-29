@@ -54,7 +54,7 @@ class AuthManager:
         except (ValueError, TypeError, OverflowError):
             raise ValueError("invalid password hash") from None
         if (n < 2**14 or n > 2**15 or n & (n - 1) or
-                not 1 <= r <= 8 or not 1 <= p <= 2 or
+                r != 8 or p != 1 or
                 not 16 <= len(salt) <= 64 or not 32 <= len(digest) <= 64):
             raise ValueError("password hash parameters outside safe limits")
         return n, r, p, salt, digest
