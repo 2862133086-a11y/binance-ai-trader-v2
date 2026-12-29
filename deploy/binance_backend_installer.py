@@ -19,7 +19,10 @@ from deploy.backend_release_trust import (
     TrustError,
     claim_release_once,
     load_trusted_keys,
-    verify_with_trusted_keys,
+)
+from deploy.paper_api_release_policy import (
+    CLOSURE_PATH,
+    verify_paper_api_with_trusted_keys,
 )
 
 INCOMING_DIR = Path("/var/lib/binance-backend-deploy/incoming")
@@ -180,7 +183,7 @@ def prepare_release(
     """Verify, consume the run ID, and atomically publish an inactive release."""
     try:
         keys = load_trusted_keys(trust_store, expected_uid=os.geteuid())
-        key_id, verified = verify_with_trusted_keys(bundle, keys)
+        key_id, verified = verify_paper_api_with_trusted_keys(bundle, keys)
     except TrustError as exc:
         raise InstallError("release signature or trust verification failed") from exc
     manifest = verified.manifest
@@ -199,6 +202,8 @@ def prepare_release(
     for name, data in files.items():
         if expected_files[name] != (len(data), hashlib.sha256(data).hexdigest()):
             raise InstallError("verified file content changed before staging")
+    # The signed closure document is an installation contract, not runtime code.
+    files.pop(CLOSURE_PATH)
     release_root_fd = _open_directory(release_root, uid=os.geteuid(), gid=None, mode=0o755)
     lock_fd = -1
     staging_name = f".staging-{commit}-{run_id}"
