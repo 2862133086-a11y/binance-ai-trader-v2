@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from typing import Callable
 
 from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from starlette.responses import JSONResponse
 
 from backend.api.rate_limit import InMemoryTokenBucketRateLimiter
@@ -87,6 +88,10 @@ def create_app(
         redoc_url=None,
         openapi_url=None,
     )
+    @app.exception_handler(RequestValidationError)
+    async def redact_validation_error(request: Request, exc: RequestValidationError):
+        return JSONResponse(status_code=422, content={"detail": "请求参数无效"})
+
     hosts = allowed_hosts or ["localhost", "127.0.0.1", "testserver"]
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=hosts)
     origins = cors_origins or []
