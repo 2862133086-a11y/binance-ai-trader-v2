@@ -72,6 +72,31 @@ def _resolve_imports(root: Path, relative: str, tree: ast.AST) -> set[str]:
                 raise ImportClosureError(f"unresolved internal import {module!r} in {relative}")
             return
         found.add(resolved)
+        # Importing a child executes each regular parent package initializer.
+        parent = Path(resolved).parent
+        while parent.parts and parent.parts[0] == "backend":
+            initializer = (parent / "__init__.py").as_posix()
+            if (root / initializer).is_file():
+                _safe_source_path(root, initializer)
+                found.add(initializer)
+            parent = parent.parent
+
+    importlib_aliases = {"importlib"}
+    import_module_aliases = {"import_module"}
+    builtin_import_aliases = {"__import__"}
+    for item in ast.walk(tree):
+        if isinstance(item, ast.Import):
+            for alias in item.names:
+                if alias.name == "importlib":
+                    importlib_aliases.add(alias.asname or "importlib")
+        elif isinstance(item, ast.ImportFrom) and item.module == "importlib":
+            for alias in item.names:
+                if alias.name == "import_module":
+                    import_module_aliases.add(alias.asname or alias.name)
+        elif isinstance(item, ast.ImportFrom) and item.module == "builtins":
+            for alias in item.names:
+                if alias.name == "__import__":
+                    builtin_import_aliases.add(alias.asname or alias.name)
 
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -96,10 +121,12 @@ def _resolve_imports(root: Path, relative: str, tree: ast.AST) -> set[str]:
         elif isinstance(node, ast.Call):
             fn = node.func
             is_dynamic_import = (
-                isinstance(fn, ast.Name) and fn.id == "__import__"
+                isinstance(fn, ast.Name) and fn.id in builtin_import_aliases
+            ) or (
+                isinstance(fn, ast.Name) and fn.id in import_module_aliases
             ) or (
                 isinstance(fn, ast.Attribute) and fn.attr == "import_module"
-                and isinstance(fn.value, ast.Name) and fn.value.id == "importlib"
+                and isinstance(fn.value, ast.Name) and fn.value.id in importlib_aliases
             )
             if is_dynamic_import:
                 if not node.args or not isinstance(node.args[0], ast.Constant) or not isinstance(node.args[0].value, str):
