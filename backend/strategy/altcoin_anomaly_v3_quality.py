@@ -87,7 +87,7 @@ def evaluate_v3_data_quality(\n    adapter_results, *, now_ms, expected_symbol=N
             "failures": failures,
             "warnings": warnings,
             "checked_adapters": [],
-            "source_authentication": "fetch_layer_attested" if passed else "not_verified_or_quality_failed",
+            "source_authentication": "not_verified",
             "research_only": True,
             "trading_enabled": False,
         }
