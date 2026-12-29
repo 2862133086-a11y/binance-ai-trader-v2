@@ -24,7 +24,7 @@ for file in "$SIGNING_KEY" "$SSH_KEY" "$RECEIVER_SOURCE" "$INSTALLER_SOURCE" "$U
 done
 
 git_blob_sha() {
-  python3 -c 'import hashlib,sys;d=sys.stdin.buffer.read();print(hashlib.sha1(b"blob "+str(len(d)).encode()+b"\\0"+d).hexdigest())'
+  python3 -c 'import hashlib,sys;d=sys.stdin.buffer.read();print(hashlib.sha1(b"blob "+str(len(d)).encode()+b"\0"+d).hexdigest())'
 }
 [[ "$(git_blob_sha < "$RECEIVER_SOURCE")" == "$EXPECTED_RECEIVER_GIT_BLOB" ]] || { echo "V3 receiver Git blob校验失败。" >&2; exit 1; }
 [[ "$(git_blob_sha < "$INSTALLER_SOURCE")" == "$EXPECTED_INSTALLER_GIT_BLOB" ]] || { echo "V3 installer Git blob校验失败。" >&2; exit 1; }
