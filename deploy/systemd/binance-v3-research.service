@@ -13,6 +13,7 @@ WorkingDirectory=/opt/binance-v3-research
 Environment=PYTHONUNBUFFERED=1
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=COINGECKO_MARKET_CAP_CACHE_PATH=/var/lib/binance-v3-research/coingecko_global_market_cap_top250.json
+Environment=V3_ORDER_BOOK_HISTORY_DB_PATH=/var/lib/binance-v3-research/order_book_history.sqlite3
 EnvironmentFile=-/etc/binance-v3-research.env
 StateDirectory=binance-v3-research
 StateDirectoryMode=0700
