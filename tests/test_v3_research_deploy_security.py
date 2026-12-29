@@ -248,7 +248,7 @@ def test_v3_installer_upgrade_is_pinned_atomic_and_preserves_old_binary():
     subprocess.run(["bash", "-n", str(script)], check=True)
     text = script.read_text(encoding="utf-8")
     installer = (ROOT / "deploy/binance_v3_research_installer.py").read_bytes()
-    actual = hashlib.sha1(b"blob " + str(len(installer)).encode() + b"\\0" + installer).hexdigest()
+    actual = hashlib.sha1(b"blob " + str(len(installer)).encode() + b"\0" + installer).hexdigest()
     match = re.search(r'^EXPECTED_NEW_INSTALLER_GIT_BLOB="([0-9a-f]{40})"$', text, re.M)
     assert match and match.group(1) == actual
     assert "65883e4f001f641998b07657f87bbcbedbd5f42b" in text
