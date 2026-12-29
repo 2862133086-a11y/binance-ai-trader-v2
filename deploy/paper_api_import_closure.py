@@ -224,6 +224,9 @@ def _resolve_imports(root: Path, relative: str, tree: ast.AST) -> set[str]:
             ) or (
                 isinstance(fn, ast.Attribute) and fn.attr == "import_module"
                 and isinstance(fn.value, ast.Name) and fn.value.id in importlib_aliases
+            ) or (
+                isinstance(fn, ast.Attribute) and fn.attr == "__import__"
+                and isinstance(fn.value, ast.Name) and fn.value.id in builtins_aliases
             )
             if (
                 isinstance(fn, ast.Attribute) and fn.attr == "spec_from_file_location"
