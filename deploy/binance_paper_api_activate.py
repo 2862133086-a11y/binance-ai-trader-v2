@@ -28,6 +28,46 @@ def _pending_release() -> str:
     return target
 
 
+def _systemd_property(name: str) -> str | None:
+    if name not in {"WorkingDirectory", "User", "Group", "ExecStart", "EnvironmentFiles"}:
+        raise ValueError("unsupported systemd property")
+    try:
+        result = subprocess.run(
+            ["/usr/bin/systemctl", "show", f"--property={name}", "--value", SERVICE],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=10,
+            check=False,
+            env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C"},
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode != 0:
+        return None
+    return result.stdout.strip()
+
+
+def _unit_contract_valid() -> bool:
+    working_directory = _systemd_property("WorkingDirectory")
+    user = _systemd_property("User")
+    group = _systemd_property("Group")
+    exec_start = _systemd_property("ExecStart")
+    environment_files = _systemd_property("EnvironmentFiles")
+    return (
+        working_directory == str(RELEASE_ROOT / "current")
+        and user == "binance-trader"
+        and group == "binance-trader"
+        and exec_start is not None
+        and "/opt/binance-ai-trader-v2/.venv/bin/python" in exec_start
+        and "-m backend.api.server" in exec_start
+        and environment_files is not None
+        and "/etc/binance-ai-trader/paper-runtime.env" in environment_files
+        and "/etc/binance-ai-trader/auth.env" in environment_files
+    )
+
+
 def _systemctl(*args: str) -> bool:
     try:
         result = subprocess.run(
@@ -87,6 +127,8 @@ def main() -> int:
         return 1
     target = None
     try:
+        if not _unit_contract_valid():
+            raise ActivationError("effective systemd unit does not match the Paper API release contract")
         target = _pending_release()
         current = RELEASE_ROOT / "current"
         if not current.is_symlink():
