@@ -18,6 +18,7 @@ ALLOWED_OLD_INSTALLER_GIT_BLOBS=(
   "605afbe34c7ae5aaf1f2feaa7df677c14a36b54e"
   "34f7b93ce3f95be2a5976b4a33b3598367d4c27f"
   "31a48ff646be1533abfbecdd20e2f98f8481f744"
+  "b41ec7665072e6dee24fc3223c6d1e98a75c48f4"
 )
 
 [[ -f "$SOURCE" && ! -L "$SOURCE" ]] || { echo "新版V3安装器源文件缺失或不安全。" >&2; exit 1; }

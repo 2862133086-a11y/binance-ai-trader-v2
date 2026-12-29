@@ -296,6 +296,7 @@ def test_v3_installer_upgrade_is_pinned_atomic_and_preserves_old_binary():
     assert "605afbe34c7ae5aaf1f2feaa7df677c14a36b54e" in text
     assert "34f7b93ce3f95be2a5976b4a33b3598367d4c27f" in text
     assert "31a48ff646be1533abfbecdd20e2f98f8481f744" in text
+    assert "b41ec7665072e6dee24fc3223c6d1e98a75c48f4" in text
     assert 'BACKUP="${TARGET}.before-post-swap-systemd-preflight"' in text
     assert 'cp -a -- "$TARGET" "$BACKUP"' in text
     assert "os.replace(source,target)" in text
