@@ -225,7 +225,7 @@ def main(argv=None):
         v2, v2_stats = load_v2_observations(args.v2_history)
         v3, v3_stats = load_v3_observations(args.v3_history)
         report = build_comparison_report(v2, v3, v2_stats=v2_stats, v3_stats=v3_stats)
-        encoded = json.dumps(report, ensure_ascii=True, allow_nan=False, indent=2) + "\\n"
+        encoded = json.dumps(report, ensure_ascii=True, allow_nan=False, indent=2) + chr(10)
         if args.output:
             Path(args.output).write_text(encoded, encoding="utf-8")
         else:
