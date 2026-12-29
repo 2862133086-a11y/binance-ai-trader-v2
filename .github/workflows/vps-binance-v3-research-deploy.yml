@@ -1,0 +1,92 @@
+name: Deploy isolated Binance V3 research collector
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: vps-binance-v3-research-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main' && github.repository == '2862133086-a11y/binance-ai-trader-v2'
+    runs-on: ubuntu-latest
+    environment: vps-v3-research-deploy
+    timeout-minutes: 35
+    steps:
+      - name: Checkout protected main commit
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Require successful main CI for this exact commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          gh api "/repos/$GITHUB_REPOSITORY/actions/workflows/trader.yml/runs?head_sha=$GITHUB_SHA&event=push&per_page=20" \
+            | jq -e '.workflow_runs | any(.status == "completed" and .conclusion == "success")' >/dev/null
+
+      - name: Run V3 release and deployment boundary tests
+        run: |
+          set -Eeuo pipefail
+          python -m pip install --disable-pip-version-check pytest
+          python -m pytest -q \
+            tests/test_v3_research_release_allowlist.py \
+            tests/test_v3_research_deploy_security.py
+
+      - name: Build and verify signed V3 release
+        env:
+          BINANCE_V3_SIGNING_PRIVATE_KEY_B64: ${{ secrets.BINANCE_V3_SIGNING_PRIVATE_KEY_B64 }}
+        run: |
+          set -Eeuo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -n "$BINANCE_V3_SIGNING_PRIVATE_KEY_B64"
+          install -d -m 0700 "$RUNNER_TEMP/v3-key" "$RUNNER_TEMP/v3-release"
+          printf '%s' "$BINANCE_V3_SIGNING_PRIVATE_KEY_B64" | base64 --decode > "$RUNNER_TEMP/v3-key/private.pem"
+          chmod 0600 "$RUNNER_TEMP/v3-key/private.pem"
+          openssl pkey -in "$RUNNER_TEMP/v3-key/private.pem" -pubout -out "$RUNNER_TEMP/v3-key/public.pem"
+          python deploy/package_binance_v3_research_release.py \
+            --commit "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" \
+            --signing-key "$RUNNER_TEMP/v3-key/private.pem" \
+            --output "$RUNNER_TEMP/v3-release"
+          openssl pkeyutl -verify -pubin -inkey "$RUNNER_TEMP/v3-key/public.pem" \
+            -rawin -in "$RUNNER_TEMP/v3-release/manifest.json" \
+            -sigfile "$RUNNER_TEMP/v3-release/manifest.sig"
+          tar -C "$RUNNER_TEMP/v3-release" -cf "$RUNNER_TEMP/v3-transfer.tar" \
+            manifest.json manifest.sig research.tar.gz
+          test "$(stat -c '%s' "$RUNNER_TEMP/v3-transfer.tar")" -le 3145728
+          rm -rf "$RUNNER_TEMP/v3-key"
+
+      - name: Install pinned SSH identity and host key
+        env:
+          DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.BINANCE_V3_DEPLOY_SSH_PRIVATE_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.BINANCE_V3_DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -Eeuo pipefail
+          test -n "$DEPLOY_SSH_PRIVATE_KEY"
+          test -n "$DEPLOY_KNOWN_HOSTS"
+          install -m 0700 -d "$HOME/.ssh"
+          printf '%s\n' "$DEPLOY_SSH_PRIVATE_KEY" > "$HOME/.ssh/id_ed25519"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 0600 "$HOME/.ssh/id_ed25519" "$HOME/.ssh/known_hosts"
+
+      - name: Transfer signed V3 bundle through the forced command
+        env:
+          DEPLOY_HOST: ${{ secrets.BINANCE_V3_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.BINANCE_V3_DEPLOY_USER }}
+        run: |
+          set -Eeuo pipefail
+          test -n "$DEPLOY_HOST"
+          test "$DEPLOY_USER" = "binance-v3-deploy"
+          ssh_options=(-i "$HOME/.ssh/id_ed25519" -o BatchMode=yes -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
+            -o ForwardAgent=no -o ClearAllForwardings=yes)
+          cat "$RUNNER_TEMP/v3-transfer.tar" | \
+            ssh "${ssh_options[@]}" "$DEPLOY_USER@$DEPLOY_HOST" deploy-binance-v3-research
+          rm -f "$RUNNER_TEMP/v3-transfer.tar"

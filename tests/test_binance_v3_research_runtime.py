@@ -78,6 +78,42 @@ class V3ResearchRuntimeTests(unittest.TestCase):
         self.assertTrue(depths[0].stopped)
         self.assertEqual(collectors[0].symbols, ["ABCUSDT", "XYZUSDT"])
 
+
+    def test_depth_readiness_timeout_fails_closed_without_rest_collection(self):
+        depths = []
+        collector_calls = []
+        clock = {"now": 0.0}
+
+        def sleep(seconds):
+            clock["now"] += seconds
+
+        def depth_factory(symbols):
+            depth = FakeDepth(symbols, ready=False)
+            depths.append(depth)
+            return depth
+
+        def collector_factory(depth):
+            collector_calls.append(depth)
+            return FakeCollector(depth)
+
+        proxy = _DepthManagedCollector(
+            depth_client_factory=depth_factory,
+            collector_factory=collector_factory,
+            ready_timeout_seconds=1,
+            monotonic=lambda: clock["now"],
+            sleep=sleep,
+        )
+        result = proxy.collect_symbols(["ABCUSDT", "XYZUSDT"])
+        self.assertEqual(result["status"], "partial")
+        self.assertEqual(result["ready_count"], 0)
+        self.assertEqual(set(result["results"]), {"ABCUSDT", "XYZUSDT"})
+        self.assertTrue(all(item["status"] == "incomplete" for item in result["results"].values()))
+        self.assertTrue(result["research_only"])
+        self.assertFalse(result["ranking_enabled"])
+        self.assertFalse(result["trading_enabled"])
+        self.assertEqual(collector_calls, [])
+        self.assertTrue(depths[0].stopped)
+
     def test_pipeline_result_is_forced_to_research_only_and_persisted(self):
         captured = {}
 
