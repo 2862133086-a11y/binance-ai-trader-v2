@@ -1,0 +1,12 @@
+# Import these handlers inside the paperharbor.duckdns.org site block,
+# before its generic static-file / SPA fallback. Do not use handle_path:
+# the /api prefix must be preserved for FastAPI.
+@paper_api path /api /api/*
+handle @paper_api {
+    reverse_proxy 127.0.0.1:8000
+}
+
+@paper_health path /healthz
+handle @paper_health {
+    reverse_proxy 127.0.0.1:8000
+}
