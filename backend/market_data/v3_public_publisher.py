@@ -5,15 +5,13 @@ from __future__ import annotations
 import json
 import os
 import pwd
+import re
 from pathlib import Path
 import stat
 import tempfile
 import time
 
-from .v3_public_snapshot import (
-    MAX_PUBLIC_SNAPSHOT_BYTES,
-    build_v3_public_snapshot,
-)
+from .v3_public_snapshot import MAX_PUBLIC_SNAPSHOT_BYTES
 
 SOURCE = Path("/var/lib/binance-v3-publish-input/altcoin-research-v3.json")
 PUBLIC_TARGET = Path("/var/www/paperharbor/research/v3/altcoin-research-v3.json")
@@ -150,6 +148,7 @@ def _validate_stage_snapshot(source: dict, *, now_ms: int) -> None:
             or source.get("status") != "success"
             or not isinstance(generated, (int, float)) or isinstance(generated, bool)
             or not 0 <= now_ms - generated <= 600_000
+            or source.get("snapshot_age_ms") != now_ms - generated
             or source.get("research_only") is not True
             or source.get("trading_enabled") is not False
             or source.get("ranking_enabled") is not False
@@ -159,7 +158,9 @@ def _validate_stage_snapshot(source: dict, *, now_ms: int) -> None:
     rows = source.get("results")
     if not isinstance(rows, list) or len(rows) > 20 or source.get("result_count") != len(rows):
         raise PublishBlocked("staged V3 result collection is invalid")
-    if source.get("candidate_count") != len(rows):
+    if (not isinstance(source.get("candidate_count"), int)
+            or isinstance(source.get("candidate_count"), bool)
+            or not len(rows) <= source["candidate_count"] <= 20):
         raise PublishBlocked("staged V3 candidate count is inconsistent")
     row_fields = {
         "symbol", "status", "market_cap", "market", "metrics",
@@ -173,7 +174,7 @@ def _validate_stage_snapshot(source: dict, *, now_ms: int) -> None:
     for row in rows:
         if not isinstance(row, dict) or set(row) != row_fields:
             raise PublishBlocked("staged V3 row fields are not allowlisted")
-        if not isinstance(row.get("symbol"), str) or not __import__("re").fullmatch(r"[A-Z0-9]{1,26}USDT", row["symbol"]):
+        if not isinstance(row.get("symbol"), str) or not re.fullmatch(r"[A-Z0-9]{1,26}USDT", row["symbol"]):
             raise PublishBlocked("staged V3 row symbol is invalid")
         for key, allowed in nested_fields.items():
             value = row.get(key)
