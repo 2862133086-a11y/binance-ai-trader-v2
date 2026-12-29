@@ -98,16 +98,25 @@ the previous pointer and checks the previous service. It refuses first activatio
 without a rollback baseline.
 
 The systemd template now points its working directory at
-/opt/binance-backend/releases/current. Installing this template, creating the
-separate deploy account, installing root-owned helpers/wrappers, adding a narrow
-sudoers drop-in, installing the trusted public key, and creating a verified rollback
-baseline are separate host-bootstrap operations. None has been performed.
+/opt/binance-backend/releases/current. deploy/paper_api_baseline.py can create the
+initial rollback baseline by copying every regular backend Python source file from
+the existing /opt/binance-ai-trader-v2/backend tree into a versioned, root-owned
+snapshot. Its synthetic release identifier is content-derived; it is not claimed to
+be a Git commit. The helper creates the initial current symlink but does not restart
+or stop a service, edit systemd, read environment files, or touch Caddy.
+
+Installing this template, creating the separate deploy account, installing
+root-owned helpers/wrappers, adding a narrow sudoers drop-in, installing the
+trusted public key, and creating the baseline are separate host-bootstrap
+operations. None has been performed. The baseline helper itself changes the
+release filesystem and creates current, so it also requires explicit production
+approval before execution.
 
 Before any production activation, the rollback baseline must be a complete,
 readable snapshot of the currently running Paper API Python code, with its hashes
 recorded and a valid release-name pointer. The existing VPS checkout has no Git
-metadata and its exact commit is unknown, so it must not be treated as a verified
-baseline merely by creating a symlink to the checkout.
+metadata and its exact commit is unknown; the content-derived snapshot is therefore
+the rollback identity, not a guessed source commit.
 
 ## Caddy API reverse-proxy contract
 
