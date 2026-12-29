@@ -45,6 +45,9 @@ with restrictive permissions. The application never logs their values.
   (default `127.0.0.1,::1`). `X-Forwarded-For` is used only when the direct peer
   matches this list; the rightmost valid address is selected. Direct clients
   cannot choose their own login-rate-limit identity by sending that header.
+  Before deployment, verify the actual reverse-proxy configuration does not
+  pass client-supplied forwarded headers. If a CDN or another proxy is in front
+  of Caddy, verify that trusted-proxy chain separately.
 - The API remains loopback-bound behind the HTTPS reverse proxy.
 
 ## Deployment
