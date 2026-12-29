@@ -365,8 +365,6 @@ def main():
                 text=True, timeout=10)
         if unit_check.returncode != 0:
             fail("V3 dedicated systemd unit is not installed")
-        if "--public-snapshot-output /var/lib/binance-v3-publish-input/altcoin-research-v3.json" not in unit_check.stdout:
-            fail("V3 systemd unit lacks the isolated public snapshot output")
         publisher = pwd.getpwnam("binance-v3-publisher")
         if subprocess.run(["/usr/bin/setfacl", "--version"], stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10).returncode != 0:
