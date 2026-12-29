@@ -44,6 +44,7 @@ def test_login_success_and_session_restore():
     assert response.json()["authenticated"] is True
     assert response.json()["csrf_token"]
     cookie = response.headers.get("set-cookie", "")
+    assert "__Host-paper_session=" in cookie
     assert "httponly" in cookie.lower()
     assert "secure" in cookie.lower()
     assert "samesite=lax" in cookie.lower()
@@ -167,3 +168,14 @@ def test_authentication_required_rejects_missing_manager():
     import pytest
     with pytest.raises(ValueError):
         create_app(authentication_required=True)
+
+
+def test_oversized_login_body_is_rejected_before_password_validation():
+    client = make_client()
+    response = client.post(
+        "/api/v1/auth/login",
+        content=b"x" * 9000,
+        headers={"Origin": "https://testserver", "Content-Type": "application/json"},
+    )
+    assert response.status_code == 413
+    assert response.headers["cache-control"] == "no-store"
