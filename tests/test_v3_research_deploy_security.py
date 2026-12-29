@@ -241,3 +241,20 @@ def test_v3_existing_host_bootstrap_preserves_research_state_and_pins_sources():
     assert "systemctl disable binance-v3-research.service" not in text
     assert "sshd_config" not in text
     assert "sudoers" not in text
+
+
+def test_v3_installer_upgrade_is_pinned_atomic_and_preserves_old_binary():
+    script = ROOT / "scripts/upgrade-vps-binance-v3-research-installer.sh"
+    subprocess.run(["bash", "-n", str(script)], check=True)
+    text = script.read_text(encoding="utf-8")
+    installer = (ROOT / "deploy/binance_v3_research_installer.py").read_bytes()
+    actual = hashlib.sha1(b"blob " + str(len(installer)).encode() + b"\\0" + installer).hexdigest()
+    match = re.search(r'^EXPECTED_NEW_INSTALLER_GIT_BLOB="([0-9a-f]{40})"$', text, re.M)
+    assert match and match.group(1) == actual
+    assert "65883e4f001f641998b07657f87bbcbedbd5f42b" in text
+    assert "befffcc0b91f95c6bd1b909fc7434cd6d168da48" in text
+    assert 'BACKUP="${TARGET}.before-signed-unit-v2"' in text
+    assert 'cp -a -- "$TARGET" "$BACKUP"' in text
+    assert "os.replace(source,target)" in text
+    assert "systemctl" not in text
+    assert "BINANCE_V3_INSTALLER_UPGRADE_OK" in text
