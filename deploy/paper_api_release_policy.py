@@ -16,10 +16,10 @@ from deploy.backend_release_bundle import (
     BundleError,
     VerifiedBundle,
     _read_tar_members,
+    canonical_json,
     verify_bundle,
 )
 from deploy.backend_release_trust import TrustError
-from deploy.paper_api_import_closure import ImportClosureError
 
 CLOSURE_PATH = "deploy/paper-api-import-closure.json"
 CLOSURE_SCHEMA = "paper-api-python-import-closure-v1"
@@ -94,6 +94,8 @@ def verify_paper_api_bundle(
         or closure["schema"] != CLOSURE_SCHEMA
         or closure["entrypoint"] != ENTRYPOINT
         or not isinstance(closure["files"], list)
+        or canonical_json(closure) != closure_bytes
+        or len(closure["files"]) > 500
     ):
         raise PaperAPIReleaseError("Paper API closure schema mismatch")
 
@@ -123,6 +125,7 @@ def verify_paper_api_bundle(
         or isinstance(closure["total_bytes"], bool)
         or not isinstance(closure["total_bytes"], int)
         or closure["total_bytes"] != total
+        or total > 64 * 1024 * 1024
         or ENTRYPOINT not in declared
         or set(files) != set(declared)
     ):
