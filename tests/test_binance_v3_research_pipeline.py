@@ -92,6 +92,10 @@ class V3ResearchCollectionPipelineTests(unittest.TestCase):
         self.assertTrue(result["all_market_cap_mappings_verified"])
         self.assertFalse(result["scoring_allowed"])
         self.assertFalse(result["scoring_invoked"])
+        self.assertTrue(result["shadow_scoring_allowed"])
+        self.assertTrue(result["shadow_scoring_invoked"])
+        self.assertEqual(result["shadow_scoring"]["blocked_count"], 2)
+        self.assertFalse(result["production_ranking_enabled"])
         self.assertFalse(result["ranking_enabled"])
         self.assertFalse(result["trading_enabled"])
 
