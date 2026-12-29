@@ -32,8 +32,9 @@ def test_v3_installer_and_packager_have_identical_exact_allowlists():
     packaged = set(assigned("deploy/package_binance_v3_research_release.py", "FILES"))
     installed = assigned("deploy/binance_v3_research_installer.py", "EXPECTED")
     assert packaged == installed
-    assert len(packaged) == 30
-    assert all(path.startswith("backend/") and path.endswith(".py") for path in packaged)
+    assert len(packaged) == 31
+    assert "deploy/systemd/binance-v3-research.service" in packaged
+    assert sum(path.startswith("backend/") and path.endswith(".py") for path in packaged) == 30
 
 
 def test_v3_installer_is_root_only_and_pins_one_service_and_one_target():
@@ -41,16 +42,26 @@ def test_v3_installer_is_root_only_and_pins_one_service_and_one_target():
     assert 'SERVICE = "binance-v3-research.service"' in text
     assert 'TARGET = Path("/opt/binance-v3-research")' in text
     assert 'PUBLIC_KEY = Path("/etc/binance-v3-research-deploy/release-ed25519.pub")' in text
-    assert 'SCHEMA = "binance-v3-research-release-v1"' in text
+    assert 'SCHEMA = "binance-v3-research-release-v2"' in text
     assert "renameat2" in text
     assert "O_NOFOLLOW" in text
     assert "workflow_run_id" in text
     assert "manifest replay or rollback rejected" in text or "release replay or rollback rejected" in text
     assert '"/usr/bin/systemctl", "enable", "--now", SERVICE' in text
     assert "--public-snapshot-output /var/lib/binance-v3-publish-input/altcoin-research-v3.json" in text
-    assert "V3 systemd unit lacks the isolated public snapshot output" in text
+    assert "UNIT_TARGET = Path(\"/etc/systemd/system/binance-v3-research.service\")" in text
+    assert "DropInPaths" in text
+    assert "V3 systemd unit fragment or drop-in layout is unexpected" in text
     assert "/usr/bin/setfacl" in text
     assert "u:{publisher.pw_name}:r-X" in text
+    assert "UNIT_MEMBER = \"deploy/systemd/binance-v3-research.service\"" in text
+    assert "def validate_unit_template(data):" in text
+    assert "def atomic_install_unit(data):" in text
+    assert "atomic_install_unit(files[UNIT_MEMBER])" in text
+    assert "atomic_install_unit(original_unit)" in text
+    assert "was_enabled = enabled_state.returncode == 0" in text
+    assert '["/usr/bin/systemctl", "disable", SERVICE]' in text
+    assert "ReadWritePaths=/var/lib/binance-v3-research /var/lib/binance-v3-publish-input" in text
     assert "/var/www/paperharbor" not in text
     assert "binance-altcoin-research.service" not in text
     assert "shell=True" not in text
@@ -162,10 +173,10 @@ def test_v3_release_packager_builds_a_verifiable_ed25519_bundle():
             check=True,
         )
         manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
-        assert manifest["schema"] == "binance-v3-research-release-v1"
+        assert manifest["schema"] == "binance-v3-research-release-v2"
         assert manifest["commit"] == "a" * 40
         assert manifest["workflow_run_id"] == 123
-        assert manifest["file_count"] == 30
+        assert manifest["file_count"] == 31
         with tarfile.open(output / "research.tar.gz", "r:gz") as archive:
             assert set(archive.getnames()) == set(assigned(
                 "deploy/package_binance_v3_research_release.py", "FILES"
@@ -210,7 +221,7 @@ def test_v3_existing_host_bootstrap_preserves_research_state_and_pins_sources():
     pins = {
         "e6d689ddef62bc283074e5e018c1c56d0a038fbb": "scripts/binance_v3_research_receiver.py",
         "72ddcb97e8c745a38b5e36d3c3032d6e54ccba93": "scripts/binance_v3_research_install_worker.py",
-        "befffcc0b91f95c6bd1b909fc7434cd6d168da48": "deploy/binance_v3_research_installer.py",
+        "f8274f056df66da3f7579a505b09f141f3641014": "deploy/binance_v3_research_installer.py",
         "89e49c51bfb2014e8c66a29618dcd1618f373116": "deploy/systemd/binance-v3-research.service",
         "36d9293483acc86fa6c3906c3d715f5ff8086b38": "deploy/systemd/binance-v3-research-install-worker.service",
         "9ea482be0958a314501b02e139a5eb82c5361b96": "deploy/systemd/binance-v3-research-install.path",
@@ -230,3 +241,20 @@ def test_v3_existing_host_bootstrap_preserves_research_state_and_pins_sources():
     assert "systemctl disable binance-v3-research.service" not in text
     assert "sshd_config" not in text
     assert "sudoers" not in text
+
+
+def test_v3_installer_upgrade_is_pinned_atomic_and_preserves_old_binary():
+    script = ROOT / "scripts/upgrade-vps-binance-v3-research-installer.sh"
+    subprocess.run(["bash", "-n", str(script)], check=True)
+    text = script.read_text(encoding="utf-8")
+    installer = (ROOT / "deploy/binance_v3_research_installer.py").read_bytes()
+    actual = hashlib.sha1(b"blob " + str(len(installer)).encode() + b"\0" + installer).hexdigest()
+    match = re.search(r'^EXPECTED_NEW_INSTALLER_GIT_BLOB="([0-9a-f]{40})"$', text, re.M)
+    assert match and match.group(1) == actual
+    assert "65883e4f001f641998b07657f87bbcbedbd5f42b" in text
+    assert "befffcc0b91f95c6bd1b909fc7434cd6d168da48" in text
+    assert 'BACKUP="${TARGET}.before-signed-unit-v2"' in text
+    assert 'cp -a -- "$TARGET" "$BACKUP"' in text
+    assert "os.replace(source,target)" in text
+    assert "systemctl" not in text
+    assert "BINANCE_V3_INSTALLER_UPGRADE_OK" in text

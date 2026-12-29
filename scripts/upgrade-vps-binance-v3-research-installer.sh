@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 077
+
+if [[ "$#" -ne 0 || "$EUID" -ne 0 ]]; then
+  echo "用法：sudo $0" >&2
+  exit 2
+fi
+
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+SOURCE="$ROOT/deploy/binance_v3_research_installer.py"
+TARGET="/usr/local/sbin/binance-v3-research-install"
+BACKUP="${TARGET}.before-signed-unit-v2"
+EXPECTED_NEW_INSTALLER_GIT_BLOB="f8274f056df66da3f7579a505b09f141f3641014"
+ALLOWED_OLD_INSTALLER_GIT_BLOBS=(
+  "65883e4f001f641998b07657f87bbcbedbd5f42b"
+  "befffcc0b91f95c6bd1b909fc7434cd6d168da48"
+)
+
+[[ -f "$SOURCE" && ! -L "$SOURCE" ]] || { echo "新版V3安装器源文件缺失或不安全。" >&2; exit 1; }
+[[ -f "$TARGET" && ! -L "$TARGET" ]] || { echo "VPS现有V3安装器缺失或不是普通文件。" >&2; exit 1; }
+[[ ! -e "$BACKUP" && ! -L "$BACKUP" ]] || { echo "安装器备份已存在；拒绝覆盖。" >&2; exit 1; }
+
+read -r target_uid target_gid target_mode target_links < <(stat -c '%u %g %a %h' "$TARGET")
+[[ "$target_uid" == "0" && "$target_gid" == "0" && "$target_mode" == "755" && "$target_links" == "1" ]] || {
+  echo "VPS现有V3安装器owner/mode/link不符合预期；拒绝替换。" >&2; exit 1;
+}
+
+git_blob_sha() {
+  python3 -c 'import hashlib,sys;d=sys.stdin.buffer.read();print(hashlib.sha1(b"blob "+str(len(d)).encode()+b"\0"+d).hexdigest())'
+}
+source_sha="$(git_blob_sha < "$SOURCE")"
+[[ "$source_sha" == "$EXPECTED_NEW_INSTALLER_GIT_BLOB" ]] || {
+  echo "新版V3安装器Git blob校验失败。" >&2; exit 1;
+}
+target_sha="$(git_blob_sha < "$TARGET")"
+allowed=0
+for expected in "${ALLOWED_OLD_INSTALLER_GIT_BLOBS[@]}"; do
+  [[ "$target_sha" == "$expected" ]] && allowed=1
+done
+[[ "$allowed" == "1" ]] || {
+  echo "VPS现有安装器不属于已审查的旧版本；拒绝替换。" >&2; exit 1;
+}
+
+# Preserve the exact old installer before the atomic replacement.
+cp -a -- "$TARGET" "$BACKUP"
+[[ "$(git_blob_sha < "$BACKUP")" == "$target_sha" ]] || {
+  echo "旧版安装器备份校验失败；拒绝继续。" >&2; exit 1;
+}
+temporary="$(mktemp "${TARGET}.new.XXXXXX")"
+cleanup() { rm -f -- "${temporary:-}"; }
+trap cleanup EXIT
+install -o root -g root -m 0755 "$SOURCE" "$temporary"
+[[ "$(git_blob_sha < "$temporary")" == "$EXPECTED_NEW_INSTALLER_GIT_BLOB" ]] || {
+  echo "临时安装器校验失败；旧安装器保持不变。" >&2; exit 1;
+}
+python3 - "$temporary" "$TARGET" <<'PY'
+import os,sys
+source,target=sys.argv[1:]
+fd=os.open(source,os.O_RDONLY|os.O_NOFOLLOW)
+try:
+    os.fsync(fd)
+finally:
+    os.close(fd)
+os.replace(source,target)
+directory=os.open(os.path.dirname(target),os.O_RDONLY|os.O_DIRECTORY)
+try:
+    os.fsync(directory)
+finally:
+    os.close(directory)
+PY
+[[ "$(git_blob_sha < "$TARGET")" == "$EXPECTED_NEW_INSTALLER_GIT_BLOB" ]]
+echo "BINANCE_V3_INSTALLER_UPGRADE_OK"
+echo "新版签名安装器已原子替换；旧版备份保留在 $BACKUP。未启动或重启任何服务。"

@@ -27,7 +27,9 @@ TARGET = Path("/opt/binance-v3-research")
 BACKEND = TARGET / "backend"
 LOCK = Path("/run/lock/binance-v3-research-install.lock")
 SERVICE = "binance-v3-research.service"
-SCHEMA = "binance-v3-research-release-v1"
+UNIT_TARGET = Path("/etc/systemd/system/binance-v3-research.service")
+UNIT_MEMBER = "deploy/systemd/binance-v3-research.service"
+SCHEMA = "binance-v3-research-release-v2"
 MAX_MANIFEST = 64 * 1024
 MAX_SIGNATURE = 256
 MAX_ARCHIVE = 2 * 1024 * 1024
@@ -64,7 +66,8 @@ EXPECTED = set([
     "backend/strategy/altcoin_anomaly_v3_price.py",
     "backend/strategy/altcoin_anomaly_v3_quality.py",
     "backend/strategy/altcoin_anomaly_v3_shadow.py",
-    "backend/strategy/altcoin_anomaly_v3_volatility.py"
+    "backend/strategy/altcoin_anomaly_v3_volatility.py",
+    "deploy/systemd/binance-v3-research.service"
 ])
 SECRET_PARTS = ("secret", "credential", "private", "token", "password", ".env", "key")
 
@@ -252,6 +255,56 @@ def valid_research_snapshot(path, activated_at):
     return True
 
 
+
+def validate_unit_template(data):
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        fail("V3 systemd unit is not UTF-8")
+    required = (
+        "User=binance-v3-research",
+        "Group=binance-v3-research",
+        "--public-snapshot-output /var/lib/binance-v3-publish-input/altcoin-research-v3.json",
+        "ReadWritePaths=/var/lib/binance-v3-research /var/lib/binance-v3-publish-input",
+        "NoNewPrivileges=true",
+        "ProtectSystem=strict",
+        "CapabilityBoundingSet=",
+        "WantedBy=multi-user.target",
+    )
+    if (any(item not in text for item in required)
+            or "ExecStart=/bin/sh" in text or "ExecStart=/usr/bin/bash" in text):
+        fail("signed V3 systemd unit failed its security contract")
+    return data
+
+
+def atomic_install_unit(data):
+    fd, temporary = tempfile.mkstemp(prefix=".binance-v3-research.service.",
+                                     dir=UNIT_TARGET.parent)
+    try:
+        os.fchmod(fd, 0o644)
+        os.fchown(fd, 0, 0)
+        with os.fdopen(fd, "wb") as output:
+            output.write(data)
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temporary, UNIT_TARGET)
+        directory_fd = os.open(UNIT_TARGET.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+    except Exception:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        try:
+            os.unlink(temporary)
+        except FileNotFoundError:
+            pass
+        raise
+
+
 def restart_service():
     subprocess.run(["/usr/bin/systemctl", "reset-failed", SERVICE], check=True,
                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
@@ -299,25 +352,46 @@ def main():
         deploy = pwd.getpwnam("binance-v3-deploy")
         if service_user.pw_gid != service_group.gr_gid or deploy.pw_uid == 0:
             fail("V3 service/deploy account configuration is invalid")
+        unit_info = os.lstat(UNIT_TARGET)
+        if (not stat.S_ISREG(unit_info.st_mode) or unit_info.st_nlink != 1
+                or (unit_info.st_uid, unit_info.st_gid) != (0, 0)
+                or stat.S_IMODE(unit_info.st_mode) != 0o644):
+            fail("installed V3 systemd unit metadata is unsafe")
+        original_unit = UNIT_TARGET.read_bytes()
+        if len(original_unit) > 65536:
+            fail("installed V3 systemd unit exceeds size limit")
+        validate_unit_template(files[UNIT_MEMBER])
         unit_check = subprocess.run(["/usr/bin/systemctl", "cat", SERVICE],
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                 text=True, timeout=10)
         if unit_check.returncode != 0:
             fail("V3 dedicated systemd unit is not installed")
-        if "--public-snapshot-output /var/lib/binance-v3-publish-input/altcoin-research-v3.json" not in unit_check.stdout:
-            fail("V3 systemd unit lacks the isolated public snapshot output")
+        fragment_path = subprocess.run(["/usr/bin/systemctl", "show", "-p", "FragmentPath", "--value", SERVICE],
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                text=True, timeout=10)
+        dropin_paths = subprocess.run(["/usr/bin/systemctl", "show", "-p", "DropInPaths", "--value", SERVICE],
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                text=True, timeout=10)
+        if (fragment_path.returncode != 0 or fragment_path.stdout.strip() != str(UNIT_TARGET)
+                or dropin_paths.returncode != 0 or dropin_paths.stdout.strip()):
+            fail("V3 systemd unit fragment or drop-in layout is unexpected")
         publisher = pwd.getpwnam("binance-v3-publisher")
         if subprocess.run(["/usr/bin/setfacl", "--version"], stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10).returncode != 0:
             fail("ACL tooling is unavailable for the V3 publisher")
         service_state = subprocess.run(["/usr/bin/systemctl", "is-active", "--quiet", SERVICE],
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+        enabled_state = subprocess.run(["/usr/bin/systemctl", "is-enabled", "--quiet", SERVICE],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
         was_active = service_state.returncode == 0
+        was_enabled = enabled_state.returncode == 0
         stage_context = tempfile.TemporaryDirectory(prefix=".v3-stage-", dir=TARGET)
         stage_backend = Path(stage_context.name) / "backend"
         stage_backend.mkdir(mode=0o750)
         os.chown(stage_backend, 0, service_group.gr_gid)
         for relative, data in files.items():
+            if relative == UNIT_MEMBER:
+                continue
             rel = Path(relative).relative_to("backend")
             destination = stage_backend / rel
             parent = stage_backend
@@ -341,9 +415,12 @@ def main():
         if was_active:
             subprocess.run(["/usr/bin/systemctl", "stop", SERVICE], check=True,
                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45)
-        exchange_directories(BACKEND, stage_backend)
+        backend_exchanged = False
         activated_at = time.time()
         try:
+            exchange_directories(BACKEND, stage_backend)
+            backend_exchanged = True
+            atomic_install_unit(files[UNIT_MEMBER])
             subprocess.run(["/usr/bin/systemctl", "daemon-reload"], check=True,
                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
             subprocess.run(["/usr/bin/systemctl", "enable", "--now", SERVICE], check=True,
@@ -365,9 +442,14 @@ def main():
         except Exception:
             subprocess.run(["/usr/bin/systemctl", "stop", SERVICE], check=False,
                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45)
-            exchange_directories(BACKEND, stage_backend)
+            if backend_exchanged:
+                exchange_directories(BACKEND, stage_backend)
+            atomic_install_unit(original_unit)
             subprocess.run(["/usr/bin/systemctl", "daemon-reload"], check=False,
                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+            if not was_enabled:
+                subprocess.run(["/usr/bin/systemctl", "disable", SERVICE], check=False,
+                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
             if was_active:
                 subprocess.run(["/usr/bin/systemctl", "reset-failed", SERVICE], check=False,
                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)

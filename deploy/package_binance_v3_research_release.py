@@ -44,12 +44,13 @@ FILES = [
     "backend/strategy/altcoin_anomaly_v3_price.py",
     "backend/strategy/altcoin_anomaly_v3_quality.py",
     "backend/strategy/altcoin_anomaly_v3_shadow.py",
-    "backend/strategy/altcoin_anomaly_v3_volatility.py"
+    "backend/strategy/altcoin_anomaly_v3_volatility.py",
+    "deploy/systemd/binance-v3-research.service"
 ]
 MAX_FILE = 512 * 1024
 MAX_TOTAL = 4 * 1024 * 1024
 MAX_ARCHIVE = 2 * 1024 * 1024
-SCHEMA = "binance-v3-research-release-v1"
+SCHEMA = "binance-v3-research-release-v2"
 
 
 def canonical_json(value):
