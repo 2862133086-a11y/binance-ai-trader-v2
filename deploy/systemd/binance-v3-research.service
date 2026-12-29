@@ -18,7 +18,7 @@ EnvironmentFile=-/etc/binance-v3-research.env
 StateDirectory=binance-v3-research
 StateDirectoryMode=0700
 UMask=0077
-ExecStart=/opt/binance-v3-research/venv/bin/python -m backend.market_data.binance_v3_research_runtime --interval-seconds 300 --limit 20 --min-quote-volume 5000000 --output /var/lib/binance-v3-research/latest.json
+ExecStart=/opt/binance-v3-research/venv/bin/python -m backend.market_data.binance_v3_research_runtime --interval-seconds 300 --limit 20 --min-quote-volume 5000000 --output /var/lib/binance-v3-research/latest.json --public-snapshot-output /var/lib/binance-v3-publish-input/altcoin-research-v3.json
 Restart=on-failure
 RestartSec=60
 TimeoutStopSec=45
@@ -42,7 +42,7 @@ LockPersonality=true
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 CapabilityBoundingSet=
 AmbientCapabilities=
-ReadWritePaths=/var/lib/binance-v3-research
+ReadWritePaths=/var/lib/binance-v3-research /var/lib/binance-v3-publish-input
 StandardOutput=journal
 StandardError=journal
 
