@@ -1,0 +1,87 @@
+name: V2 Live Snapshot Order Check
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/v2-live-snapshot-order-check.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  public-snapshot-order:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Fetch and validate the public V2.2 snapshot
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json
+          from datetime import datetime, timezone
+          import urllib.request
+
+          url = "https://paperharbor.duckdns.org/research/altcoin-research.json"
+          request = urllib.request.Request(
+              url,
+              headers={"Accept": "application/json", "User-Agent": "v2-snapshot-readonly-check"},
+              method="GET",
+          )
+          with urllib.request.urlopen(request, timeout=25) as response:
+              if response.status != 200:
+                  raise SystemExit(f"snapshot_http_status={response.status}")
+              payload = json.loads(response.read(262145).decode("utf-8"))
+
+          if not isinstance(payload, dict) or payload.get("schema_version") != 2:
+              raise SystemExit("snapshot_schema_invalid")
+          rows = payload.get("results")
+          if not isinstance(rows, list) or len(rows) > 20:
+              raise SystemExit("snapshot_results_invalid")
+          if any(not isinstance(row, dict) for row in rows):
+              raise SystemExit("snapshot_row_invalid")
+
+          def key(row):
+              score = row.get("anomaly_score")
+              return (score is None, -score if score is not None else 0, row.get("symbol", ""))
+
+          ordered = sorted(rows, key=key)
+          order_valid = [row.get("symbol") for row in rows] == [row.get("symbol") for row in ordered]
+          model_versions = sorted({(row.get("anomaly_v2") or {}).get("model_version") for row in rows})
+          v2_rows_valid = all(
+              (row.get("anomaly_v2") or {}).get("model_version") == "2.2"
+              and (row.get("anomaly_v2") or {}).get("status") == "success"
+              and (row.get("anomaly_v2") or {}).get("ranking_eligible") is True
+              and (row.get("anomaly_v2") or {}).get("anomaly_score") == (row.get("anomaly_v2") or {}).get("final_score")
+              and row.get("anomaly_score") == (row.get("anomaly_v2") or {}).get("final_score")
+              for row in rows
+          )
+          scanned_at = datetime.fromisoformat(payload["scanned_at"].replace("Z", "+00:00"))
+          snapshot_age_seconds = (datetime.now(timezone.utc) - scanned_at).total_seconds()
+          print(json.dumps({
+              "schema_version": payload.get("schema_version"),
+              "scanned_at": payload.get("scanned_at"),
+              "published_at": payload.get("published_at"),
+              "status": payload.get("status"),
+              "result_count": len(rows),
+              "order_valid_by_published_anomaly_score": order_valid,
+              "v2_model_versions": model_versions,
+              "all_rows_are_eligible_v2_2": v2_rows_valid,
+              "snapshot_age_seconds": round(snapshot_age_seconds, 1),
+              "rows": [{
+                  "rank": index + 1,
+                  "symbol": row.get("symbol"),
+                  "status": row.get("status"),
+                  "published_score": row.get("anomaly_score"),
+                  "v2_status": (row.get("anomaly_v2") or {}).get("status"),
+                  "v2_score": (row.get("anomaly_v2") or {}).get("anomaly_score"),
+                  "v2_final_score": (row.get("anomaly_v2") or {}).get("final_score"),
+                  "ranking_eligible": (row.get("anomaly_v2") or {}).get("ranking_eligible"),
+              } for index, row in enumerate(rows)]
+          }, ensure_ascii=False, indent=2))
+          if not order_valid:
+              raise SystemExit("public_snapshot_order_invalid")
+          if not v2_rows_valid:
+              raise SystemExit("public_snapshot_v2_2_rows_invalid")
+          if snapshot_age_seconds < 0 or snapshot_age_seconds > 300:
+              raise SystemExit("public_snapshot_stale_or_future")
+          PY
