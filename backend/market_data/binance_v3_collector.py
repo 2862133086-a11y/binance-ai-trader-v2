@@ -14,6 +14,7 @@ from urllib.request import urlopen
 from backend.market_data.binance_futures import get_futures_open_interest_history
 from backend.market_data.http_client import request_json
 from backend.market_data.kline_provider import BinanceKlineProvider
+from backend.market_data.order_book_history import OrderBookHistoryStore
 from backend.strategy.altcoin_anomaly_v3_assembler import assemble_v3_metrics
 from backend.strategy.altcoin_anomaly_v3_btc import derive_v3_btc_environment_metrics
 from backend.strategy.altcoin_anomaly_v3_data import (
@@ -83,12 +84,14 @@ class V3BinancePublicCollector:
         depth_client=None,
         oi_fetcher=get_futures_open_interest_history,
         premium_index_fetcher=fetch_binance_premium_index,
+        order_book_history_store=None,
         clock_ms=None,
     ):
         self.kline_provider = kline_provider or BinanceKlineProvider()
         self.depth_client = depth_client
         self.oi_fetcher = oi_fetcher
         self.premium_index_fetcher = premium_index_fetcher
+        self.order_book_history_store = order_book_history_store
         self.clock_ms = clock_ms or (lambda: int(time.time() * 1000))
         for name, function in (
             ("oi_fetcher", self.oi_fetcher),
@@ -294,6 +297,11 @@ class V3BinancePublicCollector:
             fetch_errors["funding"] = str(error)
 
         order_book_snapshot = None
+        order_book_history = {
+            "status": "not_configured",
+            "symbol": symbol,
+            "metrics": None,
+        }
         if self.depth_client is not None:
             try:
                 book = self.depth_client.get_book(symbol, max_age_ms=5000)
@@ -317,6 +325,26 @@ class V3BinancePublicCollector:
                         "last_update_id": book["last_update_id"],
                     }
                     source_attestations["order_book"] = True
+                    if self.order_book_history_store is not None:
+                        try:
+                            order_book_history = self.order_book_history_store.record(
+                                {
+                                    "symbol": symbol,
+                                    "timestamp": book["timestamp"],
+                                    "last_update_id": book["last_update_id"],
+                                    "bids": order_book_snapshot["bids"],
+                                    "asks": order_book_snapshot["asks"],
+                                },
+                                now_ms=received_at_ms,
+                            )
+                        except Exception as error:
+                            order_book_history = {
+                                "status": "error",
+                                "symbol": symbol,
+                                "metrics": None,
+                                "reason": type(error).__name__,
+                            }
+                            fetch_errors["order_book_history"] = type(error).__name__
                 else:
                     fetch_errors["order_book"] = "No fresh synchronized Binance diff-depth book"
             except Exception as error:
@@ -352,6 +380,24 @@ class V3BinancePublicCollector:
             if order_book_snapshot is not None
             else self._adapter_failure("Fresh synchronized depth book unavailable")
         )
+        if self.order_book_history_store is not None:
+            if (
+                order_book.get("status") == "success"
+                and order_book_history.get("status") == "success"
+                and isinstance(order_book_history.get("metrics"), dict)
+            ):
+                order_book["metrics"].update(order_book_history["metrics"])
+                order_book["historical_baseline_timestamp_ms"] = (
+                    order_book_history.get("baseline_timestamp")
+                )
+                order_book["historical_status"] = "success"
+            else:
+                reason = (
+                    "Order-book history baseline unavailable or persistence failed: "
+                    + str(order_book_history.get("status", "unknown"))
+                )
+                order_book = self._adapter_failure(reason)
+                order_book["historical_status"] = order_book_history.get("status")
         order_book["symbol"] = symbol
         ma = derive_v3_ma_trend_metrics(
             target_1h,
@@ -408,6 +454,7 @@ class V3BinancePublicCollector:
             "as_of_ms": now_ms,
             "window_close_times_ms": window_close_times_ms,
             "adapter_results": adapter_results,
+            "order_book_history": order_book_history,
             "source_attestations": source_attestations,
             "data_quality": quality,
             "assembled": assembled,
