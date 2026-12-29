@@ -1,4 +1,6 @@
 """API启动失败时的运行线程和数据库资源清理测试。"""
+import base64
+import hashlib
 import threading
 from types import SimpleNamespace
 
@@ -66,6 +68,11 @@ def test_invalid_server_config_does_not_start_runtime_and_closes_store(tmp_path,
         server, "create_app",
         lambda **kwargs: state.update({"app_kwargs": kwargs}) or object(),
     )
+    salt = b"0123456789abcdef"
+    digest = hashlib.scrypt(b"server-test-password", salt=salt, n=16384, r=8, p=1, dklen=32, maxmem=64 * 1024 * 1024)
+    encode = lambda value: base64.urlsafe_b64encode(value).decode("ascii").rstrip("=")
+    monkeypatch.setenv("AUTH_PASSWORD_HASH", f"scrypt$16384$8$1${encode(salt)}${encode(digest)}")
+    monkeypatch.setenv("AUTH_SESSION_SECRET", "test-session-secret-that-is-long-enough-123456")
     monkeypatch.setenv("API_PORT", "not-a-number")
     monkeypatch.setenv("FUNDING_RESEARCH_DB_PATH", str(tmp_path / "funding.sqlite3"))
     monkeypatch.setenv("PAPER_STRATEGY_REGISTRY_DB_PATH", str(tmp_path / "registry.sqlite3"))
@@ -86,6 +93,8 @@ def test_invalid_server_config_does_not_start_runtime_and_closes_store(tmp_path,
     assert state["app_kwargs"]["research_queue"] is not None
     assert state["app_kwargs"]["strategy_registry"] is not None
     assert state["app_kwargs"]["research_dataset_store"] is not None
+    assert state["app_kwargs"]["authentication_required"] is True
+    assert state["app_kwargs"]["auth_manager"] is not None
 
 
 def test_runtime_status_never_exposes_exception_message_or_embedded_credentials():
