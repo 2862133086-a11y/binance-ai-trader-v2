@@ -4,12 +4,14 @@ import logging
 import os
 import threading
 import time
+from urllib.parse import urlsplit
 
 import uvicorn
 
 from backend.security.redaction import install_secret_redaction
 
 from backend.api.app import create_app
+from backend.api.auth import AuthManager
 from backend.api.rate_limit import InMemoryTokenBucketRateLimiter
 from backend.market_data.funding_arbitrage_history_store import (
     FundingArbitrageHistoryStore,
@@ -56,6 +58,23 @@ def _runtime_error_status(error_code, active_strategy):
 
 def main():
     install_secret_redaction()
+    try:
+        password_hash = os.getenv("AUTH_PASSWORD_HASH", "")
+        session_secret = os.getenv("AUTH_SESSION_SECRET", "")
+        if not password_hash or not session_secret:
+            raise ValueError("required authentication settings are missing")
+        session_ttl = int(os.getenv("AUTH_SESSION_TTL_SECONDS", "28800"))
+        auth_manager = AuthManager(password_hash, session_secret, session_ttl=session_ttl)
+        write_allowed_origin = os.getenv(
+            "API_WRITE_ALLOWED_ORIGIN", "https://paperharbor.duckdns.org"
+        ).strip().rstrip("/")
+        parsed_origin = urlsplit(write_allowed_origin)
+        if (parsed_origin.scheme != "https" or not parsed_origin.hostname
+                or parsed_origin.username or parsed_origin.password
+                or parsed_origin.path or parsed_origin.query or parsed_origin.fragment):
+            raise ValueError("write origin must be an HTTPS origin")
+    except (TypeError, ValueError):
+        raise SystemExit("Paper API认证配置无效；请检查服务端认证环境变量") from None
     try:
         rate_limit_requests = int(
             os.getenv("PAPER_API_RATE_LIMIT_REQUESTS", "120")
@@ -188,9 +207,9 @@ def main():
             equity_market_data_provider=equity_provider,
             allowed_hosts=hosts,
             cors_origins=origins,
-            write_allowed_origin=os.getenv(
-                "API_WRITE_ALLOWED_ORIGIN", "https://paperharbor.duckdns.org"
-            ).strip(),
+            write_allowed_origin=write_allowed_origin,
+            auth_manager=auth_manager,
+            authentication_required=True,
             rate_limit_requests_per_window=rate_limit_requests,
             rate_limit_window_seconds=rate_limit_window,
             rate_limit_max_clients=rate_limit_max_clients,
