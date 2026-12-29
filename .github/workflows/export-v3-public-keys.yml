@@ -1,0 +1,43 @@
+name: Export V3 deployment public keys (public material only)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  export-public-keys:
+    runs-on: ubuntu-latest
+    environment: vps-v3-research-deploy
+    timeout-minutes: 5
+    steps:
+      - name: Derive public keys without printing private material
+        shell: bash
+        env:
+          V3_SIGNING_PRIVATE_KEY_B64: ${{ secrets.BINANCE_V3_SIGNING_PRIVATE_KEY_B64 }}
+          V3_DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.BINANCE_V3_DEPLOY_SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "${V3_SIGNING_PRIVATE_KEY_B64}" || { echo "V3 signing secret missing"; exit 1; }
+          test -n "${V3_DEPLOY_SSH_PRIVATE_KEY}" || { echo "V3 deploy SSH secret missing"; exit 1; }
+          umask 077
+          mkdir -p public-keys
+          printf '%s' "$V3_SIGNING_PRIVATE_KEY_B64" | base64 --decode > "$RUNNER_TEMP/v3-signing-private.pem"
+          chmod 600 "$RUNNER_TEMP/v3-signing-private.pem"
+          openssl pkey -in "$RUNNER_TEMP/v3-signing-private.pem" -pubout -out public-keys/v3-release-signing.pub
+          openssl pkey -pubin -in public-keys/v3-release-signing.pub -text -noout | grep -q 'ED25519'
+          printf '%s\n' "$V3_DEPLOY_SSH_PRIVATE_KEY" > "$RUNNER_TEMP/v3-deploy-ssh"
+          chmod 600 "$RUNNER_TEMP/v3-deploy-ssh"
+          ssh-keygen -y -f "$RUNNER_TEMP/v3-deploy-ssh" > public-keys/v3-deploy-ssh.pub
+          ssh-keygen -lf public-keys/v3-deploy-ssh.pub > public-keys/fingerprints.txt
+          openssl pkey -pubin -in public-keys/v3-release-signing.pub -outform DER | sha256sum >> public-keys/fingerprints.txt
+          rm -f "$RUNNER_TEMP/v3-signing-private.pem" "$RUNNER_TEMP/v3-deploy-ssh"
+          unset V3_SIGNING_PRIVATE_KEY_B64 V3_DEPLOY_SSH_PRIVATE_KEY
+      - name: Upload public keys only
+        uses: actions/upload-artifact@v4
+        with:
+          name: v3-public-keys
+          path: public-keys/
+          if-no-files-found: error
+          retention-days: 1
