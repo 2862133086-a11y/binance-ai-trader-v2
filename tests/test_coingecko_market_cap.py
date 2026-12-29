@@ -44,6 +44,7 @@ def market_payload():
         coin(14, "SKYAI", "skyai"),
         coin(15, "TRUST", "intuition"),
         coin(16, "PEPE", "pepe"),
+        coin(17, "CLO", "yei-finance"),
         coin(50, "XYZ", "xyz-coin"),
     ]
 
@@ -152,6 +153,7 @@ class CoinGeckoMarketCapTests(unittest.TestCase):
         candidates = [
             {"symbol": "HOMEUSDT", "base_asset": "HOME"},
             {"symbol": "BANKUSDT", "base_asset": "BANK"},
+            {"symbol": "CLOUSDT", "base_asset": "CLO"},
             {"symbol": "SKYAIUSDT", "base_asset": "SKYAI"},
             {"symbol": "TRUSTUSDT", "base_asset": "TRUST"},
             {"symbol": "1000PEPEUSDT", "base_asset": "1000PEPE"},
@@ -163,6 +165,7 @@ class CoinGeckoMarketCapTests(unittest.TestCase):
         expected = {
             "HOMEUSDT": ("home", 1),
             "BANKUSDT": ("lorenzo-protocol", 1),
+            "CLOUSDT": ("yei-finance", 1),
             "SKYAIUSDT": ("skyai", 1),
             "TRUSTUSDT": ("intuition", 1),
             "1000PEPEUSDT": ("pepe", 1000),
@@ -177,11 +180,12 @@ class CoinGeckoMarketCapTests(unittest.TestCase):
 
     def test_explicit_aliases_outside_top250_remain_verified_with_unknown_rank(self):
         data = snapshot()
-        alias_ids = {"home", "lorenzo-protocol", "skyai", "intuition", "pepe"}
+        alias_ids = {"home", "lorenzo-protocol", "yei-finance", "skyai", "intuition", "pepe"}
         data["coins"] = [item for item in data["coins"] if item["id"] not in alias_ids]
         candidates = [
             {"symbol": "HOMEUSDT", "base_asset": "HOME"},
             {"symbol": "BANKUSDT", "base_asset": "BANK"},
+            {"symbol": "CLOUSDT", "base_asset": "CLO"},
             {"symbol": "SKYAIUSDT", "base_asset": "SKYAI"},
             {"symbol": "TRUSTUSDT", "base_asset": "TRUST"},
         ]
@@ -192,6 +196,7 @@ class CoinGeckoMarketCapTests(unittest.TestCase):
         expected_ids = {
             "HOMEUSDT": "home",
             "BANKUSDT": "lorenzo-protocol",
+            "CLOUSDT": "yei-finance",
             "SKYAIUSDT": "skyai",
             "TRUSTUSDT": "intuition",
         }
