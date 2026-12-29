@@ -27,6 +27,8 @@ TARGET = Path("/opt/binance-v3-research")
 BACKEND = TARGET / "backend"
 LOCK = Path("/run/lock/binance-v3-research-install.lock")
 SERVICE = "binance-v3-research.service"
+UNIT_TARGET = Path("/etc/systemd/system/binance-v3-research.service")
+UNIT_MEMBER = "deploy/systemd/binance-v3-research.service"
 SCHEMA = "binance-v3-research-release-v1"
 MAX_MANIFEST = 64 * 1024
 MAX_SIGNATURE = 256
@@ -64,7 +66,8 @@ EXPECTED = set([
     "backend/strategy/altcoin_anomaly_v3_price.py",
     "backend/strategy/altcoin_anomaly_v3_quality.py",
     "backend/strategy/altcoin_anomaly_v3_shadow.py",
-    "backend/strategy/altcoin_anomaly_v3_volatility.py"
+    "backend/strategy/altcoin_anomaly_v3_volatility.py",
+    UNIT_MEMBER
 ])
 SECRET_PARTS = ("secret", "credential", "private", "token", "password", ".env", "key")
 
@@ -252,6 +255,55 @@ def valid_research_snapshot(path, activated_at):
     return True
 
 
+
+def validate_unit_template(data):
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        fail("V3 systemd unit is not UTF-8")
+    required = (
+        "User=binance-v3-research",
+        "Group=binance-v3-research",
+        "--public-snapshot-output /var/lib/binance-v3-publish-input/altcoin-research-v3.json",
+        "ReadWritePaths=/var/lib/binance-v3-research /var/lib/binance-v3-publish-input",
+        "NoNewPrivileges=true",
+        "ProtectSystem=strict",
+        "CapabilityBoundingSet=",
+        "WantedBy=multi-user.target",
+    )
+    if any(item not in text for item in required) or "shell=True" in text:
+        fail("signed V3 systemd unit failed its security contract")
+    return data
+
+
+def atomic_install_unit(data):
+    fd, temporary = tempfile.mkstemp(prefix=".binance-v3-research.service.",
+                                     dir=UNIT_TARGET.parent)
+    try:
+        os.fchmod(fd, 0o644)
+        os.fchown(fd, 0, 0)
+        with os.fdopen(fd, "wb") as output:
+            output.write(data)
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temporary, UNIT_TARGET)
+        directory_fd = os.open(UNIT_TARGET.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+    except Exception:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        try:
+            os.unlink(temporary)
+        except FileNotFoundError:
+            pass
+        raise
+
+
 def restart_service():
     subprocess.run(["/usr/bin/systemctl", "reset-failed", SERVICE], check=True,
                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
@@ -299,6 +351,15 @@ def main():
         deploy = pwd.getpwnam("binance-v3-deploy")
         if service_user.pw_gid != service_group.gr_gid or deploy.pw_uid == 0:
             fail("V3 service/deploy account configuration is invalid")
+        unit_info = os.lstat(UNIT_TARGET)
+        if (not stat.S_ISREG(unit_info.st_mode) or unit_info.st_nlink != 1
+                or (unit_info.st_uid, unit_info.st_gid) != (0, 0)
+                or stat.S_IMODE(unit_info.st_mode) != 0o644):
+            fail("installed V3 systemd unit metadata is unsafe")
+        original_unit = UNIT_TARGET.read_bytes()
+        if len(original_unit) > 65536:
+            fail("installed V3 systemd unit exceeds size limit")
+        validate_unit_template(files[UNIT_MEMBER])
         unit_check = subprocess.run(["/usr/bin/systemctl", "cat", SERVICE],
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                 text=True, timeout=10)
@@ -318,6 +379,8 @@ def main():
         stage_backend.mkdir(mode=0o750)
         os.chown(stage_backend, 0, service_group.gr_gid)
         for relative, data in files.items():
+            if relative == UNIT_MEMBER:
+                continue
             rel = Path(relative).relative_to("backend")
             destination = stage_backend / rel
             parent = stage_backend
@@ -366,6 +429,7 @@ def main():
             subprocess.run(["/usr/bin/systemctl", "stop", SERVICE], check=False,
                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45)
             exchange_directories(BACKEND, stage_backend)
+            atomic_install_unit(original_unit)
             subprocess.run(["/usr/bin/systemctl", "daemon-reload"], check=False,
                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
             if was_active:
