@@ -86,7 +86,7 @@ class V3PublicPublisherTests(unittest.TestCase):
         self.write_source(source)
         self.target.write_text("keep-old", encoding="utf-8")
         with self.assertRaises(PublishBlocked):
-            publish_v3_snapshot(self.source, self.target, now_ms=NOW)
+            publish_v3_snapshot(self.source, self.target, now_ms=NOW, expected_source_uid=os.getuid())
         self.assertEqual(self.target.read_text(encoding="utf-8"), "keep-old")
 
     def test_rejects_incomplete_market_cap_mapping(self):
@@ -94,7 +94,7 @@ class V3PublicPublisherTests(unittest.TestCase):
         source["all_market_cap_mappings_verified"] = False
         self.write_source(source)
         with self.assertRaises(PublishBlocked):
-            publish_v3_snapshot(self.source, self.target, now_ms=NOW)
+            publish_v3_snapshot(self.source, self.target, now_ms=NOW, expected_source_uid=os.getuid())
         self.assertFalse(self.target.exists())
 
     def test_rejects_stale_source_without_overwriting(self):
@@ -103,26 +103,26 @@ class V3PublicPublisherTests(unittest.TestCase):
         self.write_source(source)
         self.target.write_text("keep-old", encoding="utf-8")
         with self.assertRaises(PublishBlocked):
-            publish_v3_snapshot(self.source, self.target, now_ms=NOW)
+            publish_v3_snapshot(self.source, self.target, now_ms=NOW, expected_source_uid=os.getuid())
         self.assertEqual(self.target.read_text(encoding="utf-8"), "keep-old")
 
     def test_rejects_source_symlink(self):
         link = self.root / "latest-link.json"
         link.symlink_to(self.source)
         with self.assertRaises(PublishBlocked):
-            publish_v3_snapshot(link, self.target, now_ms=NOW)
+            publish_v3_snapshot(link, self.target, now_ms=NOW, expected_source_uid=os.getuid())
 
     def test_rejects_v2_target_path(self):
         wrong = self.public_dir / "altcoin-research.json"
         with self.assertRaises(PublishBlocked):
-            publish_v3_snapshot(self.source, wrong, now_ms=NOW)
+            publish_v3_snapshot(self.source, wrong, now_ms=NOW, expected_source_uid=os.getuid())
 
     def test_rejects_target_symlink(self):
         elsewhere = self.root / "other.json"
         elsewhere.write_text("untouched", encoding="utf-8")
         self.target.symlink_to(elsewhere)
         with self.assertRaises(PublishBlocked):
-            publish_v3_snapshot(self.source, self.target, now_ms=NOW)
+            publish_v3_snapshot(self.source, self.target, now_ms=NOW, expected_source_uid=os.getuid())
         self.assertEqual(elsewhere.read_text(encoding="utf-8"), "untouched")
 
 
