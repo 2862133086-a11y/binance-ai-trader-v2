@@ -109,11 +109,11 @@ def _atomic_public_write(target: Path, payload: bytes) -> None:
     temp_name = None
     try:
         fd, temp_name = tempfile.mkstemp(prefix=".altcoin-research-v3.", dir=parent)
-        os.fchmod(fd, 0o644)
         with os.fdopen(fd, "wb", closefd=True) as stream:
             fd = -1
             stream.write(payload)
             stream.flush()
+            os.fchmod(stream.fileno(), 0o644)
             os.fsync(stream.fileno())
         current_parent = os.lstat(parent)
         if (current_parent.st_dev, current_parent.st_ino) != (parent_info.st_dev, parent_info.st_ino):
