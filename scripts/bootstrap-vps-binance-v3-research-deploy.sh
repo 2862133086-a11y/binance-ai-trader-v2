@@ -127,8 +127,7 @@ chmod 0600 /var/lib/binance-v3-deploy/.ssh/authorized_keys
 install -o root -g root -m 0440 "$SUDOERS_TMP" /etc/sudoers.d/binance-v3-research-deploy
 visudo -cf /etc/sudoers.d/binance-v3-research-deploy >/dev/null
 systemctl daemon-reload
-systemctl enable binance-v3-research.service
 
 BOOTSTRAP_COMPLETE=1
 echo "BINANCE_V3_RESEARCH_BOOTSTRAP_OK"
-echo "V3服务已配置为独立单元，但尚未启动；尚未修改V2.2、PaperHarbor、Caddy、sshd_config、全局sudoers或交易配置。"
+echo "V3服务单元已安装但保持disabled，等待签名发布安装器首次部署后再启用；尚未修改V2.2、PaperHarbor、Caddy、sshd_config、全局sudoers或交易配置。"
