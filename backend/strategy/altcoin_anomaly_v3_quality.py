@@ -60,10 +60,10 @@ def evaluate_v3_data_quality(
 ):
     """Return an independent hard quality gate for the ten V3 adapters.
 
-    Success means each adapter explicitly succeeded and its freshness and
-    closed-data metadata passed. It is not a guarantee of exchange-origin
-    authenticity: adapters consume caller-supplied data, so upstream source
-    authentication remains the responsibility of the future fetch layer.
+    Success requires every adapter to pass freshness/structure checks and an
+    explicit per-adapter source attestation from the future fetch layer.
+    The attestation must only be set after that layer validates exchange origin,
+    symbol and response provenance; this gate does not authenticate the network.
     """
     if not isinstance(now_ms, int) or isinstance(now_ms, bool) or now_ms <= 0:
         raise ValueError("now_ms must be a positive integer")
