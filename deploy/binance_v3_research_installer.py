@@ -80,6 +80,14 @@ def fail(message):
     raise DeploymentFailure(message)
 
 
+def run_checked(stage, command, **kwargs):
+    """Run one fixed subprocess and expose only a stable, non-sensitive stage label."""
+    try:
+        return subprocess.run(command, check=True, **kwargs)
+    except subprocess.CalledProcessError:
+        fail(f"V3 subprocess failed at {stage}")
+
+
 def safe_read(path, maximum, owner, group, mode):
     info = os.lstat(path)
     if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
@@ -124,10 +132,11 @@ def verify_bundle():
         temp = Path(temp_dir)
         (temp / "manifest.json").write_bytes(manifest_bytes)
         (temp / "manifest.sig").write_bytes(signature)
-        subprocess.run(
+        run_checked(
+            "release_signature_verification",
             ["/usr/bin/openssl", "pkeyutl", "-verify", "-pubin", "-inkey", str(PUBLIC_KEY),
              "-rawin", "-in", str(temp / "manifest.json"), "-sigfile", str(temp / "manifest.sig")],
-            check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL, timeout=10,
         )
     manifest = json.loads(manifest_bytes)
@@ -306,10 +315,10 @@ def atomic_install_unit(data):
 
 
 def restart_service():
-    subprocess.run(["/usr/bin/systemctl", "reset-failed", SERVICE], check=True,
-                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
-    subprocess.run(["/usr/bin/systemctl", "restart", SERVICE], check=True,
-                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45)
+    run_checked("service_reset_failed", ["/usr/bin/systemctl", "reset-failed", SERVICE],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+    run_checked("service_restart", ["/usr/bin/systemctl", "restart", SERVICE],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45)
 
 
 def validate_staged_runtime(stage_backend, service_user, service_group):
@@ -498,13 +507,13 @@ def main():
                 os.fsync(output.fileno())
             os.chown(destination, 0, service_group.gr_gid)
             os.chmod(destination, 0o644)
-        subprocess.run(["/usr/bin/setfacl", "-R", "-m",
-                        f"u:{publisher.pw_name}:r-X", str(stage_backend)],
-                check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        run_checked("staged_publisher_acl", ["/usr/bin/setfacl", "-R", "-m",
+                    f"u:{publisher.pw_name}:r-X", str(stage_backend)],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL, timeout=20)
         validate_staged_runtime(stage_backend, service_user, service_group)
         if was_active:
-            subprocess.run(["/usr/bin/systemctl", "stop", SERVICE], check=True,
+            run_checked("stop_previously_active_service", ["/usr/bin/systemctl", "stop", SERVICE],
                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45)
         backend_exchanged = False
         activated_at = time.time()
@@ -513,9 +522,9 @@ def main():
             backend_exchanged = True
             atomic_install_unit(files[UNIT_MEMBER])
             validate_installed_runtime(service_user, service_group)
-            subprocess.run(["/usr/bin/systemctl", "daemon-reload"], check=True,
+            run_checked("systemd_daemon_reload", ["/usr/bin/systemctl", "daemon-reload"],
                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
-            subprocess.run(["/usr/bin/systemctl", "enable", "--now", SERVICE], check=True,
+            run_checked("enable_and_start_research_service", ["/usr/bin/systemctl", "enable", "--now", SERVICE],
                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45)
             deadline = time.monotonic() + 1200
             snapshot = Path("/var/lib/binance-v3-research/latest.json")

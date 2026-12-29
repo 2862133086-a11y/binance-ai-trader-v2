@@ -66,6 +66,11 @@ def test_v3_installer_is_root_only_and_pins_one_service_and_one_target():
     assert "binance-altcoin-research.service" not in text
     assert "shell=True" not in text
     assert "DeploymentFailure messages are fixed, non-secret validation labels" in text
+    assert "def run_checked(stage, command, **kwargs):" in text
+    assert "V3 subprocess failed at {stage}" in text
+    for stage in ("release_signature_verification", "staged_publisher_acl", "systemd_daemon_reload", "enable_and_start_research_service"):
+        assert f'"{stage}"' in text
+    assert "except subprocess.CalledProcessError:" in text
 
 
 def test_v3_installer_preflights_staged_runtime_as_service_user_before_switch():
@@ -261,7 +266,7 @@ def test_v3_existing_host_bootstrap_preserves_research_state_and_pins_sources():
     pins = {
         "e6d689ddef62bc283074e5e018c1c56d0a038fbb": "scripts/binance_v3_research_receiver.py",
         "0facda0d5fa56d55d2e291fb4c885848c1aa9f4b": "scripts/binance_v3_research_install_worker.py",
-        "61a7752cd391096d57b1f02018fcb0796d1aea49": "deploy/binance_v3_research_installer.py",
+        "1d40797759704ac8ae6b1e2681ff319ec1ee0430": "deploy/binance_v3_research_installer.py",
         "89e49c51bfb2014e8c66a29618dcd1618f373116": "deploy/systemd/binance-v3-research.service",
         "36d9293483acc86fa6c3906c3d715f5ff8086b38": "deploy/systemd/binance-v3-research-install-worker.service",
         "9ea482be0958a314501b02e139a5eb82c5361b96": "deploy/systemd/binance-v3-research-install.path",

@@ -11,7 +11,7 @@ ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 SOURCE="$ROOT/deploy/binance_v3_research_installer.py"
 TARGET="/usr/local/sbin/binance-v3-research-install"
 BACKUP="${TARGET}.before-post-swap-systemd-preflight"
-EXPECTED_NEW_INSTALLER_GIT_BLOB="61a7752cd391096d57b1f02018fcb0796d1aea49"
+EXPECTED_NEW_INSTALLER_GIT_BLOB="1d40797759704ac8ae6b1e2681ff319ec1ee0430"
 ALLOWED_OLD_INSTALLER_GIT_BLOBS=(
   "65883e4f001f641998b07657f87bbcbedbd5f42b"
   "befffcc0b91f95c6bd1b909fc7434cd6d168da48"
