@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from fastapi.testclient import TestClient
 from backend.api.auth import AuthManager, LoginAttemptLimiter
+from backend.api.app import _login_client_key
 
 from backend.api.app import create_app
 from tests.auth_helpers import TEST_PASSWORD, make_auth_manager, make_authenticated_client
@@ -210,3 +211,19 @@ def test_api_rate_limit_runs_before_authentication_rejection():
     assert first.status_code == 401
     assert second.status_code == 429
     assert second.headers["cache-control"] == "no-store"
+
+
+def test_login_client_ip_uses_forwarded_header_only_from_trusted_proxy():
+    from types import SimpleNamespace
+
+    trusted_request = SimpleNamespace(
+        client=SimpleNamespace(host="127.0.0.1"),
+        headers={"x-forwarded-for": "192.0.2.10, 198.51.100.24"},
+    )
+    assert _login_client_key(trusted_request, {"127.0.0.1"}) == "198.51.100.24"
+
+    untrusted_request = SimpleNamespace(
+        client=SimpleNamespace(host="203.0.113.5"),
+        headers={"x-forwarded-for": "198.51.100.24"},
+    )
+    assert _login_client_key(untrusted_request, {"127.0.0.1"}) == "203.0.113.5"
