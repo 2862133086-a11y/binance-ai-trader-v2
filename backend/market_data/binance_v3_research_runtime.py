@@ -1,0 +1,260 @@
+"""Standalone read-only V3 research runtime.
+
+Owns the per-cycle depth WebSocket lifecycle, delegates fail-closed universe and
+CoinGecko gating to the research pipeline, collects public Binance data, and
+atomically publishes a private research snapshot. It never scores, ranks,
+alerts, or trades.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+import signal
+import tempfile
+import threading
+import time
+
+from backend.market_data.binance_depth_websocket import BinanceFuturesDepthWebSocket
+from backend.market_data.binance_v3_collector import V3BinancePublicCollector
+from backend.market_data.binance_v3_research_pipeline import run_v3_research_collection_cycle
+
+DEFAULT_INTERVAL_SECONDS = 300
+DEFAULT_OUTPUT_PATH = "/var/lib/binance-v3-research/latest.json"
+DEFAULT_MIN_QUOTE_VOLUME_USDT = 5_000_000.0
+DEPTH_READY_TIMEOUT_SECONDS = 25.0
+DEPTH_READY_POLL_SECONDS = 0.25
+
+
+class _DepthManagedCollector:
+    """Adapt the pipeline collector contract while owning one WS per cycle."""
+
+    def __init__(
+        self,
+        *,
+        depth_client_factory,
+        collector_factory,
+        ready_timeout_seconds,
+        monotonic,
+        sleep,
+    ):
+        self.depth_client_factory = depth_client_factory
+        self.collector_factory = collector_factory
+        self.ready_timeout_seconds = ready_timeout_seconds
+        self.monotonic = monotonic
+        self.sleep = sleep
+
+    def collect_symbols(self, symbols):
+        depth_client = self.depth_client_factory(symbols)
+        if not callable(getattr(depth_client, "run_forever", None)):
+            raise ValueError("depth client must expose run_forever")
+        if not callable(getattr(depth_client, "get_book", None)):
+            raise ValueError("depth client must expose get_book")
+        if not callable(getattr(depth_client, "stop", None)):
+            raise ValueError("depth client must expose stop")
+
+        worker = threading.Thread(
+            target=depth_client.run_forever,
+            name="v3-depth-websocket",
+            daemon=True,
+        )
+        worker.start()
+        try:
+            deadline = self.monotonic() + self.ready_timeout_seconds
+            while self.monotonic() < deadline:
+                books_ready = True
+                for symbol in symbols:
+                    book = depth_client.get_book(symbol, max_age_ms=5000)
+                    if (
+                        not isinstance(book, dict)
+                        or book.get("status") != "success"
+                        or book.get("synchronized") is not True
+                    ):
+                        books_ready = False
+                        break
+                if books_ready:
+                    break
+                self.sleep(DEPTH_READY_POLL_SECONDS)
+
+            collector = self.collector_factory(depth_client)
+            if not callable(getattr(collector, "collect_symbols", None)):
+                raise ValueError("V3 collector must expose collect_symbols")
+            return collector.collect_symbols(symbols)
+        finally:
+            depth_client.stop()
+            worker.join(timeout=10)
+
+
+def write_research_snapshot(path, result):
+    """Atomically replace a private JSON snapshot without following symlinks."""
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if target.is_symlink():
+        raise ValueError("research output path must not be a symlink")
+    payload = (
+        json.dumps(result, ensure_ascii=True, separators=(",", ":"), sort_keys=True)
+        + "\n"
+    ).encode("utf-8")
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb",
+            dir=target.parent,
+            prefix=".v3-research-",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            temporary = Path(handle.name)
+            os.fchmod(handle.fileno(), 0o600)
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, target)
+        directory_fd = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+    finally:
+        if temporary is not None and temporary.exists():
+            temporary.unlink()
+
+
+class V3ResearchRuntime:
+    def __init__(
+        self,
+        *,
+        output_path=DEFAULT_OUTPUT_PATH,
+        interval_seconds=DEFAULT_INTERVAL_SECONDS,
+        limit=20,
+        min_quote_volume_usdt=DEFAULT_MIN_QUOTE_VOLUME_USDT,
+        ready_timeout_seconds=DEPTH_READY_TIMEOUT_SECONDS,
+        depth_client_factory=None,
+        collector_factory=None,
+        cycle_runner=run_v3_research_collection_cycle,
+        clock_ms=None,
+        monotonic=None,
+        sleep=None,
+        snapshot_writer=write_research_snapshot,
+    ):
+        if isinstance(interval_seconds, bool) or not isinstance(interval_seconds, int) or not 60 <= interval_seconds <= 3600:
+            raise ValueError("interval_seconds must be between 60 and 3600")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 20:
+            raise ValueError("limit must be between 1 and 20")
+        if isinstance(ready_timeout_seconds, bool) or not isinstance(ready_timeout_seconds, (int, float)) or not 1 <= ready_timeout_seconds <= 120:
+            raise ValueError("ready_timeout_seconds must be between 1 and 120")
+        if isinstance(min_quote_volume_usdt, bool) or not isinstance(min_quote_volume_usdt, (int, float)) or min_quote_volume_usdt < 0:
+            raise ValueError("min_quote_volume_usdt must be non-negative")
+        self.output_path = output_path
+        self.interval_seconds = interval_seconds
+        self.limit = limit
+        self.min_quote_volume_usdt = float(min_quote_volume_usdt)
+        self.ready_timeout_seconds = float(ready_timeout_seconds)
+        self.depth_client_factory = depth_client_factory or (
+            lambda symbols: BinanceFuturesDepthWebSocket(symbols)
+        )
+        self.collector_factory = collector_factory or (
+            lambda depth: V3BinancePublicCollector(depth_client=depth)
+        )
+        self.cycle_runner = cycle_runner
+        self.clock_ms = clock_ms or (lambda: int(time.time() * 1000))
+        self.monotonic = monotonic or time.monotonic
+        self.sleep = sleep or time.sleep
+        self.snapshot_writer = snapshot_writer
+        for name, callback in (
+            ("depth_client_factory", self.depth_client_factory),
+            ("collector_factory", self.collector_factory),
+            ("cycle_runner", self.cycle_runner),
+            ("clock_ms", self.clock_ms),
+            ("monotonic", self.monotonic),
+            ("sleep", self.sleep),
+            ("snapshot_writer", self.snapshot_writer),
+        ):
+            if not callable(callback):
+                raise ValueError(f"{name} must be callable")
+
+    def run_cycle(self):
+        collector = _DepthManagedCollector(
+            depth_client_factory=self.depth_client_factory,
+            collector_factory=self.collector_factory,
+            ready_timeout_seconds=self.ready_timeout_seconds,
+            monotonic=self.monotonic,
+            sleep=self.sleep,
+        )
+        result = self.cycle_runner(
+            collector,
+            limit=self.limit,
+            min_quote_volume_usdt=self.min_quote_volume_usdt,
+            clock_ms=self.clock_ms,
+        )
+        if not isinstance(result, dict):
+            result = {
+                "status": "invalid_data",
+                "reason": "V3 research pipeline returned a non-object result",
+            }
+        result = dict(result)
+        result.update({
+            "runtime": "v3_independent_research",
+            "generated_at_ms": self.clock_ms(),
+            "research_only": True,
+            "scoring_allowed": False,
+            "scoring_invoked": False,
+            "ranking_enabled": False,
+            "trading_enabled": False,
+        })
+        self.snapshot_writer(self.output_path, result)
+        return result
+
+    def run_forever(self, stop_event):
+        if not hasattr(stop_event, "is_set") or not hasattr(stop_event, "wait"):
+            raise ValueError("stop_event must expose is_set and wait")
+        while not stop_event.is_set():
+            started = self.monotonic()
+            try:
+                self.run_cycle()
+            except Exception as error:
+                failure = {
+                    "status": "error",
+                    "reason": f"V3 research cycle failed: {type(error).__name__}",
+                    "runtime": "v3_independent_research",
+                    "generated_at_ms": self.clock_ms(),
+                    "research_only": True,
+                    "scoring_allowed": False,
+                    "scoring_invoked": False,
+                    "ranking_enabled": False,
+                    "trading_enabled": False,
+                }
+                self.snapshot_writer(self.output_path, failure)
+            remaining = max(0.0, self.interval_seconds - (self.monotonic() - started))
+            if stop_event.wait(remaining):
+                break
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Binance V3 read-only research runtime")
+    parser.add_argument("--interval-seconds", type=int, default=DEFAULT_INTERVAL_SECONDS)
+    parser.add_argument("--limit", type=int, default=20)
+    parser.add_argument("--min-quote-volume", type=float, default=DEFAULT_MIN_QUOTE_VOLUME_USDT)
+    parser.add_argument("--output", default=DEFAULT_OUTPUT_PATH)
+    args = parser.parse_args(argv)
+
+    stop_event = threading.Event()
+
+    def request_stop(_signum, _frame):
+        stop_event.set()
+
+    signal.signal(signal.SIGTERM, request_stop)
+    signal.signal(signal.SIGINT, request_stop)
+    runtime = V3ResearchRuntime(
+        output_path=args.output,
+        interval_seconds=args.interval_seconds,
+        limit=args.limit,
+        min_quote_volume_usdt=args.min_quote_volume,
+    )
+    runtime.run_forever(stop_event)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
