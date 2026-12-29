@@ -429,6 +429,8 @@ def main():
         stage_backend = Path(stage_context.name) / "backend"
         stage_backend.mkdir(mode=0o750)
         os.chown(stage_backend, 0, service_group.gr_gid)
+        # The installer uses umask 077; restore the intended service-traversable mode.
+        os.chmod(stage_backend, 0o750)
         for relative, data in files.items():
             if relative == UNIT_MEMBER:
                 continue
@@ -440,6 +442,7 @@ def main():
                 if not parent.exists():
                     parent.mkdir(mode=0o750)
                     os.chown(parent, 0, service_group.gr_gid)
+                    os.chmod(parent, 0o750)
             compile(data.decode("utf-8"), relative, "exec")
             fd = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
             with os.fdopen(fd, "wb") as output:
