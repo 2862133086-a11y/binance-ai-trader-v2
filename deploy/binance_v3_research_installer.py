@@ -271,7 +271,8 @@ def validate_unit_template(data):
         "CapabilityBoundingSet=",
         "WantedBy=multi-user.target",
     )
-    if any(item not in text for item in required) or "shell=True" in text:
+    if (any(item not in text for item in required)
+            or "ExecStart=/bin/sh" in text or "ExecStart=/usr/bin/bash" in text):
         fail("signed V3 systemd unit failed its security contract")
     return data
 
