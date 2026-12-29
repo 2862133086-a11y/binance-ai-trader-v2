@@ -151,5 +151,5 @@ jobs:
             -o ServerAliveInterval=15
             -o ServerAliveCountMax=2
           )
-          ssh "\${ssh_args[@]}" "paper-api-deploy@$PAPER_API_DEPLOY_HOST" prepare-paper-api < "$bundle_file"
-          ssh "\${ssh_args[@]}" "paper-api-deploy@$PAPER_API_DEPLOY_HOST" activate-paper-api </dev/null
+          ssh "${ssh_args[@]}" "paper-api-deploy@$PAPER_API_DEPLOY_HOST" prepare-paper-api < "$bundle_file"
+          ssh "${ssh_args[@]}" "paper-api-deploy@$PAPER_API_DEPLOY_HOST" activate-paper-api </dev/null
