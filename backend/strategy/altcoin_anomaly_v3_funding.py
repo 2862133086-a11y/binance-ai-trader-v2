@@ -45,6 +45,9 @@ def derive_v3_funding_metrics(snapshot, *, now_ms, expected_symbol=None):
 
     event_time = snapshot.get("time")
     next_funding_time = snapshot.get("nextFundingTime")
+    mark_price = _finite_number(snapshot.get("markPrice"))
+    index_price = _finite_number(snapshot.get("indexPrice"))
+    funding_info = snapshot.get("funding_info")
     if (
         isinstance(event_time, bool) or not isinstance(event_time, int)
         or event_time <= 0
@@ -65,10 +68,38 @@ def derive_v3_funding_metrics(snapshot, *, now_ms, expected_symbol=None):
     if next_funding_time <= event_time:
         return {"status": "invalid_data", "metrics": None,
                 "reason": "next_funding_time_not_after_snapshot"}
+    if mark_price is None or index_price is None or mark_price <= 0 or index_price <= 0:
+        return {"status": "invalid_data", "metrics": None,
+                "reason": "mark_or_index_price_missing_or_invalid"}
+    if not isinstance(funding_info, dict) or funding_info.get("symbol") != symbol:
+        return {"status": "incomplete", "metrics": None,
+                "reason": "funding_info_metadata_missing_or_mismatched"}
+
+    interval = funding_info.get("fundingIntervalHours")
+    cap = _finite_number(funding_info.get("adjustedFundingRateCap"))
+    floor = _finite_number(funding_info.get("adjustedFundingRateFloor"))
+    update_time = funding_info.get("updateTime")
+    if (isinstance(interval, bool) or not isinstance(interval, int) or not 1 <= interval <= 24
+            or cap is None or floor is None or floor >= cap
+            or isinstance(update_time, bool) or not isinstance(update_time, int)
+            or update_time <= 0 or update_time > now_ms + FUTURE_TIMESTAMP_TOLERANCE_MS):
+        return {"status": "invalid_data", "metrics": None,
+                "reason": "funding_info_metadata_invalid"}
+    basis = (mark_price / index_price - 1.0) * 100.0
 
     return {
         "status": "success",
-        "metrics": {"funding_rate": funding_rate},
+        "metrics": {
+            "funding_rate": funding_rate,
+            "funding_interval_hours": interval,
+            "funding_rate_cap": cap,
+            "funding_rate_floor": floor,
+            "mark_price": mark_price,
+            "index_price": index_price,
+            "mark_index_basis_percent": basis,
+            "funding_info_update_time_ms": update_time,
+            "funding_rate_within_exchange_bounds": floor <= funding_rate <= cap,
+        },
         "symbol": symbol,
         "snapshot_time_ms": event_time,
         "next_funding_time_ms": next_funding_time,

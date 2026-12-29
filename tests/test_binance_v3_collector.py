@@ -4,6 +4,7 @@ import unittest
 from backend.market_data.binance_v3_collector import (
     V3BinancePublicCollector,
     fetch_binance_premium_index,
+    fetch_binance_funding_info,
 )
 from backend.strategy.altcoin_anomaly_v3_assembler import REQUIRED_ADAPTERS
 
@@ -93,6 +94,18 @@ def fake_premium(symbol):
         "lastFundingRate": "0.0001",
         "time": NOW - 500,
         "nextFundingTime": NOW + 3_600_000,
+        "markPrice": "100.01",
+        "indexPrice": "100.00",
+    }
+
+
+def fake_funding_info(symbol):
+    return {
+        "symbol": symbol,
+        "adjustedFundingRateCap": "0.02",
+        "adjustedFundingRateFloor": "-0.02",
+        "fundingIntervalHours": 8,
+        "updateTime": NOW - 1000,
     }
 
 
@@ -118,6 +131,7 @@ class V3BinancePublicCollectorTests(unittest.TestCase):
             depth_client=FakeDepthClient(depth_symbol, depth_available),
             oi_fetcher=fake_oi_fetcher,
             premium_index_fetcher=fake_premium,
+            funding_info_fetcher=fake_funding_info,
             clock_ms=lambda: NOW,
         )
 
@@ -167,6 +181,7 @@ class V3BinancePublicCollectorTests(unittest.TestCase):
             depth_client=FakeDepthClient(),
             oi_fetcher=fake_oi_fetcher,
             premium_index_fetcher=fake_premium,
+            funding_info_fetcher=fake_funding_info,
             order_book_history_store=store,
             clock_ms=lambda: NOW,
         )
@@ -195,6 +210,7 @@ class V3BinancePublicCollectorTests(unittest.TestCase):
             depth_client=FakeDepthClient(),
             oi_fetcher=fake_oi_fetcher,
             premium_index_fetcher=fake_premium,
+            funding_info_fetcher=fake_funding_info,
             order_book_history_store=PendingHistoryStore(),
             clock_ms=lambda: NOW,
         )
@@ -227,6 +243,30 @@ class V3BinancePublicCollectorTests(unittest.TestCase):
         self.assertEqual(result["symbol"], "ABCUSDT")
         self.assertIn("/fapi/v1/premiumIndex?symbol=ABCUSDT", seen["url"])
         self.assertEqual(seen["timeout"], 10)
+
+    def test_funding_info_uses_official_public_endpoint_and_verifies_symbol(self):
+        seen = {}
+        def opener(url, timeout):
+            seen["url"] = url
+            seen["timeout"] = timeout
+            return FakeResponse([{
+                "symbol": "ABCUSDT",
+                "adjustedFundingRateCap": "0.02",
+                "adjustedFundingRateFloor": "-0.02",
+                "fundingIntervalHours": 1,
+                "updateTime": NOW,
+            }])
+
+        result = fetch_binance_funding_info("ABCUSDT", opener=opener)
+        self.assertEqual(result["symbol"], "ABCUSDT")
+        self.assertIn("/fapi/v1/fundingInfo", seen["url"])
+        self.assertEqual(seen["timeout"], 10)
+
+    def test_funding_info_rejects_missing_symbol(self):
+        def opener(url, timeout):
+            return FakeResponse([])
+        with self.assertRaises(ValueError):
+            fetch_binance_funding_info("ABCUSDT", opener=opener)
 
     def test_premium_index_rejects_wrong_symbol(self):
         def opener(url, timeout):

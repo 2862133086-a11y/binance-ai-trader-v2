@@ -11,6 +11,15 @@ SNAPSHOT = {
     "lastFundingRate": "0.0001",
     "time": NOW,
     "nextFundingTime": NOW + 8 * 60 * 60 * 1000,
+    "markPrice": "100.01",
+    "indexPrice": "100.00",
+    "funding_info": {
+        "symbol": "ABCUSDT",
+        "adjustedFundingRateCap": "0.02",
+        "adjustedFundingRateFloor": "-0.02",
+        "fundingIntervalHours": 8,
+        "updateTime": NOW - 1000,
+    },
 }
 
 
@@ -22,6 +31,9 @@ class V3FundingMetricsTests(unittest.TestCase):
         self.assertEqual(result["status"], "success")
         self.assertEqual(result["metrics"]["funding_rate"], 0.0001)
         self.assertEqual(result["funding_rate_unit"], "decimal_fraction")
+        self.assertEqual(result["metrics"]["funding_interval_hours"], 8)
+        self.assertAlmostEqual(result["metrics"]["mark_index_basis_percent"], 0.01)
+        self.assertTrue(result["metrics"]["funding_rate_within_exchange_bounds"])
 
     def test_negative_funding_rate_is_preserved(self):
         snapshot = dict(SNAPSHOT, lastFundingRate="-0.0003")
@@ -57,6 +69,19 @@ class V3FundingMetricsTests(unittest.TestCase):
         snapshot = dict(SNAPSHOT, lastFundingRate=True)
         result = derive_v3_funding_metrics(snapshot, now_ms=NOW)
         self.assertEqual(result["status"], "invalid_data")
+
+    def test_missing_funding_info_fails_closed(self):
+        snapshot = dict(SNAPSHOT)
+        snapshot.pop("funding_info")
+        result = derive_v3_funding_metrics(snapshot, now_ms=NOW)
+        self.assertEqual(result["status"], "incomplete")
+        self.assertEqual(result["reason"], "funding_info_metadata_missing_or_mismatched")
+
+    def test_funding_rate_outside_exchange_bounds_is_reported_not_rejected(self):
+        snapshot = dict(SNAPSHOT, lastFundingRate="0.03")
+        result = derive_v3_funding_metrics(snapshot, now_ms=NOW)
+        self.assertEqual(result["status"], "success")
+        self.assertFalse(result["metrics"]["funding_rate_within_exchange_bounds"])
 
     def test_next_funding_time_must_follow_snapshot(self):
         snapshot = dict(SNAPSHOT, nextFundingTime=NOW)
