@@ -72,3 +72,15 @@ def test_auth_contract_fails_closed_if_owner_auth_session_is_missing(monkeypatch
         lambda request, timeout: _Response(b'{"detail":"not found"}'),
     )
     assert not activation._auth_contract_valid()
+
+
+def test_legacy_baseline_rollback_requires_paper_health_but_not_new_auth_routes(monkeypatch):
+    monkeypatch.setattr(activation, "_systemctl", lambda *args: True)
+    monkeypatch.setattr(
+        activation.urllib.request,
+        "urlopen",
+        lambda request, timeout: _Response(b'{"status":"ok","mode":"paper_only"}'),
+    )
+    monkeypatch.setattr(activation, "_auth_contract_valid", lambda: False)
+    assert activation._restart_and_check("legacy-baseline", require_auth=False)
+    assert not activation._restart_and_check("new-release", require_auth=True)
