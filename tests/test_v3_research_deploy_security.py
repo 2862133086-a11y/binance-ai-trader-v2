@@ -335,7 +335,8 @@ def test_v3_installer_upgrade_is_pinned_atomic_and_preserves_old_binary():
     assert "31a48ff646be1533abfbecdd20e2f98f8481f744" in text
     assert "b41ec7665072e6dee24fc3223c6d1e98a75c48f4" in text
     assert "61a7752cd391096d57b1f02018fcb0796d1aea49" in text
-    assert "1d40797759704ac8ae6b1e2681ff319ec1ee0430" in text  # Previous VPS installer blob.\n    assert "f6610e281d72746bb962f2c6d02808bc37762dec" in text  # Current VPS installer blob; fail closed for other versions.
+    assert "1d40797759704ac8ae6b1e2681ff319ec1ee0430" in text  # Previous VPS installer blob.
+    assert "f6610e281d72746bb962f2c6d02808bc37762dec" in text  # Current VPS installer blob; fail closed for other versions.
     assert 'BACKUP="${TARGET}.before-staged-preflight-diagnostics-20261230"' in text
     assert 'cp -a -- "$TARGET" "$BACKUP"' in text
     assert "os.replace(source,target)" in text
