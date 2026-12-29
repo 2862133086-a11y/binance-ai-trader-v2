@@ -98,7 +98,11 @@ def build_v3_public_snapshot(source: dict, *, now_ms: int) -> dict:
             quality = quality if isinstance(quality, dict) else {}
             score = scored.get("score")
             score = score if isinstance(score, dict) else {}
-            mapping_ok = candidate.get("market_cap_mapping_status") == "verified"
+            mapping_ok = (
+                candidate.get("market_cap_mapping_status") == "verified"
+                and candidate.get("market_cap_top10_exclusion_verified") is True
+                and candidate.get("market_cap_scoring_eligible") is True
+            )
             quality_ok = (
                 collected.get("status") == "success"
                 and quality.get("status") == "passed"
