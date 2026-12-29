@@ -43,6 +43,7 @@ EXPECTED = set([
     "backend/market_data/binance_depth_websocket.py",
     "backend/market_data/binance_futures.py",
     "backend/market_data/order_book_sync.py",
+    "backend/market_data/order_book_history.py",
     "backend/market_data/data_validator.py",
     "backend/market_data/http_client.py",
     "backend/market_data/kline_provider.py",
