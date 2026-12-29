@@ -61,7 +61,7 @@ class FakeDepthClient:
             return {"status": "error", "synchronized": False}
         return {
             "status": "success",
-            "symbol": self.symbol,
+            "symbol": symbol if self.symbol == "*" else self.symbol,
             "synchronized": True,
             "timestamp": NOW - 500,
             "age_ms": 500,
@@ -189,6 +189,27 @@ class V3BinancePublicCollectorTests(unittest.TestCase):
         for symbol, interval, start, end, limit, pages in calls:
             self.assertEqual((end - start + 1) // INTERVAL_MS[interval], expected[(symbol, interval)])
             self.assertEqual(pages, 1)
+
+    def test_batch_reuses_btc_eth_benchmarks_once(self):
+        collector = self.build_collector(depth_symbol="*")
+        result = collector.collect_symbols(["ABCUSDT", "XYZUSDT"])
+        self.assertEqual(result["status"], "success")
+        self.assertEqual(result["ready_count"], 2)
+        self.assertEqual(set(result["results"]), {"ABCUSDT", "XYZUSDT"})
+        self.assertTrue(all(item["status"] == "success" for item in result["results"].values()))
+        calls = collector.kline_provider.calls
+        self.assertEqual(len(calls), 9)
+        benchmark_calls = [
+            call for call in calls if call[0] in ("BTCUSDT", "ETHUSDT")
+        ]
+        self.assertEqual(len(benchmark_calls), 3)
+
+    def test_batch_rejects_duplicates_and_more_than_twenty_symbols(self):
+        collector = self.build_collector(depth_symbol="*")
+        with self.assertRaises(ValueError):
+            collector.collect_symbols(["ABCUSDT", "ABCUSDT"])
+        with self.assertRaises(ValueError):
+            collector.collect_symbols([f"COIN{index}USDT" for index in range(21)])
 
 
 if __name__ == "__main__":
