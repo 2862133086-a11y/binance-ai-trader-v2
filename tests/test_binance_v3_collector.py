@@ -93,6 +93,18 @@ def fake_premium(symbol):
         "lastFundingRate": "0.0001",
         "time": NOW - 500,
         "nextFundingTime": NOW + 3_600_000,
+        "markPrice": "100.01",
+        "indexPrice": "100.00",
+    }
+
+
+def fake_funding_info(symbol):
+    return {
+        "symbol": symbol,
+        "adjustedFundingRateCap": "0.02",
+        "adjustedFundingRateFloor": "-0.02",
+        "fundingIntervalHours": 8,
+        "updateTime": NOW - 1000,
     }
 
 
@@ -118,6 +130,7 @@ class V3BinancePublicCollectorTests(unittest.TestCase):
             depth_client=FakeDepthClient(depth_symbol, depth_available),
             oi_fetcher=fake_oi_fetcher,
             premium_index_fetcher=fake_premium,
+            funding_info_fetcher=fake_funding_info,
             clock_ms=lambda: NOW,
         )
 
@@ -167,6 +180,7 @@ class V3BinancePublicCollectorTests(unittest.TestCase):
             depth_client=FakeDepthClient(),
             oi_fetcher=fake_oi_fetcher,
             premium_index_fetcher=fake_premium,
+            funding_info_fetcher=fake_funding_info,
             order_book_history_store=store,
             clock_ms=lambda: NOW,
         )
@@ -195,6 +209,7 @@ class V3BinancePublicCollectorTests(unittest.TestCase):
             depth_client=FakeDepthClient(),
             oi_fetcher=fake_oi_fetcher,
             premium_index_fetcher=fake_premium,
+            funding_info_fetcher=fake_funding_info,
             order_book_history_store=PendingHistoryStore(),
             clock_ms=lambda: NOW,
         )
