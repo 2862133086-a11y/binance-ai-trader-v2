@@ -133,10 +133,10 @@ class DispatcherTests(unittest.TestCase):
         fake = SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_uid=0, st_gid=0)
         with patch("scripts.vps_admin_dispatcher.os.lstat", return_value=fake) as lstat:
             result = json.loads(path_metadata())
-        self.assertEqual(len(result["paths"]), 20)
+        self.assertEqual(len(result["paths"]), 35)
         self.assertEqual(result["paths"][0]["kind"], "directory")
         self.assertEqual(result["paths"][0]["mode"], "0755")
-        self.assertEqual(lstat.call_count, 20)
+        self.assertEqual(lstat.call_count, 35)
         self.assertNotIn("content", result["paths"][0])
 
     def test_path_metadata_reports_missing_paths(self):
@@ -276,3 +276,23 @@ class DispatcherTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_v3_deploy_diagnostics_are_fixed_metadata_and_unit_allowlists(self):
+        from scripts.vps_admin_dispatcher import PATH_METADATA_TARGETS, SERVICES
+        expected_paths = {
+            "/etc/binance-v3-research.env",
+            "/etc/binance-v3-research-deploy/release-ed25519.pub",
+            "/etc/systemd/system/binance-v3-research.service",
+            "/etc/systemd/system/binance-v3-research-install-worker.service",
+            "/etc/systemd/system/binance-v3-research-install.path",
+            "/opt/binance-v3-research/backend",
+            "/var/lib/binance-v3-deploy/incoming",
+            "/var/lib/binance-v3-deploy/status",
+            "/usr/local/libexec/binance_v3_research_receiver.py",
+            "/usr/local/libexec/binance_v3_research_install_worker.py",
+        }
+        self.assertTrue(expected_paths.issubset(set(PATH_METADATA_TARGETS)))
+        self.assertIn("binance-v3-research.service", SERVICES)
+        self.assertIn("binance-v3-research-install.path", SERVICES)
+        self.assertIn("binance-v3-research-install-worker.service", SERVICES)

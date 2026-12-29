@@ -116,7 +116,7 @@ jobs:
           [[ "$password_hash" =~ ^\$6\$ ]]
           unset password_hash
 
-      - name: 验证引导脚本固定的调度器 SHA-256
+      - name: 验证引导脚本固定的调度器 Git blob
         run: |
           python - <<'PY'
           import hashlib
@@ -125,13 +125,13 @@ jobs:
 
           bootstrap = Path("scripts/bootstrap-vps-admin-readonly.sh").read_text(encoding="utf-8")
           dispatcher = Path("scripts/vps_admin_dispatcher.py").read_bytes()
-          match = re.search(r'EXPECTED_DISPATCHER_SHA256="([a-f0-9]{64})"', bootstrap)
+          match = re.search(r'EXPECTED_DISPATCHER_GIT_BLOB="([a-f0-9]{40})"', bootstrap)
           if match is None:
-              raise SystemExit("Pinned dispatcher SHA-256 is missing or malformed")
-          actual = hashlib.sha256(dispatcher).hexdigest()
+              raise SystemExit("Pinned dispatcher Git blob is missing or malformed")
+          actual = hashlib.sha1(b"blob " + str(len(dispatcher)).encode() + bytes([0]) + dispatcher).hexdigest()
           if actual != match.group(1):
-              raise SystemExit(f"Dispatcher SHA-256 mismatch: pinned={match.group(1)} actual={actual}")
-          print("Pinned dispatcher SHA-256 matches the reviewed dispatcher")
+              raise SystemExit(f"Dispatcher Git blob mismatch: pinned={match.group(1)} actual={actual}")
+          print("Pinned dispatcher Git blob matches the reviewed dispatcher")
           PY
 
       - name: 运行自动化测试

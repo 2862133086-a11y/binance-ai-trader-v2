@@ -9,7 +9,7 @@ readonly HOME_DIR="/home/${ACCOUNT}"
 readonly SSH_DIR="${HOME_DIR}/.ssh"
 readonly AUTH_KEYS="${SSH_DIR}/authorized_keys"
 readonly DISPATCHER="/usr/local/libexec/vps_admin_dispatcher.py"
-readonly EXPECTED_DISPATCHER_SHA256="72411413f11492f38c368b9c6cc230354b22f5b371bb118f3abe1bed0e194812"
+readonly EXPECTED_DISPATCHER_GIT_BLOB="2b3e48ccd5b15a94f41a191bbc6042447e09f5fd"
 
 created_account=0
 installed_dispatcher=0
@@ -35,7 +35,7 @@ fi
 readonly DISPATCHER_SOURCE="$1"
 readonly PUBLIC_KEY_FILE="$2"
 
-for cmd in useradd userdel usermod install sha256sum ssh-keygen python3 sudo openssl; do
+for cmd in useradd userdel usermod install ssh-keygen python3 sudo openssl; do
   command -v "$cmd" >/dev/null 2>&1 || { echo "Missing required command: $cmd" >&2; exit 1; }
 done
 [[ -f "$DISPATCHER_SOURCE" && -f "$PUBLIC_KEY_FILE" ]] || { echo "Input file missing." >&2; exit 1; }
@@ -45,8 +45,15 @@ if getent passwd "$ACCOUNT" >/dev/null; then
   exit 1
 fi
 
-actual_sha="$(sha256sum "$DISPATCHER_SOURCE" | awk '{print $1}')"
-[[ "$actual_sha" == "$EXPECTED_DISPATCHER_SHA256" ]] || { echo "Dispatcher checksum mismatch." >&2; exit 1; }
+actual_blob="$(python3 - "$DISPATCHER_SOURCE" <<'PY'
+import hashlib
+from pathlib import Path
+import sys
+data = Path(sys.argv[1]).read_bytes()
+print(hashlib.sha1(b"blob " + str(len(data)).encode() + bytes([0]) + data).hexdigest())
+PY
+)"
+[[ "$actual_blob" == "$EXPECTED_DISPATCHER_GIT_BLOB" ]] || { echo "Dispatcher Git blob pin mismatch." >&2; exit 1; }
 python3 -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); compile(p.read_text(encoding="utf-8"), str(p), "exec")' "$DISPATCHER_SOURCE"
 
 mapfile -t key_lines < "$PUBLIC_KEY_FILE"

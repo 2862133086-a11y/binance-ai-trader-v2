@@ -21,7 +21,7 @@ TIMEOUT_SECONDS = 8
 MAX_SNAPSHOT_BYTES = 256 * 1024
 RESEARCH_SNAPSHOT_PATH = "/var/www/paperharbor/research/altcoin-research.json"
 RESEARCH_STALE_AFTER_SECONDS = 15 * 60
-SERVICES = ("binance-paper-api.service", "binance-altcoin-research.service", "caddy.service", "ssh.service")
+SERVICES = ("binance-paper-api.service", "binance-altcoin-research.service", "binance-v3-research.service", "binance-v3-research-install-worker.service", "binance-v3-research-install.path", "caddy.service", "ssh.service")
 DISK_PATHS = ("/", "/opt/binance-ai-trader-v2", "/var/www")
 # Exact metadata-only inventory. lstat() never follows symlinks and no file contents are read.
 PATH_METADATA_TARGETS = (
@@ -42,6 +42,21 @@ PATH_METADATA_TARGETS = (
     "/var/www/binance-trader",
     "/var/www/binance-console",
     "/var/lib/binance-console",
+    "/etc/binance-v3-research.env",
+    "/etc/binance-v3-research-deploy",
+    "/etc/binance-v3-research-deploy/release-ed25519.pub",
+    "/etc/systemd/system/binance-v3-research.service",
+    "/etc/systemd/system/binance-v3-research-install-worker.service",
+    "/etc/systemd/system/binance-v3-research-install.path",
+    "/opt/binance-v3-research",
+    "/opt/binance-v3-research/backend",
+    "/var/lib/binance-v3-research",
+    "/var/lib/binance-v3-deploy",
+    "/var/lib/binance-v3-deploy/incoming",
+    "/var/lib/binance-v3-deploy/status",
+    "/usr/local/libexec/binance_v3_research_receiver.py",
+    "/usr/local/libexec/binance_v3_research_install_worker.py",
+    "/usr/local/sbin/binance-v3-research-install",
     "/srv",
     "/etc/caddy",
     "/etc/caddy/Caddyfile",
