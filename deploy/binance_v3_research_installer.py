@@ -322,16 +322,34 @@ def restart_service():
 
 
 def validate_staged_runtime(stage_backend, service_user, service_group):
-    """Import and parse the exact staged entrypoint as the service identity, without running a cycle."""
+    """Preflight the exact staged entrypoint as the service identity via systemd."""
     stage_import_root = stage_backend.parent
     os.chmod(stage_import_root, 0o711)
-
-    def drop_privileges():
-        os.setgroups([])
-        os.setgid(service_group.gr_gid)
-        os.setuid(service_user.pw_uid)
-
     command = [
+        "/usr/bin/systemd-run", "--wait", "--pipe", "--collect", "--quiet",
+        f"--property=User={service_user.pw_name}",
+        f"--property=Group={service_group.gr_name}",
+        f"--property=WorkingDirectory={stage_import_root}",
+        "--property=NoNewPrivileges=true",
+        "--property=PrivateTmp=true",
+        "--property=PrivateDevices=true",
+        "--property=ProtectSystem=strict",
+        "--property=ProtectHome=true",
+        "--property=ProtectKernelTunables=true",
+        "--property=ProtectKernelModules=true",
+        "--property=ProtectControlGroups=true",
+        "--property=ProtectKernelLogs=true",
+        "--property=ProtectHostname=true",
+        "--property=RestrictSUIDSGID=true",
+        "--property=RestrictRealtime=true",
+        "--property=LockPersonality=true",
+        "--property=CapabilityBoundingSet=",
+        "--property=RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6",
+        f"--setenv=PATH=/usr/bin:/bin",
+        f"--setenv=PYTHONPATH={stage_import_root}",
+        "--setenv=PYTHONDONTWRITEBYTECODE=1",
+        "--setenv=PYTHONUNBUFFERED=1",
+        "--",
         str(TARGET / "venv" / "bin" / "python"),
         "-m", "backend.market_data.binance_v3_research_runtime",
         "--interval-seconds", "300",
@@ -342,21 +360,13 @@ def validate_staged_runtime(stage_backend, service_user, service_group):
         "/var/lib/binance-v3-publish-input/altcoin-research-v3.json",
         "--help",
     ]
-    environment = {
-        "PATH": "/usr/bin:/bin",
-        "PYTHONPATH": str(stage_import_root),
-        "PYTHONDONTWRITEBYTECODE": "1",
-        "PYTHONUNBUFFERED": "1",
-    }
     try:
         result = subprocess.run(
-            command, cwd=stage_import_root, env=environment,
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE, text=True, timeout=30,
-            preexec_fn=drop_privileges,
+            command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, text=True, timeout=45,
         )
     except (OSError, subprocess.TimeoutExpired):
-        fail("V3 staged runtime preflight could not execute")
+        fail("V3 staged runtime systemd preflight could not execute")
     if result.returncode != 0 or "--public-snapshot-output" not in result.stdout:
         fail("V3 staged runtime import or CLI preflight failed")
 
