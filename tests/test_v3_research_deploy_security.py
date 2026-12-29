@@ -47,6 +47,10 @@ def test_v3_installer_is_root_only_and_pins_one_service_and_one_target():
     assert "workflow_run_id" in text
     assert "manifest replay or rollback rejected" in text or "release replay or rollback rejected" in text
     assert '"/usr/bin/systemctl", "enable", "--now", SERVICE' in text
+    assert "--public-snapshot-output /var/lib/binance-v3-publish-input/altcoin-research-v3.json" in text
+    assert "V3 systemd unit lacks the isolated public snapshot output" in text
+    assert "/usr/bin/setfacl" in text
+    assert "u:{publisher.pw_name}:r-X" in text
     assert "/var/www/paperharbor" not in text
     assert "binance-altcoin-research.service" not in text
     assert "shell=True" not in text
@@ -206,7 +210,7 @@ def test_v3_existing_host_bootstrap_preserves_research_state_and_pins_sources():
     pins = {
         "e6d689ddef62bc283074e5e018c1c56d0a038fbb": "scripts/binance_v3_research_receiver.py",
         "72ddcb97e8c745a38b5e36d3c3032d6e54ccba93": "scripts/binance_v3_research_install_worker.py",
-        "65883e4f001f641998b07657f87bbcbedbd5f42b": "deploy/binance_v3_research_installer.py",
+        "befffcc0b91f95c6bd1b909fc7434cd6d168da48": "deploy/binance_v3_research_installer.py",
         "89e49c51bfb2014e8c66a29618dcd1618f373116": "deploy/systemd/binance-v3-research.service",
         "36d9293483acc86fa6c3906c3d715f5ff8086b38": "deploy/systemd/binance-v3-research-install-worker.service",
         "9ea482be0958a314501b02e139a5eb82c5361b96": "deploy/systemd/binance-v3-research-install.path",
