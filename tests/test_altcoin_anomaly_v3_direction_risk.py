@@ -43,7 +43,7 @@ class V3DirectionRiskTests(unittest.TestCase):
 
     def test_funding_interval_and_basis_are_reported(self):
         result = assess_v3_market_risk({
-            "funding_rate": -0.01329936,
+            "funding_rate": -0.016,
             "funding_interval_hours": 1,
             "funding_rate_cap": 0.02,
             "funding_rate_floor": -0.02,
