@@ -9,6 +9,7 @@ import math
 from typing import Any
 
 MARKET_IMPACT_NOTIONAL_USDT = 1000.0
+CORE_ADMISSION_THRESHOLD = 50.0
 
 CORE_WEIGHTS = {
     "volume_same_utc_slot": 15.0,
@@ -276,7 +277,7 @@ def score_altcoin_anomaly_v3(
     core_score = round(sum(core.values()), 4) if core_complete else None
     auxiliary_score = round(sum(auxiliary.values()), 4) if auxiliary_complete else None
     total_score = round(core_score + auxiliary_score, 4) if core_complete and auxiliary_complete else None
-    eligible = bool(core_complete and auxiliary_complete and data_quality_passed and core_score >= 65.0)
+    eligible = bool(core_complete and auxiliary_complete and data_quality_passed and core_score >= CORE_ADMISSION_THRESHOLD)
     return {
         "version": "3.0",
         "status": "success" if core_complete and auxiliary_complete else "incomplete",
@@ -298,8 +299,8 @@ def score_altcoin_anomaly_v3(
         "grade": _grade(total_score) if total_score is not None else None,
         "core_admission": (
             "priority" if core_score is not None and core_score >= 75
-            else ("ranked" if core_score is not None and core_score >= 65
-                  else ("watchlist" if core_score is not None and core_score >= 50 else "excluded"))
+            else ("ranked" if core_score is not None and core_score >= CORE_ADMISSION_THRESHOLD
+                  else "excluded")
         ) if core_score is not None else "incomplete",
         "ranking_eligible": eligible,
         "data_quality_passed": bool(data_quality_passed),
