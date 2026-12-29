@@ -390,10 +390,23 @@ class V3BinancePublicCollector:
         )
         assembled = assemble_v3_metrics(adapter_results)
         ready = quality.get("data_quality_passed") is True and assembled.get("status") == "success"
+        window_close_times_ms = {}
+        for window_name, candles in (
+            ("target_5m", target_5m),
+            ("target_15m", target_15m),
+            ("target_1h", target_1h),
+        ):
+            close_time = candles[-1].get("close_time") if candles else None
+            window_close_times_ms[window_name] = (
+                close_time
+                if isinstance(close_time, int) and not isinstance(close_time, bool) and close_time > 0
+                else None
+            )
         return {
             "status": "success" if ready else "incomplete",
             "symbol": symbol,
             "as_of_ms": now_ms,
+            "window_close_times_ms": window_close_times_ms,
             "adapter_results": adapter_results,
             "source_attestations": source_attestations,
             "data_quality": quality,

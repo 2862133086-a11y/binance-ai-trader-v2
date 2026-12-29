@@ -9,6 +9,7 @@ from backend.market_data.binance_v3_research_runtime import (
     V3ResearchRuntime,
     _DepthManagedCollector,
     write_research_snapshot,
+    append_research_history,
 )
 
 
@@ -162,6 +163,47 @@ class V3ResearchRuntimeTests(unittest.TestCase):
             link.symlink_to(actual)
             with self.assertRaises(ValueError):
                 write_research_snapshot(str(link), {"status": "error"})
+
+    def test_runtime_appends_private_v3_history_when_configured(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "latest.json"
+            history = Path(directory) / "history.jsonl"
+            runtime = V3ResearchRuntime(
+                output_path=str(output),
+                history_output_path=str(history),
+                cycle_runner=lambda _collector, **_kwargs: {
+                    "status": "partial",
+                    "market_cap_filter_status": "passed",
+                    "research_only": True,
+                },
+                clock_ms=lambda: 123456,
+                depth_client_factory=lambda symbols: FakeDepth(symbols),
+                collector_factory=lambda depth: FakeCollector(depth),
+            )
+            result = runtime.run_cycle()
+            lines = history.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(lines), 1)
+            self.assertEqual(json.loads(lines[0]), result)
+            self.assertEqual(os.stat(history).st_mode & 0o777, 0o600)
+
+    def test_append_research_history_rotates_at_configured_bound(self):
+        with tempfile.TemporaryDirectory() as directory:
+            history = Path(directory) / "history.jsonl"
+            first = {"payload": "a" * 700}
+            second = {"payload": "b" * 700}
+            append_research_history(history, first, max_bytes=1024, backup_count=2)
+            append_research_history(history, second, max_bytes=1024, backup_count=2)
+            self.assertEqual(json.loads(history.with_name("history.jsonl.1").read_text()), first)
+            self.assertEqual(json.loads(history.read_text()), second)
+
+    def test_append_research_history_rejects_symlink(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "actual.jsonl"
+            target.write_text("")
+            link = Path(directory) / "history.jsonl"
+            link.symlink_to(target)
+            with self.assertRaises(ValueError):
+                append_research_history(link, {"status": "success"})
 
     def test_interval_and_limit_are_bounded(self):
         with self.assertRaises(ValueError):
