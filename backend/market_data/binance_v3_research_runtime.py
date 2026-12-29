@@ -62,6 +62,7 @@ class _DepthManagedCollector:
         worker.start()
         try:
             deadline = self.monotonic() + self.ready_timeout_seconds
+            books_ready = False
             while self.monotonic() < deadline:
                 books_ready = True
                 for symbol in symbols:
@@ -76,6 +77,23 @@ class _DepthManagedCollector:
                 if books_ready:
                     break
                 self.sleep(DEPTH_READY_POLL_SECONDS)
+
+            if not books_ready:
+                return {
+                    "status": "partial",
+                    "symbol_count": len(symbols),
+                    "ready_count": 0,
+                    "results": {
+                        symbol: {
+                            "status": "incomplete",
+                            "reason": "Depth WebSocket book did not synchronize before timeout",
+                        }
+                        for symbol in symbols
+                    },
+                    "research_only": True,
+                    "ranking_enabled": False,
+                    "trading_enabled": False,
+                }
 
             collector = self.collector_factory(depth_client)
             if not callable(getattr(collector, "collect_symbols", None)):
