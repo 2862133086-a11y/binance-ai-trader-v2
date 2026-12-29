@@ -81,6 +81,21 @@ def test_v3_installer_preflights_staged_runtime_as_service_user_before_switch():
     assert text.index("        " + call) < text.index("        if was_active:")
 
 
+def test_v3_installed_runtime_is_preflighted_after_exchange_under_systemd_sandbox():
+    text = source("deploy/binance_v3_research_installer.py")
+    assert "def validate_installed_runtime(service_user, service_group):" in text
+    assert '"/usr/bin/systemd-run"' in text
+    assert '"--property=WorkingDirectory={TARGET}"' in text
+    assert '"--property=ProtectSystem=strict"' in text
+    assert '"--property=ProtectHome=true"' in text
+    assert '"--property=NoNewPrivileges=true"' in text
+    assert '"--property=CapabilityBoundingSet="' in text
+    assert "--public-snapshot-output" in text
+    call = "validate_installed_runtime(service_user, service_group)"
+    assert call in text
+    assert text.index(call) < text.index('["/usr/bin/systemctl", "enable", "--now", SERVICE]')
+
+
 def test_v3_installer_upgrade_pin_tracks_current_installer_source():
     text = source("scripts/upgrade-vps-binance-v3-research-installer.sh")
     match = re.search(r'EXPECTED_NEW_INSTALLER_GIT_BLOB="([0-9a-f]{40})"', text)
