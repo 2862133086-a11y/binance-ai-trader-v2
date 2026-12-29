@@ -42,6 +42,7 @@ def test_baseline_refuses_symlinked_backend_source(tmp_path, monkeypatch):
     releases.mkdir(mode=0o755)
     releases.chmod(0o755)
     monkeypatch.setattr("deploy.paper_api_baseline.os.geteuid", lambda: 0)
+    monkeypatch.setattr("deploy.paper_api_baseline._current_service_contract", lambda: True)
     with pytest.raises(BaselineError, match="unavailable"):
         create_baseline(source, releases)
 
