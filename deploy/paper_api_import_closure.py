@@ -148,6 +148,18 @@ def _resolve_imports(root: Path, relative: str, tree: ast.AST) -> set[str]:
                 isinstance(value, ast.Attribute) and value.attr == "import_module"
                 and isinstance(value.value, ast.Name) and value.value.id in importlib_aliases
             )
+            is_importlib_object = (
+                isinstance(value, ast.Name) and value.id in importlib_aliases
+            )
+            is_builtins_object = (
+                isinstance(value, ast.Name) and value.id in builtins_aliases
+            )
+            is_builtin_import = (
+                isinstance(value, ast.Name) and value.id in builtin_import_aliases
+            ) or (
+                isinstance(value, ast.Attribute) and value.attr == "__import__"
+                and isinstance(value.value, ast.Name) and value.value.id in builtins_aliases
+            )
             if is_loader:
                 for target in targets:
                     if isinstance(target, ast.Name) and target.id not in import_module_aliases:
@@ -175,7 +187,14 @@ def _resolve_imports(root: Path, relative: str, tree: ast.AST) -> set[str]:
                 isinstance(value, ast.Attribute) and value.attr == "eval"
                 and isinstance(value.value, ast.Name) and value.value.id in builtins_aliases
             )
-            for detected, aliases in ((is_file_loader, file_loader_aliases), (is_exec_loader, exec_aliases), (is_eval_loader, eval_aliases)):
+            for detected, aliases in (
+                (is_file_loader, file_loader_aliases),
+                (is_exec_loader, exec_aliases),
+                (is_eval_loader, eval_aliases),
+                (is_importlib_object, importlib_aliases),
+                (is_builtins_object, builtins_aliases),
+                (is_builtin_import, builtin_import_aliases),
+            ):
                 if detected:
                     for target in targets:
                         if isinstance(target, ast.Name) and target.id not in aliases:
@@ -189,7 +208,7 @@ def _resolve_imports(root: Path, relative: str, tree: ast.AST) -> set[str]:
         elif isinstance(node, ast.ImportFrom):
             if node.level:
                 trim = node.level - 1
-                if trim > len(package):
+                if trim >= len(package):
                     raise ImportClosureError(f"relative import escapes package in {relative}")
                 base = package[:len(package) - trim]
                 if node.module:
