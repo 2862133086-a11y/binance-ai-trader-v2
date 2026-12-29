@@ -76,7 +76,7 @@ def test_v3_installer_preflights_staged_runtime_as_service_user_before_switch():
     assert "--public-snapshot-output" in text
     call = "validate_staged_runtime(stage_backend, service_user, service_group)"
     assert call in text
-    assert text.index(call) < text.index("if was_active:")
+    assert text.index("        " + call) < text.index("        if was_active:")
 
 
 def test_v3_installer_upgrade_pin_tracks_current_installer_source():
