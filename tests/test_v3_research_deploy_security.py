@@ -32,7 +32,7 @@ def test_v3_installer_and_packager_have_identical_exact_allowlists():
     packaged = set(assigned("deploy/package_binance_v3_research_release.py", "FILES"))
     installed = assigned("deploy/binance_v3_research_installer.py", "EXPECTED")
     assert packaged == installed
-    assert len(packaged) == 26
+    assert len(packaged) == 27
     assert all(path.startswith("backend/") and path.endswith(".py") for path in packaged)
 
 
@@ -146,7 +146,7 @@ def test_v3_release_packager_builds_a_verifiable_ed25519_bundle():
         assert manifest["schema"] == "binance-v3-research-release-v1"
         assert manifest["commit"] == "a" * 40
         assert manifest["workflow_run_id"] == 123
-        assert manifest["file_count"] == 26
+        assert manifest["file_count"] == 27
         with tarfile.open(output / "research.tar.gz", "r:gz") as archive:
             assert set(archive.getnames()) == set(assigned(
                 "deploy/package_binance_v3_research_release.py", "FILES"

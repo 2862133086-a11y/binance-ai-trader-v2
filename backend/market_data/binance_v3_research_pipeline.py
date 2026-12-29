@@ -1,11 +1,13 @@
 """Safe handoff from Binance candidate discovery to V3 research collection.
 
-The CoinGecko global market-cap Top-10 gate runs before any candidate data is
-collected. This pipeline remains research-only and does not invoke the scorer.
+The CoinGecko global market-cap Top-10 gate runs before collection. After the
+independent quality gate passes, V3 scores are written only to a shadow research
+namespace; production scoring, ranking, alerts and trading remain disabled.
 """
 from __future__ import annotations
 
 from backend.market_data.binance_v3_universe import discover_v3_candidate_universe
+from backend.strategy.altcoin_anomaly_v3_shadow import build_v3_shadow_scores
 from backend.market_data.coingecko_market_cap import (
     fetch_coingecko_market_cap_snapshot,
     filter_v3_candidates_by_market_cap,
@@ -268,11 +270,34 @@ def run_v3_research_collection_cycle(
             "research_only": True,
             "trading_enabled": False,
         }
+    # Shadow scoring is isolated from production scoring, ranking and alerts.
+    # It consumes the exact same collected records and only scores symbols
+    # whose CoinGecko mapping, assembled metrics and quality gate all passed.
+    try:
+        shadow_scoring = build_v3_shadow_scores(
+            candidates,
+            collection,
+            now_ms=clock_ms(),
+        )
+    except (TypeError, ValueError):
+        shadow_scoring = {
+            "status": "invalid_data",
+            "mode": "shadow_only",
+            "scored_count": 0,
+            "blocked_count": len(symbols),
+            "shadow_eligible_count": 0,
+            "results": {},
+            "ranking_enabled": False,
+            "alerts_enabled": False,
+            "trading_enabled": False,
+            "v2_2_production_untouched": True,
+        }
     return {
         "status": "success" if collection.get("status") == "success" and ready == len(symbols) else "partial",
         "universe": universe,
         "market_cap_filter": market_cap_gate,
         "collection": collection,
+        "shadow_scoring": shadow_scoring,
         "candidate_count": len(symbols),
         "ready_count": ready,
         "market_cap_filter_status": "passed",
@@ -280,7 +305,11 @@ def run_v3_research_collection_cycle(
         "all_market_cap_mappings_verified": market_cap_gate.get("all_market_cap_mappings_verified") is True,
         "scoring_allowed": False,
         "scoring_invoked": False,
+        "shadow_scoring_allowed": True,
+        "shadow_scoring_invoked": True,
+        "production_ranking_enabled": False,
         "ranking_enabled": False,
+        "alerts_enabled": False,
         "research_only": True,
         "trading_enabled": False,
     }

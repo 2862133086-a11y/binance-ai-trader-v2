@@ -60,6 +60,7 @@ EXPECTED = set([
     "backend/strategy/altcoin_anomaly_v3_orderbook.py",
     "backend/strategy/altcoin_anomaly_v3_price.py",
     "backend/strategy/altcoin_anomaly_v3_quality.py",
+    "backend/strategy/altcoin_anomaly_v3_shadow.py",
     "backend/strategy/altcoin_anomaly_v3_volatility.py"
 ])
 SECRET_PARTS = ("secret", "credential", "private", "token", "password", ".env", "key")
