@@ -150,7 +150,7 @@ def _validate_stage_snapshot(source: dict, *, now_ms: int) -> None:
             or source.get("status") != "success"
             or not isinstance(generated, (int, float)) or isinstance(generated, bool)
             or not 0 <= now_ms - generated <= 600_000
-            or source.get("snapshot_age_ms") != now_ms - generated
+            or not isinstance(source.get("snapshot_age_ms"), (int, float))\n            or isinstance(source.get("snapshot_age_ms"), bool)\n            or not 0 <= source["snapshot_age_ms"] <= 600_000\n            or source["snapshot_age_ms"] > now_ms - generated
             or source.get("research_only") is not True
             or source.get("trading_enabled") is not False
             or source.get("ranking_enabled") is not False
