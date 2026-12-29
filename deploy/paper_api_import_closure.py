@@ -66,7 +66,17 @@ def _resolve_imports(root: Path, relative: str, tree: ast.AST) -> set[str]:
             return
         resolved = _module_file(root, module)
         if resolved is None:
-            if module == "backend" and (root / "backend").is_dir():
+            namespace_dir = root / Path(*module.split("."))
+            if namespace_dir.is_dir():
+                parent = namespace_dir.parent
+                while parent.parts and parent.name != "":
+                    initializer = (parent / "__init__.py").relative_to(root).as_posix()
+                    if (root / initializer).is_file():
+                        _safe_source_path(root, initializer)
+                        found.add(initializer)
+                    if parent == root / "backend":
+                        break
+                    parent = parent.parent
                 return
             if required:
                 raise ImportClosureError(f"unresolved internal import {module!r} in {relative}")
