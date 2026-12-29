@@ -106,6 +106,7 @@ def test_rejects_replay_and_removes_unpublished_stage(tmp_path: Path):
     }
     prepare_release(bundle, **kwargs)
     shutil.rmtree(releases / ("b" * 40 + "-902"))
+    (releases / "pending").unlink()
     with pytest.raises(InstallError, match="failed closed"):
         prepare_release(bundle, **kwargs)
     assert not list(releases.glob(".staging-*"))
