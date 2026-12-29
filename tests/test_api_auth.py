@@ -2,7 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 
 from fastapi.testclient import TestClient
-from backend.api.auth import LoginAttemptLimiter
+from backend.api.auth import AuthManager, LoginAttemptLimiter
 
 from backend.api.app import create_app
 from tests.auth_helpers import TEST_PASSWORD, make_auth_manager, make_authenticated_client
