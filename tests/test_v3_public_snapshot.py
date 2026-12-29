@@ -27,7 +27,7 @@ def fixture():
                 "price_change_24h_percent": 12.5, "quote_volume_24h_usdt": 1000000,
                 "market_cap_mapping_status": "verified", "market_cap_rank": 120,
                 "market_cap_snapshot_as_of_ms": NOW - 2000,
-                "market_cap_top10_exclusion_verified": True,
+                "market_cap_top10_exclusion_verified": True, "market_cap_scoring_eligible": True,
             }],
         },
         "collection": {
