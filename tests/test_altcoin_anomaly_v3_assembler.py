@@ -88,7 +88,7 @@ class V3MetricsAssemblerTests(unittest.TestCase):
 
     def test_conflicting_duplicate_metric_is_rejected(self):
         inputs = adapter_results()
-        inputs["price"]["price_change_1h_percent"] = 1.2
+        inputs["price"]["metrics"]["price_change_1h_percent"] = 1.2
         result = assemble_v3_metrics(inputs)
         self.assertEqual(result["status"], "invalid_data")
         self.assertIn("price_change_1h_percent", result["conflicting_metrics"])
