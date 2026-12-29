@@ -1,0 +1,57 @@
+from pathlib import Path
+import pytest
+from deploy.paper_api_import_closure import ImportClosureError, build_import_closure, _safe_source_path
+
+
+def _write(root: Path, relative: str, content: str) -> None:
+    path = root / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+
+
+def test_follows_absolute_and_relative_backend_imports(tmp_path):
+    _write(tmp_path, "backend/api/server.py", "from backend.api.app import create_app\n")
+    _write(tmp_path, "backend/api/app.py", "from .auth import AuthManager\n")
+    _write(tmp_path, "backend/api/auth.py", "class AuthManager: pass\n")
+    result = build_import_closure(tmp_path)
+    assert result["entrypoint"] == "backend/api/server.py"
+    assert {item["path"] for item in result["files"]} == {
+        "backend/api/server.py", "backend/api/app.py", "backend/api/auth.py"
+    }
+    assert all(len(item["sha256"]) == 64 for item in result["files"])
+
+
+def test_fails_closed_on_missing_internal_import(tmp_path):
+    _write(tmp_path, "backend/api/server.py", "import backend.api.missing\n")
+    with pytest.raises(ImportClosureError, match="unresolved internal import"):
+        build_import_closure(tmp_path)
+
+
+def test_fails_closed_on_dynamic_import(tmp_path):
+    _write(tmp_path, "backend/api/server.py", "import importlib\nname = get_module_name()\nimportlib.import_module(name)\n")
+    with pytest.raises(ImportClosureError, match="dynamic import"):
+        build_import_closure(tmp_path)
+
+
+@pytest.mark.parametrize("relative", [
+    "../outside.py", ".env", "backend/data/private.py", "backend/.venv/module.py",
+    "backend/api/auth.sqlite3", "backend/api/private.pem",
+])
+def test_rejects_unsafe_or_non_source_paths(tmp_path, relative):
+    with pytest.raises(ImportClosureError):
+        _safe_source_path(tmp_path, relative)
+
+
+def test_real_paper_api_closure_contains_auth_and_runtime():
+    repository = Path(__file__).resolve().parents[1]
+    result = build_import_closure(repository)
+    paths = {item["path"] for item in result["files"]}
+    assert "backend/api/auth.py" in paths
+    assert "backend/api/app.py" in paths
+    assert "backend/trading/paper_runtime.py" in paths
+    assert "backend/trading/paper_trading_service.py" in paths
+    assert "backend/security/redaction.py" in paths
+    assert not any(
+        part in {".git", ".venv", "venv", "__pycache__", "data", "logs", "runtime"}
+        for item in result["files"] for part in Path(item["path"]).parts
+    )
