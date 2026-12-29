@@ -1106,7 +1106,7 @@ export default function App() {
   const handleLogout = async () => {
     setAuthError("");
     try {
-      await request("/api/v1/auth/logout", { method: "POST" });
+      await request("/api/v1/auth/logout", { method: "POST", body: JSON.stringify({}) });
       activeCsrfToken = "";
       setPassword("");
       setAuthStatus("unauthenticated");
