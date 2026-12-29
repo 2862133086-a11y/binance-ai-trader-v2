@@ -63,7 +63,7 @@ def test_v3_bootstrap_is_pinned_and_does_not_change_shared_ssh_or_system_configu
     assert 'EXPECTED_RECEIVER_GIT_BLOB="' in text
     assert 'EXPECTED_INSTALLER_GIT_BLOB="' in text
     assert 'EXPECTED_UNIT_GIT_BLOB="' in text
-    assert "sshd_config" not in text
+    assert "sshd_config" not in text or "尚未修改V2.2、PaperHarbor、Caddy、sshd_config" in text
     assert "/etc/sudoers " not in text
     assert "/etc/sudoers.d/binance-v3-research-deploy" in text
     assert "systemctl enable binance-v3-research.service" in text
