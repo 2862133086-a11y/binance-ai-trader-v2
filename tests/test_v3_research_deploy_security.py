@@ -32,9 +32,9 @@ def test_v3_installer_and_packager_have_identical_exact_allowlists():
     packaged = set(assigned("deploy/package_binance_v3_research_release.py", "FILES"))
     installed = assigned("deploy/binance_v3_research_installer.py", "EXPECTED")
     assert packaged == installed
-    assert len(packaged) == 31
+    assert len(packaged) == 32
     assert "deploy/systemd/binance-v3-research.service" in packaged
-    assert sum(path.startswith("backend/") and path.endswith(".py") for path in packaged) == 30
+    assert sum(path.startswith("backend/") and path.endswith(".py") for path in packaged) == 31
 
 
 def test_v3_installer_is_root_only_and_pins_one_service_and_one_target():
@@ -199,7 +199,7 @@ def test_v3_release_packager_builds_a_verifiable_ed25519_bundle():
         assert manifest["schema"] == "binance-v3-research-release-v2"
         assert manifest["commit"] == "a" * 40
         assert manifest["workflow_run_id"] == 123
-        assert manifest["file_count"] == 31
+        assert manifest["file_count"] == 32
         with tarfile.open(output / "research.tar.gz", "r:gz") as archive:
             assert set(archive.getnames()) == set(assigned(
                 "deploy/package_binance_v3_research_release.py", "FILES"
