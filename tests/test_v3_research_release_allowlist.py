@@ -8,6 +8,7 @@ ENTRYPOINTS = (
     "backend/market_data/v3_public_publisher.py",
 )
 ALLOWED_SOURCE_FILES = frozenset([
+    "backend/__init__.py",
     "backend/market_data/binance_v3_research_runtime.py",
     "backend/market_data/binance_v3_research_pipeline.py",
     "backend/market_data/binance_v3_universe.py",
@@ -137,3 +138,9 @@ def test_v3_packager_uses_exact_runtime_allowlist():
         assert path.is_file()
         assert not path.is_symlink()
         assert path.stat().st_size <= 512 * 1024
+
+
+def test_v3_backend_root_is_an_explicit_package():
+    initializer = ROOT / "backend/__init__.py"
+    assert initializer.is_file()
+    assert "backend/__init__.py" in ALLOWED_SOURCE_FILES
