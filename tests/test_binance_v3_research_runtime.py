@@ -148,6 +148,28 @@ class V3ResearchRuntimeTests(unittest.TestCase):
             self.assertEqual(captured["kwargs"]["limit"], 20)
             self.assertEqual(captured["kwargs"]["clock_ms"](), 123456)
 
+    def test_public_snapshot_output_is_opt_in_and_separate(self):
+        with tempfile.TemporaryDirectory() as directory:
+            private_output = Path(directory) / "latest.json"
+            public_output = Path(directory) / "public-v3.json"
+            runtime = V3ResearchRuntime(
+                output_path=str(private_output),
+                public_snapshot_path=str(public_output),
+                cycle_runner=lambda collector, **kwargs: {
+                    "status": "partial", "research_only": True,
+                    "trading_enabled": False, "ranking_enabled": False,
+                },
+                clock_ms=lambda: 1_800_000_000_000,
+                depth_client_factory=lambda symbols: FakeDepth(symbols),
+                collector_factory=lambda depth: FakeCollector(depth),
+            )
+            runtime.run_cycle()
+            published = json.loads(public_output.read_text())
+            self.assertEqual(published["schema_version"], 3)
+            self.assertEqual(published["status"], "blocked")
+            self.assertFalse(published["trading_enabled"])
+            self.assertEqual(os.stat(public_output).st_mode & 0o777, 0o644)
+
     def test_snapshot_writer_replaces_atomically_with_private_mode(self):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "nested" / "latest.json"
