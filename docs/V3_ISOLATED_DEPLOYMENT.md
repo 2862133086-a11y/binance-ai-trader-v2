@@ -9,7 +9,7 @@ manual-only and protected by the GitHub Actions environment
 - `binance-v3-research`: non-login service account and private state directory.
 - `binance-v3-deploy`: forced-command SSH deployment account.
 - `/opt/binance-v3-research`: isolated source tree.
-- `binance-v3-research.service`: isolated systemd unit, enabled but not started.
+- `binance-v3-research.service`: isolated systemd unit, installed but disabled and not started.
 - A V3-specific Ed25519 release verification key, receiver, installer, and
   exact-command sudoers.d rule.
 - No edits to `sshd_config`, global sudoers, V2.2 services, PaperHarbor,
