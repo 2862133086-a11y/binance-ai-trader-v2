@@ -56,7 +56,7 @@ def test_auth_contract_requires_session_and_origin_content_type_rejections(monke
             return _Response(b'{"authenticated":false}')
         if request.get_header("Origin") == "https://invalid.example":
             raise urllib.error.HTTPError(request.full_url, 403, "forbidden", {}, None)
-        if request.get_header("Content-Type") == "text/plain":
+        if request.get_header("Content-type") == "text/plain":
             raise urllib.error.HTTPError(request.full_url, 415, "unsupported", {}, None)
         return _Response(b"{}")
 
