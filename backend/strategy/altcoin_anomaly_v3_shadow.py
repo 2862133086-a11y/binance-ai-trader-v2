@@ -98,7 +98,14 @@ def build_v3_shadow_scores(candidates, collection, *, now_ms):
             continue
 
         try:
-            score = score_altcoin_anomaly_v3(metrics, data_quality_passed=True, market_cap_rank=candidate.get("market_cap_rank"), market_cap_as_of_ms=candidate.get("market_cap_data_as_of_ms"), now_ms=now_ms)
+            score = score_altcoin_anomaly_v3(
+                metrics,
+                data_quality_passed=True,
+                market_cap_rank=candidate.get("market_cap_rank"),
+                market_cap_as_of_ms=(candidate.get("market_cap_data_as_of_ms") or candidate.get("market_cap_snapshot_as_of_ms")),
+                now_ms=now_ms,
+                market_cap_top10_exclusion_verified=candidate.get("market_cap_top10_exclusion_verified") is True,
+            )
         except (TypeError, ValueError, ArithmeticError):
             scored[symbol] = _blocked("scorer_rejected_metrics", quality=quality, market_cap_rank=candidate.get("market_cap_rank"))
             counts["blocked"] += 1
