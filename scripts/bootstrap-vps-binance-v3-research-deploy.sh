@@ -42,7 +42,7 @@ python3 - "$ENV_FILE" <<'PY'
 import os, re, stat, sys
 p=sys.argv[1]
 s=os.lstat(p)
-if not stat.S_ISREG(s.st_mode) or s.st_uid != 0 or s.st_gid != __import__("grp").getgrnam("binance-v3-research").gr_gid or stat.S_IMODE(s.st_mode) != 0o640:
+if not stat.S_ISREG(s.st_mode) or s.st_uid != 0 or stat.S_IMODE(s.st_mode) != 0o640:
     raise SystemExit("V3 environment file ownership/mode rejected")
 with open(p, encoding="utf-8") as f:
     lines=f.read().splitlines()
@@ -92,6 +92,7 @@ trap cleanup EXIT
 
 groupadd --system binance-v3-research
 GROUP_SERVICE=1
+[[ "$(stat -c %g "$ENV_FILE")" == "$(getent group binance-v3-research | cut -d: -f3)" ]] || { echo "V3 environment file必须属于binance-v3-research组。" >&2; exit 1; }
 groupadd --system binance-v3-deploy
 GROUP_DEPLOY=1
 useradd --system --gid binance-v3-research --home-dir /nonexistent --shell /usr/sbin/nologin binance-v3-research
