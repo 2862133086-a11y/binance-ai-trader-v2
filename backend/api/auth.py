@@ -26,7 +26,7 @@ def _encode(value):
 
 
 class AuthManager:
-    """Validates scrypt credentials and issues short-lived signed sessions."""
+    """Validates scrypt credentials and issues short-lived opaque sessions."""
 
     def __init__(self, password_hash, session_secret, *, session_ttl=28800, clock=None):
         self.password_hash = self._parse_hash(password_hash)
