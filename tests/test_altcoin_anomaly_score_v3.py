@@ -142,6 +142,28 @@ class AltcoinAnomalyScoreV3Tests(unittest.TestCase):
         self.assertIsNone(result["core_score"])
         self.assertFalse(result["ranking_eligible"])
 
+    def test_verified_top10_exclusion_allows_unknown_rank_without_fabricating_one(self):
+        result = _score_v3(
+            complete_metrics(), data_quality_passed=True,
+            market_cap_rank=None, market_cap_as_of_ms=1_800_000_000_000,
+            now_ms=1_800_000_000_000, market_cap_top10_exclusion_verified=True,
+        )
+        self.assertEqual(result["status"], "success")
+        self.assertIsNone(result["market_cap_rank"])
+        self.assertIsNone(result["market_cap_rank_as_of_ms"])
+        self.assertEqual(result["market_cap_snapshot_as_of_ms"], 1_800_000_000_000)
+        self.assertTrue(result["market_cap_top10_exclusion_verified"])
+        self.assertTrue(result["ranking_eligible"])
+
+    def test_unknown_rank_without_verified_top10_exclusion_fails_closed(self):
+        result = _score_v3(
+            complete_metrics(), data_quality_passed=True,
+            market_cap_rank=None, market_cap_as_of_ms=1_800_000_000_000,
+            now_ms=1_800_000_000_000,
+        )
+        self.assertEqual(result["status"], "universe_unverified")
+        self.assertFalse(result["ranking_eligible"])
+
     def test_stale_market_cap_rank_fails_closed(self):
         result = score_altcoin_anomaly_v3(
             complete_metrics(),
