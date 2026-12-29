@@ -100,10 +100,14 @@ current, edit systemd, restart the API, or edit Caddy.
 
 deploy/binance_paper_api_activate.py is a fixed root-only operation. It requires an
 existing valid current release as a rollback baseline, atomically switches the
-pointer, restarts only binance-paper-api.service, and checks the loopback /healthz
-response for exactly {"status":"ok","mode":"paper_only"}. On failure it restores
-the previous pointer and checks the previous service. It refuses first activation
-without a rollback baseline.
+pointer, verifies the effective systemd WorkingDirectory/User/Group/ExecStart/
+EnvironmentFiles contract, restarts only binance-paper-api.service, and checks the
+loopback /healthz response for exactly {"status":"ok","mode":"paper_only"}. It then
+checks that /api/v1/auth/session reports unauthenticated state and that the protected
+login middleware returns 403 for an invalid Origin and 415 for a valid Origin with
+text/plain content. These probes do not submit a password or mutate trading state.
+On failure it restores the previous pointer and checks the previous service. It
+refuses first activation without a rollback baseline.
 
 The systemd template now points its working directory at
 /opt/binance-backend/releases/current. deploy/paper_api_baseline.py can create the
