@@ -482,5 +482,9 @@ if __name__ == "__main__":
         raise SystemExit(main())
     except Exception as error:
         safe = type(error).__name__
-        print(f"BINANCE_V3_RESEARCH_DEPLOY_FAILED: {safe}", file=sys.stderr)
+        if isinstance(error, DeploymentFailure):
+            # DeploymentFailure messages are fixed, non-secret validation labels.
+            print(f"BINANCE_V3_RESEARCH_DEPLOY_FAILED: {safe}: {str(error)[:160]}", file=sys.stderr)
+        else:
+            print(f"BINANCE_V3_RESEARCH_DEPLOY_FAILED: {safe}", file=sys.stderr)
         raise SystemExit(1)
