@@ -55,3 +55,28 @@ def test_real_paper_api_closure_contains_auth_and_runtime():
         part in {".git", ".venv", "venv", "__pycache__", "data", "logs", "runtime"}
         for item in result["files"] for part in Path(item["path"]).parts
     )
+
+
+def test_includes_parent_package_initializers(tmp_path):
+    _write(tmp_path, "backend/__init__.py", "ROOT_PACKAGE = True\\n")
+    _write(tmp_path, "backend/api/__init__.py", "API_PACKAGE = True\\n")
+    _write(tmp_path, "backend/api/server.py", "import backend.api.worker\\n")
+    _write(tmp_path, "backend/api/worker.py", "VALUE = 1\\n")
+    result = build_import_closure(tmp_path)
+    assert {item["path"] for item in result["files"]} == {
+        "backend/__init__.py",
+        "backend/api/__init__.py",
+        "backend/api/server.py",
+        "backend/api/worker.py",
+    }
+
+
+@pytest.mark.parametrize("source", [
+    "from importlib import import_module as load\\nload(name)\\n",
+    "import importlib as il\\nil.import_module(name)\\n",
+    "from builtins import __import__ as load\\nload(name)\\n",
+])
+def test_fails_closed_on_aliased_dynamic_imports(tmp_path, source):
+    _write(tmp_path, "backend/api/server.py", source)
+    with pytest.raises(ImportClosureError, match="dynamic import"):
+        build_import_closure(tmp_path)
