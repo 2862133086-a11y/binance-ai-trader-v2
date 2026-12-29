@@ -121,6 +121,9 @@ def discover_v3_candidate_universe(
             and record.get("underlying_type") == "COIN"
             and record.get("is_perpetual_usdt") is True
             and record.get("tradable") is True
+            and isinstance(record.get("base_asset"), str)
+            and record.get("base_asset") == record.get("base_asset").strip().upper()
+            and record.get("base_asset").isalnum()
         ):
             if symbol in eligible:
                 return {
@@ -223,16 +226,33 @@ def discover_v3_candidate_universe(
             "last_price": float(last_price),
         })
 
+    completed_at_ms = clock_ms()
+    if (
+        isinstance(completed_at_ms, bool)
+        or not isinstance(completed_at_ms, int)
+        or completed_at_ms < now_ms
+        or completed_at_ms - now_ms > MAX_METADATA_AGE_MS
+    ):
+        return {
+            "status": "stale",
+            "candidates": [],
+            "reason": "Universe discovery exceeded its maximum collection window",
+            "market_cap_filter_status": "not_evaluated",
+            "scoring_allowed": False,
+            "research_only": True,
+            "trading_enabled": False,
+        }
+
     candidates.sort(
         key=lambda item: (-item["quote_volume_24h_usdt"], item["symbol"])
     )
     selected = candidates[:limit]
     return {
         "status": "success",
-        "as_of_ms": now_ms,
+        "as_of_ms": completed_at_ms,
         "exchange_info_timestamp_ms": metadata_time,
         "exchange_info_age_ms": metadata_age,
-        "ticker_received_at_ms": now_ms,
+        "ticker_received_at_ms": completed_at_ms,
         "candidate_count": len(selected),
         "candidates": selected,
         "selection": "top_24h_quote_volume_among_verified_trading_usdt_perpetuals",
