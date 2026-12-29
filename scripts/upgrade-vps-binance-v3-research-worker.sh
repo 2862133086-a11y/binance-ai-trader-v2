@@ -12,7 +12,7 @@ ALLOWED_OLD_WORKER_GIT_BLOBS=("8e269ac889b29b6f2753ce138b68d1df7ae6b9c6")
 [[ ! -e "$BACKUP" && ! -L "$BACKUP" ]] || { echo "Worker backup already exists; refusing overwrite." >&2; exit 1; }
 read -r uid gid mode links < <(stat -c '%u %g %a %h' "$TARGET")
 [[ "$uid" == 0 && "$gid" == 0 && "$mode" == 755 && "$links" == 1 ]] || { echo "Existing Worker metadata rejected." >&2; exit 1; }
-git_blob_sha(){ python3 -c 'import hashlib,sys;d=sys.stdin.buffer.read();print(hashlib.sha1(b"blob "+str(len(d)).encode()+b"\\0"+d).hexdigest())'; }
+git_blob_sha(){ python3 -c 'import hashlib,sys;d=sys.stdin.buffer.read();print(hashlib.sha1(b"blob "+str(len(d)).encode()+b"\0"+d).hexdigest())'; }
 [[ "$(git_blob_sha < "$SOURCE")" == "$EXPECTED_NEW_WORKER_GIT_BLOB" ]] || { echo "New Worker Git blob check failed." >&2; exit 1; }
 old_sha="$(git_blob_sha < "$TARGET")"; allowed=0
 for expected in "${ALLOWED_OLD_WORKER_GIT_BLOBS[@]}"; do [[ "$old_sha" == "$expected" ]] && allowed=1; done
