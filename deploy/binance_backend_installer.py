@@ -25,10 +25,10 @@ from deploy.paper_api_release_policy import (
     verify_paper_api_with_trusted_keys,
 )
 
-INCOMING_DIR = Path("/var/lib/binance-backend-deploy/incoming")
+INCOMING_DIR = Path("/var/lib/binance-paper-api-deploy/incoming")
 BUNDLE_NAME = "bundle.tar"
-TRUST_STORE = Path("/etc/binance-backend-deploy/trusted-keys.json")
-REPLAY_STATE = Path("/var/lib/binance-backend-deploy/state")
+TRUST_STORE = Path("/etc/binance-paper-api-deploy/trusted-keys.json")
+REPLAY_STATE = Path("/var/lib/binance-paper-api-deploy/state")
 RELEASE_ROOT = Path("/opt/binance-backend/releases")
 MAX_BUNDLE_BYTES = MAX_BUNDLE
 
@@ -277,7 +277,7 @@ def main() -> int:
     try:
         if os.geteuid() != 0:
             raise InstallError("installer must run as root")
-        account = pwd.getpwnam("vps-deploy")
+        account = pwd.getpwnam("paper-api-deploy")
         bundle = _read_incoming_bundle(INCOMING_DIR, expected_uid=account.pw_uid, expected_gid=account.pw_gid)
         release = prepare_release(
             bundle,
