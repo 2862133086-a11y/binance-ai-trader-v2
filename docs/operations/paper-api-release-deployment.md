@@ -60,11 +60,19 @@ paper-api-release GitHub Environment. Before enabling it:
 - Keep this as the only workflow that can access that signing secret.
 - Protect main and require the full CI/check suite.
 - Retain the GitHub artifact and provenance attestation for audit.
+- Configure required reviewers on the separate paper-api-deploy Environment.
+- Add PAPER_API_DEPLOY_HOST, PAPER_API_DEPLOY_SSH_PRIVATE_KEY, and
+  PAPER_API_DEPLOY_KNOWN_HOSTS as paper-api-deploy Environment secrets. The host
+  key must be pinned; the workflow never runs ssh-keyscan.
 
-The signed manifest binds the source commit and workflow run ID. The workflow checks
-both against its own protected checkout and current run before uploading the artifact.
-This workflow builds and uploads only; it does not connect to the VPS or activate a
-release.
+The signed manifest binds the source commit and workflow run ID. The build job checks
+both against its protected checkout and current run before uploading the artifact.
+A downstream deploy job then waits for the separate paper-api-deploy Environment
+approval and sends only that run's signed bundle through the fixed SSH receiver.
+The deploy job uses a fixed account and two exact commands; it has no shell, SCP,
+port-forwarding, or arbitrary command capability. It prepares the release and then
+requests activation, which health-checks and rolls back on failure. The workflow has
+not been triggered and no host secrets or environment approvals have been configured.
 
 ## Host-side prepare and activation
 
