@@ -84,6 +84,56 @@ def _systemctl(*args: str) -> bool:
     return result.returncode == 0
 
 
+def _auth_contract_valid() -> bool:
+    headers = {"Host": "paperharbor.duckdns.org", "Accept": "application/json"}
+    try:
+        session_request = urllib.request.Request(
+            "http://127.0.0.1:8000/api/v1/auth/session",
+            headers=headers,
+        )
+        with urllib.request.urlopen(session_request, timeout=3) as response:
+            if response.status != 200:
+                return False
+            session = json.loads(response.read(4096).decode("utf-8"))
+    except (OSError, urllib.error.URLError, TimeoutError, UnicodeDecodeError, json.JSONDecodeError):
+        return False
+    if session != {"authenticated": False}:
+        return False
+
+    invalid_origin = urllib.request.Request(
+        "http://127.0.0.1:8000/api/v1/auth/login",
+        data=b'{"password":"paper-api-health-probe"}',
+        headers={
+            **headers,
+            "Origin": "https://invalid.example",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    valid_origin_bad_type = urllib.request.Request(
+        "http://127.0.0.1:8000/api/v1/auth/login",
+        data=b"x",
+        headers={
+            **headers,
+            "Origin": "https://paperharbor.duckdns.org",
+            "Sec-Fetch-Site": "same-origin",
+            "Content-Type": "text/plain",
+        },
+        method="POST",
+    )
+
+    def status(request) -> int | None:
+        try:
+            with urllib.request.urlopen(request, timeout=3) as response:
+                return response.status
+        except urllib.error.HTTPError as error:
+            return error.code
+        except (OSError, urllib.error.URLError, TimeoutError):
+            return None
+
+    return status(invalid_origin) == 403 and status(valid_origin_bad_type) == 415
+
+
 def _restart_and_check(release_name: str | None) -> bool:
     if release_name is None:
         if not _systemctl("stop", SERVICE):
@@ -102,7 +152,7 @@ def _restart_and_check(release_name: str | None) -> bool:
                 if response.status == 200:
                     payload = json.loads(response.read(4096).decode("utf-8"))
                     if payload == {"status": "ok", "mode": "paper_only"}:
-                        return True
+                        return _auth_contract_valid()
         except (OSError, urllib.error.URLError, TimeoutError, UnicodeDecodeError, json.JSONDecodeError):
             pass
         time.sleep(1)
