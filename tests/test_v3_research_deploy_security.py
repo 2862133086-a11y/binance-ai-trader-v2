@@ -244,7 +244,7 @@ def test_v3_existing_host_bootstrap_preserves_research_state_and_pins_sources():
     pins = {
         "e6d689ddef62bc283074e5e018c1c56d0a038fbb": "scripts/binance_v3_research_receiver.py",
         "8e269ac889b29b6f2753ce138b68d1df7ae6b9c6": "scripts/binance_v3_research_install_worker.py",
-        "34f7b93ce3f95be2a5976b4a33b3598367d4c27f": "deploy/binance_v3_research_installer.py",
+        "31a48ff646be1533abfbecdd20e2f98f8481f744": "deploy/binance_v3_research_installer.py",
         "89e49c51bfb2014e8c66a29618dcd1618f373116": "deploy/systemd/binance-v3-research.service",
         "36d9293483acc86fa6c3906c3d715f5ff8086b38": "deploy/systemd/binance-v3-research-install-worker.service",
         "9ea482be0958a314501b02e139a5eb82c5361b96": "deploy/systemd/binance-v3-research-install.path",
