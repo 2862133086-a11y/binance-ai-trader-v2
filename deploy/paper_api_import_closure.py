@@ -98,14 +98,19 @@ def _resolve_imports(root: Path, relative: str, tree: ast.AST) -> set[str]:
             parent = parent.parent
 
     importlib_aliases = {"importlib"}
+    builtins_aliases = {"builtins"}
     import_module_aliases = {"import_module"}
     file_loader_aliases = {"spec_from_file_location"}
     builtin_import_aliases = {"__import__"}
+    exec_aliases = {"exec"}
+    eval_aliases = {"eval"}
     for item in ast.walk(tree):
         if isinstance(item, ast.Import):
             for alias in item.names:
                 if alias.name == "importlib":
                     importlib_aliases.add(alias.asname or "importlib")
+                elif alias.name == "builtins":
+                    builtins_aliases.add(alias.asname or "builtins")
         elif isinstance(item, ast.ImportFrom) and item.module in {"importlib", "importlib.util"}:
             for alias in item.names:
                 if alias.name == "import_module":
@@ -114,8 +119,13 @@ def _resolve_imports(root: Path, relative: str, tree: ast.AST) -> set[str]:
                     file_loader_aliases.add(alias.asname or alias.name)
         elif isinstance(item, ast.ImportFrom) and item.module == "builtins":
             for alias in item.names:
+                target = alias.asname or alias.name
                 if alias.name == "__import__":
-                    builtin_import_aliases.add(alias.asname or alias.name)
+                    builtin_import_aliases.add(target)
+                elif alias.name == "exec":
+                    exec_aliases.add(target)
+                elif alias.name == "eval":
+                    eval_aliases.add(target)
 
     # Track simple aliases such as loader = importlib.import_module.
     # Iterate to a fixed point so chained assignments are handled regardless
@@ -145,12 +155,32 @@ def _resolve_imports(root: Path, relative: str, tree: ast.AST) -> set[str]:
                         changed = True
             is_file_loader = (
                 isinstance(value, ast.Name) and value.id in file_loader_aliases
+            ) or (
+                isinstance(value, ast.Attribute) and value.attr == "spec_from_file_location"
+            ) or (
+                isinstance(value, ast.Call) and isinstance(value.func, ast.Name)
+                and value.func.id == "getattr" and len(value.args) >= 2
+                and isinstance(value.args[1], ast.Constant)
+                and value.args[1].value == "spec_from_file_location"
             )
-            if is_file_loader:
-                for target in targets:
-                    if isinstance(target, ast.Name) and target.id not in file_loader_aliases:
-                        file_loader_aliases.add(target.id)
-                        changed = True
+            is_exec_loader = (
+                isinstance(value, ast.Name) and value.id in exec_aliases
+            ) or (
+                isinstance(value, ast.Attribute) and value.attr == "exec"
+                and isinstance(value.value, ast.Name) and value.value.id in builtins_aliases
+            )
+            is_eval_loader = (
+                isinstance(value, ast.Name) and value.id in eval_aliases
+            ) or (
+                isinstance(value, ast.Attribute) and value.attr == "eval"
+                and isinstance(value.value, ast.Name) and value.value.id in builtins_aliases
+            )
+            for detected, aliases in ((is_file_loader, file_loader_aliases), (is_exec_loader, exec_aliases), (is_eval_loader, eval_aliases)):
+                if detected:
+                    for target in targets:
+                        if isinstance(target, ast.Name) and target.id not in aliases:
+                            aliases.add(target.id)
+                            changed = True
 
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -174,6 +204,19 @@ def _resolve_imports(root: Path, relative: str, tree: ast.AST) -> set[str]:
                         add_module(f"{module}.{alias.name}" if module else alias.name, required=False)
         elif isinstance(node, ast.Call):
             fn = node.func
+            getattr_loader = (
+                isinstance(fn, ast.Name) and fn.id == "getattr"
+                and len(node.args) >= 2 and isinstance(node.args[0], ast.Name)
+                and isinstance(node.args[1], ast.Constant)
+                and isinstance(node.args[1].value, str)
+                and (
+                    (node.args[0].id in importlib_aliases and node.args[1].value == "import_module")
+                    or (node.args[0].id in builtins_aliases | {"__builtins__"} and node.args[1].value in {"exec", "eval", "__import__"})
+                    or node.args[1].value == "spec_from_file_location"
+                )
+            )
+            if getattr_loader:
+                raise ImportClosureError(f"dynamic loader lookup cannot be statically closed in {relative}")
             is_dynamic_import = (
                 isinstance(fn, ast.Name) and fn.id in builtin_import_aliases
             ) or (
@@ -188,7 +231,12 @@ def _resolve_imports(root: Path, relative: str, tree: ast.AST) -> set[str]:
                 isinstance(fn, ast.Name) and fn.id in file_loader_aliases
             ):
                 raise ImportClosureError(f"file-based dynamic import cannot be statically closed in {relative}")
-            if isinstance(fn, ast.Name) and fn.id in {"exec", "eval"}:
+            if (
+                isinstance(fn, ast.Name) and fn.id in (exec_aliases | eval_aliases)
+            ) or (
+                isinstance(fn, ast.Attribute) and fn.attr in {"exec", "eval"}
+                and isinstance(fn.value, ast.Name) and fn.value.id in builtins_aliases
+            ):
                 raise ImportClosureError(f"dynamic code execution cannot be statically closed in {relative}")
             if is_dynamic_import:
                 if not node.args or not isinstance(node.args[0], ast.Constant) or not isinstance(node.args[0].value, str):
