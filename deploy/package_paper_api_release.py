@@ -18,7 +18,11 @@ def build_paper_api_bundle(
     root = Path(root).resolve(strict=True)
     closure = build_import_closure(root)
     closure_path = root / CLOSURE_PATH
+    if closure_path.parent.is_symlink():
+        raise ValueError("release inventory directory must not be a symlink")
     closure_path.parent.mkdir(parents=True, exist_ok=True)
+    if not closure_path.parent.is_dir():
+        raise ValueError("release inventory directory is unavailable")
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
     fd = os.open(closure_path, flags, 0o600)
     try:
