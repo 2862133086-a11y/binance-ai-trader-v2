@@ -32,7 +32,7 @@ def test_v3_installer_and_packager_have_identical_exact_allowlists():
     packaged = set(assigned("deploy/package_binance_v3_research_release.py", "FILES"))
     installed = assigned("deploy/binance_v3_research_installer.py", "EXPECTED")
     assert packaged == installed
-    assert len(packaged) == 29
+    assert len(packaged) == 30
     assert all(path.startswith("backend/") and path.endswith(".py") for path in packaged)
 
 
@@ -161,7 +161,7 @@ def test_v3_release_packager_builds_a_verifiable_ed25519_bundle():
         assert manifest["schema"] == "binance-v3-research-release-v1"
         assert manifest["commit"] == "a" * 40
         assert manifest["workflow_run_id"] == 123
-        assert manifest["file_count"] == 29
+        assert manifest["file_count"] == 30
         with tarfile.open(output / "research.tar.gz", "r:gz") as archive:
             assert set(archive.getnames()) == set(assigned(
                 "deploy/package_binance_v3_research_release.py", "FILES"
@@ -206,7 +206,7 @@ def test_v3_existing_host_bootstrap_preserves_research_state_and_pins_sources():
     pins = {
         "e6d689ddef62bc283074e5e018c1c56d0a038fbb": "scripts/binance_v3_research_receiver.py",
         "72ddcb97e8c745a38b5e36d3c3032d6e54ccba93": "scripts/binance_v3_research_install_worker.py",
-        "bb5f2d5a540433c15f865f106930f85ea9923bf3": "deploy/binance_v3_research_installer.py",
+        "65883e4f001f641998b07657f87bbcbedbd5f42b": "deploy/binance_v3_research_installer.py",
         "b202cc2dfe61e6235cbdabaea5b996b28f5ea477": "deploy/systemd/binance-v3-research.service",
         "36d9293483acc86fa6c3906c3d715f5ff8086b38": "deploy/systemd/binance-v3-research-install-worker.service",
         "9ea482be0958a314501b02e139a5eb82c5361b96": "deploy/systemd/binance-v3-research-install.path",
