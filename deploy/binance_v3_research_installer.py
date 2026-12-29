@@ -299,9 +299,17 @@ def main():
         deploy = pwd.getpwnam("binance-v3-deploy")
         if service_user.pw_gid != service_group.gr_gid or deploy.pw_uid == 0:
             fail("V3 service/deploy account configuration is invalid")
-        if subprocess.run(["/usr/bin/systemctl", "cat", SERVICE], stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10).returncode != 0:
+        unit_check = subprocess.run(["/usr/bin/systemctl", "cat", SERVICE],
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                text=True, timeout=10)
+        if unit_check.returncode != 0:
             fail("V3 dedicated systemd unit is not installed")
+        if "--public-snapshot-output /var/lib/binance-v3-publish-input/altcoin-research-v3.json" not in unit_check.stdout:
+            fail("V3 systemd unit lacks the isolated public snapshot output")
+        publisher = pwd.getpwnam("binance-v3-publisher")
+        if subprocess.run(["/usr/bin/setfacl", "--version"], stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10).returncode != 0:
+            fail("ACL tooling is unavailable for the V3 publisher")
         service_state = subprocess.run(["/usr/bin/systemctl", "is-active", "--quiet", SERVICE],
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
         was_active = service_state.returncode == 0
@@ -326,6 +334,10 @@ def main():
                 os.fsync(output.fileno())
             os.chown(destination, 0, service_group.gr_gid)
             os.chmod(destination, 0o644)
+        subprocess.run(["/usr/bin/setfacl", "-R", "-m",
+                        f"u:{publisher.pw_name}:r-X", str(stage_backend)],
+                check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, timeout=20)
         if was_active:
             subprocess.run(["/usr/bin/systemctl", "stop", SERVICE], check=True,
                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45)
