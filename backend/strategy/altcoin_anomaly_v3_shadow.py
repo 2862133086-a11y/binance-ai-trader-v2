@@ -111,6 +111,20 @@ def build_v3_shadow_scores(candidates, collection, *, now_ms):
             counts["blocked"] += 1
             continue
 
+        if score.get("status") != "success":
+            scored[symbol] = {
+                "status": "blocked",
+                "reason": score.get("status") or "scorer_rejected_metrics",
+                "score": score,
+                "direction_context": _direction_context(metrics),
+                "shadow_eligible": False,
+                "production_ranked": False,
+                "alert_emitted": False,
+                "trading_enabled": False,
+            }
+            counts["blocked"] += 1
+            continue
+
         eligible = score.get("ranking_eligible") is True
         scored[symbol] = {
             "status": score.get("status"),
