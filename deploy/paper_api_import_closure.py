@@ -106,7 +106,7 @@ def _resolve_imports(root: Path, relative: str, tree: ast.AST) -> set[str]:
             for alias in item.names:
                 if alias.name == "importlib":
                     importlib_aliases.add(alias.asname or "importlib")
-        elif isinstance(item, ast.ImportFrom) and item.module == "importlib":
+        elif isinstance(item, ast.ImportFrom) and item.module in {"importlib", "importlib.util"}:
             for alias in item.names:
                 if alias.name == "import_module":
                     import_module_aliases.add(alias.asname or alias.name)
