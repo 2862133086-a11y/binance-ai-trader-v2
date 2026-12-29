@@ -20,7 +20,6 @@ _RELEASE_NAME = re.compile(r"^[a-f0-9]{40}-[1-9][0-9]{0,18}$")
 
 
 def _pending_release() -> str:
-    info = os.lstat(RELEASE_ROOT / "pending")
     if not os.path.islink(RELEASE_ROOT / "pending"):
         raise ActivationError("pending release marker must be a symlink")
     target = os.readlink(RELEASE_ROOT / "pending")
@@ -85,6 +84,12 @@ def main() -> int:
     target = None
     try:
         target = _pending_release()
+        current = RELEASE_ROOT / "current"
+        if not current.is_symlink():
+            raise ActivationError("a verified rollback baseline is required before activation")
+        previous = os.readlink(current)
+        if not _RELEASE_NAME.fullmatch(previous):
+            raise ActivationError("current rollback baseline is invalid")
         result = activate_release(
             RELEASE_ROOT,
             target,
@@ -96,7 +101,7 @@ def main() -> int:
             return 0
         print("PAPER_API_ROLLED_BACK", flush=True)
         return 1
-    except (OSError, ActivationError) as exc:
+    except (OSError, ActivationError):
         # Do not print exception strings or filesystem paths to the SSH caller.
         print("PAPER_API_ACTIVATION_FAILED", flush=True)
         return 1
