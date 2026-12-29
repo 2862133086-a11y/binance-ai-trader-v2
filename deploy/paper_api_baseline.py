@@ -7,6 +7,7 @@ change systemd/Caddy, read environment files, or activate a new release.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 from pathlib import Path, PurePosixPath
 import shutil
@@ -14,6 +15,8 @@ import stat
 import subprocess
 import syslog
 import tempfile
+import urllib.error
+import urllib.request
 
 MAX_FILES = 500
 MAX_TOTAL_BYTES = 64 * 1024 * 1024
@@ -60,7 +63,7 @@ def _current_service_contract() -> bool:
         return False
     exec_start = property_value("ExecStart")
     environment_files = property_value("EnvironmentFiles")
-    return (
+    unit_ok = (
         active.returncode == 0
         and property_value("WorkingDirectory") == "/opt/binance-ai-trader-v2"
         and property_value("User") == "binance-trader"
@@ -72,6 +75,18 @@ def _current_service_contract() -> bool:
         and "/etc/binance-ai-trader/paper-runtime.env" in environment_files
         and "/etc/binance-ai-trader/auth.env" in environment_files
     )
+    if not unit_ok:
+        return False
+    request = urllib.request.Request(
+        "http://127.0.0.1:8000/healthz",
+        headers={"Host": "paperharbor.duckdns.org", "Accept": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=3) as response:
+            payload = json.loads(response.read(4096).decode("utf-8"))
+    except (OSError, urllib.error.URLError, TimeoutError, UnicodeDecodeError, json.JSONDecodeError):
+        return False
+    return response.status == 200 and payload == {"status": "ok", "mode": "paper_only"}
 
 
 def _collect(source_root: Path) -> list[tuple[str, bytes]]:
