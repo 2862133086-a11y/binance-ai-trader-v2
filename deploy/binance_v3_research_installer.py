@@ -312,6 +312,46 @@ def restart_service():
                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45)
 
 
+def validate_staged_runtime(stage_backend, service_user, service_group):
+    """Import and parse the exact staged entrypoint as the service identity, without running a cycle."""
+    stage_import_root = stage_backend.parent
+    os.chmod(stage_import_root, 0o711)
+
+    def drop_privileges():
+        os.setgroups([])
+        os.setgid(service_group.gr_gid)
+        os.setuid(service_user.pw_uid)
+
+    command = [
+        str(TARGET / "venv" / "bin" / "python"),
+        "-m", "backend.market_data.binance_v3_research_runtime",
+        "--interval-seconds", "300",
+        "--limit", "20",
+        "--min-quote-volume", "5000000",
+        "--output", "/var/lib/binance-v3-research/latest.json",
+        "--public-snapshot-output",
+        "/var/lib/binance-v3-publish-input/altcoin-research-v3.json",
+        "--help",
+    ]
+    environment = {
+        "PATH": "/usr/bin:/bin",
+        "PYTHONPATH": str(stage_import_root),
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONUNBUFFERED": "1",
+    }
+    try:
+        result = subprocess.run(
+            command, cwd=TARGET, env=environment,
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, text=True, timeout=30,
+            preexec_fn=drop_privileges,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        fail("V3 staged runtime preflight could not execute")
+    if result.returncode != 0 or "--public-snapshot-output" not in result.stdout:
+        fail("V3 staged runtime import or CLI preflight failed")
+
+
 def main():
     if os.geteuid() != 0 or len(sys.argv) != 1:
         fail("V3 installer must run as root without arguments")
@@ -412,6 +452,7 @@ def main():
                         f"u:{publisher.pw_name}:r-X", str(stage_backend)],
                 check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL, timeout=20)
+        validate_staged_runtime(stage_backend, service_user, service_group)
         if was_active:
             subprocess.run(["/usr/bin/systemctl", "stop", SERVICE], check=True,
                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45)
