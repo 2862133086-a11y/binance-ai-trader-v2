@@ -308,6 +308,7 @@ MARKET_CAP_IDENTITY_ALIASES = {
     "TRUST": ("intuition", "TRUST", 1),
     # Binance's 1000PEPE contract represents 1,000 underlying PEPE per unit.
     "1000PEPE": ("pepe", "PEPE", 1000),
+    "RIVER": ("river", "RIVER", 1),
 }
 
 
