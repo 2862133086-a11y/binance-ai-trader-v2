@@ -18,7 +18,7 @@ WORKER_UNIT_SOURCE="$ROOT/deploy/systemd/binance-v3-research-install-worker.serv
 PATH_UNIT_SOURCE="$ROOT/deploy/systemd/binance-v3-research-install.path"
 
 # Exact reviewed Git blob IDs: bootstrap refuses locally modified deployment code.
-EXPECTED_RECEIVER_GIT_BLOB="b32103121a8eeb4534566cf36f9743e4c0bcdc3b"
+EXPECTED_RECEIVER_GIT_BLOB="88bf10ba9f7a9f06a002705154f32396dcda430e"
 EXPECTED_WORKER_GIT_BLOB="c7e28768f44b16b4fe3b7e0012c0611fce467779"
 EXPECTED_INSTALLER_GIT_BLOB="764be93c58cb223d4c3ca01d89f6c211bb662d8e"
 EXPECTED_UNIT_GIT_BLOB="fc7108008d96a976fe6024bacef6a21cba01d269"
@@ -102,7 +102,8 @@ cleanup() {
       /etc/systemd/system/binance-v3-research.service \
       /etc/systemd/system/binance-v3-research-install-worker.service \
       /etc/systemd/system/binance-v3-research-install.path \
-      /var/lib/binance-v3-deploy/state/last-run-id || true
+      /var/lib/binance-v3-deploy/state/last-run-id \
+      /var/lib/binance-v3-deploy/incoming/.receiver.lock || true
     rmdir \
       /var/lib/binance-v3-deploy/state \
       /var/lib/binance-v3-deploy/incoming \
@@ -132,12 +133,16 @@ useradd --system --gid binance-v3-research --home-dir /nonexistent --shell /usr/
 USER_SERVICE=1
 useradd --system --gid binance-v3-deploy --home-dir /var/lib/binance-v3-deploy --create-home --shell /bin/bash binance-v3-deploy
 USER_DEPLOY=1
+# Root owns the home directory so the deploy account cannot replace incoming/status paths.
+chown root:root /var/lib/binance-v3-deploy
+chmod 0711 /var/lib/binance-v3-deploy
 passwd -l binance-v3-deploy >/dev/null
 
 install -d -o root -g binance-v3-research -m 0750 /opt/binance-v3-research
 install -d -o root -g binance-v3-research -m 0750 /opt/binance-v3-research/backend
 install -d -o binance-v3-research -g binance-v3-research -m 0700 /var/lib/binance-v3-research
 install -d -o binance-v3-deploy -g binance-v3-deploy -m 0700 /var/lib/binance-v3-deploy/incoming
+install -o binance-v3-deploy -g binance-v3-deploy -m 0600 /dev/null /var/lib/binance-v3-deploy/incoming/.receiver.lock
 install -d -o root -g binance-v3-deploy -m 0750 /var/lib/binance-v3-deploy/status
 install -d -o root -g root -m 0700 /var/lib/binance-v3-deploy/state
 printf '0\n' > /var/lib/binance-v3-deploy/state/last-run-id
