@@ -116,3 +116,21 @@ def test_rejects_internal_symlink_alias(tmp_path):
 def test_rejects_case_variant_forbidden_paths(tmp_path, relative):
     with pytest.raises(ImportClosureError):
         _safe_source_path(tmp_path, relative)
+
+
+def test_fails_closed_on_assigned_import_function_alias(tmp_path):
+    _write(tmp_path, "backend/api/server.py", "import importlib as il\nloader = il.import_module\nload_again = loader\nload_again(module_name)\n")
+    with pytest.raises(ImportClosureError, match="dynamic import"):
+        build_import_closure(tmp_path)
+
+
+def test_fails_closed_on_relative_dynamic_import_name(tmp_path):
+    _write(tmp_path, "backend/api/server.py", "from importlib import import_module\nimport_module('.plugin', package='backend.api')\n")
+    with pytest.raises(ImportClosureError, match="relative dynamic import"):
+        build_import_closure(tmp_path)
+
+
+def test_fails_closed_on_file_based_dynamic_import(tmp_path):
+    _write(tmp_path, "backend/api/server.py", "import importlib.util\nimportlib.util.spec_from_file_location('backend.plugin', path)\n")
+    with pytest.raises(ImportClosureError, match="file-based dynamic import"):
+        build_import_closure(tmp_path)
