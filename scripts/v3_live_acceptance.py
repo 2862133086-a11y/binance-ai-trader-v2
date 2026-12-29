@@ -71,6 +71,65 @@ def summarize(cycle: dict) -> dict:
     }
 
 
+
+def validate_report(report: dict) -> None:
+    """Enforce complete mapping, collection, quality and history gates."""
+    cycles = report.get("cycles")
+    if not isinstance(cycles, list) or len(cycles) != 2:
+        raise RuntimeError("V3 acceptance requires exactly two research cycles")
+    first, second = cycles
+
+    for index, cycle in enumerate(cycles, start=1):
+        count = cycle.get("candidate_count")
+        if (
+            cycle.get("market_cap_filter_status") != "passed"
+            or cycle.get("all_market_cap_mappings_verified") is not True
+            or isinstance(count, bool)
+            or not isinstance(count, int)
+            or not 1 <= count <= 20
+            or cycle.get("collected_symbol_count") != count
+            or cycle.get("research_only") is not True
+            or cycle.get("trading_enabled") is not False
+        ):
+            raise RuntimeError(
+                f"V3 cycle {index} failed market-cap, universe, collection-size or safety validation"
+            )
+
+    first_count = first["candidate_count"]
+    if first.get("order_book_history_status_counts") != {
+        "baseline_pending": first_count
+    }:
+        raise RuntimeError(
+            "V3 cycle 1 must establish a fresh order-book history baseline for every candidate"
+        )
+
+    second_count = second["candidate_count"]
+    if (
+        second.get("collection_status") != "success"
+        or second.get("ready_count") != second_count
+        or second.get("data_quality_passed_count") != second_count
+        or second.get("order_book_history_status_counts") != {"success": second_count}
+        or second.get("shadow_scored_count") != second_count
+        or second.get("shadow_scoring_invoked") is not True
+    ):
+        raise RuntimeError(
+            "V3 cycle 2 failed complete collection, per-symbol data-quality, "
+            "historical-order-book or shadow-scoring validation"
+        )
+
+    safety = report.get("safety")
+    if not isinstance(safety, dict) or any(
+        safety.get(key) is not False
+        for key in (
+            "account_endpoints_used",
+            "private_api_credentials_used",
+            "orders_submitted",
+            "v2_2_production_modified",
+            "v3_production_deployed",
+        )
+    ):
+        raise RuntimeError("V3 acceptance safety attestations are missing or unsafe")
+
 def main() -> int:
     with tempfile.TemporaryDirectory(prefix="v3-live-acceptance-") as temporary:
         root = Path(temporary)
@@ -124,18 +183,7 @@ def main() -> int:
             if source.exists():
                 shutil.copyfile(source, destination / name)
 
-        for cycle in (first, second):
-            collection = cycle.get("collection")
-            results = collection.get("results") if isinstance(collection, dict) else None
-            if (
-                cycle.get("market_cap_filter_status") != "passed"
-                or cycle.get("research_only") is not True
-                or cycle.get("trading_enabled") is not False
-                or not isinstance(results, dict)
-                or not results
-                or len(results) > 20
-            ):
-                raise RuntimeError("V3 live cycle failed structural research-only validation")
+        validate_report(report)
         return 0
 
 
