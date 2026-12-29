@@ -158,13 +158,42 @@ def run_v3_research_collection_cycle(
             "research_only": True,
             "trading_enabled": False,
         }
-    ready = collection.get("ready_count", 0)
-    if isinstance(ready, bool) or not isinstance(ready, int) or not 0 <= ready <= len(symbols):
+    collection_results = collection.get("results")
+    if (
+        collection.get("research_only") is not True
+        or collection.get("ranking_enabled") is not False
+        or collection.get("trading_enabled") is not False
+        or collection.get("symbol_count") != len(symbols)
+        or not isinstance(collection_results, dict)
+        or set(collection_results) != set(symbols)
+    ):
         return {
             "status": "invalid_data",
             "universe": universe,
             "collection": collection,
-            "reason": "Collector ready_count is invalid",
+            "reason": "Collector result failed research-only or symbol-set validation",
+            "market_cap_filter_status": "not_evaluated",
+            "market_cap_exclusion_required_before_scoring": True,
+            "scoring_allowed": False,
+            "research_only": True,
+            "trading_enabled": False,
+        }
+    actual_ready_count = sum(
+        isinstance(item, dict) and item.get("status") == "success"
+        for item in collection_results.values()
+    )
+    ready = collection.get("ready_count", 0)
+    if (
+        isinstance(ready, bool)
+        or not isinstance(ready, int)
+        or not 0 <= ready <= len(symbols)
+        or ready != actual_ready_count
+    ):
+        return {
+            "status": "invalid_data",
+            "universe": universe,
+            "collection": collection,
+            "reason": "Collector ready_count does not match per-symbol results",
             "market_cap_filter_status": "not_evaluated",
             "market_cap_exclusion_required_before_scoring": True,
             "scoring_allowed": False,
