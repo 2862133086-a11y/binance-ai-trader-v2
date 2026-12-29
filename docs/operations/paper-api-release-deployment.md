@@ -43,7 +43,10 @@ and adversarial tests before release.
 The release builder reuses the existing generic signed bundle contract. The host
 installer additionally applies the Paper API profile before it stages files. The
 existing root-owned trust store and replay ledger remain separate from the release
-contents. No dependency upgrade is performed by a release bundle.
+contents. No dependency upgrade is performed by a release bundle. The API imports
+Alpaca's market-data adapter at module load, so the existing pinned
+websocket-client==1.9.2 dependency is part of the required Python environment even
+when Alpaca credentials are absent; the adapter does not use brokerage/order APIs.
 
 ## Protected build and signing
 
