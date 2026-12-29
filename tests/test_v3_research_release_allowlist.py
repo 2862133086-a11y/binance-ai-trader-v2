@@ -40,6 +40,8 @@ ALLOWED_SOURCE_FILES = frozenset([
     "backend/strategy/altcoin_anomaly_v3_volatility.py"
 ])
 
+SYSTEMD_RELEASE_FILES = frozenset(["deploy/systemd/binance-v3-research.service"])
+
 
 def _source(path):
     return (ROOT / path).read_text(encoding="utf-8")
@@ -128,8 +130,8 @@ def test_v3_packager_uses_exact_runtime_allowlist():
         ):
             packaged = ast.literal_eval(node.value)
     assert packaged is not None
-    assert set(packaged) == ALLOWED_SOURCE_FILES
-    assert len(packaged) == len(ALLOWED_SOURCE_FILES)
+    assert set(packaged) == ALLOWED_SOURCE_FILES | SYSTEMD_RELEASE_FILES
+    assert len(packaged) == len(ALLOWED_SOURCE_FILES) + len(SYSTEMD_RELEASE_FILES)
     for relative in packaged:
         path = ROOT / relative
         assert path.is_file()
