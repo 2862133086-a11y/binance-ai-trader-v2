@@ -100,3 +100,19 @@ def test_rejects_internal_symlink_alias(tmp_path):
     alias.symlink_to(target)
     with pytest.raises(ImportClosureError, match="symbolic links"):
         _safe_source_path(tmp_path, "backend/api/alias.py")
+
+
+@pytest.mark.parametrize("relative", [
+    "backend/BACKUPS/private.py",
+    "backend/LOGS/private.py",
+    "backend/.GIT/config.py",
+    "backend/.VENv/module.py",
+    "backend/DATA/private.py",
+    "backend/RUNTIME/state.py",
+    "backend/NODE_MODULES/module.py",
+    "backend/.EnV/secret.py",
+    "backend/api/private.DB",
+])
+def test_rejects_case_variant_forbidden_paths(tmp_path, relative):
+    with pytest.raises(ImportClosureError):
+        _safe_source_path(tmp_path, relative)
