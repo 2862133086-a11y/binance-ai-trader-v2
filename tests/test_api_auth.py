@@ -185,3 +185,14 @@ def test_password_hash_rejects_weaker_scrypt_parameters():
     import pytest
     with pytest.raises(ValueError):
         AuthManager("scrypt$16384$1$1$MDEyMzQ1Njc4OWFiY2RlZg$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "x" * 48)
+
+
+def test_chunked_login_body_is_rejected_when_stream_exceeds_limit():
+    client = make_client()
+    chunks = iter([b'{"password":"', b"x" * 9000, b'"}'])
+    response = client.post(
+        "/api/v1/auth/login",
+        content=chunks,
+        headers={"Origin": "https://testserver", "Content-Type": "application/json"},
+    )
+    assert response.status_code == 413
