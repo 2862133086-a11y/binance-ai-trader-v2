@@ -8,6 +8,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import math
 import os
+import re
 from pathlib import Path
 import tempfile
 
@@ -143,7 +144,7 @@ def build_v3_public_snapshot(source: dict, *, now_ms: int) -> dict:
             if not isinstance(candidate, dict):
                 continue
             symbol = candidate.get("symbol")
-            if not isinstance(symbol, str) or not symbol.endswith("USDT") or len(symbol) > 30:
+            if not isinstance(symbol, str) or not re.fullmatch(r"[A-Z0-9]{1,26}USDT", symbol):
                 continue
             collected = collection_results.get(symbol)
             scored = shadow_results.get(symbol)
@@ -215,9 +216,9 @@ def build_v3_public_snapshot(source: dict, *, now_ms: int) -> dict:
                 "symbol": symbol,
                 "status": "success" if score_ok and quality_ok and mapping_ok else "blocked",
                 "market_cap": {
-                    "mapping_status": candidate.get("market_cap_mapping_status"),
-                    "rank": candidate.get("market_cap_rank"),
-                    "snapshot_as_of_ms": candidate.get("market_cap_snapshot_as_of_ms"),
+                    "mapping_status": candidate.get("market_cap_mapping_status") if candidate.get("market_cap_mapping_status") in {"verified", "unverified", "missing"} else "unknown",
+                    "rank": candidate.get("market_cap_rank") if isinstance(candidate.get("market_cap_rank"), int) and not isinstance(candidate.get("market_cap_rank"), bool) and 1 <= candidate.get("market_cap_rank") <= 1_000_000 else None,
+                    "snapshot_as_of_ms": candidate.get("market_cap_snapshot_as_of_ms") if _finite_number(candidate.get("market_cap_snapshot_as_of_ms")) else None,
                     "verified_top10_exclusion": candidate.get("market_cap_top10_exclusion_verified") is True,
                 },
                 "market": {
@@ -228,7 +229,7 @@ def build_v3_public_snapshot(source: dict, *, now_ms: int) -> dict:
                 "metrics": public_metrics,
                 "data_quality": {
                     "passed": quality_ok,
-                    "status": quality.get("status", "missing"),
+                    "status": quality.get("status") if quality.get("status") in {"passed", "failed", "incomplete"} else "missing",
                     "failures": _safe_codes(quality.get("failures")),
                     "warnings": _safe_codes(quality.get("warnings")),
                 },
