@@ -102,7 +102,7 @@ def test_logout_revokes_existing_session():
     before = client.get("/api/v1/paper/account")
     assert before.status_code == 200
 
-    logout = client.post("/api/v1/auth/logout")
+    logout = client.post("/api/v1/auth/logout", json={})
     assert logout.status_code == 200
     assert logout.json()["authenticated"] is False
 
