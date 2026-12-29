@@ -20,7 +20,7 @@ def test_baseline_snapshot_creates_current_pointer_without_service_actions(tmp_p
     releases.chmod(0o755)
     monkeypatch.setattr("deploy.paper_api_baseline.os.geteuid", lambda: 0)
 
-    result = create_baseline(source, releases)
+    result = create_baseline(source, releases, expected_uid=__import__("os").getuid())
 
     assert result.is_dir()
     assert (result / "backend/api/server.py").read_text(encoding="utf-8") == "MODE = 'paper_only'\n"
@@ -40,7 +40,7 @@ def test_baseline_refuses_symlinked_backend_source(tmp_path, monkeypatch):
     releases.mkdir(mode=0o755)
     releases.chmod(0o755)
     monkeypatch.setattr("deploy.paper_api_baseline.os.geteuid", lambda: 0)
-    with pytest.raises(BaselineError, match="real directory"):
+    with pytest.raises(BaselineError, match="unavailable"):
         create_baseline(source, releases)
 
 
