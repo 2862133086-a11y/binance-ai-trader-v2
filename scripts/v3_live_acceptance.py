@@ -45,8 +45,14 @@ def summarize(cycle: dict) -> dict:
         isinstance(item, dict) and item.get("shadow_eligible") is True
         for item in shadow_results.values()
     )
+    universe = cycle.get("universe")
+    market_cap_filter = cycle.get("market_cap_filter")
     return {
         "status": cycle.get("status"),
+        "reason": cycle.get("reason"),
+        "universe_status": universe.get("status") if isinstance(universe, dict) else None,
+        "universe_reason": universe.get("reason") if isinstance(universe, dict) else None,
+        "market_cap_filter_reason": market_cap_filter.get("reason") if isinstance(market_cap_filter, dict) else None,
         "market_cap_filter_status": cycle.get("market_cap_filter_status"),
         "all_market_cap_mappings_verified": cycle.get("all_market_cap_mappings_verified"),
         "candidate_count": cycle.get("candidate_count", 0),
@@ -103,19 +109,7 @@ def main() -> int:
         )
         print(json.dumps(report, ensure_ascii=True, indent=2))
 
-        for cycle in (first, second):
-            collection = cycle.get("collection")
-            results = collection.get("results") if isinstance(collection, dict) else None
-            if (
-                cycle.get("market_cap_filter_status") != "passed"
-                or cycle.get("research_only") is not True
-                or cycle.get("trading_enabled") is not False
-                or not isinstance(results, dict)
-                or not results
-                or len(results) > 20
-            ):
-                raise RuntimeError("V3 live cycle failed structural research-only validation")
-
+        # Preserve sanitized diagnostics even when live public data validation fails.
         destination = Path.cwd() / "v3-live-acceptance-artifacts"
         destination.mkdir(exist_ok=True)
         for name in (
@@ -128,6 +122,19 @@ def main() -> int:
             source = root / name
             if source.exists():
                 shutil.copyfile(source, destination / name)
+
+        for cycle in (first, second):
+            collection = cycle.get("collection")
+            results = collection.get("results") if isinstance(collection, dict) else None
+            if (
+                cycle.get("market_cap_filter_status") != "passed"
+                or cycle.get("research_only") is not True
+                or cycle.get("trading_enabled") is not False
+                or not isinstance(results, dict)
+                or not results
+                or len(results) > 20
+            ):
+                raise RuntimeError("V3 live cycle failed structural research-only validation")
         return 0
 
 
