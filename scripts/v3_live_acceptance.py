@@ -10,8 +10,12 @@ import json
 import os
 from pathlib import Path
 import shutil
+import sys
 import tempfile
 import time
+
+REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPOSITORY_ROOT))
 
 from backend.market_data.binance_v3_research_runtime import V3ResearchRuntime
 
