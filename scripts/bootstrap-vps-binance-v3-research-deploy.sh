@@ -42,12 +42,13 @@ python3 - "$ENV_FILE" <<'PY'
 import os, re, stat, sys
 p=sys.argv[1]
 s=os.lstat(p)
-if not stat.S_ISREG(s.st_mode) or s.st_uid != 0 or stat.S_IMODE(s.st_mode) != 0o640:
+if not stat.S_ISREG(s.st_mode) or s.st_uid != 0 or s.st_gid != 0 or stat.S_IMODE(s.st_mode) != 0o640:
     raise SystemExit("V3 environment file ownership/mode rejected")
 with open(p, encoding="utf-8") as f:
     lines=f.read().splitlines()
-values=[x.split("=",1)[1].strip() for x in lines if x.startswith("COINGECKO_DEMO_API_KEY=")]
-if len(values) != 1 or not re.fullmatch(r"[A-Za-z0-9_-]{16,256}", values[0]):
+entries=[x for x in lines if x.strip() and not x.lstrip().startswith("#")]
+values=[x.split("=",1)[1].strip() for x in entries if x.startswith("COINGECKO_DEMO_API_KEY=")]
+if len(entries) != 1 or len(values) != 1 or not re.fullmatch(r"[A-Za-z0-9_-]{16,256}", values[0]):
     raise SystemExit("CoinGecko Demo API key missing or malformed")
 PY
 
@@ -78,6 +79,7 @@ BOOTSTRAP_COMPLETE=0
 cleanup() {
   local result=$?
   if [[ "$BOOTSTRAP_COMPLETE" != "1" ]]; then
+    chown root:root "$ENV_FILE" 2>/dev/null || true
     rm -f /etc/sudoers.d/binance-v3-research-deploy /usr/local/libexec/binance_v3_research_receiver.py /usr/local/sbin/binance-v3-research-install /etc/binance-v3-research-deploy/release-ed25519.pub /etc/systemd/system/binance-v3-research.service || true\n    rm -f /etc/systemd/system/multi-user.target.wants/binance-v3-research.service || true
     rmdir /var/lib/binance-v3-deploy/state /var/lib/binance-v3-deploy/incoming /var/lib/binance-v3-deploy /var/lib/binance-v3-research /opt/binance-v3-research/backend /opt/binance-v3-research /etc/binance-v3-research-deploy 2>/dev/null || true
     [[ "$USER_DEPLOY" != "1" ]] || userdel --remove binance-v3-deploy >/dev/null 2>&1 || true
