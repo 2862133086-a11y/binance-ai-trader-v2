@@ -352,6 +352,53 @@ def validate_staged_runtime(stage_backend, service_user, service_group):
         fail("V3 staged runtime import or CLI preflight failed")
 
 
+def validate_installed_runtime(service_user, service_group):
+    """Preflight the exchanged runtime from the real service working directory under systemd sandboxing."""
+    command = [
+        "/usr/bin/systemd-run", "--wait", "--pipe", "--collect", "--quiet",
+        f"--property=User={service_user.pw_name}",
+        f"--property=Group={service_group.gr_name}",
+        f"--property=WorkingDirectory={TARGET}",
+        "--property=NoNewPrivileges=true",
+        "--property=PrivateTmp=true",
+        "--property=PrivateDevices=true",
+        "--property=ProtectSystem=strict",
+        "--property=ProtectHome=true",
+        "--property=ProtectKernelTunables=true",
+        "--property=ProtectKernelModules=true",
+        "--property=ProtectControlGroups=true",
+        "--property=ProtectKernelLogs=true",
+        "--property=ProtectHostname=true",
+        "--property=RestrictSUIDSGID=true",
+        "--property=RestrictRealtime=true",
+        "--property=LockPersonality=true",
+        "--property=CapabilityBoundingSet=",
+        "--property=RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6",
+        "--property=ReadWritePaths=/var/lib/binance-v3-research /var/lib/binance-v3-publish-input",
+        f"--setenv=PYTHONUNBUFFERED=1",
+        f"--setenv=PYTHONDONTWRITEBYTECODE=1",
+        "--",
+        str(TARGET / "venv" / "bin" / "python"),
+        "-m", "backend.market_data.binance_v3_research_runtime",
+        "--interval-seconds", "300",
+        "--limit", "20",
+        "--min-quote-volume", "5000000",
+        "--output", "/var/lib/binance-v3-research/latest.json",
+        "--public-snapshot-output",
+        "/var/lib/binance-v3-publish-input/altcoin-research-v3.json",
+        "--help",
+    ]
+    try:
+        result = subprocess.run(
+            command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, text=True, timeout=45,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        fail("V3 installed runtime sandbox preflight could not execute")
+    if result.returncode != 0 or "--public-snapshot-output" not in result.stdout:
+        fail("V3 installed runtime sandbox preflight failed")
+
+
 def main():
     if os.geteuid() != 0 or len(sys.argv) != 1:
         fail("V3 installer must run as root without arguments")
@@ -465,6 +512,7 @@ def main():
             exchange_directories(BACKEND, stage_backend)
             backend_exchanged = True
             atomic_install_unit(files[UNIT_MEMBER])
+            validate_installed_runtime(service_user, service_group)
             subprocess.run(["/usr/bin/systemctl", "daemon-reload"], check=True,
                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
             subprocess.run(["/usr/bin/systemctl", "enable", "--now", SERVICE], check=True,
