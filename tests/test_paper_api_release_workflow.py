@@ -5,6 +5,9 @@ def test_paper_api_release_workflow_is_manual_and_uses_two_protected_environment
     root = Path(__file__).resolve().parents[1]
     workflow = (root / ".github/workflows/vps-paper-api-release.yml").read_text(encoding="utf-8")
     assert "workflow_dispatch:" in workflow
+    assert "confirm_production_deploy" in workflow
+    assert "default: false" in workflow
+    assert "inputs.confirm_production_deploy == true" in workflow
     assert "environment: paper-api-release" in workflow
     assert "environment: paper-api-deploy" in workflow
     assert "needs: build-and-verify" in workflow
