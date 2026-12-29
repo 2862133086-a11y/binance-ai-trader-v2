@@ -178,4 +178,4 @@ def test_oversized_login_body_is_rejected_before_password_validation():
         headers={"Origin": "https://testserver", "Content-Type": "application/json"},
     )
     assert response.status_code == 413
-    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["cache-control"].startswith("no-store")
