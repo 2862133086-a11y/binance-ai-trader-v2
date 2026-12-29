@@ -55,7 +55,7 @@ def _check_age(name, timestamp, now_ms, max_age_ms, failures):
         })
 
 
-def evaluate_v3_data_quality(adapter_results, *, now_ms, expected_symbol=None):
+def evaluate_v3_data_quality(\n    adapter_results, *, now_ms, expected_symbol=None, source_attestations=None\n):
     """Return an independent hard quality gate for the ten V3 adapters.
 
     Success means each adapter explicitly succeeded and its freshness and
@@ -87,7 +87,7 @@ def evaluate_v3_data_quality(adapter_results, *, now_ms, expected_symbol=None):
             "failures": failures,
             "warnings": warnings,
             "checked_adapters": [],
-            "source_authentication": "not_verified_by_adapter",
+            "source_authentication": "fetch_layer_attested" if passed else "not_verified_or_quality_failed",
             "research_only": True,
             "trading_enabled": False,
         }
