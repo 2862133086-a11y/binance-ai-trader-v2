@@ -45,6 +45,7 @@ EXPECTED = set([
     "backend/market_data/order_book_sync.py",
     "backend/market_data/order_book_history.py",
     "backend/market_data/v3_public_snapshot.py",
+    "backend/market_data/v3_public_publisher.py",
     "backend/market_data/data_validator.py",
     "backend/market_data/http_client.py",
     "backend/market_data/kline_provider.py",
