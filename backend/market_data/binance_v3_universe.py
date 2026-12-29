@@ -55,10 +55,17 @@ def discover_v3_candidate_universe(
 
     metadata = metadata_fetcher()
     if not isinstance(metadata, dict) or metadata.get("status") != "success":
+        raw_message = metadata.get("message") if isinstance(metadata, dict) else None
+        source_message = (
+            " ".join(raw_message.split())[:240]
+            if isinstance(raw_message, str) and raw_message.strip()
+            else None
+        )
         return {
             "status": "error",
             "candidates": [],
             "reason": "Binance exchangeInfo unavailable or invalid",
+            "source_message": source_message,
             "market_cap_filter_status": "not_evaluated",
             "scoring_allowed": False,
             "research_only": True,
