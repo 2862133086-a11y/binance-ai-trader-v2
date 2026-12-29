@@ -1,0 +1,35 @@
+[Unit]
+Description=Publish sanitized Binance V3 public snapshot
+After=network-online.target
+ConditionPathExists=/var/lib/binance-v3-publish-input/altcoin-research-v3.json
+
+[Service]
+Type=oneshot
+User=binance-v3-publisher
+Group=binance-v3-publisher
+WorkingDirectory=/opt/binance-v3-research
+Environment=PYTHONPATH=/opt/binance-v3-research
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 -m backend.market_data.v3_public_publisher
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectKernelLogs=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+AmbientCapabilities=
+ReadOnlyPaths=/opt/binance-v3-research/backend /var/lib/binance-v3-publish-input
+ReadWritePaths=/var/www/paperharbor/research/v3
+InaccessiblePaths=/var/lib/binance-v3-research
+StandardOutput=journal
+StandardError=journal
