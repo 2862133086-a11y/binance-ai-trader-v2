@@ -143,6 +143,101 @@ function Panel({ title, action, children, className = "", id }) {
   );
 }
 
+
+function V3AltcoinPanel({ snapshot }) {
+  const [selectedSymbol, setSelectedSymbol] = useState("");
+  const results = Array.isArray(snapshot?.results) ? snapshot.results : [];
+  const selected = results.find((item) => item.symbol === selectedSymbol) || results[0] || null;
+  const stale = !Number.isFinite(snapshot?.snapshot_age_ms) || snapshot.snapshot_age_ms > 600_000;
+  const admissionLabel = (value) => value === "priority" ? "优先观察" : value === "ranked" ? "达到排名门槛" : value === "watchlist" ? "观察名单" : value === "excluded" ? "排除" : "数据不完整";
+  return (
+    <div className="v3-altcoin-panel">
+      <div className="altcoin-hero">
+        <div>
+          <div className="altcoin-kicker">BINANCE PERPETUALS · V3.0 · RESEARCH ONLY</div>
+          <h3>V3 异动强度研究</h3>
+          <p>核心分 100 分 · 辅助分 20 分 · 总分 120 分；方向与风险独立展示</p>
+        </div>
+        <div className="altcoin-live-state"><span className="live-dot" />只读研究 · 未开放排名/告警/交易</div>
+      </div>
+      <div className="altcoin-overview">
+        <div className="altcoin-overview-card"><span>候选币种</span><strong>{snapshot.candidate_count ?? 0}</strong><small>市值筛选后</small></div>
+        <div className="altcoin-overview-card"><span>数据完整可排名资格</span><strong>{snapshot.ranking_eligible_count ?? 0}</strong><small>仅资格统计，当前未启用排名</small></div>
+        <div className="altcoin-overview-card"><span>观察名单</span><strong>{snapshot.watchlist_count ?? 0}</strong><small>核心分 38–49.99</small></div>
+        <div className="altcoin-overview-card"><span>排除</span><strong>{snapshot.excluded_count ?? 0}</strong><small>核心分低于 38</small></div>
+      </div>
+      <div className="altcoin-snapshot-meta">
+        <span>最近扫描：{snapshot.scanned_at || "—"}</span>
+        <span>模型版本：{snapshot.model_version || "—"}</span>
+        <span>快照年龄：{formatNumber(snapshot.snapshot_age_ms / 1000, 0)} 秒</span>
+        <span className={stale ? "altcoin-stale" : "altcoin-fresh"}>{stale ? "快照过期或时间无效" : "数据时间有效"}</span>
+      </div>
+      {snapshot.status !== "success" && <p className="altcoin-data-warning">V3快照未通过全局安全检查；当前不展示候选排名。</p>}
+      <div className="altcoin-workspace">
+        <section className="altcoin-ranking">
+          <div className="altcoin-section-heading"><div><span>V3 CANDIDATES</span><h4>候选列表</h4></div><span>按核心分展示；不代表已启用生产排名</span></div>
+          <div className="altcoin-ranking-list">
+            {results.map((item) => {
+              const score = item.score || {};
+              const eligible = score.ranking_eligible === true && item.data_quality?.passed === true && item.market_cap?.mapping_status === "verified";
+              const isSelected = selected?.symbol === item.symbol;
+              return (
+                <button type="button" key={item.symbol} className={`altcoin-ranking-item ${isSelected ? "selected" : ""}`}
+                  onClick={() => setSelectedSymbol(item.symbol)} aria-pressed={isSelected}>
+                  <span className="altcoin-rank-number">{eligible ? "合格" : "—"}</span>
+                  <span className="altcoin-rank-main"><strong>{item.symbol}</strong><small>{admissionLabel(item.admission)} · {item.direction?.target_direction || "方向未知"}</small></span>
+                  <span className="altcoin-rank-score"><strong>{typeof score.core_score === "number" ? formatNumber(score.core_score, 2) : "—"}</strong><small>核心分 / 100 · {item.data_quality?.passed ? "质量通过" : "质量未通过"}</small></span>
+                </button>
+              );
+            })}
+          </div>
+          {!results.length && <p className="empty">没有可公开展示的V3候选数据。</p>}
+        </section>
+        <section className="altcoin-detail">
+          {selected ? (
+            <>
+              <div className="altcoin-detail-heading"><div><span>V3 SELECTED CONTRACT</span><h4>{selected.symbol}</h4></div><StatusPill value={selected.status} /></div>
+              <div className="altcoin-score-layout">
+                <div className="altcoin-score-card"><span>核心分 / 100</span><strong>{formatNumber(selected.score?.core_score, 2)}</strong><small>准入：{admissionLabel(selected.admission)}</small></div>
+                <div className="altcoin-signal-card"><span>辅助分 / 20</span><strong>{formatNumber(selected.score?.auxiliary_score, 2)}</strong><small>辅助指标不改变核心准入门槛</small></div>
+                <div className="altcoin-signal-card"><span>总分 / 120</span><strong>{formatNumber(selected.score?.total_score, 2)}</strong><small>{selected.score?.grade || "等级不可用"}</small></div>
+                <div className="altcoin-signal-card"><span>数据质量</span><strong>{selected.data_quality?.passed ? "通过" : "拦截"}</strong><small>{selected.data_quality?.status || "unknown"} · 市值映射 {selected.market_cap?.mapping_status || "unknown"}</small></div>
+              </div>
+              <div className="altcoin-subsection-heading"><h5>V3 核心评分拆解</h5><span>贡献分 / 权重</span></div>
+              <div className="altcoin-components">
+                {Object.entries(selected.score?.component_scores?.core || {}).map(([key, value]) => (
+                  <div className="altcoin-component" key={key}><div><span>{key}</span><strong>{formatNumber(value, 2)}</strong></div></div>
+                ))}
+              </div>
+              <div className="altcoin-subsection-heading"><h5>V3 辅助评分拆解</h5><span>贡献分 / 权重</span></div>
+              <div className="altcoin-components">
+                {Object.entries(selected.score?.component_scores?.auxiliary || {}).map(([key, value]) => (
+                  <div className="altcoin-component" key={key}><div><span>{key}</span><strong>{formatNumber(value, 2)}</strong></div></div>
+                ))}
+              </div>
+              <div className="altcoin-subsection-heading"><h5>市场与方向指标</h5><span>只读观测值</span></div>
+              <div className="altcoin-market-grid">
+                <div><span>最新价格</span><strong>{formatNumber(selected.market?.last_price, 6)}</strong></div>
+                <div><span>24小时涨跌</span><strong>{formatNumber(selected.market?.price_change_24h_percent)}%</strong></div>
+                <div><span>24小时成交额</span><strong>{formatNumber(selected.market?.quote_volume_24h_usdt, 0)} USDT</strong></div>
+                <div><span>OI 1小时变化</span><strong>{formatNumber(selected.metrics?.oi_change_1h_percent)}%</strong></div>
+                <div><span>主动买入比例</span><strong>{formatNumber(selected.metrics?.taker_buy_ratio * 100)}%</strong></div>
+                <div><span>盘口失衡</span><strong>{formatNumber(selected.metrics?.order_book_imbalance, 3)}</strong></div>
+                <div><span>相对 BTC 强度</span><strong>{formatNumber(selected.metrics?.relative_strength_vs_btc_percent)}%</strong></div>
+                <div><span>资金费率</span><strong>{formatNumber(selected.metrics?.funding_rate, 5)}</strong></div>
+                <div><span>方向判断</span><strong>{selected.direction?.target_direction || "未知"}</strong></div>
+              </div>
+              {!selected.data_quality?.passed && <p className="altcoin-data-warning">数据质量未通过，已禁止进入排名资格。缺失或异常数据不会补零。</p>}
+              {(selected.score?.missing_core_metrics || []).length > 0 && <p className="altcoin-data-warning">缺失核心指标：{selected.score.missing_core_metrics.join("、")}</p>}
+            </>
+          ) : <p className="empty">选择候选查看V3研究详情。</p>}
+        </section>
+      </div>
+      <p className="altcoin-disclaimer">V3.0 当前仅作独立公开行情研究；排名、告警、Paper观察及实盘交易均未由此页面启用。异动强度不是方向预测或交易建议。</p>
+    </div>
+  );
+}
+
 function Dashboard({ onLogout }) {
 
   const [connected, setConnected] = useState(true);
@@ -239,23 +334,27 @@ function Dashboard({ onLogout }) {
         });
         if (!response.ok) throw new Error(`研究快照暂不可用（HTTP ${response.status}）`);
         const payload = await response.json();
+        const validRows = Array.isArray(payload?.results)
+          && payload.results.length <= 20
+          && payload.results.every((item) => (
+            item !== null && typeof item === "object" && !Array.isArray(item)
+            && typeof item.symbol === "string" && /^[A-Z0-9]{1,26}USDT$/.test(item.symbol)
+            && item.market !== null && typeof item.market === "object" && !Array.isArray(item.market)
+            && (payload.schema_version === 2
+              ? item.underlying_type === "COIN"
+              : payload.schema_version === 3
+                && item.score !== null && typeof item.score === "object"
+                && item.data_quality !== null && typeof item.data_quality === "object"
+                && item.market_cap !== null && typeof item.market_cap === "object")
+          ));
         if (
-          payload?.schema_version !== 2
-          || !Array.isArray(payload.results)
-          || payload.results.length > 20
-          || !payload.results.every((item) => (
-            item !== null
-            && typeof item === "object"
-            && !Array.isArray(item)
-            && typeof item.symbol === "string"
-            && /^[A-Z0-9]{1,26}USDT$/.test(item.symbol)
-            && item.underlying_type === "COIN"
-            && item.market !== null
-            && typeof item.market === "object"
-            && !Array.isArray(item.market)
-          ))
+          ![2, 3].includes(payload?.schema_version)
+          || !validRows
           || payload.trading_enabled !== false
           || payload.research_only !== true
+          || (payload.schema_version === 3 && (
+            payload.ranking_enabled !== false || payload.alerts_enabled !== false
+          ))
         ) {
           throw new Error("研究快照格式或安全标记无效");
         }
@@ -278,13 +377,18 @@ function Dashboard({ onLogout }) {
   const sortedAltcoinResults = useMemo(() => {
     if (!Array.isArray(altcoinSnapshot?.results)) return [];
     const valueFor = (item) => {
+      if (altcoinSnapshot?.schema_version === 3) return item?.score?.core_score;
       if (altcoinSort.key === "volume_change_ratio") return item?.market?.volume_change_ratio;
       if (altcoinSort.key === "price_change_percent") return item?.market?.price_change_percent;
       return item?.anomaly_v2?.anomaly_score;
     };
     return [...altcoinSnapshot.results].sort((left, right) => {
-      const leftEligible = left?.anomaly_v2?.ranking_eligible === true;
-      const rightEligible = right?.anomaly_v2?.ranking_eligible === true;
+      const leftEligible = altcoinSnapshot?.schema_version === 3
+        ? left?.score?.ranking_eligible === true && left?.data_quality?.passed === true
+        : left?.anomaly_v2?.ranking_eligible === true;
+      const rightEligible = altcoinSnapshot?.schema_version === 3
+        ? right?.score?.ranking_eligible === true && right?.data_quality?.passed === true
+        : right?.anomaly_v2?.ranking_eligible === true;
       if (leftEligible !== rightEligible) return leftEligible ? -1 : 1;
       const leftValue = valueFor(left);
       const rightValue = valueFor(right);
@@ -300,14 +404,20 @@ function Dashboard({ onLogout }) {
   }, [altcoinSnapshot, altcoinSort]);
 
   const selectedAltcoin = sortedAltcoinResults.find((item) => item.symbol === selectedAltcoinSymbol) || sortedAltcoinResults[0] || null;
-  const completeAltcoinCount = sortedAltcoinResults.filter((item) => item?.anomaly_v2?.ranking_eligible === true).length;
+  const completeAltcoinCount = sortedAltcoinResults.filter((item) => (
+    altcoinSnapshot?.schema_version === 3
+      ? item?.score?.ranking_eligible === true && item?.data_quality?.passed === true
+      : item?.anomaly_v2?.ranking_eligible === true
+  )).length;
   const accountNetPnl = account
     && typeof account.balance === "number"
     && typeof account.initial_balance === "number"
     ? account.balance - account.initial_balance
     : null;
   const homeHotspots = sortedAltcoinResults
-    .filter((item) => item?.anomaly_v2?.ranking_eligible === true)
+    .filter((item) => altcoinSnapshot?.schema_version === 3
+      ? item?.score?.ranking_eligible === true && item?.data_quality?.passed === true
+      : item?.anomaly_v2?.ranking_eligible === true)
     .slice(0, 3);
 
   const toggleAltcoinSort = (key) => {
@@ -502,7 +612,7 @@ function Dashboard({ onLogout }) {
                     {homeHotspots.map((item, index) => (
                       <div key={item.symbol}>
                         <span>{index + 1}. {item.symbol}</span>
-                        <strong>{formatNumber(item.anomaly_v2?.anomaly_score, 1)} 分</strong>
+                        <strong>{formatNumber(altcoinSnapshot?.schema_version === 3 ? item.score?.core_score : item.anomaly_v2?.anomaly_score, 1)} 分</strong>
                       </div>
                     ))}
                   </div>
@@ -634,7 +744,8 @@ function Dashboard({ onLogout }) {
 
 
       <div className={`feature-page ${activeFeature === "altcoin" ? "active" : ""}`}>
-          <Panel id="altcoin-research" title="山寨币异动研究 V2" className="review-panel altcoin-v2-panel">
+          <Panel id="altcoin-research" title={altcoinSnapshot?.schema_version === 3 ? "山寨币异动研究 V3.0" : "山寨币异动研究 V2.2"} className="review-panel altcoin-v2-panel">
+            {altcoinSnapshot?.schema_version === 3 ? <V3AltcoinPanel snapshot={altcoinSnapshot} /> : <>
             <div className="altcoin-hero">
               <div>
                 <div className="altcoin-kicker">BINANCE PERPETUALS · COIN ONLY · RESEARCH</div>
@@ -778,6 +889,7 @@ function Dashboard({ onLogout }) {
             )}
             {altcoinSnapshotError && altcoinSnapshot && <p className="empty" role="alert">{altcoinSnapshotError}；当前保留上一份快照。</p>}
             <p className="altcoin-disclaimer">研究用途 · 仅公开行情只读 · 不提供可执行开仓/做空信号 · 不触发模拟订单或实盘订单。异动分不代表上涨概率；流动性等级未完成校准前保持“待校准”。</p>
+            </>}
           </Panel>      </div>
 
 
