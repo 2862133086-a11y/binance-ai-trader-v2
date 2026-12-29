@@ -6,7 +6,6 @@ All timestamps are UTC milliseconds.
 """
 from __future__ import annotations
 
-import math
 
 from backend.strategy.altcoin_anomaly_v3_assembler import REQUIRED_ADAPTERS
 
