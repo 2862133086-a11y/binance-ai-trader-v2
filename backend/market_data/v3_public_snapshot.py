@@ -7,10 +7,36 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import math
+import os
+import re
+from pathlib import Path
+import tempfile
 
 SCHEMA_VERSION = 3
 MODEL_VERSION = "3.0"
 MAX_SNAPSHOT_AGE_MS = 600_000
+MAX_PUBLIC_SNAPSHOT_BYTES = 256 * 1024
+CORE_COMPONENT_MAX = {
+    "volume_same_utc_slot": 15.0, "volume_vs_recent_median": 10.0,
+    "taker_buy_imbalance": 10.0, "taker_net_flow": 10.0,
+    "taker_persistence": 5.0, "oi_growth": 10.0,
+    "oi_price_alignment": 5.0, "oi_persistence": 5.0,
+    "price_momentum": 8.0, "relative_strength": 6.0,
+    "breakout_confirmation": 6.0, "order_book_imbalance": 4.0,
+    "spread": 3.0, "market_impact": 3.0,
+}
+AUX_COMPONENT_MAX = {
+    "ma_trend": 5.0, "volatility_health": 4.0,
+    "multi_timeframe_confluence": 4.0, "funding_health": 3.0,
+    "btc_environment": 4.0,
+}
+DIRECTION_FIELDS = {
+    "btc_trend", "oi_change_1h_percent", "order_book_imbalance",
+    "price_change_1h_percent", "price_change_4x15m_percent",
+    "relative_strength_vs_btc_percent", "relative_strength_vs_eth_percent",
+    "taker_net_flow_quote_usdt", "target_direction", "trend_15m",
+    "trend_1h", "trend_5m",
+}
 
 PUBLIC_METRICS = (
     "last_price", "price_change_1h_percent", "price_change_4x15m_percent",
@@ -34,6 +60,42 @@ PUBLIC_SCORE_FIELDS = (
 
 def _finite_number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _safe_codes(values):
+    if not isinstance(values, list):
+        return []
+    return [
+        value for value in values[:20]
+        if isinstance(value, str) and 0 < len(value) <= 80
+        and all(char.isalnum() or char in "._:-" for char in value)
+    ]
+
+
+def _safe_components(raw, allowed):
+    if not isinstance(raw, dict):
+        return {}
+    result = {}
+    for key, maximum in allowed.items():
+        value = _finite_number(raw.get(key))
+        if value is not None and 0 <= value <= maximum:
+            result[key] = value
+    return result
+
+
+def _safe_direction(raw):
+    if not isinstance(raw, dict):
+        return {}
+    result = {}
+    for key in DIRECTION_FIELDS:
+        value = raw.get(key)
+        if _finite_number(value):
+            result[key] = value
+        elif isinstance(value, str) and len(value) <= 32 and all(
+            char.isalnum() or char in "_-" for char in value
+        ):
+            result[key] = value
+    return result
 
 
 def build_v3_public_snapshot(source: dict, *, now_ms: int) -> dict:
@@ -82,7 +144,7 @@ def build_v3_public_snapshot(source: dict, *, now_ms: int) -> dict:
             if not isinstance(candidate, dict):
                 continue
             symbol = candidate.get("symbol")
-            if not isinstance(symbol, str) or not symbol.endswith("USDT") or len(symbol) > 30:
+            if not isinstance(symbol, str) or not re.fullmatch(r"[A-Z0-9]{1,26}USDT", symbol):
                 continue
             collected = collection_results.get(symbol)
             scored = shadow_results.get(symbol)
@@ -112,7 +174,28 @@ def build_v3_public_snapshot(source: dict, *, now_ms: int) -> dict:
                 and assembled.get("status") == "success"
             )
             score_ok = score.get("status") == "success" and score.get("version") == MODEL_VERSION
-            score_fields = {key: score.get(key) for key in PUBLIC_SCORE_FIELDS if key in score}
+            score_fields = {}
+            for key in PUBLIC_SCORE_FIELDS:
+                value = score.get(key)
+                if key == "component_scores":
+                    value = {
+                        "core": _safe_components(value.get("core"), CORE_COMPONENT_MAX),
+                        "auxiliary": _safe_components(value.get("auxiliary"), AUX_COMPONENT_MAX),
+                    } if isinstance(value, dict) else {"core": {}, "auxiliary": {}}
+                elif key in {"missing_core_metrics", "missing_auxiliary_metrics"}:
+                    value = _safe_codes(value)
+                elif key in {"version", "status", "primary_interval", "grade", "core_admission"}:
+                    value = value if isinstance(value, str) and len(value) <= 32 and value.isprintable() else None
+                elif key == "closed_candles_only":
+                    value = value is True
+                elif key == "market_cap_rank":
+                    value = value if isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= 1_000_000 else None
+                elif key in {"core_score", "core_max_score", "auxiliary_score", "auxiliary_max_score", "total_score", "total_max_score"}:
+                    value = value if _finite_number(value) else None
+                elif key in {"ranking_eligible", "data_quality_passed"}:
+                    value = value is True
+                if value is not None or key in score:
+                    score_fields[key] = value
             score_fields["ranking_eligible"] = bool(
                 score.get("ranking_eligible") is True and mapping_ok and quality_ok and score_ok
             )
@@ -133,9 +216,9 @@ def build_v3_public_snapshot(source: dict, *, now_ms: int) -> dict:
                 "symbol": symbol,
                 "status": "success" if score_ok and quality_ok and mapping_ok else "blocked",
                 "market_cap": {
-                    "mapping_status": candidate.get("market_cap_mapping_status"),
-                    "rank": candidate.get("market_cap_rank"),
-                    "snapshot_as_of_ms": candidate.get("market_cap_snapshot_as_of_ms"),
+                    "mapping_status": candidate.get("market_cap_mapping_status") if candidate.get("market_cap_mapping_status") in {"verified", "unverified", "missing"} else "unknown",
+                    "rank": candidate.get("market_cap_rank") if isinstance(candidate.get("market_cap_rank"), int) and not isinstance(candidate.get("market_cap_rank"), bool) and 1 <= candidate.get("market_cap_rank") <= 1_000_000 else None,
+                    "snapshot_as_of_ms": candidate.get("market_cap_snapshot_as_of_ms") if _finite_number(candidate.get("market_cap_snapshot_as_of_ms")) else None,
                     "verified_top10_exclusion": candidate.get("market_cap_top10_exclusion_verified") is True,
                 },
                 "market": {
@@ -146,13 +229,13 @@ def build_v3_public_snapshot(source: dict, *, now_ms: int) -> dict:
                 "metrics": public_metrics,
                 "data_quality": {
                     "passed": quality_ok,
-                    "status": quality.get("status", "missing"),
-                    "failures": quality.get("failures", [])[:20] if isinstance(quality.get("failures"), list) else [],
-                    "warnings": quality.get("warnings", [])[:20] if isinstance(quality.get("warnings"), list) else [],
+                    "status": quality.get("status") if quality.get("status") in {"passed", "failed", "incomplete"} else "missing",
+                    "failures": _safe_codes(quality.get("failures")),
+                    "warnings": _safe_codes(quality.get("warnings")),
                 },
                 "score": score_fields,
-                "direction": scored.get("direction_context") if isinstance(scored.get("direction_context"), dict) else {},
-                "admission": score.get("core_admission", "incomplete"),
+                "direction": _safe_direction(scored.get("direction_context")),
+                "admission": score.get("core_admission") if score.get("core_admission") in {"priority", "ranked", "watchlist", "excluded"} else "incomplete",
                 "shadow_eligible": scored.get("shadow_eligible") is True,
             })
 
@@ -166,7 +249,7 @@ def build_v3_public_snapshot(source: dict, *, now_ms: int) -> dict:
         if _finite_number(generated_at_ms) else None
     )
     eligible_count = sum(row["score"].get("ranking_eligible") is True for row in rows)
-    return {
+    snapshot = {
         "schema_version": SCHEMA_VERSION,
         "model_version": MODEL_VERSION,
         "status": "success" if top_level_ok and universe_ok else "blocked",
@@ -184,3 +267,39 @@ def build_v3_public_snapshot(source: dict, *, now_ms: int) -> dict:
         "alerts_enabled": False,
         "results": rows,
     }
+    import json
+    encoded = json.dumps(snapshot, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
+    if len(encoded) > MAX_PUBLIC_SNAPSHOT_BYTES:
+        raise ValueError("V3 public snapshot exceeds size limit")
+    return snapshot
+
+
+def write_v3_public_snapshot(source: dict, output_path, *, now_ms: int) -> dict:
+    """Atomically write a bounded V3 snapshot; caller must explicitly choose the destination."""
+    path = Path(output_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.is_symlink():
+        raise ValueError("V3 public snapshot target must not be a symlink")
+    snapshot = build_v3_public_snapshot(source, now_ms=now_ms)
+    import json
+    payload = json.dumps(snapshot, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
+    if len(payload) > MAX_PUBLIC_SNAPSHOT_BYTES:
+        raise ValueError("V3 public snapshot exceeds size limit")
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="wb", dir=path.parent, prefix=f".{path.name}.", suffix=".tmp", delete=False) as handle:
+            temporary = Path(handle.name)
+            os.fchmod(handle.fileno(), 0o644)
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+        directory_fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+    finally:
+        if temporary is not None and temporary.exists():
+            temporary.unlink()
+    return snapshot
