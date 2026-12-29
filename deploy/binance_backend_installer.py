@@ -19,13 +19,16 @@ from deploy.backend_release_trust import (
     TrustError,
     claim_release_once,
     load_trusted_keys,
-    verify_with_trusted_keys,
+)
+from deploy.paper_api_release_policy import (
+    CLOSURE_PATH,
+    verify_paper_api_with_trusted_keys,
 )
 
-INCOMING_DIR = Path("/var/lib/binance-backend-deploy/incoming")
+INCOMING_DIR = Path("/var/lib/binance-paper-api-deploy/incoming")
 BUNDLE_NAME = "bundle.tar"
-TRUST_STORE = Path("/etc/binance-backend-deploy/trusted-keys.json")
-REPLAY_STATE = Path("/var/lib/binance-backend-deploy/state")
+TRUST_STORE = Path("/etc/binance-paper-api-deploy/trusted-keys.json")
+REPLAY_STATE = Path("/var/lib/binance-paper-api-deploy/state")
 RELEASE_ROOT = Path("/opt/binance-backend/releases")
 MAX_BUNDLE_BYTES = MAX_BUNDLE
 
@@ -180,7 +183,7 @@ def prepare_release(
     """Verify, consume the run ID, and atomically publish an inactive release."""
     try:
         keys = load_trusted_keys(trust_store, expected_uid=os.geteuid())
-        key_id, verified = verify_with_trusted_keys(bundle, keys)
+        key_id, verified = verify_paper_api_with_trusted_keys(bundle, keys)
     except TrustError as exc:
         raise InstallError("release signature or trust verification failed") from exc
     manifest = verified.manifest
@@ -199,6 +202,8 @@ def prepare_release(
     for name, data in files.items():
         if expected_files[name] != (len(data), hashlib.sha256(data).hexdigest()):
             raise InstallError("verified file content changed before staging")
+    # The signed closure document is an installation contract, not runtime code.
+    files.pop(CLOSURE_PATH)
     release_root_fd = _open_directory(release_root, uid=os.geteuid(), gid=None, mode=0o755)
     lock_fd = -1
     staging_name = f".staging-{commit}-{run_id}"
@@ -228,6 +233,12 @@ def prepare_release(
         else:
             raise InstallError("stale staging directory exists; manual review required")
 
+        try:
+            os.stat("pending", dir_fd=release_root_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            pass
+        else:
+            raise InstallError("another release is already pending activation")
         _stage_files(release_root_fd, staging_name, files)
         # Consume replay identity only after the complete staged tree is durable.
         claim_release_once(
@@ -244,6 +255,9 @@ def prepare_release(
             dst_dir_fd=release_root_fd,
         )
         published = True
+        os.fsync(release_root_fd)
+        # Publish a single pending target without replacing any existing request.
+        os.symlink(release_name, "pending", dir_fd=release_root_fd)
         os.fsync(release_root_fd)
         return release_root / release_name
     except (OSError, TrustError) as exc:
@@ -263,7 +277,7 @@ def main() -> int:
     try:
         if os.geteuid() != 0:
             raise InstallError("installer must run as root")
-        account = pwd.getpwnam("vps-deploy")
+        account = pwd.getpwnam("paper-api-deploy")
         bundle = _read_incoming_bundle(INCOMING_DIR, expected_uid=account.pw_uid, expected_gid=account.pw_gid)
         release = prepare_release(
             bundle,
