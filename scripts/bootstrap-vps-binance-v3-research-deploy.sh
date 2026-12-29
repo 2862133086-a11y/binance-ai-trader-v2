@@ -62,6 +62,7 @@ for path in /opt/binance-v3-research /var/lib/binance-v3-research /var/lib/binan
 done
 [[ -d /usr/local/libexec && ! -L /usr/local/libexec ]] || { echo "/usr/local/libexec目录不存在或不安全。" >&2; exit 1; }
 [[ -x /usr/bin/openssl && -x /usr/bin/systemctl && -x /usr/sbin/visudo ]] || { echo "缺少系统工具。" >&2; exit 1; }
+python3 -c 'import websocket; assert websocket.__version__ == "1.9.2"' || { echo "V3运行需要系统Python安装websocket-client==1.9.2；拒绝在缺少依赖时部署。" >&2; exit 1; }
 
 SUDOERS_TMP="$(mktemp /run/binance-v3-deploy-sudoers.XXXXXX)"
 printf '%s\n' 'binance-v3-deploy ALL=(root) NOPASSWD: /usr/local/sbin/binance-v3-research-install ""' > "$SUDOERS_TMP"
