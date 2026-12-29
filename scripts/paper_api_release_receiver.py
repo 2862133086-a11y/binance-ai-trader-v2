@@ -108,7 +108,7 @@ def main() -> int:
         if command == ACTIVATE_COMMAND:
             if sys.stdin.buffer.read(1):
                 raise RuntimeError("activation command does not accept input")
-            result = _run_fixed_wrapper(ACTIVATOR, 180)
+            result = _run_fixed_wrapper(ACTIVATOR, 240)
             _audit("activate", "success" if result == 0 else "failed")
             print("PAPER_API_ACTIVATED" if result == 0 else "PAPER_API_ACTIVATION_FAILED")
             return result
