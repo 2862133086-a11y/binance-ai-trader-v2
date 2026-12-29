@@ -114,6 +114,33 @@ def _resolve_imports(root: Path, relative: str, tree: ast.AST) -> set[str]:
                 if alias.name == "__import__":
                     builtin_import_aliases.add(alias.asname or alias.name)
 
+    # Track simple aliases such as loader = importlib.import_module.
+    # Iterate to a fixed point so chained assignments are handled regardless
+    # of source order. More complex rebinding remains outside the static model.
+    changed = True
+    while changed:
+        changed = False
+        for item in ast.walk(tree):
+            targets = []
+            value = None
+            if isinstance(item, ast.Assign):
+                targets, value = item.targets, item.value
+            elif isinstance(item, ast.AnnAssign):
+                targets, value = [item.target], item.value
+            if value is None:
+                continue
+            is_loader = (
+                isinstance(value, ast.Name) and value.id in import_module_aliases
+            ) or (
+                isinstance(value, ast.Attribute) and value.attr == "import_module"
+                and isinstance(value.value, ast.Name) and value.value.id in importlib_aliases
+            )
+            if is_loader:
+                for target in targets:
+                    if isinstance(target, ast.Name) and target.id not in import_module_aliases:
+                        import_module_aliases.add(target.id)
+                        changed = True
+
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
@@ -144,10 +171,15 @@ def _resolve_imports(root: Path, relative: str, tree: ast.AST) -> set[str]:
                 isinstance(fn, ast.Attribute) and fn.attr == "import_module"
                 and isinstance(fn.value, ast.Name) and fn.value.id in importlib_aliases
             )
+            if isinstance(fn, ast.Attribute) and fn.attr == "spec_from_file_location":
+                raise ImportClosureError(f"file-based dynamic import cannot be statically closed in {relative}")
             if is_dynamic_import:
                 if not node.args or not isinstance(node.args[0], ast.Constant) or not isinstance(node.args[0].value, str):
                     raise ImportClosureError(f"dynamic import cannot be statically closed in {relative}")
-                add_module(node.args[0].value)
+                module_name = node.args[0].value
+                if module_name.startswith("."):
+                    raise ImportClosureError(f"relative dynamic import cannot be statically closed in {relative}")
+                add_module(module_name)
     return found
 
 
