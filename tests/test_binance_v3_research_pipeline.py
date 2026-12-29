@@ -25,7 +25,20 @@ class FakeCollector:
         self.calls.append(list(symbols))
         if self.error:
             raise self.error
-        return self.result
+        result = dict(self.result)
+        ready = result.get("ready_count", 0)
+        result.setdefault("symbol_count", len(symbols))
+        result.setdefault("research_only", True)
+        result.setdefault("ranking_enabled", False)
+        result.setdefault("trading_enabled", False)
+        result.setdefault(
+            "results",
+            {
+                symbol: {"status": "success" if index < ready else "incomplete"}
+                for index, symbol in enumerate(symbols)
+            },
+        )
+        return result
 
 
 class V3ResearchCollectionPipelineTests(unittest.TestCase):
