@@ -380,7 +380,10 @@ def main():
             fail("ACL tooling is unavailable for the V3 publisher")
         service_state = subprocess.run(["/usr/bin/systemctl", "is-active", "--quiet", SERVICE],
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+        enabled_state = subprocess.run(["/usr/bin/systemctl", "is-enabled", "--quiet", SERVICE],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
         was_active = service_state.returncode == 0
+        was_enabled = enabled_state.returncode == 0
         stage_context = tempfile.TemporaryDirectory(prefix=".v3-stage-", dir=TARGET)
         stage_backend = Path(stage_context.name) / "backend"
         stage_backend.mkdir(mode=0o750)
@@ -440,6 +443,9 @@ def main():
             atomic_install_unit(original_unit)
             subprocess.run(["/usr/bin/systemctl", "daemon-reload"], check=False,
                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+            if not was_enabled:
+                subprocess.run(["/usr/bin/systemctl", "disable", SERVICE], check=False,
+                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
             if was_active:
                 subprocess.run(["/usr/bin/systemctl", "reset-failed", SERVICE], check=False,
                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
