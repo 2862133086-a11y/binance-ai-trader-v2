@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 
 ROOT = Path(__file__).resolve().parents[1]
 FILES = [
+    "backend/__init__.py",
     "backend/market_data/binance_v3_research_runtime.py",
     "backend/market_data/binance_v3_research_pipeline.py",
     "backend/market_data/binance_v3_universe.py",
