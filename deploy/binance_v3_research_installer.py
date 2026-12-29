@@ -323,9 +323,19 @@ def restart_service():
 
 def _staged_preflight_failure_category(result):
     """Return a bounded diagnostic label; never expose subprocess output."""
-    diagnostic = (result.stdout + "\n" + result.stderr).lower()
+    diagnostic = result.stdout + "\\n" + result.stderr
+    lowered = diagnostic.lower()
+    if "modulenotfounderror" in lowered:
+        # Expose only a syntactically valid Python module identifier, never the
+        # exception text or filesystem path (which may contain sensitive data).
+        match = re.search(
+            r"No module named ['\\\"]([A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*){0,7})['\\\"]",
+            diagnostic,
+        )
+        if match and len(match.group(1)) <= 120:
+            return "module_not_found:" + match.group(1)
+        return "module_not_found:unidentified"
     categories = (
-        ("module_not_found", "modulenotfounderror"),
         ("permission_denied", "permissionerror", "permission denied"),
         ("file_not_found", "filenotfounderror", "no such file or directory"),
         ("cli_argument_rejected", "unrecognized arguments"),
@@ -334,7 +344,7 @@ def _staged_preflight_failure_category(result):
         ("import_error", "importerror"),
     )
     for category, *markers in categories:
-        if any(marker in diagnostic for marker in markers):
+        if any(marker in lowered for marker in markers):
             return category
     if result.returncode == 0:
         return "cli_option_missing"
