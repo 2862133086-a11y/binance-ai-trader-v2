@@ -221,15 +221,32 @@ def valid_research_snapshot(path, activated_at):
         return False
     if data.get("status") not in {"success", "partial"}:
         return False
-    if data.get("market_cap_filter_status") != "passed":
+    if (data.get("market_cap_filter_status") != "passed"
+            or data.get("all_market_cap_mappings_verified") is not True):
+        return False
+    market_cap_filter = data.get("market_cap_filter")
+    if not isinstance(market_cap_filter, dict) or market_cap_filter.get("status") != "success":
         return False
     collection = data.get("collection")
-    if not isinstance(collection, dict) or collection.get("research_only") is not True:
+    if (not isinstance(collection, dict)
+            or collection.get("research_only") is not True
+            or collection.get("ranking_enabled") is not False
+            or collection.get("trading_enabled") is not False):
         return False
     results = collection.get("results")
-    if not isinstance(results, dict) or not results:
+    if not isinstance(results, dict) or not 1 <= len(results) <= 20:
         return False
-    return any(isinstance(item, dict) and item.get("status") == "success" for item in results.values())
+    for symbol, item in results.items():
+        if (not isinstance(symbol, str) or not symbol.endswith("USDT")
+                or not symbol[:-4].isalnum() or not isinstance(item, dict)
+                or item.get("status") not in {"success", "incomplete"}):
+            return False
+    ready_count = collection.get("ready_count")
+    actual_ready = sum(item.get("status") == "success" for item in results.values())
+    if (isinstance(ready_count, bool) or not isinstance(ready_count, int)
+            or ready_count != actual_ready or ready_count < 1):
+        return False
+    return True
 
 
 def restart_service():
