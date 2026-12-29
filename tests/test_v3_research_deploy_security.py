@@ -103,7 +103,7 @@ def test_v3_staged_preflight_diagnostics_are_bounded_and_non_sensitive():
         stderr="Traceback: ModuleNotFoundError: No module named 'private_internal_name'",
         returncode=1,
     )
-    assert module._staged_preflight_failure_category(missing) == "module_not_found"
+    assert module._staged_preflight_failure_category(missing) == "module_not_found:private_internal_name"
     permission = SimpleNamespace(stdout="", stderr="PermissionError: /private/path", returncode=1)
     assert module._staged_preflight_failure_category(permission) == "permission_denied"
     cli = SimpleNamespace(stdout="", stderr="error: unrecognized arguments", returncode=2)
