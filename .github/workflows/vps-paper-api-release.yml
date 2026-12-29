@@ -96,3 +96,60 @@ jobs:
           path: ${{ runner.temp }}/paper-api-release.tar
           if-no-files-found: error
           retention-days: 14
+
+  deploy:
+    needs: build-and-verify
+    if: github.ref == 'refs/heads/main' && github.repository == '2862133086-a11y/binance-ai-trader-v2'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    environment: paper-api-deploy
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Download this run's signed Paper API bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: paper-api-release-${{ github.run_id }}
+          path: ${{ runner.temp }}/paper-api-bundle
+
+      - name: Prepare and activate through the fixed SSH receiver
+        shell: bash
+        env:
+          PAPER_API_DEPLOY_HOST: ${{ secrets.PAPER_API_DEPLOY_HOST }}
+          PAPER_API_DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.PAPER_API_DEPLOY_SSH_PRIVATE_KEY }}
+          PAPER_API_DEPLOY_KNOWN_HOSTS: ${{ secrets.PAPER_API_DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          [[ "$PAPER_API_DEPLOY_HOST" =~ ^[A-Za-z0-9.-]+$ ]]
+          test -n "$PAPER_API_DEPLOY_SSH_PRIVATE_KEY"
+          test -n "$PAPER_API_DEPLOY_KNOWN_HOSTS"
+          key_file="$RUNNER_TEMP/paper-api-deploy-key"
+          known_hosts_file="$RUNNER_TEMP/paper-api-known-hosts"
+          bundle_file="$RUNNER_TEMP/paper-api-bundle/paper-api-release.tar"
+          trap 'rm -f "$key_file" "$known_hosts_file"' EXIT
+          umask 077
+          printf '%s\n' "$PAPER_API_DEPLOY_SSH_PRIVATE_KEY" > "$key_file"
+          printf '%s\n' "$PAPER_API_DEPLOY_KNOWN_HOSTS" > "$known_hosts_file"
+          unset PAPER_API_DEPLOY_SSH_PRIVATE_KEY PAPER_API_DEPLOY_KNOWN_HOSTS
+          chmod 0600 "$key_file" "$known_hosts_file"
+          test -f "$bundle_file"
+          ssh-keygen -F "$PAPER_API_DEPLOY_HOST" -f "$known_hosts_file" >/dev/null
+          ssh_args=(
+            -T
+            -i "$key_file"
+            -o BatchMode=yes
+            -o IdentitiesOnly=yes
+            -o StrictHostKeyChecking=yes
+            -o UserKnownHostsFile="$known_hosts_file"
+            -o GlobalKnownHostsFile=/dev/null
+            -o ForwardAgent=no
+            -o ClearAllForwardings=yes
+            -o PasswordAuthentication=no
+            -o KbdInteractiveAuthentication=no
+            -o ConnectTimeout=10
+            -o ServerAliveInterval=15
+            -o ServerAliveCountMax=2
+          )
+          ssh "\${ssh_args[@]}" "paper-api-deploy@$PAPER_API_DEPLOY_HOST" prepare-paper-api < "$bundle_file"
+          ssh "\${ssh_args[@]}" "paper-api-deploy@$PAPER_API_DEPLOY_HOST" activate-paper-api </dev/null
