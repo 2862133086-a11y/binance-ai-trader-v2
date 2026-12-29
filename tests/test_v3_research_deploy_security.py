@@ -215,7 +215,7 @@ def test_v3_existing_host_bootstrap_preserves_research_state_and_pins_sources():
     assert match
     for digest, relative in pins.items():
         data = (ROOT / relative).read_bytes()
-        actual = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\\0" + data).hexdigest()
+        actual = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
         assert digest == actual
         assert digest in match.group(1)
     assert "id binance-v3-research" in text
