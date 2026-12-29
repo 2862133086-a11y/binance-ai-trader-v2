@@ -321,6 +321,26 @@ def restart_service():
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45)
 
 
+def _staged_preflight_failure_category(result):
+    """Return a bounded diagnostic label; never expose subprocess output."""
+    diagnostic = (result.stdout + "\\n" + result.stderr).lower()
+    categories = (
+        ("module_not_found", "modulenotfounderror"),
+        ("permission_denied", "permissionerror", "permission denied"),
+        ("file_not_found", "filenotfounderror", "no such file or directory"),
+        ("cli_argument_rejected", "unrecognized arguments"),
+        ("systemd_transient_failed", "failed to start transient", "failed to connect to bus",
+         "failed to create bus connection", "failed to start transient service unit"),
+        ("import_error", "importerror"),
+    )
+    for category, *markers in categories:
+        if any(marker in diagnostic for marker in markers):
+            return category
+    if result.returncode == 0:
+        return "cli_option_missing"
+    return f"runtime_exit_{min(max(int(result.returncode), 0), 255)}"
+
+
 def validate_staged_runtime(stage_backend, service_user, service_group):
     """Preflight the exact staged entrypoint as the service identity via systemd."""
     stage_import_root = stage_backend.parent
@@ -368,7 +388,8 @@ def validate_staged_runtime(stage_backend, service_user, service_group):
     except (OSError, subprocess.TimeoutExpired):
         fail("V3 staged runtime systemd preflight could not execute")
     if result.returncode != 0 or "--public-snapshot-output" not in result.stdout:
-        fail("V3 staged runtime import or CLI preflight failed")
+        category = _staged_preflight_failure_category(result)
+        fail(f"V3 staged runtime preflight failed: {category}")
 
 
 def validate_installed_runtime(service_user, service_group):
