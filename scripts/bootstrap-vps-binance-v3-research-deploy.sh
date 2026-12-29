@@ -78,7 +78,7 @@ BOOTSTRAP_COMPLETE=0
 cleanup() {
   local result=$?
   if [[ "$BOOTSTRAP_COMPLETE" != "1" ]]; then
-    rm -f /etc/sudoers.d/binance-v3-research-deploy /usr/local/libexec/binance_v3_research_receiver.py /usr/local/sbin/binance-v3-research-install /etc/binance-v3-research-deploy/release-ed25519.pub /etc/systemd/system/binance-v3-research.service || true
+    rm -f /etc/sudoers.d/binance-v3-research-deploy /usr/local/libexec/binance_v3_research_receiver.py /usr/local/sbin/binance-v3-research-install /etc/binance-v3-research-deploy/release-ed25519.pub /etc/systemd/system/binance-v3-research.service || true\n    rm -f /etc/systemd/system/multi-user.target.wants/binance-v3-research.service || true
     rmdir /var/lib/binance-v3-deploy/state /var/lib/binance-v3-deploy/incoming /var/lib/binance-v3-deploy /var/lib/binance-v3-research /opt/binance-v3-research/backend /opt/binance-v3-research /etc/binance-v3-research-deploy 2>/dev/null || true
     [[ "$USER_DEPLOY" != "1" ]] || userdel --remove binance-v3-deploy >/dev/null 2>&1 || true
     [[ "$USER_SERVICE" != "1" ]] || userdel binance-v3-research >/dev/null 2>&1 || true
