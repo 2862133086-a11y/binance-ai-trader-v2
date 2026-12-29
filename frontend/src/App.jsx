@@ -179,7 +179,7 @@ function V3AltcoinPanel({ snapshot }) {
           <div className="altcoin-ranking-list">
             {results.map((item) => {
               const score = item.score || {};
-              const eligible = score.ranking_eligible === true && item.data_quality?.passed === true && item.market_cap?.mapping_status === "verified";
+              const eligible = !stale && snapshot.status === "success" && score.ranking_eligible === true && item.data_quality?.passed === true && item.market_cap?.mapping_status === "verified";
               const isSelected = selected?.symbol === item.symbol;
               return (
                 <button type="button" key={item.symbol} className={`altcoin-ranking-item ${isSelected ? "selected" : ""}`}
@@ -384,10 +384,10 @@ function Dashboard({ onLogout }) {
     };
     return [...altcoinSnapshot.results].sort((left, right) => {
       const leftEligible = altcoinSnapshot?.schema_version === 3
-        ? left?.score?.ranking_eligible === true && left?.data_quality?.passed === true
+        ? altcoinSnapshot?.status === "success" && altcoinSnapshot?.snapshot_age_ms <= 600_000 && left?.score?.ranking_eligible === true && left?.data_quality?.passed === true
         : left?.anomaly_v2?.ranking_eligible === true;
       const rightEligible = altcoinSnapshot?.schema_version === 3
-        ? right?.score?.ranking_eligible === true && right?.data_quality?.passed === true
+        ? altcoinSnapshot?.status === "success" && altcoinSnapshot?.snapshot_age_ms <= 600_000 && right?.score?.ranking_eligible === true && right?.data_quality?.passed === true
         : right?.anomaly_v2?.ranking_eligible === true;
       if (leftEligible !== rightEligible) return leftEligible ? -1 : 1;
       const leftValue = valueFor(left);
@@ -406,7 +406,7 @@ function Dashboard({ onLogout }) {
   const selectedAltcoin = sortedAltcoinResults.find((item) => item.symbol === selectedAltcoinSymbol) || sortedAltcoinResults[0] || null;
   const completeAltcoinCount = sortedAltcoinResults.filter((item) => (
     altcoinSnapshot?.schema_version === 3
-      ? item?.score?.ranking_eligible === true && item?.data_quality?.passed === true
+      ? altcoinSnapshot?.status === "success" && altcoinSnapshot?.snapshot_age_ms <= 600_000 && item?.score?.ranking_eligible === true && item?.data_quality?.passed === true
       : item?.anomaly_v2?.ranking_eligible === true
   )).length;
   const accountNetPnl = account
