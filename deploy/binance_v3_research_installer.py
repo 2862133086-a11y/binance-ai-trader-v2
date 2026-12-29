@@ -407,6 +407,7 @@ def main():
         exchange_directories(BACKEND, stage_backend)
         activated_at = time.time()
         try:
+            atomic_install_unit(files[UNIT_MEMBER])
             subprocess.run(["/usr/bin/systemctl", "daemon-reload"], check=True,
                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
             subprocess.run(["/usr/bin/systemctl", "enable", "--now", SERVICE], check=True,
