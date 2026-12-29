@@ -22,6 +22,9 @@ from backend.market_data.binance_v3_research_pipeline import run_v3_research_col
 
 DEFAULT_INTERVAL_SECONDS = 300
 DEFAULT_OUTPUT_PATH = "/var/lib/binance-v3-research/latest.json"
+DEFAULT_HISTORY_PATH = "/var/lib/binance-v3-research/history.jsonl"
+DEFAULT_HISTORY_MAX_BYTES = 50 * 1024 * 1024
+DEFAULT_HISTORY_BACKUP_COUNT = 3
 DEFAULT_MIN_QUOTE_VOLUME_USDT = 5_000_000.0
 DEPTH_READY_TIMEOUT_SECONDS = 25.0
 DEPTH_READY_POLL_SECONDS = 0.25
@@ -139,11 +142,78 @@ def write_research_snapshot(path, result):
             temporary.unlink()
 
 
+def append_research_history(
+    path,
+    result,
+    *,
+    max_bytes=DEFAULT_HISTORY_MAX_BYTES,
+    backup_count=DEFAULT_HISTORY_BACKUP_COUNT,
+):
+    """Append one private V3 cycle record to a bounded, rotated JSONL history."""
+    target = Path(path)
+    if (
+        isinstance(max_bytes, bool)
+        or not isinstance(max_bytes, int)
+        or max_bytes < 1024
+    ):
+        raise ValueError("history max_bytes must be at least 1024")
+    if (
+        isinstance(backup_count, bool)
+        or not isinstance(backup_count, int)
+        or not 1 <= backup_count <= 10
+    ):
+        raise ValueError("history backup_count must be between 1 and 10")
+    if target.is_symlink():
+        raise ValueError("research history path must not be a symlink")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    payload = (
+        json.dumps(result, ensure_ascii=True, separators=(",", ":"), sort_keys=True, allow_nan=False)
+        + "\\n"
+    ).encode("utf-8")
+    if len(payload) > max_bytes:
+        raise ValueError("one V3 history record exceeds the configured size limit")
+
+    current_size = target.stat().st_size if target.exists() else 0
+    if current_size + len(payload) > max_bytes:
+        for index in range(backup_count, 0, -1):
+            source = target if index == 1 else Path(f"{target}.{index - 1}")
+            destination = Path(f"{target}.{index}")
+            if source.is_symlink() or destination.is_symlink():
+                raise ValueError("research history rotation refuses symlinks")
+            if source.exists():
+                os.replace(source, destination)
+
+    flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC
+    fd = os.open(target, flags, 0o600)
+    try:
+        info = os.fstat(fd)
+        if not __import__("stat").S_ISREG(info.st_mode):
+            raise ValueError("research history target must be a regular file")
+        os.fchmod(fd, 0o600)
+        view = memoryview(payload)
+        while view:
+            written = os.write(fd, view)
+            if written <= 0:
+                raise OSError("short write while appending V3 history")
+            view = view[written:]
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    directory_fd = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(directory_fd)
+    finally:
+        os.close(directory_fd)
+
+
 class V3ResearchRuntime:
     def __init__(
         self,
         *,
         output_path=DEFAULT_OUTPUT_PATH,
+        history_output_path=None,
+        history_max_bytes=DEFAULT_HISTORY_MAX_BYTES,
+        history_backup_count=DEFAULT_HISTORY_BACKUP_COUNT,
         interval_seconds=DEFAULT_INTERVAL_SECONDS,
         limit=20,
         min_quote_volume_usdt=DEFAULT_MIN_QUOTE_VOLUME_USDT,
@@ -165,6 +235,15 @@ class V3ResearchRuntime:
         if isinstance(min_quote_volume_usdt, bool) or not isinstance(min_quote_volume_usdt, (int, float)) or min_quote_volume_usdt < 0:
             raise ValueError("min_quote_volume_usdt must be non-negative")
         self.output_path = output_path
+        self.history_output_path = history_output_path
+        self.history_max_bytes = history_max_bytes
+        self.history_backup_count = history_backup_count
+        if history_output_path is not None and Path(history_output_path).resolve() == Path(output_path).resolve():
+            raise ValueError("latest snapshot and append-only history must use different paths")
+        if isinstance(history_max_bytes, bool) or not isinstance(history_max_bytes, int) or history_max_bytes < 1024:
+            raise ValueError("history_max_bytes must be at least 1024")
+        if isinstance(history_backup_count, bool) or not isinstance(history_backup_count, int) or not 1 <= history_backup_count <= 10:
+            raise ValueError("history_backup_count must be between 1 and 10")
         self.interval_seconds = interval_seconds
         self.limit = limit
         self.min_quote_volume_usdt = float(min_quote_volume_usdt)
@@ -222,6 +301,13 @@ class V3ResearchRuntime:
             "trading_enabled": False,
         })
         self.snapshot_writer(self.output_path, result)
+        if self.history_output_path is not None:
+            append_research_history(
+                self.history_output_path,
+                result,
+                max_bytes=self.history_max_bytes,
+                backup_count=self.history_backup_count,
+            )
         return result
 
     def run_forever(self, stop_event):
@@ -255,6 +341,7 @@ def main(argv=None):
     parser.add_argument("--limit", type=int, default=20)
     parser.add_argument("--min-quote-volume", type=float, default=DEFAULT_MIN_QUOTE_VOLUME_USDT)
     parser.add_argument("--output", default=DEFAULT_OUTPUT_PATH)
+    parser.add_argument("--history-output", default=DEFAULT_HISTORY_PATH)
     args = parser.parse_args(argv)
 
     stop_event = threading.Event()
@@ -266,6 +353,7 @@ def main(argv=None):
     signal.signal(signal.SIGINT, request_stop)
     runtime = V3ResearchRuntime(
         output_path=args.output,
+        history_output_path=args.history_output,
         interval_seconds=args.interval_seconds,
         limit=args.limit,
         min_quote_volume_usdt=args.min_quote_volume,
