@@ -71,11 +71,6 @@ def test_v3_installer_is_root_only_and_pins_one_service_and_one_target():
     for stage in ("release_signature_verification", "staged_publisher_acl", "systemd_daemon_reload", "enable_and_start_research_service"):
         assert f'"{stage}"' in text
     assert "except subprocess.CalledProcessError:" in text
-    assert "def run_checked(stage, command, **kwargs):" in text
-    assert "V3 subprocess failed at {stage}" in text
-    for stage in ("release_signature_verification", "staged_publisher_acl", "systemd_daemon_reload", "enable_and_start_research_service"):
-        assert f'"{stage}"' in text
-    assert "except subprocess.CalledProcessError:" in text
 
 
 def test_v3_installer_preflights_staged_runtime_as_service_user_before_switch():
