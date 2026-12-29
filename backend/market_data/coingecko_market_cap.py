@@ -304,6 +304,7 @@ class CoinGeckoMarketCapProvider:
 MARKET_CAP_IDENTITY_ALIASES = {
     "HOME": ("home", "HOME", 1),
     "BANK": ("lorenzo-protocol", "BANK", 1),
+    "CLO": ("yei-finance", "CLO", 1),
     "SKYAI": ("skyai", "SKYAI", 1),
     "TRUST": ("intuition", "TRUST", 1),
     # Binance's 1000PEPE contract represents 1,000 underlying PEPE per unit.
