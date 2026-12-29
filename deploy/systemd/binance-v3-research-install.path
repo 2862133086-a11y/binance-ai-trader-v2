@@ -1,0 +1,11 @@
+[Unit]
+Description=Watch for a signed Binance V3 research deployment request
+
+[Path]
+PathExists=/var/lib/binance-v3-deploy/incoming/request.json
+Unit=binance-v3-research-install-worker.service
+TriggerLimitIntervalSec=60
+TriggerLimitBurst=3
+
+[Install]
+WantedBy=multi-user.target

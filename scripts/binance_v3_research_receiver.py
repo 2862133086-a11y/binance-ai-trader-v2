@@ -2,22 +2,26 @@
 """Forced-command SSH receiver for one exact V3 signed-release operation."""
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 import pwd
+import secrets
 import stat
-import subprocess
 import sys
 import syslog
 import tarfile
 import tempfile
+import time
 
 INCOMING = Path("/var/lib/binance-v3-deploy/incoming")
+STATUS = Path("/var/lib/binance-v3-deploy/status")
+REQUEST = INCOMING / "request.json"
 OUTER_MAX = 3 * 1024 * 1024
 EXPECTED_COMMAND = "deploy-binance-v3-research"
-INSTALLER = "/usr/local/sbin/binance-v3-research-install"
 EXPECTED_FILES = {"manifest.json", "manifest.sig", "research.tar.gz"}
 LIMITS = {"manifest.json": 64 * 1024, "manifest.sig": 256, "research.tar.gz": 2 * 1024 * 1024}
+INSTALL_TIMEOUT_SECONDS = 1560
 
 
 def audit(result):
@@ -25,13 +29,52 @@ def audit(result):
     syslog.syslog(syslog.LOG_INFO, f"operation=deploy-binance-v3-research result={result}")
 
 
+def _validate_directories(account):
+    incoming = os.lstat(INCOMING)
+    if (not stat.S_ISDIR(incoming.st_mode)
+            or (incoming.st_uid, incoming.st_gid, stat.S_IMODE(incoming.st_mode))
+            != (account.pw_uid, account.pw_gid, 0o700)):
+        raise RuntimeError("incoming directory metadata rejected")
+    status = os.lstat(STATUS)
+    if (not stat.S_ISDIR(status.st_mode)
+            or (status.st_uid, status.st_gid, stat.S_IMODE(status.st_mode))
+            != (0, account.pw_gid, 0o750)):
+        raise RuntimeError("status directory metadata rejected")
+
+
+def _read_result(request_id, account):
+    path = STATUS / f"{request_id}.json"
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return None
+    if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+            or (info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode))
+            != (0, account.pw_gid, 0o640)
+            or info.st_size > 1024):
+        raise RuntimeError("deployment receipt metadata rejected")
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        opened = os.fstat(fd)
+        if (opened.st_dev, opened.st_ino, opened.st_uid, opened.st_gid, opened.st_nlink) != (
+                info.st_dev, info.st_ino, 0, account.pw_gid, 1):
+            raise RuntimeError("deployment receipt changed while opening")
+        payload = os.read(fd, 1025)
+        if len(payload) != info.st_size or len(payload) > 1024:
+            raise RuntimeError("deployment receipt size mismatch")
+    finally:
+        os.close(fd)
+    result = json.loads(payload.decode("ascii"))
+    if result.get("request_id") != request_id or result.get("status") not in {"success", "failed"}:
+        raise RuntimeError("deployment receipt content rejected")
+    return result
+
+
 def receive(stream):
     account = pwd.getpwnam("binance-v3-deploy")
-    info = os.lstat(INCOMING)
-    if (not stat.S_ISDIR(info.st_mode) or (info.st_uid, info.st_gid,
-            stat.S_IMODE(info.st_mode)) != (account.pw_uid, account.pw_gid, 0o700)):
-        raise RuntimeError("incoming directory metadata rejected")
+    _validate_directories(account)
     outer = None
+    request_id = secrets.token_hex(16)
     try:
         with tempfile.NamedTemporaryFile(dir=INCOMING, prefix=".transfer-", suffix=".tar", delete=False) as handle:
             outer = Path(handle.name)
@@ -72,21 +115,29 @@ def receive(stream):
                     os.fsync(output.fileno())
             if seen != EXPECTED_FILES:
                 raise RuntimeError("transfer file set mismatch")
-        result = subprocess.run(
-            ["/usr/bin/sudo", "-n", INSTALLER],
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            timeout=1500, check=False,
-            env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C"},
-        )
-        if result.returncode:
-            raise RuntimeError("V3 installer rejected the release")
-        sys.stdout.write("BINANCE_V3_RESEARCH_DEPLOY_OK\n")
-        return 0
+
+        marker_fd = os.open(REQUEST, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        with os.fdopen(marker_fd, "wb") as marker:
+            marker.write((request_id + "\n").encode("ascii"))
+            marker.flush()
+            os.fsync(marker.fileno())
+
+        deadline = time.monotonic() + INSTALL_TIMEOUT_SECONDS
+        while time.monotonic() < deadline:
+            result = _read_result(request_id, account)
+            if result is not None:
+                if result["status"] != "success":
+                    raise RuntimeError("V3 installer rejected the signed release")
+                sys.stdout.write("BINANCE_V3_RESEARCH_DEPLOY_OK\n")
+                return 0
+            time.sleep(0.5)
+        raise RuntimeError("V3 deployment worker timed out")
     finally:
         if outer is not None:
             outer.unlink(missing_ok=True)
         for name in EXPECTED_FILES:
             (INCOMING / name).unlink(missing_ok=True)
+        REQUEST.unlink(missing_ok=True)
 
 
 def main():

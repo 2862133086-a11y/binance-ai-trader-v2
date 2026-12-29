@@ -1,0 +1,23 @@
+[Unit]
+Description=Install one verified Binance V3 research release (fixed root worker)
+After=local-fs.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+ExecStart=/usr/bin/python3 /usr/local/libexec/binance_v3_research_install_worker.py
+TimeoutStartSec=26min
+UMask=0077
+PrivateTmp=true
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+NoNewPrivileges=true
+StandardOutput=journal
+StandardError=journal
