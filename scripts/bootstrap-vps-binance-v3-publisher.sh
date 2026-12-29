@@ -53,7 +53,7 @@ setfacl -m u:binance-v3-publisher:--x /var/www/paperharbor/research
 install -d -o binance-v3-publisher -g caddy -m 2750 /var/www/paperharbor/research/v3
 
 # Grant read-only access to reviewed application code, never to the private data directory.
-setfacl -m u:binance-v3-publisher:--x /opt/binance-v3-research
+setfacl -m u:binance-v3-publisher:r-x /opt/binance-v3-research
 setfacl -R -m u:binance-v3-publisher:r-X /opt/binance-v3-research/backend
 
 install -o root -g root -m 0644 "$SERVICE_SOURCE" /etc/systemd/system/binance-v3-public-publisher.service
