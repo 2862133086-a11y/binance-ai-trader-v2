@@ -1,7 +1,8 @@
 """Safe handoff from Binance candidate discovery to V3 research collection.
 
-The CoinGecko global market-cap Top-10 gate runs before any candidate data is
-collected. This pipeline remains research-only and does not invoke the scorer.
+The CoinGecko global market-cap Top-10 gate runs before collection. After the
+independent quality gate passes, V3 scores are written only to a shadow research
+namespace; production scoring, ranking, alerts and trading remain disabled.
 """
 from __future__ import annotations
 
