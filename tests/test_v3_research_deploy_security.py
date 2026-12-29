@@ -97,5 +97,5 @@ def test_v3_bootstrap_shell_syntax_and_pinned_git_blob_ids_are_exact():
         match = re.search(rf'{variable}="([0-9a-f]{{40}})"', text)
         assert match, f"missing pinned blob for {variable}"
         data = (ROOT / relative).read_bytes()
-        actual = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\\0" + data).hexdigest()
+        actual = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
         assert match.group(1) == actual
