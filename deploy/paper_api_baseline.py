@@ -11,6 +11,7 @@ import os
 from pathlib import Path, PurePosixPath
 import shutil
 import stat
+import subprocess
 import syslog
 import tempfile
 
@@ -19,10 +20,58 @@ MAX_TOTAL_BYTES = 64 * 1024 * 1024
 ENTRYPOINT = "backend/api/server.py"
 DEFAULT_SOURCE = Path("/opt/binance-ai-trader-v2")
 DEFAULT_RELEASE_ROOT = Path("/opt/binance-backend/releases")
+SERVICE = "binance-paper-api.service"
 
 
 class BaselineError(RuntimeError):
     """The existing backend cannot be safely snapshotted."""
+
+
+def _current_service_contract() -> bool:
+    def property_value(name: str) -> str | None:
+        if name not in {"WorkingDirectory", "User", "Group", "ExecStart", "EnvironmentFiles"}:
+            return None
+        try:
+            result = subprocess.run(
+                ["/usr/bin/systemctl", "show", f"--property={name}", "--value", SERVICE],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                timeout=10,
+                check=False,
+                env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C"},
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        return result.stdout.strip() if result.returncode == 0 else None
+
+    try:
+        active = subprocess.run(
+            ["/usr/bin/systemctl", "is-active", "--quiet", SERVICE],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=10,
+            check=False,
+            env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C"},
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    exec_start = property_value("ExecStart")
+    environment_files = property_value("EnvironmentFiles")
+    return (
+        active.returncode == 0
+        and property_value("WorkingDirectory") == "/opt/binance-ai-trader-v2"
+        and property_value("User") == "binance-trader"
+        and property_value("Group") == "binance-trader"
+        and exec_start is not None
+        and "/opt/binance-ai-trader-v2/.venv/bin/python" in exec_start
+        and "-m backend.api.server" in exec_start
+        and environment_files is not None
+        and "/etc/binance-ai-trader/paper-runtime.env" in environment_files
+        and "/etc/binance-ai-trader/auth.env" in environment_files
+    )
 
 
 def _collect(source_root: Path) -> list[tuple[str, bytes]]:
@@ -81,6 +130,8 @@ def create_baseline(
 ) -> Path:
     if os.geteuid() != 0:
         raise BaselineError("baseline snapshot must run as root")
+    if not _current_service_contract():
+        raise BaselineError("running Paper API service does not match the baseline source contract")
     source_root = Path(source_root)
     release_root = Path(release_root)
     entries = _collect(source_root)
