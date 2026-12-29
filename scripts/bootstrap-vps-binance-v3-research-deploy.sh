@@ -93,7 +93,7 @@ trap cleanup EXIT
 
 groupadd --system binance-v3-research
 GROUP_SERVICE=1
-[[ "$(stat -c %g "$ENV_FILE")" == "$(getent group binance-v3-research | cut -d: -f3)" ]] || { echo "V3 environment file必须属于binance-v3-research组。" >&2; exit 1; }
+chgrp binance-v3-research "$ENV_FILE"\nchmod 0640 "$ENV_FILE"
 groupadd --system binance-v3-deploy
 GROUP_DEPLOY=1
 useradd --system --gid binance-v3-research --home-dir /nonexistent --shell /usr/sbin/nologin binance-v3-research
