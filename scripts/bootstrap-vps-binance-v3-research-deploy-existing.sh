@@ -31,7 +31,7 @@ for file in "$SIGNING_KEY" "$SSH_KEY" "${FILES[@]}"; do
   [[ -f "$file" && ! -L "$file" ]] || { echo "V3部署文件缺失或不安全。" >&2; exit 1; }
 done
 git_blob_sha() {
-  python3 -c 'import hashlib,sys;d=sys.stdin.buffer.read();print(hashlib.sha1(b"blob "+str(len(d)).encode()+b"\\0"+d).hexdigest())'
+  python3 -c 'import hashlib,sys;d=sys.stdin.buffer.read();print(hashlib.sha1(b"blob "+str(len(d)).encode()+b"\0"+d).hexdigest())'
 }
 for i in "${!FILES[@]}"; do
   [[ "$(git_blob_sha < "${FILES[$i]}")" == "${EXPECTED[$i]}" ]] || { echo "V3部署源文件校验失败。" >&2; exit 1; }
