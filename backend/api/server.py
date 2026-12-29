@@ -5,6 +5,7 @@ import os
 import threading
 import time
 from urllib.parse import urlsplit
+from ipaddress import ip_address
 
 import uvicorn
 
@@ -69,6 +70,13 @@ def main():
             "API_WRITE_ALLOWED_ORIGIN", "https://paperharbor.duckdns.org"
         ).strip().rstrip("/")
         parsed_origin = urlsplit(write_allowed_origin)
+        trusted_proxy_ips = tuple(
+            str(ip_address(item.strip()))
+            for item in os.getenv("API_TRUSTED_PROXY_IPS", "127.0.0.1,::1").split(",")
+            if item.strip()
+        )
+        if not trusted_proxy_ips:
+            raise ValueError("at least one trusted proxy address is required")
         if (parsed_origin.scheme != "https" or not parsed_origin.hostname
                 or parsed_origin.username or parsed_origin.password
                 or parsed_origin.path or parsed_origin.query or parsed_origin.fragment):
@@ -210,6 +218,7 @@ def main():
             write_allowed_origin=write_allowed_origin,
             auth_manager=auth_manager,
             authentication_required=True,
+            trusted_proxy_ips=trusted_proxy_ips,
             rate_limit_requests_per_window=rate_limit_requests,
             rate_limit_window_seconds=rate_limit_window,
             rate_limit_max_clients=rate_limit_max_clients,
