@@ -32,8 +32,9 @@ def test_v3_installer_and_packager_have_identical_exact_allowlists():
     packaged = set(assigned("deploy/package_binance_v3_research_release.py", "FILES"))
     installed = assigned("deploy/binance_v3_research_installer.py", "EXPECTED")
     assert packaged == installed
-    assert len(packaged) == 30
-    assert all(path.startswith("backend/") and path.endswith(".py") for path in packaged)
+    assert len(packaged) == 31
+    assert "deploy/systemd/binance-v3-research.service" in packaged
+    assert sum(path.startswith("backend/") and path.endswith(".py") for path in packaged) == 30
 
 
 def test_v3_installer_is_root_only_and_pins_one_service_and_one_target():
@@ -51,6 +52,12 @@ def test_v3_installer_is_root_only_and_pins_one_service_and_one_target():
     assert "V3 systemd unit lacks the isolated public snapshot output" in text
     assert "/usr/bin/setfacl" in text
     assert "u:{publisher.pw_name}:r-X" in text
+    assert "UNIT_MEMBER = \"deploy/systemd/binance-v3-research.service\"" in text
+    assert "def validate_unit_template(data):" in text
+    assert "def atomic_install_unit(data):" in text
+    assert "atomic_install_unit(files[UNIT_MEMBER])" in text
+    assert "atomic_install_unit(original_unit)" in text
+    assert "ReadWritePaths=/var/lib/binance-v3-research /var/lib/binance-v3-publish-input" in text
     assert "/var/www/paperharbor" not in text
     assert "binance-altcoin-research.service" not in text
     assert "shell=True" not in text
@@ -165,7 +172,7 @@ def test_v3_release_packager_builds_a_verifiable_ed25519_bundle():
         assert manifest["schema"] == "binance-v3-research-release-v1"
         assert manifest["commit"] == "a" * 40
         assert manifest["workflow_run_id"] == 123
-        assert manifest["file_count"] == 30
+        assert manifest["file_count"] == 31
         with tarfile.open(output / "research.tar.gz", "r:gz") as archive:
             assert set(archive.getnames()) == set(assigned(
                 "deploy/package_binance_v3_research_release.py", "FILES"
