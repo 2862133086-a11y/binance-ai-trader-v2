@@ -66,7 +66,7 @@ class V3PublicPublisherTests(unittest.TestCase):
         os.chmod(self.source, 0o600)
 
     def test_publishes_only_sanitized_v3_file_atomically(self):
-        result = publish_v3_snapshot(self.source, self.target, now_ms=NOW)
+        result = publish_v3_snapshot(self.source, self.target, now_ms=NOW, expected_source_uid=os.getuid())
         self.assertEqual(result["status"], "published")
         self.assertEqual(result["target"], "altcoin-research-v3.json")
         self.assertTrue(self.target.is_file())
