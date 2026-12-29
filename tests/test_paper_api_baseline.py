@@ -55,8 +55,9 @@ def test_baseline_refuses_to_replace_existing_current_pointer(tmp_path, monkeypa
     releases.chmod(0o755)
     (releases / "current").symlink_to("existing-release")
     monkeypatch.setattr("deploy.paper_api_baseline.os.geteuid", lambda: 0)
+    monkeypatch.setattr("deploy.paper_api_baseline._current_service_contract", lambda: True)
     with pytest.raises(BaselineError, match="already exists"):
-        create_baseline(source, releases)
+        create_baseline(source, releases, expected_uid=os.getuid())
 
 
 def test_baseline_refuses_snapshot_when_running_service_is_not_the_expected_source(tmp_path, monkeypatch):
