@@ -67,7 +67,7 @@ class V2V3ShadowComparisonTests(unittest.TestCase):
     def _write_jsonl(self, directory, name, records):
         path = Path(directory) / name
         path.write_text(
-            "".join(json.dumps(record) + "\\n" for record in records),
+            "".join(json.dumps(record) + chr(10) for record in records),
             encoding="utf-8",
         )
         return str(path)
