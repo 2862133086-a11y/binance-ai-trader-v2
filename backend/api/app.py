@@ -174,6 +174,22 @@ def create_app(
         return await call_next(request)
 
     @app.middleware("http")
+    async def enforce_owner_authentication(request: Request, call_next):
+        path = request.url.path
+        if auth_manager is not None and path.startswith("/api/v1/"):
+            if path not in {"/api/v1/auth/login", "/api/v1/auth/session"}:
+                session = auth_manager.verify_session(request.cookies.get("__Host-paper_session"))
+                if session is None:
+                    return JSONResponse(status_code=401, content={"detail": "需要登录"}, headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
+                if request.method in {"POST", "PUT", "PATCH", "DELETE"} and not auth_manager.verify_csrf(session, request.headers.get("X-CSRF-Token")):
+                    return JSONResponse(status_code=403, content={"detail": "CSRF验证失败"}, headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
+        response = await call_next(request)
+        if path.startswith("/api/v1/"):
+            response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+            response.headers["Pragma"] = "no-cache"
+        return response
+
+    @app.middleware("http")
     async def enforce_api_rate_limit(request, call_next):
         if request.url.path == "/healthz":
             return await call_next(request)
@@ -190,22 +206,6 @@ def create_app(
     # Protect every API path, including routes added in the future. The production
     # server requires an AuthManager; direct factory use without one is retained
     # for isolated unit tests and dependency injection.
-    @app.middleware("http")
-    async def enforce_owner_authentication(request: Request, call_next):
-        path = request.url.path
-        if auth_manager is not None and path.startswith("/api/v1/"):
-            if path not in {"/api/v1/auth/login", "/api/v1/auth/session"}:
-                session = auth_manager.verify_session(request.cookies.get("__Host-paper_session"))
-                if session is None:
-                    return JSONResponse(status_code=401, content={"detail": "需要登录"}, headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
-                if request.method in {"POST", "PUT", "PATCH", "DELETE"} and not auth_manager.verify_csrf(session, request.headers.get("X-CSRF-Token")):
-                    return JSONResponse(status_code=403, content={"detail": "CSRF验证失败"}, headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
-        response = await call_next(request)
-        if path.startswith("/api/v1/"):
-            response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
-            response.headers["Pragma"] = "no-cache"
-        return response
-
     def require_owner(request: Request):
         if auth_manager is not None and auth_manager.verify_session(request.cookies.get("__Host-paper_session")) is None:
             raise HTTPException(status_code=401, detail="需要登录")
