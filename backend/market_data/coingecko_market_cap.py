@@ -298,6 +298,19 @@ class CoinGeckoMarketCapProvider:
                 }
 
 
+# Explicit identity aliases backed by Binance contract announcements and the
+# corresponding CoinGecko project pages. Do not infer these from ticker text.
+# Values are (CoinGecko API id, expected CoinGecko symbol, units per contract unit).
+MARKET_CAP_IDENTITY_ALIASES = {
+    "HOME": ("home", "HOME", 1),
+    "BANK": ("lorenzo-protocol", "BANK", 1),
+    "SKYAI": ("skyai", "SKYAI", 1),
+    "TRUST": ("intuition", "TRUST", 1),
+    # Binance's 1000PEPE contract represents 1,000 underlying PEPE per unit.
+    "1000PEPE": ("pepe", "PEPE", 1000),
+}
+
+
 def filter_v3_candidates_by_market_cap(candidates, snapshot, *, now_ms):
     """Exclude every Binance contract whose base ticker is in CoinGecko Top 10.
 
@@ -331,8 +344,10 @@ def filter_v3_candidates_by_market_cap(candidates, snapshot, *, now_ms):
         }
 
     by_symbol = {}
+    by_id = {}
     for coin in validated["coins"]:
         by_symbol.setdefault(coin["symbol"], []).append(coin)
+        by_id[coin["id"]] = coin
     top10_symbols = set(validated["top10_symbols"])
     selected = []
     excluded = []
@@ -368,12 +383,29 @@ def filter_v3_candidates_by_market_cap(candidates, snapshot, *, now_ms):
                 "research_only": True,
                 "trading_enabled": False,
             }
-        if base_asset in top10_symbols:
+        alias = MARKET_CAP_IDENTITY_ALIASES.get(base_asset)
+        if alias:
+            expected_id, expected_symbol, unit_multiplier = alias
+            match = by_id.get(expected_id)
+            if match is not None and match["symbol"] != expected_symbol:
+                match = None
+            matches = [match] if match is not None else []
+            mapping_method = "explicit_coingecko_id_alias"
+        else:
             matches = by_symbol.get(base_asset, [])
-            top_match = next(
-                (item for item in matches if item["market_cap_rank"] <= MARKET_CAP_TOP_N),
-                None,
-            )
+            match = matches[0] if len(matches) == 1 else None
+            unit_multiplier = 1
+            mapping_method = "unique_exact_symbol"
+
+        # Apply the Top-10 exclusion to the resolved underlying asset, including
+        # aliases such as 1000PEPE -> PEPE, rather than the contract ticker.
+        top_match = match if match and match["market_cap_rank"] <= MARKET_CAP_TOP_N else None
+        if top_match or (not alias and base_asset in top10_symbols):
+            if top_match is None:
+                top_match = next(
+                    (item for item in matches if item and item["market_cap_rank"] <= MARKET_CAP_TOP_N),
+                    None,
+                )
             excluded.append({
                 "symbol": symbol,
                 "base_asset": base_asset,
@@ -383,15 +415,15 @@ def filter_v3_candidates_by_market_cap(candidates, snapshot, *, now_ms):
             })
             continue
 
-        matches = by_symbol.get(base_asset, [])
         enriched = dict(candidate)
-        if len(matches) == 1:
-            match = matches[0]
+        if match is not None:
             enriched.update({
                 "market_cap_rank": match["market_cap_rank"],
                 "market_cap_id": match["id"],
                 "market_cap_data_as_of_ms": match["last_updated_ms"],
                 "market_cap_mapping_status": "verified",
+                "market_cap_mapping_method": mapping_method,
+                "market_cap_unit_multiplier": unit_multiplier,
                 "market_cap_scoring_eligible": True,
             })
         elif len(matches) > 1:
@@ -400,6 +432,8 @@ def filter_v3_candidates_by_market_cap(candidates, snapshot, *, now_ms):
                 "market_cap_id": None,
                 "market_cap_data_as_of_ms": None,
                 "market_cap_mapping_status": "ambiguous",
+                "market_cap_mapping_method": None,
+                "market_cap_unit_multiplier": None,
                 "market_cap_scoring_eligible": False,
             })
         else:
@@ -408,6 +442,8 @@ def filter_v3_candidates_by_market_cap(candidates, snapshot, *, now_ms):
                 "market_cap_id": None,
                 "market_cap_data_as_of_ms": None,
                 "market_cap_mapping_status": "unmapped",
+                "market_cap_mapping_method": None,
+                "market_cap_unit_multiplier": None,
                 "market_cap_scoring_eligible": False,
             })
         selected.append(enriched)
