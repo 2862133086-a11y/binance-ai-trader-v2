@@ -15,7 +15,7 @@
 
 1. 按项目README准备Python虚拟环境、依赖和`binance-trader`非root系统用户。
 2. 创建`/etc/binance-ai-trader/paper-runtime.env`，配置Paper运行参数及Host白名单。至少保持：
-   
+
 ```bash
 PAPER_RUNTIME_ENABLED=true
 PAPER_RUNTIME_EXECUTE=false
@@ -43,6 +43,14 @@ PAPER_API_RATE_LIMIT_MAX_CLIENTS=10000
 6. API只监听`127.0.0.1:8000`，不得暴露8000公网端口。Caddy必须在静态文件/SPA fallback之前，将`/api`、`/api/*`和`/healthz`反向代理到`127.0.0.1:8000`，并保留原始路径。不要为同源控制台开放宽泛CORS。
 7. 生产Uvicorn固定单worker。会话与登录限流保存在进程内存，重启后所有会话失效；不得增加worker数，除非先将状态迁移到共享、原子存储。
 8. 部署后先验证登录、会话查询、CSRF写请求、退出登录、401/403行为、`Cache-Control: no-store`和Caddy转发，再开放控制台访问。部署、服务重启和环境文件修改必须另行取得明确批准。
+
+## API功能边界与状态说明
+
+- Paper账户、订单、运行状态、暂停/恢复和紧急模拟平仓通过同源API提供；不提供真实交易下单路由。
+- 告警审计SQLite库由API创建并可查询/复核；当前未配置通知投递器或告警重试worker，因此不能宣称外部通知投递/重试已启用。
+- 统一现金账本目前仍是独立记账组件，尚未与普通策略成交、持仓和保证金状态实现同一事务原子集成。API对账接口会如实报告集成状态；不得把独立账本余额当作普通Paper账户的已同步余额，也不得绕过对账告警。
+- 美股行情仅在同时配置有效的`ALPACA_API_KEY`和`ALPACA_SECRET_KEY`后启用；未配置时接口返回不可用，不会伪造报价。
+- `PAPER_RUNTIME_EXECUTE=false`时只扫描行情和策略，不创建模拟订单。保持该设置用于首次上线观察；后续启用模拟执行必须单独验收。无论如何都不得启用实盘模式。
 
 ## 数据目录
 
