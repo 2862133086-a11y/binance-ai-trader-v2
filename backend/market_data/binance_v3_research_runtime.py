@@ -1,9 +1,9 @@
 """Standalone read-only V3 research runtime.
 
 Owns the per-cycle depth WebSocket lifecycle, delegates fail-closed universe and
-CoinGecko gating to the research pipeline, collects public Binance data, and
-atomically publishes a private research snapshot. It never scores, ranks,
-alerts, or trades.
+CoinGecko gating to the research pipeline, collects public Binance data, runs
+isolated V3 shadow scoring, and atomically publishes a private research snapshot.
+It never changes V2.2 production scores, ranks candidates, emits alerts or trades.
 """
 from __future__ import annotations
 
