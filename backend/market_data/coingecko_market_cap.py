@@ -384,11 +384,21 @@ def filter_v3_candidates_by_market_cap(candidates, snapshot, *, now_ms):
                 "trading_enabled": False,
             }
         alias = MARKET_CAP_IDENTITY_ALIASES.get(base_asset)
+        alias_identity_verified = False
         if alias:
             expected_id, expected_symbol, unit_multiplier = alias
             match = by_id.get(expected_id)
             if match is not None and match["symbol"] != expected_symbol:
+                # An observed ID/symbol conflict invalidates the curated alias.
                 match = None
+            elif match is not None:
+                alias_identity_verified = True
+            elif expected_id not in set(validated["top10_ids"]):
+                # The complete, validated Top-10 is always present even when an
+                # explicitly mapped asset falls outside the 250-row page. Its
+                # curated ID therefore proves it is not Top-10; rank remains
+                # unknown rather than being fabricated.
+                alias_identity_verified = True
             matches = [match] if match is not None else []
             mapping_method = "explicit_coingecko_id_alias"
         else:
@@ -421,6 +431,16 @@ def filter_v3_candidates_by_market_cap(candidates, snapshot, *, now_ms):
                 "market_cap_rank": match["market_cap_rank"],
                 "market_cap_id": match["id"],
                 "market_cap_data_as_of_ms": match["last_updated_ms"],
+                "market_cap_mapping_status": "verified",
+                "market_cap_mapping_method": mapping_method,
+                "market_cap_unit_multiplier": unit_multiplier,
+                "market_cap_scoring_eligible": True,
+            })
+        elif alias_identity_verified:
+            enriched.update({
+                "market_cap_rank": None,
+                "market_cap_id": alias[0],
+                "market_cap_data_as_of_ms": None,
                 "market_cap_mapping_status": "verified",
                 "market_cap_mapping_method": mapping_method,
                 "market_cap_unit_multiplier": unit_multiplier,
