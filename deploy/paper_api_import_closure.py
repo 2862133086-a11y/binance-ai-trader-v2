@@ -1,0 +1,165 @@
+"""Fail-closed static Python import closure audit for the Paper API.
+
+Inventories Python source only; does not package, sign, install or deploy.
+Runtime assets, external dependencies and data files require separate review.
+"""
+from __future__ import annotations
+import argparse
+import ast
+import hashlib
+import json
+from pathlib import Path, PurePosixPath
+
+ENTRYPOINT = "backend/api/server.py"
+MAX_FILES = 500
+MAX_TOTAL_BYTES = 64 * 1024 * 1024
+_FORBIDDEN_PARTS = {".git", ".venv", "venv", "__pycache__", "data", "logs", "runtime", "backups", "node_modules"}
+_FORBIDDEN_SUFFIXES = {".env", ".sqlite", ".sqlite3", ".db", ".pem", ".key", ".p12", ".pfx"}
+
+
+class ImportClosureError(ValueError):
+    """The source tree cannot be safely represented as a static closure."""
+
+
+def _safe_source_path(root: Path, relative: str) -> Path:
+    pure = PurePosixPath(relative)
+    if pure.is_absolute() or not pure.parts or any(
+        part in {"", ".", ".."} or part in _FORBIDDEN_PARTS or part.lower().startswith(".env")
+        for part in pure.parts
+    ):
+        raise ImportClosureError(f"unsafe source path: {relative}")
+    if pure.suffix.lower() in _FORBIDDEN_SUFFIXES or pure.suffix != ".py":
+        raise ImportClosureError(f"non-Python or sensitive source path: {relative}")
+    candidate = (root / Path(*pure.parts)).resolve()
+    try:
+        candidate.relative_to(root.resolve())
+    except ValueError:
+        raise ImportClosureError(f"source path escapes repository: {relative}") from None
+    if not candidate.is_file():
+        raise ImportClosureError(f"imported Python module is missing: {relative}")
+    return candidate
+
+
+def _module_file(root: Path, module: str) -> str | None:
+    if not module or not all(part.isidentifier() for part in module.split(".")):
+        raise ImportClosureError(f"invalid backend module name: {module!r}")
+    stem = Path(*module.split("."))
+    for candidate in (stem.with_suffix(".py"), stem / "__init__.py"):
+        if (root / candidate).is_file():
+            relative = candidate.as_posix()
+            _safe_source_path(root, relative)
+            return relative
+    return None
+
+
+def _current_package(relative: str) -> list[str]:
+    parts = PurePosixPath(relative).with_suffix("").parts
+    return list(parts if parts[-1] == "__init__" else parts[:-1])
+
+
+def _resolve_imports(root: Path, relative: str, tree: ast.AST) -> set[str]:
+    found: set[str] = set()
+    package = _current_package(relative)
+
+    def add_module(module: str, required: bool = True) -> None:
+        if not (module == "backend" or module.startswith("backend.")):
+            return
+        resolved = _module_file(root, module)
+        if resolved is None:
+            if module == "backend" and (root / "backend").is_dir():
+                return
+            if required:
+                raise ImportClosureError(f"unresolved internal import {module!r} in {relative}")
+            return
+        found.add(resolved)
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                add_module(alias.name)
+        elif isinstance(node, ast.ImportFrom):
+            if node.level:
+                trim = node.level - 1
+                if trim > len(package):
+                    raise ImportClosureError(f"relative import escapes package in {relative}")
+                base = package[:len(package) - trim]
+                if node.module:
+                    base.extend(node.module.split("."))
+                module = ".".join(base)
+            else:
+                module = node.module or ""
+            if module == "backend" or module.startswith("backend."):
+                add_module(module)
+                for alias in node.names:
+                    if alias.name != "*":
+                        add_module(f"{module}.{alias.name}" if module else alias.name, required=False)
+        elif isinstance(node, ast.Call):
+            fn = node.func
+            is_dynamic_import = (
+                isinstance(fn, ast.Name) and fn.id == "__import__"
+            ) or (
+                isinstance(fn, ast.Attribute) and fn.attr == "import_module"
+                and isinstance(fn.value, ast.Name) and fn.value.id == "importlib"
+            )
+            if is_dynamic_import:
+                if not node.args or not isinstance(node.args[0], ast.Constant) or not isinstance(node.args[0].value, str):
+                    raise ImportClosureError(f"dynamic import cannot be statically closed in {relative}")
+                add_module(node.args[0].value)
+    return found
+
+
+def build_import_closure(repository_root: str | Path, entrypoint: str = ENTRYPOINT) -> dict:
+    root = Path(repository_root).resolve()
+    if not root.is_dir():
+        raise ImportClosureError("repository root is not a directory")
+    _safe_source_path(root, entrypoint)
+    pending = [entrypoint]
+    visited: set[str] = set()
+    while pending:
+        relative = pending.pop()
+        if relative in visited:
+            continue
+        path = _safe_source_path(root, relative)
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=relative)
+        except (OSError, UnicodeError, SyntaxError) as error:
+            raise ImportClosureError(f"cannot parse internal source {relative}: {type(error).__name__}") from None
+        visited.add(relative)
+        pending.extend(sorted(_resolve_imports(root, relative, tree) - visited))
+        if len(visited) + len(pending) > MAX_FILES:
+            raise ImportClosureError("Python import closure exceeds file-count limit")
+
+    inventory = []
+    total_bytes = 0
+    for relative in sorted(visited):
+        payload = _safe_source_path(root, relative).read_bytes()
+        total_bytes += len(payload)
+        if total_bytes > MAX_TOTAL_BYTES:
+            raise ImportClosureError("Python import closure exceeds byte limit")
+        inventory.append({"path": relative, "size": len(payload), "sha256": hashlib.sha256(payload).hexdigest()})
+    return {
+        "schema": "paper-api-python-import-closure-v1",
+        "entrypoint": entrypoint,
+        "file_count": len(inventory),
+        "total_bytes": total_bytes,
+        "files": inventory,
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", default=".")
+    parser.add_argument("--entrypoint", default=ENTRYPOINT)
+    parser.add_argument("--output")
+    args = parser.parse_args()
+    result = build_import_closure(args.root, args.entrypoint)
+    rendered = json.dumps(result, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
+    if args.output:
+        Path(args.output).write_text(rendered, encoding="utf-8")
+    else:
+        print(rendered, end="")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
