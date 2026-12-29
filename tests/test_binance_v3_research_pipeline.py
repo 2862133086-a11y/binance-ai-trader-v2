@@ -133,6 +133,19 @@ class V3ResearchCollectionPipelineTests(unittest.TestCase):
         )
         self.assertEqual(result["status"], "invalid_data")
 
+    def test_collector_cannot_enable_trading_or_ranking(self):
+        collector = FakeCollector({
+            "status": "success",
+            "ready_count": 2,
+            "trading_enabled": True,
+        })
+        result = run_v3_research_collection_cycle(
+            collector,
+            universe_discoverer=lambda **kwargs: universe(),
+        )
+        self.assertEqual(result["status"], "invalid_data")
+        self.assertFalse(result["trading_enabled"])
+
 
 if __name__ == "__main__":
     unittest.main()
