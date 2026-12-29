@@ -134,3 +134,17 @@ def test_fails_closed_on_file_based_dynamic_import(tmp_path):
     _write(tmp_path, "backend/api/server.py", "import importlib.util\nimportlib.util.spec_from_file_location('backend.plugin', path)\n")
     with pytest.raises(ImportClosureError, match="file-based dynamic import"):
         build_import_closure(tmp_path)
+
+
+def test_fails_closed_on_aliased_file_loader(tmp_path):
+    _write(tmp_path, "backend/api/server.py",
+           "from importlib.util import spec_from_file_location as load_file\\nload_file('plugin', path)\\n")
+    with pytest.raises(ImportClosureError, match="file-based dynamic import"):
+        build_import_closure(tmp_path)
+
+
+@pytest.mark.parametrize("expression", ["exec(source)", "eval(expression)"])
+def test_fails_closed_on_dynamic_code_execution(tmp_path, expression):
+    _write(tmp_path, "backend/api/server.py", expression + "\\n")
+    with pytest.raises(ImportClosureError, match="dynamic code execution"):
+        build_import_closure(tmp_path)
