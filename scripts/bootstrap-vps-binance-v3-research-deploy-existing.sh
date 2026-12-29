@@ -22,7 +22,7 @@ EXPECTED=(
   e6d689ddef62bc283074e5e018c1c56d0a038fbb
   72ddcb97e8c745a38b5e36d3c3032d6e54ccba93
   605afbe34c7ae5aaf1f2feaa7df677c14a36b54e
-  d569ef18fa92d0a86cb4715856e9dd57664a0ca2
+  b202cc2dfe61e6235cbdabaea5b996b28f5ea477
   36d9293483acc86fa6c3906c3d715f5ff8086b38
   9ea482be0958a314501b02e139a5eb82c5361b96
 )
@@ -96,8 +96,7 @@ install -o root -g root -m 0755 "${FILES[1]}" /usr/local/libexec/binance_v3_rese
 install -o root -g root -m 0755 "${FILES[2]}" /usr/local/sbin/binance-v3-research-install
 
 # The service uses the existing isolated venv; do not install system-wide Python packages.
-sed 's#ExecStart=/usr/bin/python3 -m#ExecStart=/opt/binance-v3-research/venv/bin/python -m#' "${FILES[3]}" > /etc/systemd/system/binance-v3-research.service
-chmod 0644 /etc/systemd/system/binance-v3-research.service
+install -o root -g root -m 0644 "${FILES[3]}" /etc/systemd/system/binance-v3-research.service
 install -o root -g root -m 0644 "${FILES[4]}" /etc/systemd/system/binance-v3-research-install-worker.service
 install -o root -g root -m 0644 "${FILES[5]}" /etc/systemd/system/binance-v3-research-install.path
 install -d -o binance-v3-deploy -g binance-v3-deploy -m 0700 /var/lib/binance-v3-deploy/.ssh
@@ -111,7 +110,5 @@ chmod 0600 /var/lib/binance-v3-deploy/.ssh/authorized_keys
 systemctl daemon-reload
 # Enable only the isolated request watcher. The collector unit remains disabled and stopped.
 systemctl enable --now binance-v3-research-install.path
-systemctl disable binance-v3-research.service >/dev/null 2>&1 || true
-systemctl stop binance-v3-research.service >/dev/null 2>&1 || true
 echo "BINANCE_V3_DEPLOY_CHANNEL_BOOTSTRAP_OK"
 echo "Existing research account/data/venv/env preserved; V3 collector remains disabled and stopped."
