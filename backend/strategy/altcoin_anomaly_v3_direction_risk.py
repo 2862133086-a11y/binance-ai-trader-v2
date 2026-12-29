@@ -121,7 +121,7 @@ def assess_v3_market_risk(metrics):
     flags = []
     if rate > cap or rate < floor:
         flags.append("funding_rate_outside_exchange_bounds")
-    elif rate >= cap * 0.75 or rate <= floor * 0.75:
+    elif abs(rate) >= 0.75 * min(abs(cap), abs(floor)):
         flags.append("funding_rate_near_exchange_bound")
     basis_percent = (mark / index - 1.0) * 100.0
     return {
