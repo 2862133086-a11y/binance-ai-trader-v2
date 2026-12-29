@@ -74,7 +74,7 @@ def make_adapters(now=NOW):
 class V3QualityGateTests(unittest.TestCase):
     def test_all_fresh_valid_adapters_pass(self):
         result = evaluate_v3_data_quality(
-            make_adapters(), now_ms=NOW, expected_symbol="ABCUSDT"
+            make_adapters(), now_ms=NOW, expected_symbol="ABCUSDT",\n            source_attestations={name: True for name in REQUIRED_ADAPTERS}
         )
         self.assertEqual(result["status"], "passed")
         self.assertTrue(result["data_quality_passed"])
@@ -110,7 +110,7 @@ class V3QualityGateTests(unittest.TestCase):
     def test_wrong_funding_symbol_fails_closed(self):
         inputs = make_adapters()
         inputs["funding"]["symbol"] = "OTHERUSDT"
-        result = evaluate_v3_data_quality(inputs, now_ms=NOW, expected_symbol="ABCUSDT")
+        result = evaluate_v3_data_quality(\n            inputs, now_ms=NOW, expected_symbol="ABCUSDT",\n            source_attestations={name: True for name in REQUIRED_ADAPTERS},\n        )
         self.assertIn("symbol_mismatch", {item["code"] for item in result["failures"]})
 
     def test_orderbook_notional_must_remain_1000(self):
@@ -125,14 +125,14 @@ class V3QualityGateTests(unittest.TestCase):
         result = evaluate_v3_data_quality(inputs, now_ms=NOW)
         self.assertIn("closed_candle_attestation_missing", {item["code"] for item in result["failures"]})
 
-    def test_non_dict_input_fails_closed(self):
+    def test_missing_source_attestation_fails_closed(self):\n        result = evaluate_v3_data_quality(make_adapters(), now_ms=NOW)\n        self.assertFalse(result["data_quality_passed"])\n        self.assertIn("source_unverified", {item["code"] for item in result["failures"]})\n\n    def test_non_dict_input_fails_closed(self):
         result = evaluate_v3_data_quality(None, now_ms=NOW)
         self.assertEqual(result["status"], "invalid_data")
         self.assertFalse(result["data_quality_passed"])
 
     def test_invalid_now_rejected(self):
         with self.assertRaises(ValueError):
-            evaluate_v3_data_quality(make_adapters(), now_ms=True)
+            evaluate_v3_data_quality(\n                make_adapters(), now_ms=True,\n                source_attestations={name: True for name in REQUIRED_ADAPTERS},\n            )
 
 
 if __name__ == "__main__":
