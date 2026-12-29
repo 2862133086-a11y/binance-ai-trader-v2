@@ -135,6 +135,9 @@ class V3BinancePublicCollectorTests(unittest.TestCase):
         self.assertEqual(result["data_quality"]["status"], "passed")
         self.assertEqual(set(result["adapter_results"]), set(REQUIRED_ADAPTERS))
         self.assertEqual(result["assembled"]["status"], "success")
+        windows = result["window_close_times_ms"]
+        self.assertEqual(windows["target_5m"], windows["target_15m"])
+        self.assertGreater(windows["target_5m"], 0)
         self.assertTrue(result["research_only"])
         self.assertFalse(result["ranking_enabled"])
         self.assertFalse(result["trading_enabled"])
