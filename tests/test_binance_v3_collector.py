@@ -123,7 +123,7 @@ class V3BinancePublicCollectorTests(unittest.TestCase):
 
     def test_collects_all_ten_adapters_and_passes_quality_gate(self):
         result = self.build_collector().collect_symbol("ABCUSDT")
-        self.assertEqual(result["status"], "success")
+        self.assertEqual(\n            result["status"], "success",\n            msg=repr({\n                "quality": result["data_quality"],\n                "adapters": {key: value.get("status") for key, value in result["adapter_results"].items()},\n                "assembled": result["assembled"],\n                "fetch_errors": result["fetch_errors"],\n            }),\n        )
         self.assertEqual(result["data_quality"]["status"], "passed")
         self.assertEqual(set(result["adapter_results"]), set(REQUIRED_ADAPTERS))
         self.assertEqual(result["assembled"]["status"], "success")
