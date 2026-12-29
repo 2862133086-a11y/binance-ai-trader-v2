@@ -30,6 +30,7 @@ from backend.strategy.altcoin_anomaly_v3_quality import evaluate_v3_data_quality
 from backend.strategy.altcoin_anomaly_v3_volatility import derive_v3_volatility_metrics
 
 FUTURES_BASE_URL = "https://fapi.binance.com"
+MAX_BATCH_SYMBOLS = 20
 INTERVAL_MS = {"5m": 300_000, "15m": 900_000, "1h": 3_600_000}
 WINDOWS = {
     "target_15m": 384,
@@ -125,6 +126,66 @@ class V3BinancePublicCollector:
             )
         return result["data"]
 
+    def _fetch_shared_benchmarks(self, requested_at_ms):
+        """Fetch BTC/ETH reference windows once for a bounded collection cycle."""
+        shared = {"btc_15m": None, "eth_15m": None, "btc_1h": None}
+        errors = {}
+        requests = (
+            ("btc_15m", "BTCUSDT", "15m", 5),
+            ("eth_15m", "ETHUSDT", "15m", 5),
+            ("btc_1h", "BTCUSDT", "1h", 4),
+        )
+        for key, symbol, interval, count in requests:
+            try:
+                shared[key] = self._fetch_klines(
+                    symbol, interval, count, requested_at_ms
+                )
+            except Exception as error:
+                errors[key] = str(error)
+        return {"klines": shared, "errors": errors}
+
+    def collect_symbols(self, symbols):
+        """Collect a bounded symbol batch, reusing BTC/ETH benchmarks once.
+
+        Symbols are processed sequentially. This is intentionally not a
+        universe-discovery service; callers must supply a prefiltered list and
+        the depth client must already subscribe to those exact symbols.
+        """
+        if not isinstance(symbols, (list, tuple)) or not symbols:
+            raise ValueError("symbols must be a non-empty list or tuple")
+        if len(symbols) > MAX_BATCH_SYMBOLS:
+            raise ValueError(f"symbols batch cannot exceed {MAX_BATCH_SYMBOLS}")
+        normalized = [_symbol(value) for value in symbols]
+        if len(set(normalized)) != len(normalized):
+            raise ValueError("symbols batch must not contain duplicates")
+        cycle_started_at_ms = self.clock_ms()
+        if (
+            isinstance(cycle_started_at_ms, bool)
+            or not isinstance(cycle_started_at_ms, int)
+            or cycle_started_at_ms <= 0
+        ):
+            raise ValueError("clock_ms must return a positive integer")
+        shared = self._fetch_shared_benchmarks(cycle_started_at_ms)
+        results = {
+            symbol: self.collect_symbol(
+                symbol,
+                requested_at_ms=cycle_started_at_ms,
+                shared_benchmarks=shared,
+            )
+            for symbol in normalized
+        }
+        ready_count = sum(item.get("status") == "success" for item in results.values())
+        return {
+            "status": "success" if ready_count == len(results) else "partial",
+            "cycle_started_at_ms": cycle_started_at_ms,
+            "symbol_count": len(results),
+            "ready_count": ready_count,
+            "results": results,
+            "research_only": True,
+            "ranking_enabled": False,
+            "trading_enabled": False,
+        }
+
     @staticmethod
     def _adapter_failure(reason):
         return {"status": "incomplete", "metrics": None, "reason": reason}
@@ -147,9 +208,9 @@ class V3BinancePublicCollector:
             normalized.append([price, quantity])
         return normalized
 
-    def collect_symbol(self, symbol):
+    def collect_symbol(self, symbol, *, requested_at_ms=None, shared_benchmarks=None):
         symbol = _symbol(symbol)
-        requested_at_ms = self.clock_ms()
+        requested_at_ms = self.clock_ms() if requested_at_ms is None else requested_at_ms
         if (
             isinstance(requested_at_ms, bool)
             or not isinstance(requested_at_ms, int)
@@ -169,9 +230,6 @@ class V3BinancePublicCollector:
             ("target_15m", symbol, "15m", 384),
             ("target_5m", symbol, "5m", 4),
             ("target_1h", symbol, "1h", 51),
-            ("btc_15m", "BTCUSDT", "15m", 5),
-            ("eth_15m", "ETHUSDT", "15m", 5),
-            ("btc_1h", "BTCUSDT", "1h", 4),
         )
         for key, requested_symbol, interval, count in requests:
             try:
@@ -181,6 +239,18 @@ class V3BinancePublicCollector:
             except Exception as error:
                 klines[key] = None
                 fetch_errors[key] = str(error)
+
+        shared = (
+            shared_benchmarks
+            if isinstance(shared_benchmarks, dict)
+            else self._fetch_shared_benchmarks(requested_at_ms)
+        )
+        shared_klines = shared.get("klines", {})
+        shared_errors = shared.get("errors", {})
+        for key in ("btc_15m", "eth_15m", "btc_1h"):
+            klines[key] = shared_klines.get(key)
+            if klines[key] is None and key in shared_errors:
+                fetch_errors[f"shared_{key}"] = shared_errors[key]
 
         source_attestations["volume_slot"] = klines["target_15m"] is not None
         source_attestations["taker_flow"] = klines["target_15m"] is not None
