@@ -300,7 +300,8 @@ def score_altcoin_anomaly_v3(
         "core_admission": (
             "priority" if core_score is not None and core_score >= 75
             else ("ranked" if core_score is not None and core_score >= CORE_ADMISSION_THRESHOLD
-                  else "excluded")
+                  else ("watchlist" if core_score is not None and core_score >= 38.0
+                        else "excluded"))
         ) if core_score is not None else "incomplete",
         "ranking_eligible": eligible,
         "data_quality_passed": bool(data_quality_passed),

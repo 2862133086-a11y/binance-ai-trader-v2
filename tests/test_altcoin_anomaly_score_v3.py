@@ -87,8 +87,20 @@ class AltcoinAnomalyScoreV3Tests(unittest.TestCase):
         metrics["same_utc_slot_quote_volume_ratio"] = 3.8
         below = score_altcoin_anomaly_v3(metrics, data_quality_passed=True)
         self.assertEqual(below["core_score"], 49.5)
-        self.assertEqual(below["core_admission"], "excluded")
+        self.assertEqual(below["core_admission"], "watchlist")
         self.assertFalse(below["ranking_eligible"])
+
+        metrics["same_utc_slot_quote_volume_ratio"] = 1.5
+        boundary = score_altcoin_anomaly_v3(metrics, data_quality_passed=True)
+        self.assertEqual(boundary["core_score"], 38.0)
+        self.assertEqual(boundary["core_admission"], "watchlist")
+        self.assertFalse(boundary["ranking_eligible"])
+
+        metrics["same_utc_slot_quote_volume_ratio"] = 1.4
+        below_watchlist = score_altcoin_anomaly_v3(metrics, data_quality_passed=True)
+        self.assertEqual(below_watchlist["core_score"], 37.5)
+        self.assertEqual(below_watchlist["core_admission"], "excluded")
+        self.assertFalse(below_watchlist["ranking_eligible"])
 
     def test_missing_core_metric_is_not_zero_filled(self):
         metrics = complete_metrics()
