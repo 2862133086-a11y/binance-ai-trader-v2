@@ -126,3 +126,11 @@ def test_runtime_result_removes_internal_exception_strings_from_status():
     assert result["cycles"] == 4
 
 
+
+
+def test_missing_auth_configuration_fails_before_runtime(monkeypatch):
+    monkeypatch.setattr(server, "install_secret_redaction", lambda: None)
+    monkeypatch.delenv("AUTH_PASSWORD_HASH", raising=False)
+    monkeypatch.delenv("AUTH_SESSION_SECRET", raising=False)
+    with pytest.raises(SystemExit, match="Paper API认证配置无效"):
+        server.main()
