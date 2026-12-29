@@ -55,7 +55,9 @@ def _check_age(name, timestamp, now_ms, max_age_ms, failures):
         })
 
 
-def evaluate_v3_data_quality(\n    adapter_results, *, now_ms, expected_symbol=None, source_attestations=None\n):
+def evaluate_v3_data_quality(
+    adapter_results, *, now_ms, expected_symbol=None, source_attestations=None
+):
     """Return an independent hard quality gate for the ten V3 adapters.
 
     Success means each adapter explicitly succeeded and its freshness and
@@ -76,6 +78,10 @@ def evaluate_v3_data_quality(\n    adapter_results, *, now_ms, expected_symbol=N
 
     failures = []
     warnings = []
+    source_attestations = source_attestations if isinstance(source_attestations, dict) else {}
+    for adapter_name in REQUIRED_ADAPTERS:
+        if source_attestations.get(adapter_name) is not True:
+            failures.append({"code": "source_unverified", "adapter": adapter_name})
     adapter_statuses = {}
     missing = [name for name in REQUIRED_ADAPTERS if name not in adapter_results] if isinstance(adapter_results, dict) else list(REQUIRED_ADAPTERS)
     for name in missing:
@@ -152,6 +158,8 @@ def evaluate_v3_data_quality(\n    adapter_results, *, now_ms, expected_symbol=N
             received = result.get("received_at_ms")
             if not _timestamp(received) or received > now_ms + FUTURE_SKEW_MS:
                 failures.append({"code": "receive_timestamp_invalid", "adapter": name})
+            else:
+                _check_age("order_book_receive", received, now_ms, MAX_AGE_MS[name], failures)
 
         elif name == "ma_trend":
             if result.get("interval") != "1h" or result.get("observation_count") != 51:
@@ -199,7 +207,7 @@ def evaluate_v3_data_quality(\n    adapter_results, *, now_ms, expected_symbol=N
         "checked_adapters": [name for name in REQUIRED_ADAPTERS if name in adapter_results],
         "max_age_ms": dict(MAX_AGE_MS),
         "future_timestamp_tolerance_ms": FUTURE_SKEW_MS,
-        "source_authentication": "not_verified_by_adapter",
+        "source_authentication": "fetch_layer_attested" if passed else "not_verified_or_quality_failed",
         "automatic_repair": False,
         "missing_data_filled": False,
         "research_only": True,
