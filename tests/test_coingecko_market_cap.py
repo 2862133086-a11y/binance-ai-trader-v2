@@ -164,7 +164,6 @@ class CoinGeckoMarketCapTests(unittest.TestCase):
 
     def test_fetch_uses_demo_key_and_reuses_daily_cache(self):
         calls = []
-        times = iter([NOW, NOW])
         with tempfile.TemporaryDirectory() as directory:
             cache_path = os.path.join(directory, "cg.json")
 
@@ -176,7 +175,7 @@ class CoinGeckoMarketCapTests(unittest.TestCase):
                 api_key="test-demo-key",
                 cache_path=cache_path,
                 opener=opener,
-                clock_ms=lambda: next(times),
+                clock_ms=lambda: NOW,
             )
             first = provider.fetch_snapshot()
             second = provider.fetch_snapshot()
