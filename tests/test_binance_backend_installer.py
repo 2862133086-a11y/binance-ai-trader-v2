@@ -85,6 +85,8 @@ def test_prepares_signed_release_without_activating_it(tmp_path: Path):
     assert stat.S_IMODE((result / "backend/api/server.py").stat().st_mode) == 0o644
     assert not (result / "deploy/paper-api-import-closure.json").exists()
     assert not (releases / "current").exists()
+    assert (releases / "pending").is_symlink()
+    assert os.readlink(releases / "pending") == result.name
     ledger = json.loads((state / "accepted.json").read_text(encoding="utf-8"))
     assert ledger["schema"] == REPLAY_SCHEMA
     assert ledger["accepted"][0] == {
