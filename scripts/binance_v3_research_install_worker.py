@@ -117,6 +117,15 @@ def main():
     except subprocess.TimeoutExpired:
         reason = "installer_timeout"
     finally:
+        # The installer has finished reading the signed bundle; clear its fixed inputs
+        # before publishing completion so a later request cannot collide with stale files.
+        for name in ("manifest.json", "manifest.sig", "research.tar.gz"):
+            (INCOMING / name).unlink(missing_ok=True)
+        directory_fd = os.open(INCOMING, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
         _publish(request_id, result_status, reason)
     if result_status != "success":
         print("BINANCE_V3_RESEARCH_DEPLOY_FAILED", file=sys.stderr)

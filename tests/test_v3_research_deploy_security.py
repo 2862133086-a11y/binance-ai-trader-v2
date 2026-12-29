@@ -62,6 +62,9 @@ def test_v3_receiver_accepts_one_forced_command_and_one_fixed_installer():
     assert "shell=True" not in text
     assert "OUTER_MAX = 3 * 1024 * 1024" in text
     assert "fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)" in text
+    assert 'stale or active deployment bundle already exists' in text
+    assert 'created_files.add(destination)' in text
+    assert 'for path in created_files:' in text
     assert 'os.replace(marker_temp, REQUEST)' in text
     assert 'os.fsync(directory_fd)' in text
 
@@ -174,6 +177,8 @@ def test_v3_systemd_worker_is_fixed_root_only_and_uses_no_sudo():
     assert "sudo" not in worker
     assert "request.json" in worker
     assert "status directory metadata rejected" in worker
+    assert 'for name in ("manifest.json", "manifest.sig", "research.tar.gz")' in worker
+    assert "os.fsync(directory_fd)" in worker
 
 
 def test_v3_systemd_path_triggers_only_the_fixed_install_worker():
