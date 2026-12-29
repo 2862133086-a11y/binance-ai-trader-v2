@@ -61,6 +61,9 @@ def test_v3_receiver_accepts_one_forced_command_and_one_fixed_installer():
     assert "binance-v3-deploy/status" in text
     assert "shell=True" not in text
     assert "OUTER_MAX = 3 * 1024 * 1024" in text
+    assert "fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)" in text
+    assert 'os.replace(marker_temp, REQUEST)' in text
+    assert 'os.fsync(directory_fd)' in text
 
 
 def test_v3_bootstrap_is_pinned_and_does_not_change_shared_ssh_or_system_configuration():
@@ -75,6 +78,9 @@ def test_v3_bootstrap_is_pinned_and_does_not_change_shared_ssh_or_system_configu
     assert "systemctl enable --now binance-v3-research.service" not in text
     assert "systemctl start binance-v3-research.service" not in text
     assert "binance_v3_research_install_worker.py" in text
+    assert "chown root:root /var/lib/binance-v3-deploy" in text
+    assert "chmod 0711 /var/lib/binance-v3-deploy" in text
+    assert "/var/lib/binance-v3-deploy/incoming/.receiver.lock" in text
     assert "COINGECKO_DEMO_API_KEY" in text
     assert "BINANCE_V3_RESEARCH_BOOTSTRAP_OK" in text
 
@@ -178,3 +184,11 @@ def test_v3_systemd_path_triggers_only_the_fixed_install_worker():
     assert "User=root" in service_unit
     assert "ExecStart=/usr/bin/python3 /usr/local/libexec/binance_v3_research_install_worker.py" in service_unit
     assert "TimeoutStartSec=26min" in service_unit
+
+def test_v3_deploy_receiver_uses_atomic_request_marker_after_durable_bundle_write():
+    text = source("scripts/binance_v3_research_receiver.py")
+    marker_write = text.index('marker.write((request_id + "\\n").encode("ascii"))')
+    marker_replace = text.index("os.replace(marker_temp, REQUEST)")
+    request_directory_sync = text.index("os.fsync(directory_fd)", marker_replace)
+    assert marker_write < marker_replace < request_directory_sync
+    assert "fcntl.LOCK_EX | fcntl.LOCK_NB" in text
