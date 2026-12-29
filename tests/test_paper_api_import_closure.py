@@ -90,3 +90,13 @@ def test_accepts_namespace_packages_and_keeps_parent_initializers(tmp_path):
     paths = {item["path"] for item in result["files"]}
     assert "backend/__init__.py" in paths
     assert "backend/api/server.py" in paths
+
+
+def test_rejects_internal_symlink_alias(tmp_path):
+    target = tmp_path / "backend/api/real.py"
+    target.parent.mkdir(parents=True)
+    target.write_text("VALUE = 1\\n", encoding="utf-8")
+    alias = tmp_path / "backend/api/alias.py"
+    alias.symlink_to(target)
+    with pytest.raises(ImportClosureError, match="symbolic links"):
+        _safe_source_path(tmp_path, "backend/api/alias.py")
