@@ -17,7 +17,7 @@ from deploy.binance_backend_installer import (
     _read_incoming_bundle,
     prepare_release,
 )
-from deploy.package_backend_release import build_bundle
+from deploy.package_paper_api_release import build_paper_api_bundle
 
 
 def _key():
@@ -33,9 +33,10 @@ def _key():
 def _bundle(tmp_path: Path, run_id: int = 901):
     private, public, key_id = _key()
     source = tmp_path / f"source-{run_id}"
-    (source / "nested").mkdir(parents=True)
-    (source / "app.py").write_text("APP = 'paper-only'\n", encoding="utf-8")
-    (source / "nested" / "worker.py").write_text("WORKER = True\n", encoding="utf-8")
+    (source / "backend" / "api").mkdir(parents=True)
+    (source / "backend" / "api" / "server.py").write_text(
+        "APP = 'paper-only'\n", encoding="utf-8"
+    )
     private_path = tmp_path / f"signing-{run_id}.pem"
     private_path.write_bytes(private.private_bytes(
         encoding=serialization.Encoding.PEM,
@@ -44,7 +45,7 @@ def _bundle(tmp_path: Path, run_id: int = 901):
     ))
     private_path.chmod(0o600)
     output = tmp_path / f"bundle-{run_id}.tar"
-    build_bundle(source, output, "b" * 40, run_id, private_path, ["app.py", "nested"])
+    build_paper_api_bundle(source, output, "b" * 40, run_id, private_path)
     trust_path = tmp_path / "trusted-keys.json"
     trust_path.write_text(
         json.dumps(
@@ -80,10 +81,9 @@ def test_prepares_signed_release_without_activating_it(tmp_path: Path):
     )
 
     assert result == releases / ("b" * 40 + "-901")
-    assert (result / "app.py").read_text(encoding="utf-8") == "APP = 'paper-only'\n"
-    assert (result / "nested" / "worker.py").read_text(encoding="utf-8") == "WORKER = True\n"
-    assert stat.S_IMODE((result / "app.py").stat().st_mode) == 0o644
-    assert stat.S_IMODE((result / "nested").stat().st_mode) == 0o755
+    assert (result / "backend/api/server.py").read_text(encoding="utf-8") == "APP = 'paper-only'\n"
+    assert stat.S_IMODE((result / "backend/api/server.py").stat().st_mode) == 0o644
+    assert not (result / "deploy/paper-api-import-closure.json").exists()
     assert not (releases / "current").exists()
     ledger = json.loads((state / "accepted.json").read_text(encoding="utf-8"))
     assert ledger["schema"] == REPLAY_SCHEMA
