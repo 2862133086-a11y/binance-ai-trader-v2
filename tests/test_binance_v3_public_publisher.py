@@ -65,7 +65,7 @@ class V3PublicPublisherTests(unittest.TestCase):
 
     def write_source(self, source):
         self.source.write_text(json.dumps(source), encoding="utf-8")
-        os.chmod(self.source, 0o600)
+        os.chmod(self.source, 0o644)
 
     def test_publishes_only_sanitized_v3_file_atomically(self):
         result = publish_v3_snapshot(self.source, self.target, now_ms=NOW, expected_source_uid=os.getuid())
@@ -91,9 +91,9 @@ class V3PublicPublisherTests(unittest.TestCase):
             publish_v3_snapshot(self.source, self.target, now_ms=NOW, expected_source_uid=os.getuid())
         self.assertEqual(self.target.read_text(encoding="utf-8"), "keep-old")
 
-    def test_rejects_incomplete_market_cap_mapping(self):
+    def test_rejects_unverified_market_cap_mapping(self):
         source = source_fixture()
-        source["all_market_cap_mappings_verified"] = False
+        source["results"][0]["market_cap"]["mapping_status"] = "unverified"
         self.write_source(source)
         with self.assertRaises(PublishBlocked):
             publish_v3_snapshot(self.source, self.target, now_ms=NOW, expected_source_uid=os.getuid())
@@ -102,6 +102,7 @@ class V3PublicPublisherTests(unittest.TestCase):
     def test_rejects_stale_source_without_overwriting(self):
         source = source_fixture()
         source["generated_at_ms"] = NOW - 700_000
+        source["snapshot_age_ms"] = 700_000
         self.write_source(source)
         self.target.write_text("keep-old", encoding="utf-8")
         with self.assertRaises(PublishBlocked):
