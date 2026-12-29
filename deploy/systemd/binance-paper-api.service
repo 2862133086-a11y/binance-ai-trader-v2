@@ -9,6 +9,7 @@ User=binance-trader
 Group=binance-trader
 WorkingDirectory=/opt/binance-ai-trader-v2
 EnvironmentFile=/etc/binance-ai-trader/paper-runtime.env
+EnvironmentFile=/etc/binance-ai-trader/auth.env
 UnsetEnvironment=PAPER_STRATEGY_APPROVER_KEYS
 Environment=PAPER_ORDER_DB_PATH=/var/lib/binance-ai-trader/paper_orders.sqlite3
 Environment=PAPER_STRATEGY_REGISTRY_DB_PATH=/var/lib/binance-ai-trader/strategy_registry.sqlite3
