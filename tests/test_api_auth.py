@@ -196,3 +196,16 @@ def test_chunked_login_body_is_rejected_when_stream_exceeds_limit():
         headers={"Origin": "https://testserver", "Content-Type": "application/json"},
     )
     assert response.status_code == 413
+
+
+def test_api_rate_limit_runs_before_authentication_rejection():
+    app = create_app(
+        service=FakeService(), auth_manager=make_auth_manager(),
+        write_allowed_origin="https://testserver", authentication_required=True,
+        rate_limit_requests_per_window=1,
+    )
+    client = TestClient(app, base_url="https://testserver")
+    first = client.get("/api/v1/paper/account")
+    second = client.get("/api/v1/paper/account")
+    assert first.status_code == 401
+    assert second.status_code == 429
