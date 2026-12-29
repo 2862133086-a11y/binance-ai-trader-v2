@@ -264,6 +264,7 @@ def build_v3_public_snapshot(source: dict, *, now_ms: int) -> dict:
         "research_only": True,
         "trading_enabled": False,
         "ranking_enabled": False,
+        "production_ranking_enabled": False,
         "alerts_enabled": False,
         "results": rows,
     }
