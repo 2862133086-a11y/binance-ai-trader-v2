@@ -3,7 +3,10 @@ import ast
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-ENTRYPOINT = "backend/market_data/binance_v3_research_runtime.py"
+ENTRYPOINTS = (
+    "backend/market_data/binance_v3_research_runtime.py",
+    "backend/market_data/v3_public_publisher.py",
+)
 ALLOWED_SOURCE_FILES = frozenset([
     "backend/market_data/binance_v3_research_runtime.py",
     "backend/market_data/binance_v3_research_pipeline.py",
@@ -101,7 +104,7 @@ def _local_imports(path):
 
 
 def test_v3_runtime_import_closure_matches_release_allowlist():
-    pending = [ENTRYPOINT]
+    pending = list(ENTRYPOINTS)
     visited = set()
     while pending:
         current = pending.pop()
