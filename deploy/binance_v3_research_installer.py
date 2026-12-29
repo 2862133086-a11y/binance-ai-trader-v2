@@ -67,7 +67,7 @@ EXPECTED = set([
     "backend/strategy/altcoin_anomaly_v3_quality.py",
     "backend/strategy/altcoin_anomaly_v3_shadow.py",
     "backend/strategy/altcoin_anomaly_v3_volatility.py",
-    UNIT_MEMBER
+    "deploy/systemd/binance-v3-research.service"
 ])
 SECRET_PARTS = ("secret", "credential", "private", "token", "password", ".env", "key")
 
