@@ -15,7 +15,7 @@ INSTALLER_SOURCE="$ROOT/deploy/binance_v3_research_installer.py"
 UNIT_SOURCE="$ROOT/deploy/systemd/binance-v3-research.service"
 
 # Filled with reviewed Git blob IDs before this bootstrap is merged.
-EXPECTED_RECEIVER_GIT_BLOB="836e2c5dbf2d2b90c256b38d60651eb13f7f648b"
+EXPECTED_RECEIVER_GIT_BLOB="58533c54eda9cfcb913d431e4592e91e658a0632"
 EXPECTED_INSTALLER_GIT_BLOB="08fbaccc41c2d5473dc9f350cd55f25d8e914894"
 EXPECTED_UNIT_GIT_BLOB="fc7108008d96a976fe6024bacef6a21cba01d269"
 
