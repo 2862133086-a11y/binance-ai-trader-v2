@@ -67,8 +67,10 @@ paper-api-release GitHub Environment. Before enabling it:
 
 The signed manifest binds the source commit and workflow run ID. The build job checks
 both against its protected checkout and current run before uploading the artifact.
-A downstream deploy job then waits for the separate paper-api-deploy Environment
-approval and sends only that run's signed bundle through the fixed SSH receiver.
+A downstream deploy job runs only when the workflow_dispatch input
+confirm_production_deploy is explicitly set to true (default false), then waits for
+the separate paper-api-deploy Environment approval and sends only that run's signed
+bundle through the fixed SSH receiver.
 The deploy job uses a fixed account and two exact commands; it has no shell, SCP,
 port-forwarding, or arbitrary command capability. It prepares the release and then
 requests activation, which health-checks and rolls back on failure. The workflow has
