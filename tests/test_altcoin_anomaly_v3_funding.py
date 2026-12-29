@@ -83,6 +83,39 @@ class V3FundingMetricsTests(unittest.TestCase):
         self.assertEqual(result["status"], "success")
         self.assertFalse(result["metrics"]["funding_rate_within_exchange_bounds"])
 
+
+    def test_official_funding_info_without_update_time_is_accepted(self):
+        snapshot = dict(SNAPSHOT)
+        snapshot["funding_info"] = {
+            "symbol": "ABCUSDT",
+            "adjustedFundingRateCap": "0.004875",
+            "adjustedFundingRateFloor": "-0.004875",
+            "fundingIntervalHours": 8,
+            "disclaimer": True,
+            "updateTime": None,
+        }
+        result = derive_v3_funding_metrics(snapshot, now_ms=NOW)
+        self.assertEqual(result["status"], "success")
+        self.assertIsNone(result["metrics"]["funding_info_update_time_ms"])
+        self.assertEqual(result["metrics"]["funding_interval_hours"], 8)
+
+    def test_supplied_invalid_update_time_is_rejected(self):
+        snapshot = dict(SNAPSHOT)
+        snapshot["funding_info"] = dict(SNAPSHOT["funding_info"], updateTime="not-a-time")
+        result = derive_v3_funding_metrics(snapshot, now_ms=NOW)
+        self.assertEqual(result["status"], "invalid_data")
+        self.assertEqual(result["reason"], "funding_info_metadata_invalid")
+
+    def test_supplied_future_update_time_is_rejected(self):
+        snapshot = dict(SNAPSHOT)
+        snapshot["funding_info"] = dict(
+            SNAPSHOT["funding_info"],
+            updateTime=NOW + 5 * 60 * 1000 + 1,
+        )
+        result = derive_v3_funding_metrics(snapshot, now_ms=NOW)
+        self.assertEqual(result["status"], "invalid_data")
+        self.assertEqual(result["reason"], "funding_info_metadata_invalid")
+
     def test_next_funding_time_must_follow_snapshot(self):
         snapshot = dict(SNAPSHOT, nextFundingTime=NOW)
         result = derive_v3_funding_metrics(snapshot, now_ms=NOW)
