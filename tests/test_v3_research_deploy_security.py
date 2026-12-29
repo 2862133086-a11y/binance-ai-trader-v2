@@ -47,6 +47,10 @@ def test_v3_installer_is_root_only_and_pins_one_service_and_one_target():
     assert "workflow_run_id" in text
     assert "manifest replay or rollback rejected" in text or "release replay or rollback rejected" in text
     assert '"/usr/bin/systemctl", "enable", "--now", SERVICE' in text
+    assert "--public-snapshot-output /var/lib/binance-v3-publish-input/altcoin-research-v3.json" in text
+    assert "V3 systemd unit lacks the isolated public snapshot output" in text
+    assert "/usr/bin/setfacl" in text
+    assert "u:{publisher.pw_name}:r-X" in text
     assert "/var/www/paperharbor" not in text
     assert "binance-altcoin-research.service" not in text
     assert "shell=True" not in text
