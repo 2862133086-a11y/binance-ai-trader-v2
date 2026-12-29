@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import pwd
 from pathlib import Path
 import stat
 import tempfile
@@ -35,7 +36,8 @@ def _read_private_source(path: Path) -> dict:
         raise PublishBlocked("private V3 snapshot is unavailable") from exc
     if (not stat.S_ISREG(before.st_mode) or before.st_nlink != 1
             or before.st_size <= 0 or before.st_size > MAX_PRIVATE_SOURCE_BYTES
-            or before.st_mode & 0o022):
+            or before.st_mode & 0o022
+            or before.st_uid != pwd.getpwnam("binance-v3-research").pw_uid):
         raise PublishBlocked("private V3 snapshot metadata is unsafe")
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
     try:
@@ -79,10 +81,18 @@ def _atomic_public_write(target: Path, payload: bytes) -> None:
     parent = target.parent
     try:
         parent_info = os.lstat(parent)
+        current = Path(parent.anchor)
+        for component in parent.parts[1:]:
+            current = current / component
+            component_info = os.lstat(current)
+            if stat.S_ISLNK(component_info.st_mode):
+                raise PublishBlocked("V3 public path contains a symlink")
+        if not stat.S_ISDIR(parent_info.st_mode):
+            raise PublishBlocked("V3 public research directory is unsafe")
+    except PublishBlocked:
+        raise
     except OSError as exc:
         raise PublishBlocked("V3 public research directory is unavailable") from exc
-    if not stat.S_ISDIR(parent_info.st_mode) or stat.S_ISLNK(parent_info.st_mode):
-        raise PublishBlocked("V3 public research directory is unsafe")
     if len(payload) > MAX_PUBLIC_SNAPSHOT_BYTES:
         raise PublishBlocked("public V3 snapshot exceeds size limit")
     try:
