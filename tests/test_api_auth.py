@@ -209,3 +209,4 @@ def test_api_rate_limit_runs_before_authentication_rejection():
     second = client.get("/api/v1/paper/account")
     assert first.status_code == 401
     assert second.status_code == 429
+    assert second.headers["cache-control"] == "no-store"
