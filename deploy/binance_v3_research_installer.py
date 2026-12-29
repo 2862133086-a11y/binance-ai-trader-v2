@@ -341,7 +341,7 @@ def validate_staged_runtime(stage_backend, service_user, service_group):
     }
     try:
         result = subprocess.run(
-            command, cwd=TARGET, env=environment,
+            command, cwd=stage_import_root, env=environment,
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, text=True, timeout=30,
             preexec_fn=drop_privileges,
