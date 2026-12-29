@@ -47,6 +47,19 @@ Status: first isolated scorer implementation; research-only; not connected to th
 | Funding health | 3 | Absolute funding rate <=0.01%: 3; <=0.03%: 2; <=0.05%: 1; higher: 0. |
 | BTC environment | 4 | BTC trend agrees with target direction: 4; BTC or target direction neutral: 2; opposing: 0. |
 
+## Implemented auxiliary adapter contracts
+
+The following definitions describe the isolated research adapters. Each adapter consumes caller-supplied public market data and returns normalized metrics; adapters do not fetch data or place orders.
+
+- **MA trend:** 51 consecutive closed 1h candles. Calculate MA20 and MA50; compare each current rolling average with its value one hour earlier for slope direction. Emit `ma_aligned`, `ma_slopes_aligned`, and `price_on_trend_side` for the supplied target direction.
+- **Volatility health:** 53 consecutive closed 15m candles provide 52 log returns. Current 1h realized volatility is the square root of the sum of squared latest four 15m log returns. Baseline is the median of the 12 immediately preceding, non-overlapping 1h realized-volatility windows (four returns per window). Emit current RV divided by that median as `volatility_ratio`. A zero baseline or incomplete history fails closed.
+- **Multi-timeframe confluence:** For each of 5m, 15m and 1h, use the latest four consecutive closed candles. Calculate close-to-close percentage movement from the first to last close. Movement >= +0.05% is `up`, <= -0.05% is `down`, and values between are `neutral`. Emit `trend_5m`, `trend_15m`, `trend_1h`.
+- **Target direction:** The target asset's latest 1h return is classified with the same +/-0.05% neutral band and emitted as `target_direction`.
+- **BTC environment:** Use four consecutive closed BTC 1h candles and classify the close-to-close movement from the first to last close with the same +/-0.05% neutral band. Emit `btc_trend`.
+- **Funding health:** Normalize Binance USD-M premium-index `lastFundingRate` to `funding_rate` (decimal fraction, not percentage points). Require a matching symbol and a snapshot no more than five minutes old; reject malformed or materially future-dated timestamps. Preserve the funding-rate sign.
+
+These windows and thresholds are explicit adapter contracts, not claims of predictive performance. They remain subject to historical and out-of-sample validation.
+
 ## Admission and grade
 
 Core admission is independent of auxiliary points:
@@ -68,7 +81,9 @@ A missing core input makes the score incomplete; it is never silently converted 
 
 The pure scorer currently accepts a normalized metrics dictionary plus a verified CoinGecko `market_cap_rank`, `market_cap_as_of_ms`, and evaluation `now_ms`. Ranks 1–10 are rejected before score calculation; missing or stale rank data fails closed. The live CoinGecko adapter and base-asset-to-asset-ID mapping remain integration work.
 
-Order-book impact input contract: `max_side_impact_bps` must be the larger slippage from two independent simulations, each for exactly 1,000 USDT notional (one marketable buy and one marketable sell). The full 1,000 USDT must be fillable from the validated snapshot; otherwise the impact input is unavailable and the data-quality gate must fail. The scorer consumes the already-calculated worst-side basis-point value and does not simulate the book itself.\n\nThe normalized metrics dictionary contains:
+Order-book impact input contract: `max_side_impact_bps` must be the larger slippage from two independent simulations, each for exactly 1,000 USDT notional (one marketable buy and one marketable sell). The full 1,000 USDT must be fillable from the validated snapshot; otherwise the impact input is unavailable and the data-quality gate must fail. The scorer consumes the already-calculated worst-side basis-point value and does not simulate the book itself.
+
+The normalized metrics dictionary contains:
 - `same_utc_slot_quote_volume_ratio`, `quote_volume_vs_median_ratio`
 - `taker_buy_ratio`, `taker_net_flow_quote_usdt`, `baseline_quote_volume_median_usdt`, `taker_buy_ratio_last_4`
 - `oi_change_1h_percent`, `oi_change_last_4_percent`, `price_change_1h_percent`, `price_change_4x15m_percent`
