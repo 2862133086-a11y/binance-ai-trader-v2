@@ -42,7 +42,7 @@ def test_v3_installer_is_root_only_and_pins_one_service_and_one_target():
     assert 'SERVICE = "binance-v3-research.service"' in text
     assert 'TARGET = Path("/opt/binance-v3-research")' in text
     assert 'PUBLIC_KEY = Path("/etc/binance-v3-research-deploy/release-ed25519.pub")' in text
-    assert 'SCHEMA = "binance-v3-research-release-v1"' in text
+    assert 'SCHEMA = "binance-v3-research-release-v2"' in text
     assert "renameat2" in text
     assert "O_NOFOLLOW" in text
     assert "workflow_run_id" in text
