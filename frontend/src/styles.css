@@ -421,3 +421,20 @@ footer { color: #777; }
   .feature-card-copy small { font-size:9px; }
   .feature-card-arrow { position:absolute; right:12px; top:12px; }
 }
+
+
+/* Owner authentication screen */
+.auth-shell { min-height:100vh; display:grid; place-items:center; padding:24px; background:#050505; color:#f5f5f5; }
+.auth-panel { width:min(100%,420px); padding:30px; border:1px solid #303030; border-radius:18px; background:#111; box-shadow:0 20px 60px #0008; }
+.auth-panel h1 { margin:0 0 10px; font-size:25px; }
+.auth-eyebrow { color:#6bd783; font:600 10px "DM Mono",monospace; letter-spacing:.14em; }
+.auth-subhead,.auth-footnote { color:#999; font-size:12px; line-height:1.6; }
+.auth-panel label { display:block; margin:24px 0 8px; color:#ccc; font-size:12px; }
+.auth-panel input { width:100%; min-height:44px; padding:10px 12px; border:1px solid #444; border-radius:9px; background:#171717; color:#fff; }
+.auth-panel button { width:100%; min-height:44px; margin-top:16px; border:0; border-radius:9px; background:#43bd62; color:#041408; font-weight:700; }
+.auth-panel button:disabled { opacity:.55; cursor:not-allowed; }
+.auth-error { color:#ff8d8d; font-size:12px; }
+.auth-footnote { margin:18px 0 0; text-align:center; }
+.topbar-actions { display:flex; align-items:center; gap:12px; }
+.logout-button { padding:9px 12px; border:1px solid #444; border-radius:9px; background:#202020; color:#eee; font-size:11px; }
+@media(max-width:620px) { .auth-panel { padding:22px 18px; } .topbar-actions { align-items:flex-end; flex-direction:column; gap:7px; } }

@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import time
+from ipaddress import ip_address
 from dataclasses import asdict, is_dataclass
 from datetime import datetime, timezone
 from typing import Callable
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from starlette.responses import JSONResponse
 
 from backend.api.rate_limit import InMemoryTokenBucketRateLimiter
@@ -17,6 +19,28 @@ from starlette.middleware.cors import CORSMiddleware
 from backend.trading.ai_review_report import generate_ai_review_report
 from backend.market_data.alert_audit_log import AlertAuditError
 from backend.market_data.cross_market_context import compare_synchronized_markets
+
+
+
+
+def _login_client_key(request, trusted_proxy_ips):
+    remote = request.client.host if request.client and request.client.host else "unknown"
+    try:
+        remote_ip = str(ip_address(remote))
+    except ValueError:
+        return remote
+    if remote_ip not in trusted_proxy_ips:
+        return remote_ip
+    forwarded = request.headers.get("x-forwarded-for", "")
+    for candidate in reversed(forwarded.split(",")):
+        try:
+            return str(ip_address(candidate.strip()))
+        except ValueError:
+            continue
+    return remote_ip
+
+class LoginRequest(BaseModel):
+    password: str = Field(min_length=1, max_length=1024)
 
 
 class PauseRequest(BaseModel):
@@ -70,8 +94,14 @@ def create_app(
     rate_limit_requests_per_window=120,
     rate_limit_window_seconds=60.0,
     rate_limit_max_clients=10_000,
+    auth_manager=None,
+    authentication_required=False,
+    trusted_proxy_ips=("127.0.0.1", "::1"),
 ):
     """创建注入式API；没有服务实例时，业务接口返回503而不是模拟成功。"""
+    if authentication_required and auth_manager is None:
+        raise ValueError("Paper API authentication is required but not configured")
+    trusted_proxies = {str(ip_address(item)) for item in trusted_proxy_ips}
     app = FastAPI(
         title="Binance AI Trader Paper API",
         version="1.0.0",
@@ -79,6 +109,10 @@ def create_app(
         redoc_url=None,
         openapi_url=None,
     )
+    @app.exception_handler(RequestValidationError)
+    async def redact_validation_error(request: Request, exc: RequestValidationError):
+        return JSONResponse(status_code=422, content={"detail": "请求参数无效"})
+
     hosts = allowed_hosts or ["localhost", "127.0.0.1", "testserver"]
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=hosts)
     origins = cors_origins or []
@@ -90,6 +124,9 @@ def create_app(
             allow_methods=["GET", "POST"],
             allow_headers=["Content-Type"],
         )
+
+    from backend.api.auth import LoginAttemptLimiter
+    login_limiter = LoginAttemptLimiter()
 
     limiter = InMemoryTokenBucketRateLimiter(
         requests_per_window=rate_limit_requests_per_window,
@@ -124,6 +161,56 @@ def create_app(
             return await call_next(request)
 
     @app.middleware("http")
+    async def limit_login_request_size(request: Request, call_next):
+        if request.url.path == "/api/v1/auth/login":
+            raw_length = request.headers.get("content-length")
+            if raw_length is not None:
+                try:
+                    content_length = int(raw_length)
+                except ValueError:
+                    return JSONResponse(status_code=400, content={"detail": "请求长度无效"}, headers={"Cache-Control": "no-store"})
+                if content_length < 0 or content_length > 8192:
+                    return JSONResponse(status_code=413, content={"detail": "登录请求过大"}, headers={"Cache-Control": "no-store"})
+            received = 0
+            too_large = False
+            original_receive = request._receive
+
+            async def limited_receive():
+                nonlocal received, too_large
+                message = await original_receive()
+                if message["type"] == "http.request":
+                    body = message.get("body", b"")
+                    received += len(body)
+                    if received > 8192:
+                        too_large = True
+                        message = dict(message)
+                        message["body"] = b""
+                return message
+
+            request._receive = limited_receive
+            response = await call_next(request)
+            if too_large:
+                return JSONResponse(status_code=413, content={"detail": "登录请求过大"}, headers={"Cache-Control": "no-store"})
+            return response
+        return await call_next(request)
+
+    @app.middleware("http")
+    async def enforce_owner_authentication(request: Request, call_next):
+        path = request.url.path
+        if auth_manager is not None and path.startswith("/api/v1/"):
+            if path not in {"/api/v1/auth/login", "/api/v1/auth/session"}:
+                session = auth_manager.verify_session(request.cookies.get("__Host-paper_session"))
+                if session is None:
+                    return JSONResponse(status_code=401, content={"detail": "需要登录"}, headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
+                if request.method in {"POST", "PUT", "PATCH", "DELETE"} and not auth_manager.verify_csrf(session, request.headers.get("X-CSRF-Token")):
+                    return JSONResponse(status_code=403, content={"detail": "CSRF验证失败"}, headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
+        response = await call_next(request)
+        if path.startswith("/api/v1/"):
+            response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+            response.headers["Pragma"] = "no-cache"
+        return response
+
+    @app.middleware("http")
     async def enforce_api_rate_limit(request, call_next):
         if request.url.path == "/healthz":
             return await call_next(request)
@@ -133,32 +220,78 @@ def create_app(
             return JSONResponse(
                 status_code=429,
                 content={"detail": "请求过于频繁，请稍后重试"},
-                headers={"Retry-After": str(max(1, int(retry_after + 0.999)))},
+                headers={
+                    "Retry-After": str(max(1, int(retry_after + 0.999))),
+                    "Cache-Control": "no-store",
+                    "Pragma": "no-cache",
+                },
             )
         return await call_next(request)
 
-    # This is a single-user, self-hosted Paper console. API-key authentication
-    # has intentionally been removed; the owner operates the console directly.
-    # Keep the deployment Paper-only and never expose exchange order credentials.
-    def require_read_access():
-        return True
-
-    def require_private_read_access():
-        return True
-
-    def require_admin_access():
+    # Protect every API path, including routes added in the future. The production
+    # server requires an AuthManager; direct factory use without one is retained
+    # for isolated unit tests and dependency injection.
+    def require_owner(request: Request):
+        if auth_manager is not None and auth_manager.verify_session(request.cookies.get("__Host-paper_session")) is None:
+            raise HTTPException(status_code=401, detail="需要登录")
         return "owner"
 
-    def require_alert_operator():
-        return "owner"
+    def require_read_access(request: Request):
+        return require_owner(request)
+
+    def require_private_read_access(request: Request):
+        return require_owner(request)
+
+    def require_admin_access(request: Request):
+        return require_owner(request)
+
+    def require_alert_operator(request: Request):
+        return require_owner(request)
 
     def require_service():
         if service is None:
             raise HTTPException(status_code=503, detail="PaperTradingService未连接")
         return service
 
-    def require_named_admin_operator():
-        return "owner"
+    def require_named_admin_operator(request: Request):
+        return require_owner(request)
+
+    @app.post("/api/v1/auth/login")
+    def auth_login(payload: LoginRequest, request: Request):
+        if auth_manager is None:
+            raise HTTPException(status_code=503, detail="认证服务未配置")
+        allowed_origin = (write_allowed_origin or "").rstrip("/")
+        if not allowed_origin or request.headers.get("origin") != allowed_origin:
+            raise HTTPException(status_code=403, detail="登录来源验证失败")
+        client = _login_client_key(request, trusted_proxies)
+        allowed, retry_after = login_limiter.allow_attempt(client)
+        if not allowed:
+            raise HTTPException(status_code=429, detail="登录尝试过多，请稍后重试", headers={"Retry-After": str(retry_after)})
+        if not auth_manager.verify_password(payload.password):
+            raise HTTPException(status_code=401, detail="用户名或密码错误")
+        login_limiter.succeeded(client)
+        token, csrf = auth_manager.create_session()
+        response = JSONResponse({"authenticated": True, "csrf_token": csrf})
+        response.set_cookie("__Host-paper_session", token, max_age=auth_manager.session_ttl, httponly=True, secure=True, samesite="lax", path="/")
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @app.get("/api/v1/auth/session")
+    def auth_session(request: Request):
+        session = auth_manager.verify_session(request.cookies.get("__Host-paper_session")) if auth_manager else None
+        if session is None:
+            return {"authenticated": False}
+        return {"authenticated": True, "csrf_token": session["csrf"]}
+
+    @app.post("/api/v1/auth/logout")
+    def auth_logout(request: Request):
+        session = auth_manager.verify_session(request.cookies.get("__Host-paper_session")) if auth_manager else None
+        if session is not None:
+            auth_manager.revoke_session(session)
+        response = JSONResponse({"authenticated": False})
+        response.delete_cookie("__Host-paper_session", path="/", secure=True, httponly=True, samesite="lax")
+        response.headers["Cache-Control"] = "no-store"
+        return response
 
     @app.get("/healthz")
     def healthz():
