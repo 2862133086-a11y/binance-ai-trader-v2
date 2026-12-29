@@ -179,3 +179,9 @@ def test_oversized_login_body_is_rejected_before_password_validation():
     )
     assert response.status_code == 413
     assert response.headers["cache-control"].startswith("no-store")
+
+
+def test_password_hash_rejects_weaker_scrypt_parameters():
+    import pytest
+    with pytest.raises(ValueError):
+        AuthManager("scrypt$16384$1$1$MDEyMzQ1Njc4OWFiY2RlZg$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "x" * 48)
