@@ -15,6 +15,8 @@ def assigned(path, name):
         if isinstance(node, ast.Assign) and any(
             isinstance(target, ast.Name) and target.id == name for target in node.targets
         ):
+            if isinstance(node.value, ast.Call) and isinstance(node.value.func, ast.Name) and node.value.func.id == "set":
+                return set(ast.literal_eval(node.value.args[0]))
             return ast.literal_eval(node.value)
     raise AssertionError(f"missing {name} in {path}")
 
