@@ -11,6 +11,7 @@ import os
 from pathlib import Path, PurePosixPath
 import pwd
 import grp
+import re
 import signal
 import stat
 import subprocess
@@ -323,13 +324,13 @@ def restart_service():
 
 def _staged_preflight_failure_category(result):
     """Return a bounded diagnostic label; never expose subprocess output."""
-    diagnostic = result.stdout + "\\n" + result.stderr
+    diagnostic = result.stdout + "\n" + result.stderr
     lowered = diagnostic.lower()
     if "modulenotfounderror" in lowered:
         # Expose only a syntactically valid Python module identifier, never the
         # exception text or filesystem path (which may contain sensitive data).
         match = re.search(
-            r"No module named ['\\\"]([A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*){0,7})['\\\"]",
+            r"""No module named ['"]([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*){0,7})['"]""",
             diagnostic,
         )
         if match and len(match.group(1)) <= 120:
