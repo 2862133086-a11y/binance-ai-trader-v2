@@ -6,6 +6,7 @@ local book before collection can pass its hard quality gate.
 """
 from __future__ import annotations
 
+import math
 import time
 from urllib.parse import urlencode
 from urllib.request import urlopen
@@ -128,6 +129,24 @@ class V3BinancePublicCollector:
     def _adapter_failure(reason):
         return {"status": "incomplete", "metrics": None, "reason": reason}
 
+    @staticmethod
+    def _normalize_book_levels(levels, side):
+        if not isinstance(levels, list) or not levels:
+            raise ValueError(f"{side} order-book levels are missing")
+        normalized = []
+        for level in levels:
+            if not isinstance(level, (list, tuple)) or len(level) != 2:
+                raise ValueError(f"{side} order-book level format is invalid")
+            try:
+                price = float(level[0])
+                quantity = float(level[1])
+            except (TypeError, ValueError, OverflowError):
+                raise ValueError(f"{side} order-book price/quantity is invalid") from None
+            if not math.isfinite(price) or not math.isfinite(quantity) or price <= 0 or quantity <= 0:
+                raise ValueError(f"{side} order-book price/quantity is non-finite or non-positive")
+            normalized.append([price, quantity])
+        return normalized
+
     def collect_symbol(self, symbol):
         symbol = _symbol(symbol)
         requested_at_ms = self.clock_ms()
@@ -221,8 +240,8 @@ class V3BinancePublicCollector:
                     received_at_ms = self.clock_ms()
                     order_book_snapshot = {
                         "symbol": symbol,
-                        "bids": book.get("bids"),
-                        "asks": book.get("asks"),
+                        "bids": self._normalize_book_levels(book.get("bids"), "bids"),
+                        "asks": self._normalize_book_levels(book.get("asks"), "asks"),
                         "timestamp_ms": book["timestamp"],
                         "received_at_ms": received_at_ms,
                         "last_update_id": book["last_update_id"],
