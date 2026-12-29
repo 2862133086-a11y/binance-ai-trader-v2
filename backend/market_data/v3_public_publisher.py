@@ -11,7 +11,7 @@ import stat
 import tempfile
 import time
 
-from .v3_public_snapshot import MAX_PUBLIC_SNAPSHOT_BYTES
+from .v3_public_snapshot import (\n    DIRECTION_FIELDS, MAX_PUBLIC_SNAPSHOT_BYTES, PUBLIC_METRICS, PUBLIC_SCORE_FIELDS,\n)
 
 SOURCE = Path("/var/lib/binance-v3-publish-input/altcoin-research-v3.json")
 PUBLIC_TARGET = Path("/var/www/paperharbor/research/v3/altcoin-research-v3.json")
