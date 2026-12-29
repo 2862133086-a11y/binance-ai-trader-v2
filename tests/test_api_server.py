@@ -70,7 +70,8 @@ def test_invalid_server_config_does_not_start_runtime_and_closes_store(tmp_path,
     )
     salt = b"0123456789abcdef"
     digest = hashlib.scrypt(b"server-test-password", salt=salt, n=16384, r=8, p=1, dklen=32, maxmem=64 * 1024 * 1024)
-    encode = lambda value: base64.urlsafe_b64encode(value).decode("ascii").rstrip("=")
+    def encode(value):
+        return base64.urlsafe_b64encode(value).decode("ascii").rstrip("=")
     monkeypatch.setenv("AUTH_PASSWORD_HASH", f"scrypt$16384$8$1${encode(salt)}${encode(digest)}")
     monkeypatch.setenv("AUTH_SESSION_SECRET", "test-session-secret-that-is-long-enough-123456")
     monkeypatch.setenv("API_PORT", "not-a-number")
