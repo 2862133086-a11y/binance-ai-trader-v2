@@ -59,6 +59,8 @@ def test_v3_installer_is_root_only_and_pins_one_service_and_one_target():
     assert "def atomic_install_unit(data):" in text
     assert "atomic_install_unit(files[UNIT_MEMBER])" in text
     assert "atomic_install_unit(original_unit)" in text
+    assert "was_enabled = enabled_state.returncode == 0" in text
+    assert '["/usr/bin/systemctl", "disable", SERVICE]' in text
     assert "ReadWritePaths=/var/lib/binance-v3-research /var/lib/binance-v3-publish-input" in text
     assert "/var/www/paperharbor" not in text
     assert "binance-altcoin-research.service" not in text
