@@ -323,7 +323,7 @@ def restart_service():
 
 def _staged_preflight_failure_category(result):
     """Return a bounded diagnostic label; never expose subprocess output."""
-    diagnostic = (result.stdout + "\\n" + result.stderr).lower()
+    diagnostic = (result.stdout + "\n" + result.stderr).lower()
     categories = (
         ("module_not_found", "modulenotfounderror"),
         ("permission_denied", "permissionerror", "permission denied"),
