@@ -1,12 +1,14 @@
 """Security regression tests for the dedicated V3 signed deployment channel."""
 import ast
 import hashlib
+import importlib.util
 from pathlib import Path
 import re
 import subprocess
 import json
 import sys
 import tarfile
+from types import SimpleNamespace
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -88,6 +90,32 @@ def test_v3_installer_preflights_staged_runtime_as_service_user_before_switch():
     call = "validate_staged_runtime(stage_backend, service_user, service_group)"
     assert call in text
     assert text.index("        " + call) < text.index("        if was_active:")
+
+
+def test_v3_staged_preflight_diagnostics_are_bounded_and_non_sensitive():
+    path = ROOT / "deploy/binance_v3_research_installer.py"
+    spec = importlib.util.spec_from_file_location("v3_installer_diagnostics_test", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    missing = SimpleNamespace(
+        stdout="",
+        stderr="Traceback: ModuleNotFoundError: No module named 'private_internal_name'",
+        returncode=1,
+    )
+    assert module._staged_preflight_failure_category(missing) == "module_not_found"
+    permission = SimpleNamespace(stdout="", stderr="PermissionError: /private/path", returncode=1)
+    assert module._staged_preflight_failure_category(permission) == "permission_denied"
+    cli = SimpleNamespace(stdout="", stderr="error: unrecognized arguments", returncode=2)
+    assert module._staged_preflight_failure_category(cli) == "cli_argument_rejected"
+    transient = SimpleNamespace(stdout="", stderr="Failed to start transient service unit", returncode=1)
+    assert module._staged_preflight_failure_category(transient) == "systemd_transient_failed"
+    unknown = SimpleNamespace(stdout="", stderr="sensitive arbitrary output", returncode=7)
+    category = module._staged_preflight_failure_category(unknown)
+    assert category == "runtime_exit_7"
+    assert "sensitive" not in category
+    help_missing = SimpleNamespace(stdout="usage: runtime", stderr="", returncode=0)
+    assert module._staged_preflight_failure_category(help_missing) == "cli_option_missing"
 
 
 def test_v3_installed_runtime_is_preflighted_after_exchange_under_systemd_sandbox():
@@ -270,7 +298,7 @@ def test_v3_existing_host_bootstrap_preserves_research_state_and_pins_sources():
     pins = {
         "e6d689ddef62bc283074e5e018c1c56d0a038fbb": "scripts/binance_v3_research_receiver.py",
         "0facda0d5fa56d55d2e291fb4c885848c1aa9f4b": "scripts/binance_v3_research_install_worker.py",
-        "f6610e281d72746bb962f2c6d02808bc37762dec": "deploy/binance_v3_research_installer.py",
+        "af713f66b738fa4487e22b0cbec08a491e9835e5": "deploy/binance_v3_research_installer.py",
         "89e49c51bfb2014e8c66a29618dcd1618f373116": "deploy/systemd/binance-v3-research.service",
         "36d9293483acc86fa6c3906c3d715f5ff8086b38": "deploy/systemd/binance-v3-research-install-worker.service",
         "9ea482be0958a314501b02e139a5eb82c5361b96": "deploy/systemd/binance-v3-research-install.path",
@@ -307,8 +335,9 @@ def test_v3_installer_upgrade_is_pinned_atomic_and_preserves_old_binary():
     assert "31a48ff646be1533abfbecdd20e2f98f8481f744" in text
     assert "b41ec7665072e6dee24fc3223c6d1e98a75c48f4" in text
     assert "61a7752cd391096d57b1f02018fcb0796d1aea49" in text
-    assert "1d40797759704ac8ae6b1e2681ff319ec1ee0430" in text  # Current VPS installer blob; fail closed for other versions.
-    assert 'BACKUP="${TARGET}.before-systemd-staged-preflight-20261230"' in text
+    assert "1d40797759704ac8ae6b1e2681ff319ec1ee0430" in text  # Previous VPS installer blob.
+    assert "f6610e281d72746bb962f2c6d02808bc37762dec" in text  # Current VPS installer blob; fail closed for other versions.
+    assert 'BACKUP="${TARGET}.before-staged-preflight-diagnostics-20261230"' in text
     assert 'cp -a -- "$TARGET" "$BACKUP"' in text
     assert "os.replace(source,target)" in text
     assert "systemctl" not in text
