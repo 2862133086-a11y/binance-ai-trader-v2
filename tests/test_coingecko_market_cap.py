@@ -173,6 +173,48 @@ class CoinGeckoMarketCapTests(unittest.TestCase):
             self.assertTrue(mapped[symbol]["market_cap_scoring_eligible"])
         self.assertTrue(result["all_market_cap_mappings_verified"])
 
+    def test_explicit_aliases_outside_top250_remain_verified_with_unknown_rank(self):
+        data = snapshot()
+        alias_ids = {"home", "lorenzo-protocol", "skyai", "intuition", "pepe"}
+        data["coins"] = [item for item in data["coins"] if item["id"] not in alias_ids]
+        candidates = [
+            {"symbol": "HOMEUSDT", "base_asset": "HOME"},
+            {"symbol": "BANKUSDT", "base_asset": "BANK"},
+            {"symbol": "SKYAIUSDT", "base_asset": "SKYAI"},
+            {"symbol": "TRUSTUSDT", "base_asset": "TRUST"},
+        ]
+        result = filter_v3_candidates_by_market_cap(candidates, data, now_ms=NOW)
+        self.assertEqual(result["status"], "success")
+        self.assertTrue(result["all_market_cap_mappings_verified"])
+        mapped = {item["symbol"]: item for item in result["candidates"]}
+        expected_ids = {
+            "HOMEUSDT": "home",
+            "BANKUSDT": "lorenzo-protocol",
+            "SKYAIUSDT": "skyai",
+            "TRUSTUSDT": "intuition",
+        }
+        for symbol, coin_id in expected_ids.items():
+            self.assertEqual(mapped[symbol]["market_cap_mapping_status"], "verified")
+            self.assertEqual(mapped[symbol]["market_cap_id"], coin_id)
+            self.assertIsNone(mapped[symbol]["market_cap_rank"])
+            self.assertTrue(mapped[symbol]["market_cap_scoring_eligible"])
+
+    def test_explicit_alias_in_global_top10_is_excluded_by_verified_id(self):
+        data = snapshot()
+        home_alias = next(item for item in data["coins"] if item["id"] == "home")
+        top10_rank_10 = next(item for item in data["coins"] if item["market_cap_rank"] == 10)
+        home_alias["market_cap_rank"], top10_rank_10["market_cap_rank"] = (
+            top10_rank_10["market_cap_rank"],
+            home_alias["market_cap_rank"],
+        )
+        result = filter_v3_candidates_by_market_cap(
+            [{"symbol": "HOMEUSDT", "base_asset": "HOME"}], data, now_ms=NOW
+        )
+        self.assertEqual(result["status"], "success")
+        self.assertEqual(result["candidates"], [])
+        self.assertEqual(result["excluded"][0]["coingecko_id"], "home")
+        self.assertEqual(result["excluded"][0]["reason"], "global_market_cap_top_10")
+
     def test_explicit_alias_requires_expected_coingecko_symbol(self):
         data = snapshot()
         for item in data["coins"]:
