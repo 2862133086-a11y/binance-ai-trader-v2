@@ -22,5 +22,5 @@ def make_authenticated_client(app):
     client = TestClient(app, base_url="https://testserver")
     response = client.post("/api/v1/auth/login", json={"password": TEST_PASSWORD}, headers={"Origin": "https://testserver"})
     assert response.status_code == 200, response.text
-    client.headers.update({"X-CSRF-Token": response.json()["csrf_token"]})
+    client.headers.update({"X-CSRF-Token": response.json()["csrf_token"], "Origin": "https://testserver"})
     return client
