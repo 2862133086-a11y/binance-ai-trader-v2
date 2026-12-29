@@ -41,9 +41,11 @@ with restrictive permissions. The application never logs their values.
   session CSRF token. Cookie-authenticated API responses are marked no-store.
 - `API_WRITE_ALLOWED_ORIGIN` must be an HTTPS origin only (scheme + host +
   optional port; no path, query, or fragment).
-- The API remains loopback-bound behind the HTTPS reverse proxy. The login
-  limiter uses the API peer address; when requests arrive through one local
-  reverse proxy this is intentionally conservative and may aggregate clients.
+- `API_TRUSTED_PROXY_IPS` is a comma-separated list of exact proxy IP addresses
+  (default `127.0.0.1,::1`). `X-Forwarded-For` is used only when the direct peer
+  matches this list; the rightmost valid address is selected. Direct clients
+  cannot choose their own login-rate-limit identity by sending that header.
+- The API remains loopback-bound behind the HTTPS reverse proxy.
 
 ## Deployment
 
