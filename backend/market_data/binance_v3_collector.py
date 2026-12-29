@@ -68,6 +68,22 @@ def fetch_binance_premium_index(symbol, *, opener=urlopen):
     return payload
 
 
+def fetch_binance_funding_info(symbol, *, opener=urlopen):
+    """Fetch official public funding schedule and rate bounds for one symbol."""
+    symbol = _symbol(symbol)
+    payload = request_json(
+        f"{FUTURES_BASE_URL}/fapi/v1/fundingInfo",
+        timeout=10,
+        opener=opener,
+    )
+    if not isinstance(payload, list):
+        raise ValueError("Binance funding-info response shape mismatch")
+    matches = [item for item in payload if isinstance(item, dict) and item.get("symbol") == symbol]
+    if len(matches) != 1:
+        raise ValueError("Binance funding-info symbol missing or duplicated")
+    return matches[0]
+
+
 class V3BinancePublicCollector:
     """Collect and validate all ten V3 adapter inputs using public market data.
 
@@ -83,6 +99,7 @@ class V3BinancePublicCollector:
         depth_client=None,
         oi_fetcher=get_futures_open_interest_history,
         premium_index_fetcher=fetch_binance_premium_index,
+        funding_info_fetcher=fetch_binance_funding_info,
         order_book_history_store=None,
         clock_ms=None,
     ):
@@ -90,11 +107,13 @@ class V3BinancePublicCollector:
         self.depth_client = depth_client
         self.oi_fetcher = oi_fetcher
         self.premium_index_fetcher = premium_index_fetcher
+        self.funding_info_fetcher = funding_info_fetcher
         self.order_book_history_store = order_book_history_store
         self.clock_ms = clock_ms or (lambda: int(time.time() * 1000))
         for name, function in (
             ("oi_fetcher", self.oi_fetcher),
             ("premium_index_fetcher", self.premium_index_fetcher),
+            ("funding_info_fetcher", self.funding_info_fetcher),
             ("clock_ms", self.clock_ms),
         ):
             if not callable(function):
@@ -286,11 +305,14 @@ class V3BinancePublicCollector:
 
         try:
             premium = self.premium_index_fetcher(symbol)
-            if isinstance(premium, dict) and premium.get("symbol") == symbol:
-                source_attestations["funding"] = True
-            else:
-                premium = None
-                fetch_errors["funding"] = "Binance premium-index response failed symbol validation"
+            if not isinstance(premium, dict) or premium.get("symbol") != symbol:
+                raise ValueError("Binance premium-index response failed symbol validation")
+            funding_info = self.funding_info_fetcher(symbol)
+            if not isinstance(funding_info, dict) or funding_info.get("symbol") != symbol:
+                raise ValueError("Binance funding-info response failed symbol validation")
+            premium = dict(premium)
+            premium["funding_info"] = funding_info
+            source_attestations["funding"] = True
         except Exception as error:
             premium = None
             fetch_errors["funding"] = str(error)
