@@ -4,7 +4,7 @@
 import json
 import math
 import time
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 from backend.market_data.http_client import request_json
 from urllib.parse import urlencode
 from urllib.error import URLError, HTTPError
@@ -261,9 +261,10 @@ def get_futures_24h_tickers():
 
 
 def get_futures_contract_metadata(symbol=None):
-    """读取公开exchangeInfo；单条异常记录隔离，绝不将其视为可交易合约。
+    """读取公开exchangeInfo；用独立服务器时间验证新鲜度。
 
-    该接口只读公开合约元数据，不获取账户杠杆档位或私有保证金数据。
+    exchangeInfo.serverTime 在部分响应中可能长期不更新，因此只保留为
+    诊断字段。新鲜度时间戳来自紧随其后的 /fapi/v1/time，并与本机时钟交叉验证。
     """
     if symbol is not None:
         if (not isinstance(symbol, str) or not symbol.strip().isalnum()
@@ -271,14 +272,35 @@ def get_futures_contract_metadata(symbol=None):
             return {"status": "error", "message": "交易对名称无效", "data": []}
         symbol = symbol.strip().upper()
     url = f"{BASE_URL}/fapi/v1/exchangeInfo"
+    time_url = f"{BASE_URL}/fapi/v1/time"
+    no_cache_headers = {"Cache-Control": "no-cache", "Pragma": "no-cache"}
     try:
-        payload = request_json(url, timeout=REQUEST_TIMEOUT, opener=urlopen)
+        exchange_request = Request(url, headers=no_cache_headers)
+        payload = request_json(exchange_request, timeout=REQUEST_TIMEOUT, opener=urlopen)
         if not isinstance(payload, dict) or not isinstance(payload.get("symbols"), list):
             raise ValueError("合约元数据返回格式无效")
-        server_time = payload.get("serverTime")
-        if (isinstance(server_time, bool) or not isinstance(server_time, int)
-                or server_time <= 0):
+        exchange_info_server_time = payload.get("serverTime")
+        if (
+            isinstance(exchange_info_server_time, bool)
+            or not isinstance(exchange_info_server_time, int)
+            or exchange_info_server_time <= 0
+        ):
             raise ValueError("合约元数据serverTime无效")
+
+        # Do not use exchangeInfo.serverTime as a freshness clock. Binance's
+        # dedicated time endpoint is authoritative for current server time.
+        time_request = Request(time_url, headers=no_cache_headers)
+        time_payload = request_json(time_request, timeout=REQUEST_TIMEOUT, opener=urlopen)
+        server_time = time_payload.get("serverTime") if isinstance(time_payload, dict) else None
+        received_at_ms = int(time.time() * 1000)
+        if (
+            isinstance(server_time, bool)
+            or not isinstance(server_time, int)
+            or server_time <= 0
+        ):
+            raise ValueError("Binance服务器时间接口返回无效")
+        if abs(received_at_ms - server_time) > 60_000:
+            raise ValueError("Binance服务器时间与本机时钟偏差超过60秒")
 
         records = []
         seen = set()
@@ -360,7 +382,11 @@ def get_futures_contract_metadata(symbol=None):
             if not records:
                 raise ValueError("交易对未出现在有效公开合约元数据中")
         return {
-            "status": "success", "timestamp_ms": server_time,
+            "status": "success",
+            "timestamp_ms": server_time,
+            "received_at_ms": received_at_ms,
+            "exchange_info_server_time_ms": exchange_info_server_time,
+            "timestamp_source": "binance_fapi_time",
             "count": len(records), "data": records,
             "rejected_count": rejected_count,
             "warning": (
@@ -377,7 +403,6 @@ def get_futures_contract_metadata(symbol=None):
     except Exception as error:
         message = f"未知错误：{error}"
     return {"status": "error", "message": message, "data": []}
-
 
 def get_verified_futures_contract_metadata(symbol):
     """Return validator-ready metadata from the official public exchangeInfo endpoint.
