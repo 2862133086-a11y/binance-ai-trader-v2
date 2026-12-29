@@ -99,6 +99,7 @@ def _resolve_imports(root: Path, relative: str, tree: ast.AST) -> set[str]:
 
     importlib_aliases = {"importlib"}
     import_module_aliases = {"import_module"}
+    file_loader_aliases = {"spec_from_file_location"}
     builtin_import_aliases = {"__import__"}
     for item in ast.walk(tree):
         if isinstance(item, ast.Import):
@@ -109,6 +110,8 @@ def _resolve_imports(root: Path, relative: str, tree: ast.AST) -> set[str]:
             for alias in item.names:
                 if alias.name == "import_module":
                     import_module_aliases.add(alias.asname or alias.name)
+                elif alias.name == "spec_from_file_location":
+                    file_loader_aliases.add(alias.asname or alias.name)
         elif isinstance(item, ast.ImportFrom) and item.module == "builtins":
             for alias in item.names:
                 if alias.name == "__import__":
@@ -139,6 +142,14 @@ def _resolve_imports(root: Path, relative: str, tree: ast.AST) -> set[str]:
                 for target in targets:
                     if isinstance(target, ast.Name) and target.id not in import_module_aliases:
                         import_module_aliases.add(target.id)
+                        changed = True
+            is_file_loader = (
+                isinstance(value, ast.Name) and value.id in file_loader_aliases
+            )
+            if is_file_loader:
+                for target in targets:
+                    if isinstance(target, ast.Name) and target.id not in file_loader_aliases:
+                        file_loader_aliases.add(target.id)
                         changed = True
 
     for node in ast.walk(tree):
@@ -171,8 +182,14 @@ def _resolve_imports(root: Path, relative: str, tree: ast.AST) -> set[str]:
                 isinstance(fn, ast.Attribute) and fn.attr == "import_module"
                 and isinstance(fn.value, ast.Name) and fn.value.id in importlib_aliases
             )
-            if isinstance(fn, ast.Attribute) and fn.attr == "spec_from_file_location":
+            if (
+                isinstance(fn, ast.Attribute) and fn.attr == "spec_from_file_location"
+            ) or (
+                isinstance(fn, ast.Name) and fn.id in file_loader_aliases
+            ):
                 raise ImportClosureError(f"file-based dynamic import cannot be statically closed in {relative}")
+            if isinstance(fn, ast.Name) and fn.id in {"exec", "eval"}:
+                raise ImportClosureError(f"dynamic code execution cannot be statically closed in {relative}")
             if is_dynamic_import:
                 if not node.args or not isinstance(node.args[0], ast.Constant) or not isinstance(node.args[0].value, str):
                     raise ImportClosureError(f"dynamic import cannot be statically closed in {relative}")
