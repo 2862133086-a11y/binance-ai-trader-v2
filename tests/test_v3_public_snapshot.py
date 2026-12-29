@@ -1,6 +1,9 @@
+import os
+import tempfile
 import unittest
+from pathlib import Path
 
-from backend.market_data.v3_public_snapshot import build_v3_public_snapshot
+from backend.market_data.v3_public_snapshot import build_v3_public_snapshot, write_v3_public_snapshot
 
 
 NOW = 1_800_000_000_000
@@ -81,6 +84,36 @@ class V3PublicSnapshotTests(unittest.TestCase):
         result = build_v3_public_snapshot(source, now_ms=NOW)
         self.assertEqual(result["status"], "blocked")
         self.assertEqual(result["results"], [])
+
+    def test_public_nested_fields_are_strictly_allowlisted(self):
+        source = fixture()
+        score = source["shadow_scoring"]["results"]["ABCUSDT"]["score"]
+        score["component_scores"]["core"]["unapproved"] = 99
+        source["shadow_scoring"]["results"]["ABCUSDT"]["direction_context"]["internal_secret"] = "do-not-publish"
+        source["collection"]["results"]["ABCUSDT"]["data_quality"]["warnings"] = ["safe_code", "private message with spaces"]
+        result = build_v3_public_snapshot(source, now_ms=NOW)
+        row = result["results"][0]
+        self.assertNotIn("unapproved", row["score"]["component_scores"]["core"])
+        self.assertNotIn("internal_secret", row["direction"])
+        self.assertEqual(row["data_quality"]["warnings"], ["safe_code"])
+
+    def test_public_writer_is_atomic_and_world_readable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "public.json"
+            result = write_v3_public_snapshot(fixture(), output, now_ms=NOW)
+            stored = __import__("json").loads(output.read_text())
+            self.assertEqual(stored, result)
+            self.assertEqual(os.stat(output).st_mode & 0o777, 0o644)
+            self.assertFalse(list(Path(directory).glob("*.tmp")))
+
+    def test_public_writer_rejects_symlink(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "target.json"
+            target.write_text("{}")
+            link = Path(directory) / "public.json"
+            link.symlink_to(target)
+            with self.assertRaises(ValueError):
+                write_v3_public_snapshot(fixture(), link, now_ms=NOW)
 
     def test_watchlist_and_excluded_remain_not_eligible(self):
         source = fixture()
