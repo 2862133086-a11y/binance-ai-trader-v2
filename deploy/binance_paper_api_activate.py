@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""Fixed root-only Paper API activation with health-gated rollback."""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+
+from deploy.backend_release_activation import ActivationError, activate_release
+
+RELEASE_ROOT = Path("/opt/binance-backend/releases")
+SERVICE = "binance-paper-api.service"
+HEALTH_URL = "http://127.0.0.1:8000/healthz"
+_RELEASE_NAME = re.compile(r"^[a-f0-9]{40}-[1-9][0-9]{0,18}$")
+
+
+def _pending_release() -> str:
+    info = os.lstat(RELEASE_ROOT / "pending")
+    if not os.path.islink(RELEASE_ROOT / "pending"):
+        raise ActivationError("pending release marker must be a symlink")
+    target = os.readlink(RELEASE_ROOT / "pending")
+    if not _RELEASE_NAME.fullmatch(target):
+        raise ActivationError("pending release marker is invalid")
+    return target
+
+
+def _systemctl(*args: str) -> bool:
+    try:
+        result = subprocess.run(
+            ["/usr/bin/systemctl", *args],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=45,
+            check=False,
+            env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C"},
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0
+
+
+def _restart_and_check(release_name: str | None) -> bool:
+    if release_name is None:
+        if not _systemctl("stop", SERVICE):
+            return False
+        return not _systemctl("is-active", "--quiet", SERVICE)
+    if not _systemctl("restart", SERVICE):
+        return False
+    try:
+        request = urllib.request.Request(
+            HEALTH_URL,
+            headers={"Host": "paperharbor.duckdns.org", "Accept": "application/json"},
+        )
+        with urllib.request.urlopen(request, timeout=5) as response:
+            if response.status != 200:
+                return False
+            payload = json.loads(response.read(4096).decode("utf-8"))
+    except (OSError, urllib.error.URLError, TimeoutError, UnicodeDecodeError, json.JSONDecodeError):
+        return False
+    return payload == {"status": "ok", "mode": "paper_only"}
+
+
+def _remove_pending(expected: str) -> None:
+    pending = RELEASE_ROOT / "pending"
+    if not pending.is_symlink() or os.readlink(pending) != expected:
+        raise ActivationError("pending release marker changed unexpectedly")
+    pending.unlink()
+    directory_fd = os.open(RELEASE_ROOT, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC | os.O_NOFOLLOW)
+    try:
+        os.fsync(directory_fd)
+    finally:
+        os.close(directory_fd)
+
+
+def main() -> int:
+    if os.geteuid() != 0:
+        print("PAPER_API_ACTIVATION_REJECTED", flush=True)
+        return 1
+    target = None
+    try:
+        target = _pending_release()
+        result = activate_release(
+            RELEASE_ROOT,
+            target,
+            restart_and_check=_restart_and_check,
+        )
+        _remove_pending(target)
+        if result.healthy and not result.rolled_back:
+            print("PAPER_API_ACTIVATED", flush=True)
+            return 0
+        print("PAPER_API_ROLLED_BACK", flush=True)
+        return 1
+    except (OSError, ActivationError) as exc:
+        # Do not print exception strings or filesystem paths to the SSH caller.
+        print("PAPER_API_ACTIVATION_FAILED", flush=True)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
