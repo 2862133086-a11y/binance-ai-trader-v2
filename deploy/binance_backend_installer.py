@@ -233,6 +233,12 @@ def prepare_release(
         else:
             raise InstallError("stale staging directory exists; manual review required")
 
+        try:
+            os.stat("pending", dir_fd=release_root_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            pass
+        else:
+            raise InstallError("another release is already pending activation")
         _stage_files(release_root_fd, staging_name, files)
         # Consume replay identity only after the complete staged tree is durable.
         claim_release_once(
