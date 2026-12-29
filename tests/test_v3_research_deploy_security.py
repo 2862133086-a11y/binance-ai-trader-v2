@@ -49,7 +49,9 @@ def test_v3_installer_is_root_only_and_pins_one_service_and_one_target():
     assert "manifest replay or rollback rejected" in text or "release replay or rollback rejected" in text
     assert '"/usr/bin/systemctl", "enable", "--now", SERVICE' in text
     assert "--public-snapshot-output /var/lib/binance-v3-publish-input/altcoin-research-v3.json" in text
-    assert "V3 systemd unit lacks the isolated public snapshot output" in text
+    assert "UNIT_TARGET = Path(\"/etc/systemd/system/binance-v3-research.service\")" in text
+    assert "DropInPaths" in text
+    assert "V3 systemd unit fragment or drop-in layout is unexpected" in text
     assert "/usr/bin/setfacl" in text
     assert "u:{publisher.pw_name}:r-X" in text
     assert "UNIT_MEMBER = \"deploy/systemd/binance-v3-research.service\"" in text
@@ -169,7 +171,7 @@ def test_v3_release_packager_builds_a_verifiable_ed25519_bundle():
             check=True,
         )
         manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
-        assert manifest["schema"] == "binance-v3-research-release-v1"
+        assert manifest["schema"] == "binance-v3-research-release-v2"
         assert manifest["commit"] == "a" * 40
         assert manifest["workflow_run_id"] == 123
         assert manifest["file_count"] == 31
