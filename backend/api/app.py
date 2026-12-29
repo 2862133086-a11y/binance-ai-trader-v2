@@ -156,7 +156,7 @@ def create_app(
         path = request.url.path
         if auth_manager is not None and path.startswith("/api/v1/"):
             if path not in {"/api/v1/auth/login", "/api/v1/auth/session"}:
-                session = auth_manager.verify_session(request.cookies.get("paper_session"))
+                session = auth_manager.verify_session(request.cookies.get("__Host-paper_session"))
                 if session is None:
                     return JSONResponse(status_code=401, content={"detail": "需要登录"}, headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
                 if request.method in {"POST", "PUT", "PATCH", "DELETE"} and not auth_manager.verify_csrf(session, request.headers.get("X-CSRF-Token")):
@@ -168,7 +168,7 @@ def create_app(
         return response
 
     def require_owner(request: Request):
-        if auth_manager is not None and auth_manager.verify_session(request.cookies.get("paper_session")) is None:
+        if auth_manager is not None and auth_manager.verify_session(request.cookies.get("__Host-paper_session")) is None:
             raise HTTPException(status_code=401, detail="需要登录")
         return "owner"
 
@@ -208,24 +208,24 @@ def create_app(
         login_limiter.succeeded(client)
         token, csrf = auth_manager.create_session()
         response = JSONResponse({"authenticated": True, "csrf_token": csrf})
-        response.set_cookie("paper_session", token, max_age=auth_manager.session_ttl, httponly=True, secure=True, samesite="lax", path="/")
+        response.set_cookie("__Host-paper_session", token, max_age=auth_manager.session_ttl, httponly=True, secure=True, samesite="lax", path="/")
         response.headers["Cache-Control"] = "no-store"
         return response
 
     @app.get("/api/v1/auth/session")
     def auth_session(request: Request):
-        session = auth_manager.verify_session(request.cookies.get("paper_session")) if auth_manager else None
+        session = auth_manager.verify_session(request.cookies.get("__Host-paper_session")) if auth_manager else None
         if session is None:
             return {"authenticated": False}
         return {"authenticated": True, "csrf_token": session["csrf"]}
 
     @app.post("/api/v1/auth/logout")
     def auth_logout(request: Request):
-        session = auth_manager.verify_session(request.cookies.get("paper_session")) if auth_manager else None
+        session = auth_manager.verify_session(request.cookies.get("__Host-paper_session")) if auth_manager else None
         if session is not None:
             auth_manager.revoke_session(session)
         response = JSONResponse({"authenticated": False})
-        response.delete_cookie("paper_session", path="/", secure=True, httponly=True, samesite="lax")
+        response.delete_cookie("__Host-paper_session", path="/", secure=True, httponly=True, samesite="lax")
         response.headers["Cache-Control"] = "no-store"
         return response
 
