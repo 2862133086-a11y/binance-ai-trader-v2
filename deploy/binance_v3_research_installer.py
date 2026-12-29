@@ -221,8 +221,7 @@ def valid_research_snapshot(path, activated_at):
         return False
     if data.get("status") not in {"success", "partial"}:
         return False
-    if (data.get("market_cap_filter_status") != "passed"
-            or data.get("all_market_cap_mappings_verified") is not True):
+    if data.get("market_cap_filter_status") != "passed":
         return False
     market_cap_filter = data.get("market_cap_filter")
     if not isinstance(market_cap_filter, dict) or market_cap_filter.get("status") != "success":
