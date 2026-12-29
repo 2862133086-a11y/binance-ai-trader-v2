@@ -52,7 +52,7 @@ jobs:
           key_file="$RUNNER_TEMP/paper-api-signing.pem"
           public_file="$RUNNER_TEMP/paper-api-public.raw"
           bundle_file="$RUNNER_TEMP/paper-api-release.tar"
-          trap 'rm -f "$key_file" "$public_file" "$bundle_file"' EXIT
+          trap 'rm -f "$key_file" "$public_file"' EXIT
           umask 077
           printf '%s\n' "$PAPER_API_RELEASE_SIGNING_PRIVATE_KEY" > "$key_file"
           unset PAPER_API_RELEASE_SIGNING_PRIVATE_KEY
