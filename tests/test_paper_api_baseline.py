@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 import pytest
@@ -20,7 +21,7 @@ def test_baseline_snapshot_creates_current_pointer_without_service_actions(tmp_p
     releases.chmod(0o755)
     monkeypatch.setattr("deploy.paper_api_baseline.os.geteuid", lambda: 0)
 
-    result = create_baseline(source, releases, expected_uid=__import__("os").getuid())
+    result = create_baseline(source, releases, expected_uid=os.getuid())
 
     assert result.is_dir()
     assert (result / "backend/api/server.py").read_text(encoding="utf-8") == "MODE = 'paper_only'\n"
