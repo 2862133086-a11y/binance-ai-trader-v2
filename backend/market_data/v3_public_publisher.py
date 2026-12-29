@@ -11,7 +11,9 @@ import stat
 import tempfile
 import time
 
-from .v3_public_snapshot import (\n    DIRECTION_FIELDS, MAX_PUBLIC_SNAPSHOT_BYTES, PUBLIC_METRICS, PUBLIC_SCORE_FIELDS,\n)
+from .v3_public_snapshot import (
+    DIRECTION_FIELDS, MAX_PUBLIC_SNAPSHOT_BYTES, PUBLIC_METRICS, PUBLIC_SCORE_FIELDS,
+)
 
 SOURCE = Path("/var/lib/binance-v3-publish-input/altcoin-research-v3.json")
 PUBLIC_TARGET = Path("/var/www/paperharbor/research/v3/altcoin-research-v3.json")
@@ -204,7 +206,7 @@ def publish_v3_snapshot(
     source = _read_stage_source(Path(source_path), expected_uid=expected_uid)
     now = int(time.time() * 1000) if now_ms is None else now_ms
     _validate_stage_snapshot(source, now_ms=now)
-    payload = (json.dumps(source, ensure_ascii=False, separators=(",", ":"), allow_nan=False) + "\\n").encode("utf-8")
+    payload = (json.dumps(source, ensure_ascii=False, separators=(",", ":"), allow_nan=False) + "\n").encode("utf-8")
     _atomic_public_write(Path(target_path), payload)
     return {
         "status": "published",
