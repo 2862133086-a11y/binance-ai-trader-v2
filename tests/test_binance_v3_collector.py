@@ -1,7 +1,7 @@
 import math
 import unittest
 
-from backend.market_data.binance_v3_collector import V3BinancePublicCollector
+from backend.market_data.binance_v3_collector import (\n    V3BinancePublicCollector,\n    fetch_binance_premium_index,\n)
 from backend.strategy.altcoin_anomaly_v3_assembler import REQUIRED_ADAPTERS
 
 NOW = 1_800_000_000_000
@@ -93,7 +93,7 @@ def fake_premium(symbol):
     }
 
 
-class V3BinancePublicCollectorTests(unittest.TestCase):
+class FakeResponse:\n    def __init__(self, payload):\n        import json\n        self.payload = json.dumps(payload).encode("utf-8")\n\n    def __enter__(self):\n        return self\n\n    def __exit__(self, *args):\n        return False\n\n    def read(self):\n        return self.payload\n\n\nclass V3BinancePublicCollectorTests(unittest.TestCase):
     def build_collector(self, *, depth_available=True, depth_symbol="ABCUSDT"):
         return V3BinancePublicCollector(
             kline_provider=FakeKlineProvider(),
@@ -125,7 +125,7 @@ class V3BinancePublicCollectorTests(unittest.TestCase):
         self.assertEqual(result["status"], "incomplete")
         self.assertFalse(result["source_attestations"]["order_book"])
 
-    def test_symbol_must_be_normalized_usdt_pair(self):
+    def test_premium_index_uses_official_public_endpoint_and_verifies_symbol(self):\n        seen = {}\n        def opener(url, timeout):\n            seen["url"] = url\n            seen["timeout"] = timeout\n            return FakeResponse({"symbol": "ABCUSDT", "lastFundingRate": "0.0001", "time": NOW, "nextFundingTime": NOW + 1000})\n\n        result = fetch_binance_premium_index("ABCUSDT", opener=opener)\n        self.assertEqual(result["symbol"], "ABCUSDT")\n        self.assertIn("/fapi/v1/premiumIndex?symbol=ABCUSDT", seen["url"])\n        self.assertEqual(seen["timeout"], 10)\n\n    def test_premium_index_rejects_wrong_symbol(self):\n        def opener(url, timeout):\n            return FakeResponse({"symbol": "OTHERUSDT"})\n        with self.assertRaises(ValueError):\n            fetch_binance_premium_index("ABCUSDT", opener=opener)\n\n    def test_symbol_must_be_normalized_usdt_pair(self):
         with self.assertRaises(ValueError):
             self.build_collector().collect_symbol("abcusdt")
 
