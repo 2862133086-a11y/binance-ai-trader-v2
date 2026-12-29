@@ -169,7 +169,7 @@ def append_research_history(
     target.parent.mkdir(parents=True, exist_ok=True)
     payload = (
         json.dumps(result, ensure_ascii=True, separators=(",", ":"), sort_keys=True, allow_nan=False)
-        + "\\n"
+        + "\n"
     ).encode("utf-8")
     if len(payload) > max_bytes:
         raise ValueError("one V3 history record exceeds the configured size limit")
