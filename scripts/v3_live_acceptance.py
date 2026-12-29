@@ -52,6 +52,7 @@ def summarize(cycle: dict) -> dict:
         "reason": cycle.get("reason"),
         "universe_status": universe.get("status") if isinstance(universe, dict) else None,
         "universe_reason": universe.get("reason") if isinstance(universe, dict) else None,
+        "universe_source_message": universe.get("source_message") if isinstance(universe, dict) else None,
         "market_cap_filter_reason": market_cap_filter.get("reason") if isinstance(market_cap_filter, dict) else None,
         "market_cap_filter_status": cycle.get("market_cap_filter_status"),
         "all_market_cap_mappings_verified": cycle.get("all_market_cap_mappings_verified"),
