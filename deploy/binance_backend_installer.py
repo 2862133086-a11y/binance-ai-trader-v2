@@ -250,6 +250,9 @@ def prepare_release(
         )
         published = True
         os.fsync(release_root_fd)
+        # Publish a single pending target without replacing any existing request.
+        os.symlink(release_name, "pending", dir_fd=release_root_fd)
+        os.fsync(release_root_fd)
         return release_root / release_name
     except (OSError, TrustError) as exc:
         raise InstallError("release preparation failed closed") from exc
