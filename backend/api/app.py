@@ -158,9 +158,9 @@ def create_app(
             if path not in {"/api/v1/auth/login", "/api/v1/auth/session"}:
                 session = auth_manager.verify_session(request.cookies.get("paper_session"))
                 if session is None:
-                    return JSONResponse(status_code=401, content={"detail": "需要登录"})
+                    return JSONResponse(status_code=401, content={"detail": "需要登录"}, headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
                 if request.method in {"POST", "PUT", "PATCH", "DELETE"} and not auth_manager.verify_csrf(session, request.headers.get("X-CSRF-Token")):
-                    return JSONResponse(status_code=403, content={"detail": "CSRF验证失败"})
+                    return JSONResponse(status_code=403, content={"detail": "CSRF验证失败"}, headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
         response = await call_next(request)
         if path.startswith("/api/v1/"):
             response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
