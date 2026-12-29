@@ -76,6 +76,8 @@ def _collect(source_root: Path) -> list[tuple[str, bytes]]:
 def create_baseline(
     source_root: Path = DEFAULT_SOURCE,
     release_root: Path = DEFAULT_RELEASE_ROOT,
+    *,
+    expected_uid: int | None = None,
 ) -> Path:
     if os.geteuid() != 0:
         raise BaselineError("baseline snapshot must run as root")
@@ -91,6 +93,8 @@ def create_baseline(
     release_id = digest.hexdigest()[:40]
     release_name = f"{release_id}-1"
 
+    if expected_uid is None:
+        expected_uid = os.geteuid()
     root_fd = os.open(
         release_root,
         os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_DIRECTORY,
@@ -99,7 +103,7 @@ def create_baseline(
         root_info = os.fstat(root_fd)
         if (
             not stat.S_ISDIR(root_info.st_mode)
-            or root_info.st_uid != 0
+            or root_info.st_uid != expected_uid
             or stat.S_IMODE(root_info.st_mode) != 0o755
         ):
             raise BaselineError("release root ownership or mode is unsafe")
