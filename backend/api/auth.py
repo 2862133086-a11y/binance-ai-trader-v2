@@ -2,7 +2,6 @@
 import base64
 import hashlib
 import hmac
-import json
 import re
 import secrets
 import threading
@@ -72,54 +71,42 @@ class AuthManager:
         return hmac.compare_digest(actual, expected)
 
     def create_session(self):
-        payload = {
-            "v": 1,
-            "iat": int(self.clock()),
-            "nonce": secrets.token_urlsafe(18),
-            "csrf": secrets.token_urlsafe(24),
-            "role": "owner",
-        }
         now = int(self.clock())
+        token = secrets.token_urlsafe(32)
+        csrf = secrets.token_urlsafe(24)
+        lookup = hmac.new(self.secret, token.encode("ascii"), hashlib.sha256).hexdigest()
         with self.sessions_lock:
-            self.sessions = {key: expiry for key, expiry in self.sessions.items() if expiry > now}
+            self.sessions = {
+                key: item for key, item in self.sessions.items()
+                if item["expires"] > now
+            }
             if len(self.sessions) >= self.max_sessions:
-                oldest = min(self.sessions, key=self.sessions.get)
+                oldest = min(self.sessions, key=lambda key: self.sessions[key]["expires"])
                 del self.sessions[oldest]
-            self.sessions[payload["nonce"]] = payload["iat"] + self.session_ttl
-        raw = _encode(json.dumps(payload, separators=(",", ":")).encode("utf-8"))
-        signature = _encode(hmac.new(self.secret, raw.encode("ascii"), hashlib.sha256).digest())
-        return raw + "." + signature, payload["csrf"]
+            self.sessions[lookup] = {
+                "expires": now + self.session_ttl,
+                "csrf": csrf,
+                "iat": now,
+            }
+        return token, csrf
 
     def verify_session(self, token):
-        if not isinstance(token, str) or len(token) > 2048 or token.count(".") != 1:
+        if (not isinstance(token, str) or not 40 <= len(token) <= 128
+                or not re.fullmatch(r"[A-Za-z0-9_-]+", token)):
             return None
-        raw, supplied = token.split(".", 1)
-        expected = _encode(hmac.new(self.secret, raw.encode("ascii", "ignore"),
-                                    hashlib.sha256).digest())
-        if not hmac.compare_digest(supplied, expected):
-            return None
-        try:
-            payload = json.loads(_decode(raw).decode("utf-8"))
-            if not isinstance(payload, dict):
+        lookup = hmac.new(self.secret, token.encode("ascii"), hashlib.sha256).hexdigest()
+        now = int(self.clock())
+        with self.sessions_lock:
+            item = self.sessions.get(lookup)
+            if item is None or item["expires"] <= now:
+                self.sessions.pop(lookup, None)
                 return None
-            issued = payload["iat"]
-            now = int(self.clock())
-            if (payload.get("v") != 1 or payload.get("role") != "owner" or
-                    isinstance(issued, bool) or not isinstance(issued, int) or
-                    issued > now + 60 or now - issued > self.session_ttl or
-                    not isinstance(payload.get("csrf"), str) or
-                    not 20 <= len(payload.get("csrf", "")) <= 128 or
-                    not isinstance(payload.get("nonce"), str) or
-                    not 16 <= len(payload.get("nonce", "")) <= 128):
-                return None
-            with self.sessions_lock:
-                expiry = self.sessions.get(payload["nonce"])
-                if expiry is None or expiry <= now:
-                    self.sessions.pop(payload["nonce"], None)
-                    return None
-            return payload
-        except (ValueError, TypeError, KeyError, UnicodeError, json.JSONDecodeError, AttributeError):
-            return None
+            return {
+                "nonce": lookup,
+                "csrf": item["csrf"],
+                "iat": item["iat"],
+                "role": "owner",
+            }
 
     def revoke_session(self, session):
         nonce = session.get("nonce") if isinstance(session, dict) else None
