@@ -1,35 +1,30 @@
 #!/usr/bin/env python3
-"""Publish a sanitized V3 snapshot to a separate, non-V2.2 public path.
-
-The collector remains private-only. This one-shot publisher reads its private
-latest.json, revalidates safety/freshness, builds the allowlisted public schema,
-and atomically replaces only altcoin-research-v3.json.
-"""
+"""Publish a pre-sanitized V3 stage snapshot to its dedicated public path."""
 from __future__ import annotations
 
 import json
 import os
 import pwd
+import re
 from pathlib import Path
 import stat
 import tempfile
 import time
 
 from .v3_public_snapshot import (
-    MAX_PUBLIC_SNAPSHOT_BYTES,
-    build_v3_public_snapshot,
+    DIRECTION_FIELDS, MAX_PUBLIC_SNAPSHOT_BYTES, PUBLIC_METRICS, PUBLIC_SCORE_FIELDS,
 )
 
-SOURCE = Path("/var/lib/binance-v3-research/latest.json")
+SOURCE = Path("/var/lib/binance-v3-publish-input/altcoin-research-v3.json")
 PUBLIC_TARGET = Path("/var/www/paperharbor/research/v3/altcoin-research-v3.json")
-MAX_PRIVATE_SOURCE_BYTES = 2 * 1024 * 1024
+MAX_PRIVATE_SOURCE_BYTES = MAX_PUBLIC_SNAPSHOT_BYTES
 
 
 class PublishBlocked(RuntimeError):
     """Raised when source or destination cannot be proven safe."""
 
 
-def _read_private_source(path: Path, *, expected_uid: int) -> dict:
+def _read_stage_source(path: Path, *, expected_uid: int) -> dict:
     try:
         before = os.lstat(path)
     except OSError as exc:
@@ -139,6 +134,70 @@ def _atomic_public_write(target: Path, payload: bytes) -> None:
                 pass
 
 
+def _validate_stage_snapshot(source: dict, *, now_ms: int) -> None:
+    required = {
+        "schema_version", "model_version", "status", "scanned_at",
+        "generated_at_ms", "snapshot_age_ms", "candidate_count",
+        "result_count", "ranking_eligible_count", "watchlist_count",
+        "excluded_count", "research_only", "trading_enabled",
+        "ranking_enabled", "production_ranking_enabled", "alerts_enabled",
+        "results",
+    }
+    if set(source) != required:
+        raise PublishBlocked("staged V3 snapshot fields are not allowlisted")
+    generated = source.get("generated_at_ms")
+    if (source.get("schema_version") != 3 or source.get("model_version") != "3.0"
+            or source.get("status") != "success"
+            or not isinstance(generated, (int, float)) or isinstance(generated, bool)
+            or not 0 <= now_ms - generated <= 600_000
+            or not isinstance(source.get("snapshot_age_ms"), (int, float))
+            or isinstance(source.get("snapshot_age_ms"), bool)
+            or not 0 <= source["snapshot_age_ms"] <= 600_000
+            or source["snapshot_age_ms"] > now_ms - generated
+            or source.get("research_only") is not True
+            or source.get("trading_enabled") is not False
+            or source.get("ranking_enabled") is not False
+            or source.get("production_ranking_enabled") is not False
+            or source.get("alerts_enabled") is not False):
+        raise PublishBlocked("staged V3 snapshot failed freshness or safety gates")
+    rows = source.get("results")
+    if not isinstance(rows, list) or len(rows) > 20 or source.get("result_count") != len(rows):
+        raise PublishBlocked("staged V3 result collection is invalid")
+    if (not isinstance(source.get("candidate_count"), int)
+            or isinstance(source.get("candidate_count"), bool)
+            or not len(rows) <= source["candidate_count"] <= 20):
+        raise PublishBlocked("staged V3 candidate count is inconsistent")
+    row_fields = {
+        "symbol", "status", "market_cap", "market", "metrics",
+        "data_quality", "score", "direction", "admission", "shadow_eligible",
+    }
+    nested_fields = {
+        "market_cap": {"mapping_status", "rank", "snapshot_as_of_ms", "verified_top10_exclusion"},
+        "market": {"last_price", "price_change_24h_percent", "quote_volume_24h_usdt"},
+        "data_quality": {"passed", "status", "failures", "warnings"},
+    }
+    for row in rows:
+        if not isinstance(row, dict) or set(row) != row_fields:
+            raise PublishBlocked("staged V3 row fields are not allowlisted")
+        if not isinstance(row.get("symbol"), str) or not re.fullmatch(r"[A-Z0-9]{1,26}USDT", row["symbol"]):
+            raise PublishBlocked("staged V3 row symbol is invalid")
+        for key, allowed in nested_fields.items():
+            value = row.get(key)
+            if not isinstance(value, dict) or set(value) != allowed:
+                raise PublishBlocked("staged V3 nested fields are not allowlisted")
+        if row["market_cap"].get("mapping_status") != "verified":
+            raise PublishBlocked("staged V3 row has an unverified market-cap mapping")
+        if not isinstance(row.get("metrics"), dict) or not isinstance(row.get("score"), dict) or not isinstance(row.get("direction"), dict):
+            raise PublishBlocked("staged V3 row payload types are invalid")
+    expected_ranked = sum(row["score"].get("ranking_eligible") is True for row in rows)
+    expected_watchlist = sum(row.get("admission") == "watchlist" for row in rows)
+    expected_excluded = sum(row.get("admission") == "excluded" for row in rows)
+    if (source.get("ranking_eligible_count") != expected_ranked
+            or source.get("watchlist_count") != expected_watchlist
+            or source.get("excluded_count") != expected_excluded):
+        raise PublishBlocked("staged V3 summary counts are inconsistent")
+
+
 def publish_v3_snapshot(
     source_path: Path = SOURCE,
     target_path: Path = PUBLIC_TARGET,
@@ -147,37 +206,16 @@ def publish_v3_snapshot(
     expected_source_uid: int | None = None,
 ) -> dict:
     expected_uid = pwd.getpwnam("binance-v3-research").pw_uid if expected_source_uid is None else expected_source_uid
-    source = _read_private_source(Path(source_path), expected_uid=expected_uid)
+    source = _read_stage_source(Path(source_path), expected_uid=expected_uid)
     now = int(time.time() * 1000) if now_ms is None else now_ms
-    # Require every top-level safety gate before creating any public bytes.
-    if (source.get("research_only") is not True
-            or source.get("trading_enabled") is not False
-            or source.get("ranking_enabled") is not False
-            or source.get("production_ranking_enabled") is not False
-            or source.get("alerts_enabled") is not False
-            or source.get("status") != "success"
-            or source.get("all_market_cap_mappings_verified") is not True
-            or not isinstance(source.get("market_cap_filter"), dict)
-            or source["market_cap_filter"].get("status") != "success"
-            or source["market_cap_filter"].get("all_market_cap_mappings_verified") is not True
-            or not isinstance(source.get("collection"), dict)
-            or source["collection"].get("status") != "success"):
-        raise PublishBlocked("private V3 snapshot failed publication safety gates")
-    public = build_v3_public_snapshot(source, now_ms=now)
-    if (public.get("schema_version") != 3 or public.get("model_version") != "3.0"
-            or public.get("status") != "success"
-            or public.get("trading_enabled") is not False
-            or public.get("ranking_enabled") is not False
-            or public.get("alerts_enabled") is not False
-            or public.get("production_ranking_enabled") is not False):
-        raise PublishBlocked("sanitized V3 snapshot failed public safety validation")
-    payload = (json.dumps(public, ensure_ascii=False, separators=(",", ":"), allow_nan=False) + "\n").encode("utf-8")
+    _validate_stage_snapshot(source, now_ms=now)
+    payload = (json.dumps(source, ensure_ascii=False, separators=(",", ":"), allow_nan=False) + "\n").encode("utf-8")
     _atomic_public_write(Path(target_path), payload)
     return {
         "status": "published",
         "schema_version": 3,
-        "candidate_count": public.get("candidate_count", 0),
-        "ranking_eligible_count": public.get("ranking_eligible_count", 0),
+        "candidate_count": source.get("candidate_count", 0),
+        "ranking_eligible_count": source.get("ranking_eligible_count", 0),
         "bytes": len(payload),
         "target": Path(target_path).name,
     }
