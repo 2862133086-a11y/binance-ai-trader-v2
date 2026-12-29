@@ -96,6 +96,7 @@ def test_invalid_server_config_does_not_start_runtime_and_closes_store(tmp_path,
     assert state["app_kwargs"]["research_dataset_store"] is not None
     assert state["app_kwargs"]["authentication_required"] is True
     assert state["app_kwargs"]["auth_manager"] is not None
+    assert state["app_kwargs"]["trusted_proxy_ips"] == ("127.0.0.1", "::1")
 
 
 def test_runtime_status_never_exposes_exception_message_or_embedded_credentials():
