@@ -27,7 +27,7 @@ read -r target_uid target_gid target_mode target_links < <(stat -c '%u %g %a %h'
 }
 
 git_blob_sha() {
-  python3 -c 'import hashlib,sys;d=sys.stdin.buffer.read();print(hashlib.sha1(b"blob "+str(len(d)).encode()+b"\\0"+d).hexdigest())'
+  python3 -c 'import hashlib,sys;d=sys.stdin.buffer.read();print(hashlib.sha1(b"blob "+str(len(d)).encode()+b"\0"+d).hexdigest())'
 }
 source_sha="$(git_blob_sha < "$SOURCE")"
 [[ "$source_sha" == "$EXPECTED_NEW_INSTALLER_GIT_BLOB" ]] || {
