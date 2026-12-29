@@ -365,6 +365,13 @@ def main():
                 text=True, timeout=10)
         if unit_check.returncode != 0:
             fail("V3 dedicated systemd unit is not installed")
+        unit_layout = subprocess.run(["/usr/bin/systemctl", "show", "-p", "FragmentPath", "-p", "DropInPaths", "--value", SERVICE],
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                text=True, timeout=10)
+        layout = unit_layout.stdout.splitlines()
+        if (unit_layout.returncode != 0 or len(layout) != 2
+                or layout[0] != str(UNIT_TARGET) or layout[1].strip()):
+            fail("V3 systemd unit fragment or drop-in layout is unexpected")
         publisher = pwd.getpwnam("binance-v3-publisher")
         if subprocess.run(["/usr/bin/setfacl", "--version"], stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10).returncode != 0:
