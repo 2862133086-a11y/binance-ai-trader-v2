@@ -80,3 +80,13 @@ def test_fails_closed_on_aliased_dynamic_imports(tmp_path, source):
     _write(tmp_path, "backend/api/server.py", source)
     with pytest.raises(ImportClosureError, match="dynamic import"):
         build_import_closure(tmp_path)
+
+
+def test_accepts_namespace_packages_and_keeps_parent_initializers(tmp_path):
+    _write(tmp_path, "backend/__init__.py", "ROOT = True\\n")
+    _write(tmp_path, "backend/api/server.py", "import backend.extensions\\n")
+    _write(tmp_path, "backend/extensions/plugin.py", "VALUE = 1\\n")
+    result = build_import_closure(tmp_path)
+    paths = {item["path"] for item in result["files"]}
+    assert "backend/__init__.py" in paths
+    assert "backend/api/server.py" in paths
