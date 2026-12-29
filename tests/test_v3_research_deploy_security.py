@@ -211,7 +211,7 @@ def test_v3_existing_host_bootstrap_preserves_research_state_and_pins_sources():
         "36d9293483acc86fa6c3906c3d715f5ff8086b38": "deploy/systemd/binance-v3-research-install-worker.service",
         "9ea482be0958a314501b02e139a5eb82c5361b96": "deploy/systemd/binance-v3-research-install.path",
     }
-    match = re.search(r"EXPECTED=\\(.*?\\)\\n", text, re.S)
+    match = re.search(r"EXPECTED=\(.*?\)\n", text, re.S)
     assert match
     for digest, relative in pins.items():
         data = (ROOT / relative).read_bytes()
