@@ -59,6 +59,49 @@ class AltcoinAnomalyScoreV3Tests(unittest.TestCase):
         self.assertEqual(result["primary_interval"], "15m")
         self.assertEqual(result["market_impact_notional_usdt"], 1000.0)
 
+    def test_core_admission_threshold_is_50_and_boundary_is_inclusive(self):
+        metrics = complete_metrics()
+        metrics.update({
+            "same_utc_slot_quote_volume_ratio": 3.9,
+            "quote_volume_vs_median_ratio": 4.0,
+            "taker_buy_ratio": 0.7,
+            "taker_net_flow_quote_usdt": 1000.0,
+            "taker_buy_ratio_last_4": [0.5, 0.5, 0.5, 0.5],
+            "oi_change_1h_percent": 0.0,
+            "price_change_1h_percent": 0.0,
+            "price_change_4x15m_percent": 0.0,
+            "oi_change_last_4_percent": [0.0, 0.0, 0.0, 0.0],
+            "relative_strength_vs_btc_percent": 0.0,
+            "relative_strength_vs_eth_percent": 0.0,
+            "breakout_confirmed": False,
+            "breakout_percent": 0.0,
+            "order_book_imbalance": 0.0,
+            "spread_bps": 1.0,
+            "max_side_impact_bps": 100.0,
+        })
+        result = score_altcoin_anomaly_v3(metrics, data_quality_passed=True)
+        self.assertEqual(result["core_score"], 50.0)
+        self.assertEqual(result["core_admission"], "ranked")
+        self.assertTrue(result["ranking_eligible"])
+
+        metrics["same_utc_slot_quote_volume_ratio"] = 3.8
+        below = score_altcoin_anomaly_v3(metrics, data_quality_passed=True)
+        self.assertEqual(below["core_score"], 49.5)
+        self.assertEqual(below["core_admission"], "watchlist")
+        self.assertFalse(below["ranking_eligible"])
+
+        metrics["same_utc_slot_quote_volume_ratio"] = 1.5
+        boundary = score_altcoin_anomaly_v3(metrics, data_quality_passed=True)
+        self.assertEqual(boundary["core_score"], 38.0)
+        self.assertEqual(boundary["core_admission"], "watchlist")
+        self.assertFalse(boundary["ranking_eligible"])
+
+        metrics["same_utc_slot_quote_volume_ratio"] = 1.4
+        below_watchlist = score_altcoin_anomaly_v3(metrics, data_quality_passed=True)
+        self.assertEqual(below_watchlist["core_score"], 37.5)
+        self.assertEqual(below_watchlist["core_admission"], "excluded")
+        self.assertFalse(below_watchlist["ranking_eligible"])
+
     def test_missing_core_metric_is_not_zero_filled(self):
         metrics = complete_metrics()
         del metrics["taker_buy_ratio"]
