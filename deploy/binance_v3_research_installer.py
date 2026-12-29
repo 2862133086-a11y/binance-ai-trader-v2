@@ -414,9 +414,11 @@ def main():
         if was_active:
             subprocess.run(["/usr/bin/systemctl", "stop", SERVICE], check=True,
                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45)
-        exchange_directories(BACKEND, stage_backend)
+        backend_exchanged = False
         activated_at = time.time()
         try:
+            exchange_directories(BACKEND, stage_backend)
+            backend_exchanged = True
             atomic_install_unit(files[UNIT_MEMBER])
             subprocess.run(["/usr/bin/systemctl", "daemon-reload"], check=True,
                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
@@ -439,7 +441,8 @@ def main():
         except Exception:
             subprocess.run(["/usr/bin/systemctl", "stop", SERVICE], check=False,
                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45)
-            exchange_directories(BACKEND, stage_backend)
+            if backend_exchanged:
+                exchange_directories(BACKEND, stage_backend)
             atomic_install_unit(original_unit)
             subprocess.run(["/usr/bin/systemctl", "daemon-reload"], check=False,
                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
