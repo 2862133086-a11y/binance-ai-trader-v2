@@ -79,10 +79,20 @@ def derive_v3_funding_metrics(snapshot, *, now_ms, expected_symbol=None):
     cap = _finite_number(funding_info.get("adjustedFundingRateCap"))
     floor = _finite_number(funding_info.get("adjustedFundingRateFloor"))
     update_time = funding_info.get("updateTime")
+    # Binance documents updateTime as optional for /fapi/v1/fundingInfo;
+    # records without it are valid when the schedule and bounds are present.
+    # If supplied, however, it must be a positive, plausible millisecond time.
+    update_time_valid = (
+        update_time is None
+        or (
+            isinstance(update_time, int)
+            and not isinstance(update_time, bool)
+            and 0 < update_time <= now_ms + FUTURE_TIMESTAMP_TOLERANCE_MS
+        )
+    )
     if (isinstance(interval, bool) or not isinstance(interval, int) or not 1 <= interval <= 24
             or cap is None or floor is None or floor >= cap
-            or isinstance(update_time, bool) or not isinstance(update_time, int)
-            or update_time <= 0 or update_time > now_ms + FUTURE_TIMESTAMP_TOLERANCE_MS):
+            or not update_time_valid):
         return {"status": "invalid_data", "metrics": None,
                 "reason": "funding_info_metadata_invalid"}
     basis = (mark_price / index_price - 1.0) * 100.0
