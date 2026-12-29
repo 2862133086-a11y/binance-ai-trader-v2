@@ -14,7 +14,6 @@ from urllib.request import urlopen
 from backend.market_data.binance_futures import get_futures_open_interest_history
 from backend.market_data.http_client import request_json
 from backend.market_data.kline_provider import BinanceKlineProvider
-from backend.market_data.order_book_history import OrderBookHistoryStore
 from backend.strategy.altcoin_anomaly_v3_assembler import assemble_v3_metrics
 from backend.strategy.altcoin_anomaly_v3_btc import derive_v3_btc_environment_metrics
 from backend.strategy.altcoin_anomaly_v3_data import (
