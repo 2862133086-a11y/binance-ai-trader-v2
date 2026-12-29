@@ -55,9 +55,10 @@ def test_v3_installer_is_root_only_and_pins_one_service_and_one_target():
 def test_v3_receiver_accepts_one_forced_command_and_one_fixed_installer():
     text = source("scripts/binance_v3_research_receiver.py")
     assert 'EXPECTED_COMMAND = "deploy-binance-v3-research"' in text
-    assert 'INSTALLER = "/usr/local/sbin/binance-v3-research-install"' in text
     assert 'os.environ.get("SSH_ORIGINAL_COMMAND", "") != EXPECTED_COMMAND' in text
-    assert '["/usr/bin/sudo", "-n", INSTALLER]' in text
+    assert "sudo" not in text
+    assert "request.json" in text
+    assert "binance-v3-deploy/status" in text
     assert "shell=True" not in text
     assert "OUTER_MAX = 3 * 1024 * 1024" in text
 
@@ -68,10 +69,12 @@ def test_v3_bootstrap_is_pinned_and_does_not_change_shared_ssh_or_system_configu
     assert 'EXPECTED_INSTALLER_GIT_BLOB="' in text
     assert 'EXPECTED_UNIT_GIT_BLOB="' in text
     assert "sshd_config" not in text or "尚未修改V2.2、PaperHarbor、Caddy、sshd_config" in text
-    assert "/etc/sudoers " not in text
-    assert "/etc/sudoers.d/binance-v3-research-deploy" in text
-    assert "systemctl enable" not in text
-    assert "systemctl start " not in text
+    assert "/etc/sudoers" not in text
+    assert "sudoers" not in text.lower()
+    assert "systemctl enable --now binance-v3-research-install.path" in text
+    assert "systemctl enable --now binance-v3-research.service" not in text
+    assert "systemctl start binance-v3-research.service" not in text
+    assert "binance_v3_research_install_worker.py" in text
     assert "COINGECKO_DEMO_API_KEY" in text
     assert "BINANCE_V3_RESEARCH_BOOTSTRAP_OK" in text
 
@@ -94,8 +97,11 @@ def test_v3_bootstrap_shell_syntax_and_pinned_git_blob_ids_are_exact():
     text = script.read_text(encoding="utf-8")
     pins = {
         "EXPECTED_RECEIVER_GIT_BLOB": "scripts/binance_v3_research_receiver.py",
+        "EXPECTED_WORKER_GIT_BLOB": "scripts/binance_v3_research_install_worker.py",
         "EXPECTED_INSTALLER_GIT_BLOB": "deploy/binance_v3_research_installer.py",
         "EXPECTED_UNIT_GIT_BLOB": "deploy/systemd/binance-v3-research.service",
+        "EXPECTED_WORKER_UNIT_GIT_BLOB": "deploy/systemd/binance-v3-research-install-worker.service",
+        "EXPECTED_PATH_UNIT_GIT_BLOB": "deploy/systemd/binance-v3-research-install.path",
     }
     for variable, relative in pins.items():
         match = re.search(rf'{variable}="([0-9a-f]{{40}})"', text)
@@ -151,3 +157,24 @@ def test_v3_release_packager_builds_a_verifiable_ed25519_bundle():
             assert set(archive.getnames()) == set(assigned(
                 "deploy/package_binance_v3_research_release.py", "FILES"
             ))
+
+
+def test_v3_systemd_worker_is_fixed_root_only_and_uses_no_sudo():
+    worker = source("scripts/binance_v3_research_install_worker.py")
+    assert 'INSTALLER = "/usr/local/sbin/binance-v3-research-install"' in worker
+    assert 'os.geteuid() != 0' in worker
+    assert 'subprocess.run(\n            [INSTALLER]' in worker
+    assert "shell=True" not in worker
+    assert "sudo" not in worker
+    assert "request.json" in worker
+    assert "status directory metadata rejected" in worker
+
+
+def test_v3_systemd_path_triggers_only_the_fixed_install_worker():
+    path_unit = source("deploy/systemd/binance-v3-research-install.path")
+    service_unit = source("deploy/systemd/binance-v3-research-install-worker.service")
+    assert "PathExists=/var/lib/binance-v3-deploy/incoming/request.json" in path_unit
+    assert "Unit=binance-v3-research-install-worker.service" in path_unit
+    assert "User=root" in service_unit
+    assert "ExecStart=/usr/bin/python3 /usr/local/libexec/binance_v3_research_install_worker.py" in service_unit
+    assert "TimeoutStartSec=26min" in service_unit
