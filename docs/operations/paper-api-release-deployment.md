@@ -115,8 +115,9 @@ The systemd template now points its working directory at
 /opt/binance-backend/releases/current. deploy/paper_api_baseline.py can create the
 initial rollback baseline by first verifying that the currently active service still
 uses the expected old WorkingDirectory, Python entrypoint, service account and
-runtime/auth EnvironmentFiles, then copying every regular backend Python source file
-from /opt/binance-ai-trader-v2/backend into a versioned, root-owned snapshot. Its
+runtime/auth EnvironmentFiles, then requiring a direct loopback /healthz response of
+{"status":"ok","mode":"paper_only"} and copying every regular backend Python source
+file from /opt/binance-ai-trader-v2/backend into a versioned, root-owned snapshot. Its
 synthetic release identifier is content-derived; it is not claimed to be a Git commit.
 The helper creates the initial current symlink but does not restart or stop a service,
 edit systemd, read environment files, or touch Caddy.
