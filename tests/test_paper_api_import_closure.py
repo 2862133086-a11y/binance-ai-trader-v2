@@ -163,3 +163,20 @@ def test_fails_closed_on_getattr_and_builtin_dynamic_loaders(tmp_path, source):
     _write(tmp_path, "backend/api/server.py", source)
     with pytest.raises(ImportClosureError):
         build_import_closure(tmp_path)
+
+
+@pytest.mark.parametrize("source", [
+    "import builtins\nloader = __import__\nloader(module_name)\n",
+    "import builtins\nbi = builtins\nloader = bi.__import__\nloader(module_name)\n",
+    "import importlib\nil = importlib\nloader = il.import_module\nloader(module_name)\n",
+])
+def test_fails_closed_on_reassigned_loader_objects(tmp_path, source):
+    _write(tmp_path, "backend/api/server.py", source)
+    with pytest.raises(ImportClosureError, match="dynamic import"):
+        build_import_closure(tmp_path)
+
+
+def test_rejects_relative_import_that_escapes_backend_package(tmp_path):
+    _write(tmp_path, "backend/api/server.py", "from ...outside import value\n")
+    with pytest.raises(ImportClosureError, match="escapes package"):
+        build_import_closure(tmp_path)
