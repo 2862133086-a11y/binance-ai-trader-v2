@@ -4,6 +4,10 @@ import hashlib
 from pathlib import Path
 import re
 import subprocess
+import json
+import sys
+import tarfile
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -99,3 +103,51 @@ def test_v3_bootstrap_shell_syntax_and_pinned_git_blob_ids_are_exact():
         data = (ROOT / relative).read_bytes()
         actual = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
         assert match.group(1) == actual
+
+
+def test_v3_release_packager_builds_a_verifiable_ed25519_bundle():
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        private_key = root / "private.pem"
+        public_key = root / "public.pem"
+        output = root / "release"
+        subprocess.run(
+            ["openssl", "genpkey", "-algorithm", "Ed25519", "-out", str(private_key)],
+            check=True,
+        )
+        subprocess.run(
+            ["openssl", "pkey", "-in", str(private_key), "-pubout", "-out", str(public_key)],
+            check=True,
+        )
+        subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "deploy/package_binance_v3_research_release.py"),
+                "--commit",
+                "a" * 40,
+                "--run-id",
+                "123",
+                "--signing-key",
+                str(private_key),
+                "--output",
+                str(output),
+            ],
+            check=True,
+        )
+        subprocess.run(
+            [
+                "openssl", "pkeyutl", "-verify", "-pubin", "-inkey", str(public_key),
+                "-rawin", "-in", str(output / "manifest.json"),
+                "-sigfile", str(output / "manifest.sig"),
+            ],
+            check=True,
+        )
+        manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
+        assert manifest["schema"] == "binance-v3-research-release-v1"
+        assert manifest["commit"] == "a" * 40
+        assert manifest["workflow_run_id"] == 123
+        assert manifest["file_count"] == 26
+        with tarfile.open(output / "research.tar.gz", "r:gz") as archive:
+            assert set(archive.getnames()) == set(assigned(
+                "deploy/package_binance_v3_research_release.py", "FILES"
+            ))
