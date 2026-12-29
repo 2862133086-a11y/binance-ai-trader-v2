@@ -2,6 +2,7 @@
 """Forced-command SSH receiver for one exact V3 signed-release operation."""
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -17,6 +18,7 @@ import time
 INCOMING = Path("/var/lib/binance-v3-deploy/incoming")
 STATUS = Path("/var/lib/binance-v3-deploy/status")
 REQUEST = INCOMING / "request.json"
+LOCK = INCOMING / ".receiver.lock"
 OUTER_MAX = 3 * 1024 * 1024
 EXPECTED_COMMAND = "deploy-binance-v3-research"
 EXPECTED_FILES = {"manifest.json", "manifest.sig", "research.tar.gz"}
@@ -73,6 +75,18 @@ def _read_result(request_id, account):
 def receive(stream):
     account = pwd.getpwnam("binance-v3-deploy")
     _validate_directories(account)
+    lock_fd = os.open(LOCK, os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC)
+    lock_info = os.fstat(lock_fd)
+    if (not stat.S_ISREG(lock_info.st_mode) or lock_info.st_nlink != 1
+            or (lock_info.st_uid, lock_info.st_gid, stat.S_IMODE(lock_info.st_mode))
+            != (account.pw_uid, account.pw_gid, 0o600)):
+        os.close(lock_fd)
+        raise RuntimeError("receiver lock metadata rejected")
+    try:
+        fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(lock_fd)
+        raise RuntimeError("another V3 deployment request is active")
     outer = None
     request_id = secrets.token_hex(16)
     try:
@@ -116,11 +130,18 @@ def receive(stream):
             if seen != EXPECTED_FILES:
                 raise RuntimeError("transfer file set mismatch")
 
-        marker_fd = os.open(REQUEST, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        marker_temp = INCOMING / f".request-{request_id}.tmp"
+        marker_fd = os.open(marker_temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
         with os.fdopen(marker_fd, "wb") as marker:
             marker.write((request_id + "\n").encode("ascii"))
             marker.flush()
             os.fsync(marker.fileno())
+        os.replace(marker_temp, REQUEST)
+        directory_fd = os.open(INCOMING, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
 
         deadline = time.monotonic() + INSTALL_TIMEOUT_SECONDS
         while time.monotonic() < deadline:
@@ -138,6 +159,11 @@ def receive(stream):
         for name in EXPECTED_FILES:
             (INCOMING / name).unlink(missing_ok=True)
         REQUEST.unlink(missing_ok=True)
+        try:
+            marker_temp.unlink(missing_ok=True)
+        except UnboundLocalError:
+            pass
+        os.close(lock_fd)
 
 
 def main():
