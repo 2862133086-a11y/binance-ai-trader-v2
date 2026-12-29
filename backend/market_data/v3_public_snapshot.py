@@ -89,7 +89,7 @@ def _safe_direction(raw):
     result = {}
     for key in DIRECTION_FIELDS:
         value = raw.get(key)
-        if _finite_number(value) is not None:
+        if _finite_number(value):
             result[key] = value
         elif isinstance(value, str) and len(value) <= 32 and all(
             char.isalnum() or char in "_-" for char in value
@@ -191,7 +191,7 @@ def build_v3_public_snapshot(source: dict, *, now_ms: int) -> dict:
                 elif key == "market_cap_rank":
                     value = value if isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= 1_000_000 else None
                 elif key in {"core_score", "core_max_score", "auxiliary_score", "auxiliary_max_score", "total_score", "total_max_score"}:
-                    value = _finite_number(value)
+                    value = value if _finite_number(value) else None
                 elif key in {"ranking_eligible", "data_quality_passed"}:
                     value = value is True
                 if value is not None or key in score:
