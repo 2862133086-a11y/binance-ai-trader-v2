@@ -1,0 +1,11 @@
+[Unit]
+Description=Periodically publish the sanitized Binance V3 public snapshot
+
+[Timer]
+OnBootSec=90s
+OnUnitActiveSec=60s
+AccuracySec=10s
+Unit=binance-v3-public-publisher.service
+
+[Install]
+WantedBy=timers.target
