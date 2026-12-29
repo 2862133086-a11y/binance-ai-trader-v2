@@ -1,18 +1,23 @@
-# V3 Candidate Universe Prefilter
+# V3 Candidate Universe and CoinGecko Market-Cap Gate
 
-`discover_v3_candidate_universe()` creates a bounded prefilter from two Binance public endpoints:
+The V3 research cycle uses Binance public data to discover a bounded candidate list, then applies the global market-cap exclusion before any per-symbol market-data collection.
 
-1. Official USD-M `exchangeInfo` metadata: only records explicitly verified as `TRADING`, `PERPETUAL`, `USDT)-quoted, `COIN)-underlying contracts are eligible.
-2. USD-M 24-hour ticker statistics: eligible contracts are sorted by 24-hour USDT quote volume, with an optional minimum quote-volume threshold.
+## Binance liquidity prefilter
 
-BTCUSDT and ETHUSDT are excluded from the altcoin candidate list because they are benchmark inputs. The result is capped at 20 symbols and fails closed on missing/stale exchange metadata, malformed ticker records, duplicate symbols, or an overlong collection window.
+1. Read official USD-M `exchangeInfo` metadata.
+2. Keep only explicitly verified `TRADING`, `PERPETUAL`, `USDT)-quoted contracts with a `COIN)-underlying type and a valid base asset.
+3. Read Binance 24-hour USDT quote-volume statistics, exclude BTC/ETH benchmark symbols, sort descending by quote volume, and cap the candidate list at 20.
 
-## Important boundary
+## CoinGecko global market-cap gate
 
-This is only a liquidity/universe prefilter. It is **not** the approved global market-cap exclusion. The result explicitly sets:
+- Source: CoinGecko Demo API `/coins/markets`, with `vs_currency=usd`, `order=market_cap_desc`, `per_page=250`, `page=1`.
+- The request is read-only and uses the `COINGECKO_DEMO_API_KEY` environment variable. Do not commit the key. The official Demo API documentation describes the `/coins/markets` endpoint and its pagination. See [CoinGecko endpoint documentation](https://docs.coingecko.com/demo/reference/coins-markets).
+- A validated snapshot must contain every rank from 1 through 10, unique IDs/ranks, positive market caps, and valid per-coin `last_updated` timestamps. Every Top-10 data timestamp and the fetch timestamp must be no more than 24 hours old; future timestamps beyond five minutes are rejected.
+- The normalized snapshot is cached in `data/coingecko_global_market_cap_top250.json` by default. The cache is atomically replaced and reused until it reaches 24 hours old. Override the path with `COINGECKO_MARKET_CAP_CACHE_PATH`.
+- The Binance `base_asset` is matched exactly, case-insensitively after normalization, to CoinGecko market symbols. Every Binance USDT contract with a base symbol found in the global Top 10 is excluded before collection. This conservative symbol match may exclude a different asset with a colliding ticker; it never chooses one ambiguous CoinGecko ID as verified.
+- If a candidate has exactly one matching CoinGecko ID in the returned market list, its rank and ID are attached as verified metadata. If there are multiple matches or no match in the returned top-250 list, the candidate may still be collected for research, but its market-cap mapping is marked `ambiguous` or `unmapped` and it is not eligible for scoring.
+- If the CoinGecko API key is missing, the API request fails, the snapshot is incomplete/stale/malformed, or the Top-10 set cannot be validated, the gate fails closed and no candidate collection occurs for that cycle.
 
-- `market_cap_filter_status = "not_evaluated"`
-- `market_cap_exclusion_required_before_scoring = true`
-- `scoring_allowed = false`
+## Safety boundary
 
-The CoinGecko global market-cap Top-10 source and Binance base-asset-to-CoinGecko mapping remain unimplemented pending explicit approval. This module must not be treated as permission to score or rank candidates. It does not connect to the production scanner, alerts, or trading execution.
+The CoinGecko gate is now evaluated before V3 collection. This does **not** enable scoring or ranking in the research pipeline: `scoring_allowed=false`, `ranking_enabled=false`, and `trading_enabled=false` remain explicit. The V3 scorer remains research-only, and V2.2 is unchanged. No production scanner, alerts, execution path, or VPS deployment is connected by this change.

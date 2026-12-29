@@ -79,7 +79,7 @@ A missing core input makes the score incomplete; it is never silently converted 
 
 ## Normalized scorer input contract
 
-The pure scorer currently accepts a normalized metrics dictionary plus a verified CoinGecko `market_cap_rank`, `market_cap_as_of_ms`, and evaluation `now_ms`. Ranks 1–10 are rejected before score calculation; missing or stale rank data fails closed. The live CoinGecko adapter and base-asset-to-asset-ID mapping remain integration work.
+The pure scorer accepts a normalized metrics dictionary plus a verified CoinGecko `market_cap_rank`, `market_cap_as_of_ms`, and evaluation `now_ms`. Ranks 1–10 are rejected before score calculation; missing or stale rank data fails closed. The isolated V3 research pipeline now obtains a daily-cached CoinGecko USD top-250 market snapshot, validates all Top-10 ranks and per-coin update timestamps, and maps Binance base assets to CoinGecko IDs by exact symbol. A unique mapping in the returned market list carries a verified rank; ambiguous or unmapped candidates remain collection-only and are not scoring-eligible. The Demo API key is read from `COINGECKO_DEMO_API_KEY`; the cache defaults to `data/coingecko_global_market_cap_top250.json`. This integration does not enable scorer invocation, production ranking, alerts, or trading.
 
 Order-book impact input contract: `max_side_impact_bps` must be the larger slippage from two independent simulations, each for exactly 1,000 USDT notional (one marketable buy and one marketable sell). The full 1,000 USDT must be fillable from the validated snapshot; otherwise the impact input is unavailable and the data-quality gate must fail. The scorer consumes the already-calculated worst-side basis-point value and does not simulate the book itself.
 
