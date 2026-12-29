@@ -37,7 +37,15 @@ def market_payload():
         coin(9, "DOGE", "dogecoin"),
         coin(10, "ADA", "cardano"),
     ]
-    return top + [coin(11, "ABC", "abc-coin"), coin(50, "XYZ", "xyz-coin")]
+    return top + [
+        coin(11, "ABC", "abc-coin"),
+        coin(12, "HOME", "home"),
+        coin(13, "BANK", "lorenzo-protocol"),
+        coin(14, "SKYAI", "skyai"),
+        coin(15, "TRUST", "intuition"),
+        coin(16, "PEPE", "pepe"),
+        coin(50, "XYZ", "xyz-coin"),
+    ]
 
 
 def snapshot():
@@ -138,6 +146,42 @@ class CoinGeckoMarketCapTests(unittest.TestCase):
             now_ms=NOW,
         )
         self.assertEqual(result["candidates"][0]["market_cap_mapping_status"], "ambiguous")
+        self.assertFalse(result["candidates"][0]["market_cap_scoring_eligible"])
+
+    def test_explicit_project_aliases_resolve_exact_coingecko_ids(self):
+        candidates = [
+            {"symbol": "HOMEUSDT", "base_asset": "HOME"},
+            {"symbol": "BANKUSDT", "base_asset": "BANK"},
+            {"symbol": "SKYAIUSDT", "base_asset": "SKYAI"},
+            {"symbol": "TRUSTUSDT", "base_asset": "TRUST"},
+            {"symbol": "1000PEPEUSDT", "base_asset": "1000PEPE"},
+        ]
+        result = filter_v3_candidates_by_market_cap(candidates, snapshot(), now_ms=NOW)
+        self.assertEqual(result["status"], "success")
+        mapped = {item["symbol"]: item for item in result["candidates"]}
+        expected = {
+            "HOMEUSDT": ("home", 1),
+            "BANKUSDT": ("lorenzo-protocol", 1),
+            "SKYAIUSDT": ("skyai", 1),
+            "TRUSTUSDT": ("intuition", 1),
+            "1000PEPEUSDT": ("pepe", 1000),
+        }
+        for symbol, (coin_id, multiplier) in expected.items():
+            self.assertEqual(mapped[symbol]["market_cap_id"], coin_id)
+            self.assertEqual(mapped[symbol]["market_cap_mapping_method"], "explicit_coingecko_id_alias")
+            self.assertEqual(mapped[symbol]["market_cap_unit_multiplier"], multiplier)
+            self.assertTrue(mapped[symbol]["market_cap_scoring_eligible"])
+        self.assertTrue(result["all_market_cap_mappings_verified"])
+
+    def test_explicit_alias_requires_expected_coingecko_symbol(self):
+        data = snapshot()
+        for item in data["coins"]:
+            if item["id"] == "lorenzo-protocol":
+                item["symbol"] = "WRONG"
+        result = filter_v3_candidates_by_market_cap(
+            [{"symbol": "BANKUSDT", "base_asset": "BANK"}], data, now_ms=NOW
+        )
+        self.assertEqual(result["candidates"][0]["market_cap_mapping_status"], "unmapped")
         self.assertFalse(result["candidates"][0]["market_cap_scoring_eligible"])
 
     def test_invalid_candidate_base_asset_fails_closed(self):
