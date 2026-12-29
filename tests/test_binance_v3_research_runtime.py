@@ -1,0 +1,164 @@
+import json
+import os
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+from backend.market_data.binance_v3_research_runtime import (
+    V3ResearchRuntime,
+    _DepthManagedCollector,
+    write_research_snapshot,
+)
+
+
+class FakeDepth:
+    def __init__(self, symbols, ready=True):
+        self.symbols = list(symbols)
+        self.ready = ready
+        self.stopped = False
+        self.run_called = False
+
+    def run_forever(self):
+        self.run_called = True
+
+    def get_book(self, symbol, max_age_ms=5000):
+        return {
+            "status": "success" if self.ready else "stale",
+            "synchronized": self.ready,
+        }
+
+    def stop(self):
+        self.stopped = True
+
+
+class FakeCollector:
+    def __init__(self, depth):
+        self.depth = depth
+        self.symbols = None
+
+    def collect_symbols(self, symbols):
+        self.symbols = list(symbols)
+        return {
+            "status": "success",
+            "symbol_count": len(symbols),
+            "ready_count": len(symbols),
+            "results": {s: {"status": "success"} for s in symbols},
+            "research_only": True,
+            "ranking_enabled": False,
+            "trading_enabled": False,
+        }
+
+
+class V3ResearchRuntimeTests(unittest.TestCase):
+    def test_depth_managed_collector_starts_waits_collects_and_stops(self):
+        depths = []
+        collectors = []
+
+        def depth_factory(symbols):
+            depth = FakeDepth(symbols)
+            depths.append(depth)
+            return depth
+
+        def collector_factory(depth):
+            collector = FakeCollector(depth)
+            collectors.append(collector)
+            return collector
+
+        proxy = _DepthManagedCollector(
+            depth_client_factory=depth_factory,
+            collector_factory=collector_factory,
+            ready_timeout_seconds=1,
+            monotonic=lambda: 0,
+            sleep=lambda _seconds: None,
+        )
+        result = proxy.collect_symbols(["ABCUSDT", "XYZUSDT"])
+        self.assertEqual(result["ready_count"], 2)
+        self.assertTrue(depths[0].run_called)
+        self.assertTrue(depths[0].stopped)
+        self.assertEqual(collectors[0].symbols, ["ABCUSDT", "XYZUSDT"])
+
+    def test_pipeline_result_is_forced_to_research_only_and_persisted(self):
+        captured = {}
+
+        def runner(collector, **kwargs):
+            captured["collector"] = collector
+            captured["kwargs"] = kwargs
+            return {
+                "status": "partial",
+                "scoring_allowed": False,
+                "research_only": True,
+                "trading_enabled": False,
+            }
+
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "latest.json"
+            runtime = V3ResearchRuntime(
+                output_path=str(output),
+                cycle_runner=runner,
+                clock_ms=lambda: 123456,
+                snapshot_writer=write_research_snapshot,
+                depth_client_factory=lambda symbols: FakeDepth(symbols),
+                collector_factory=lambda depth: FakeCollector(depth),
+            )
+            result = runtime.run_cycle()
+            stored = json.loads(output.read_text())
+            self.assertEqual(result["runtime"], "v3_independent_research")
+            self.assertFalse(result["scoring_allowed"])
+            self.assertFalse(result["ranking_enabled"])
+            self.assertFalse(result["trading_enabled"])
+            self.assertEqual(stored, result)
+            self.assertEqual(captured["kwargs"]["limit"], 20)
+            self.assertEqual(captured["kwargs"]["clock_ms"](), 123456)
+
+    def test_snapshot_writer_replaces_atomically_with_private_mode(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "nested" / "latest.json"
+            write_research_snapshot(str(output), {"status": "success"})
+            self.assertEqual(json.loads(output.read_text()), {"status": "success"})
+            self.assertEqual(os.stat(output).st_mode & 0o777, 0o600)
+
+    def test_snapshot_writer_rejects_symlink_target(self):
+        with tempfile.TemporaryDirectory() as directory:
+            actual = Path(directory) / "actual.json"
+            actual.write_text("{}")
+            link = Path(directory) / "latest.json"
+            link.symlink_to(actual)
+            with self.assertRaises(ValueError):
+                write_research_snapshot(str(link), {"status": "error"})
+
+    def test_interval_and_limit_are_bounded(self):
+        with self.assertRaises(ValueError):
+            V3ResearchRuntime(interval_seconds=10)
+        with self.assertRaises(ValueError):
+            V3ResearchRuntime(limit=21)
+
+    def test_run_forever_waits_between_cycles_and_stops(self):
+        calls = []
+        stop = threading.Event()
+
+        class Clock:
+            value = 0.0
+            def __call__(self):
+                return self.value
+
+        clock = Clock()
+
+        def runner(_collector, **_kwargs):
+            calls.append(1)
+            stop.set()
+            return {"status": "error"}
+
+        runtime = V3ResearchRuntime(
+            interval_seconds=60,
+            cycle_runner=runner,
+            clock_ms=lambda: 123456,
+            monotonic=clock,
+            snapshot_writer=lambda _path, _result: None,
+        )
+        runtime.run_forever(stop)
+        self.assertEqual(len(calls), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
