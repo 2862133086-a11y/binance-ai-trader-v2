@@ -220,6 +220,30 @@ class V3BinancePublicCollectorTests(unittest.TestCase):
         self.assertFalse(result["data_quality"]["data_quality_passed"])
         self.assertEqual(result["adapter_results"]["order_book"]["status"], "incomplete")
 
+    def test_missing_target_price_history_fails_closed_without_crashing(self):
+        class MissingTarget15mProvider(FakeKlineProvider):
+            def fetch_klines_range(self, symbol, interval, start, end, *, limit, max_pages):
+                if symbol == "ABCUSDT" and interval == "15m":
+                    return {"status": "error", "symbol": symbol, "interval": interval}
+                return super().fetch_klines_range(
+                    symbol, interval, start, end, limit=limit, max_pages=max_pages
+                )
+
+        collector = V3BinancePublicCollector(
+            kline_provider=MissingTarget15mProvider(),
+            depth_client=FakeDepthClient(),
+            oi_fetcher=fake_oi_fetcher,
+            premium_index_fetcher=fake_premium,
+            funding_info_fetcher=fake_funding_info,
+            clock_ms=lambda: NOW,
+        )
+        result = collector.collect_symbol("ABCUSDT")
+        self.assertEqual(result["status"], "incomplete")
+        self.assertFalse(result["data_quality"]["data_quality_passed"])
+        self.assertEqual(result["adapter_results"]["price"]["status"], "incomplete")
+        self.assertEqual(result["adapter_results"]["open_interest"]["status"], "success")
+        self.assertEqual(result["adapter_results"]["ma_trend"]["status"], "success")
+
     def test_missing_depth_book_fails_closed(self):
         result = self.build_collector(depth_available=False).collect_symbol("ABCUSDT")
         self.assertEqual(result["status"], "incomplete")

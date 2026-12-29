@@ -384,13 +384,18 @@ class V3BinancePublicCollector:
         volume_slot = derive_same_utc_slot_quote_volume_ratio(target_15m, now_ms)
         taker_flow = derive_taker_flow_metrics(target_15m, now_ms)
         price = derive_v3_price_metrics(target_15m, btc_15m, eth_15m, now_ms=now_ms)
+        # Incomplete price history is a normal fail-closed adapter result. Keep
+        # downstream adapters running without dereferencing metrics=None.
+        price_metrics = price.get("metrics") if isinstance(price, dict) else None
+        if not isinstance(price_metrics, dict):
+            price_metrics = {}
 
         oi = (
             derive_v3_open_interest_metrics(
                 oi_records,
                 now_ms=now_ms,
                 price_change_1h_percent=(
-                    price.get("metrics", {}).get("price_change_1h_percent", 0.0)
+                    price_metrics.get("price_change_1h_percent", 0.0)
                 ),
             )
             if oi_records is not None
@@ -423,7 +428,7 @@ class V3BinancePublicCollector:
         ma = derive_v3_ma_trend_metrics(
             target_1h,
             now_ms=now_ms,
-            target_direction=price.get("metrics", {}).get("target_direction", "neutral"),
+            target_direction=price_metrics.get("target_direction", "neutral"),
         )
         volatility = derive_v3_volatility_metrics(target_15m, now_ms=now_ms)
         mtf = derive_v3_multi_timeframe_metrics(
