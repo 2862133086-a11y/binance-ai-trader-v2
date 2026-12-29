@@ -4,7 +4,7 @@
 set -Eeuo pipefail
 umask 077
 
-readonly SOURCE_EXPECTED_SHA256="72411413f11492f38c368b9c6cc230354b22f5b371bb118f3abe1bed0e194812"
+readonly SOURCE_EXPECTED_GIT_BLOB="2b3e48ccd5b15a94f41a191bbc6042447e09f5fd"
 readonly TARGET="/usr/local/libexec/vps_admin_dispatcher.py"
 readonly BACKUP_ROOT="/var/backups"
 
@@ -22,8 +22,11 @@ readonly SOURCE="$1"
 [[ "$(stat -c '%u:%g:%a' "$TARGET")" == "0:0:755" ]] || { echo "Existing dispatcher ownership/mode is unexpected; refusing." >&2; exit 1; }
 [[ -d "$BACKUP_ROOT" && ! -L "$BACKUP_ROOT" && "$(stat -c '%u:%g' "$BACKUP_ROOT")" == "0:0" ]] || { echo "Backup directory is not a root-owned real directory; refusing." >&2; exit 1; }
 
-actual_sha="$(sha256sum "$SOURCE" | awk '{print $1}')"
-[[ "$actual_sha" == "$SOURCE_EXPECTED_SHA256" ]] || { echo "Dispatcher checksum mismatch." >&2; exit 1; }
+git_blob_sha() {
+  python3 -c 'import hashlib,sys;d=open(sys.argv[1],"rb").read();print(hashlib.sha1(b"blob "+str(len(d)).encode()+bytes([0])+d).hexdigest())' "$1"
+}
+[[ "$(git_blob_sha "$SOURCE")" == "$SOURCE_EXPECTED_GIT_BLOB" ]] || { echo "Dispatcher Git blob pin mismatch." >&2; exit 1; }
+
 /usr/bin/python3 -I -S -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); compile(p.read_text(encoding="utf-8"), str(p), "exec")' "$SOURCE"
 
 backup_dir="$(mktemp -d "$BACKUP_ROOT/vps-admin-dispatcher.XXXXXXXX")"
@@ -47,11 +50,11 @@ rollback() {
 trap rollback EXIT
 
 install -o root -g root -m 0755 "$SOURCE" "$tmp_target"
-[[ "$(sha256sum "$tmp_target" | awk '{print $1}')" == "$SOURCE_EXPECTED_SHA256" ]]
+[[ "$(git_blob_sha "$tmp_target")" == "$SOURCE_EXPECTED_GIT_BLOB" ]]
 replaced=1
 mv -fT -- "$tmp_target" "$TARGET"
 [[ "$(stat -c '%u:%g:%a' "$TARGET")" == "0:0:755" ]]
-[[ "$(sha256sum "$TARGET" | awk '{print $1}')" == "$SOURCE_EXPECTED_SHA256" ]]
+[[ "$(git_blob_sha "$TARGET")" == "$SOURCE_EXPECTED_GIT_BLOB" ]]
 /usr/bin/python3 -I -S -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); compile(p.read_text(encoding="utf-8"), str(p), "exec")' "$TARGET"
 
 trap - EXIT
