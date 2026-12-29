@@ -5,24 +5,38 @@ const API_BASE = import.meta.env.PROD
   ? import.meta.env.BASE_URL.replace(/\/$/, "")
   : "";
 
+let activeCsrfToken = "";
+
 async function request(path, options = {}) {
   const apiUrl = new URL(`${API_BASE}${path}`, window.location.origin);
   if (apiUrl.origin !== window.location.origin) {
     throw new Error("API 地址必须与控制台同源");
   }
+  const method = String(options.method || "GET").toUpperCase();
+  const headers = {
+    ...(options.body ? { "Content-Type": "application/json" } : {}),
+    ...(options.headers || {}),
+  };
+  if (["POST", "PUT", "PATCH", "DELETE"].includes(method) && path !== "/api/v1/auth/login" && activeCsrfToken) {
+    headers["X-CSRF-Token"] = activeCsrfToken;
+  }
   const response = await fetch(`${apiUrl.pathname}${apiUrl.search}`, {
     ...options,
-    headers: {
-      ...(options.body ? { "Content-Type": "application/json" } : {}),
-
-      ...(options.headers || {}),
-    },
+    method,
+    credentials: "same-origin",
+    headers,
     cache: "no-store",
     redirect: "error",
   });
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw new Error(payload.detail || `HTTP ${response.status}`);
+    const error = new Error(payload.detail || `HTTP ${response.status}`);
+    error.status = response.status;
+    if (response.status === 401 && !path.startsWith("/api/v1/auth/")) {
+      activeCsrfToken = "";
+      window.dispatchEvent(new Event("paper-auth-expired"));
+    }
+    throw error;
   }
   return payload;
 }
@@ -133,7 +147,7 @@ function Panel({ title, action, children, className = "", id }) {
   );
 }
 
-export default function App() {
+function Dashboard({ onLogout }) {
 
   const [connected, setConnected] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -454,7 +468,7 @@ export default function App() {
           <h1>模拟交易控制台</h1>
           <p className="subhead">单人自用 Paper 模拟交易控制台；不接入实盘。</p>
         </div>
-        <div className="mode-tag"><span /> 模拟模式</div>
+        <div className="topbar-actions"><div className="mode-tag"><span /> 模拟模式</div><button type="button" className="logout-button" onClick={onLogout}>退出登录</button></div>
       </header>
 
       {activeFeature === "home" ? (
@@ -1028,6 +1042,97 @@ export default function App() {
       {error && <div className="toast error" role="alert">{error}</div>}
       {notice && <div className="toast success" role="status">{notice}</div>}
       <footer>仅模拟交易 · 默认不执行真实资金操作 · 无需 API Key · 单人自用 Paper 模拟</footer>
+    </main>
+  );
+}
+
+
+export default function App() {
+  const [authStatus, setAuthStatus] = useState("checking");
+  const [password, setPassword] = useState("");
+  const [authError, setAuthError] = useState("");
+  const [loginBusy, setLoginBusy] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    request("/api/v1/auth/session").then((data) => {
+      if (!active) return;
+      if (data.authenticated === true && typeof data.csrf_token === "string" && data.csrf_token.length > 0) {
+        activeCsrfToken = data.csrf_token;
+        setAuthStatus("authenticated");
+      } else {
+        activeCsrfToken = "";
+        setAuthStatus("unauthenticated");
+      }
+    }).catch((error) => {
+      if (!active) return;
+      activeCsrfToken = "";
+      setAuthError(error.message || "无法验证登录状态，请检查服务连接。");
+      setAuthStatus("unauthenticated");
+    });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    const expire = () => {
+      activeCsrfToken = "";
+      setPassword("");
+      setAuthError("登录状态已失效，请重新登录。");
+      setAuthStatus("unauthenticated");
+    };
+    window.addEventListener("paper-auth-expired", expire);
+    return () => window.removeEventListener("paper-auth-expired", expire);
+  }, []);
+
+  const handleLogin = async (event) => {
+    event.preventDefault();
+    if (!password || loginBusy) return;
+    setLoginBusy(true);
+    setAuthError("");
+    try {
+      const data = await request("/api/v1/auth/login", { method: "POST", body: JSON.stringify({ password }) });
+      if (data.authenticated !== true || typeof data.csrf_token !== "string" || !data.csrf_token) throw new Error("登录响应无效");
+      activeCsrfToken = data.csrf_token;
+      setPassword("");
+      setAuthStatus("authenticated");
+    } catch (error) {
+      activeCsrfToken = "";
+      setAuthError(error.message || "登录失败，请检查密码或服务状态。");
+    } finally {
+      setLoginBusy(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    setAuthError("");
+    try {
+      await request("/api/v1/auth/logout", { method: "POST" });
+      activeCsrfToken = "";
+      setPassword("");
+      setAuthStatus("unauthenticated");
+    } catch (error) {
+      if (error.status === 401) {
+        activeCsrfToken = "";
+        setAuthStatus("unauthenticated");
+      }
+      setAuthError(error.message || "退出登录失败。");
+    }
+  };
+
+  if (authStatus === "checking") return <main className="auth-shell"><section className="auth-panel"><h1>正在验证登录状态</h1><p>请稍候…</p></section></main>;
+  if (authStatus === "authenticated") return <Dashboard onLogout={handleLogout} />;
+  return (
+    <main className="auth-shell">
+      <form className="auth-panel" onSubmit={handleLogin}>
+        <p className="auth-eyebrow">AI TRADING CONSOLE</p>
+        <h1>模拟交易控制台</h1>
+        <p className="auth-subhead">请登录后访问受保护的模拟交易面板。</p>
+        <label htmlFor="paper-password">登录密码</label>
+        <input id="paper-password" type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} required />
+        {authError && <p className="auth-error" role="alert">{authError}</p>}
+        <button type="submit" disabled={loginBusy || !password}>{loginBusy ? "正在验证…" : "登录"}</button>
+        <p className="auth-footnote">仅模拟交易 · 不执行真实资金操作</p>
+      </form>
     </main>
   );
 }
