@@ -199,10 +199,14 @@ class CoinGeckoMarketCapTests(unittest.TestCase):
             self.assertIsNone(mapped[symbol]["market_cap_rank"])
             self.assertTrue(mapped[symbol]["market_cap_scoring_eligible"])
 
-    def test_explicit_alias_in_global_top10_is_excluded_even_if_alias_symbol_differs(self):
+    def test_explicit_alias_in_global_top10_is_excluded_by_verified_id(self):
         data = snapshot()
+        home_alias = next(item for item in data["coins"] if item["id"] == "home")
         top10_rank_10 = next(item for item in data["coins"] if item["market_cap_rank"] == 10)
-        top10_rank_10.update({"id": "home", "symbol": "HOME"})
+        home_alias["market_cap_rank"], top10_rank_10["market_cap_rank"] = (
+            top10_rank_10["market_cap_rank"],
+            home_alias["market_cap_rank"],
+        )
         result = filter_v3_candidates_by_market_cap(
             [{"symbol": "HOMEUSDT", "base_asset": "HOME"}], data, now_ms=NOW
         )
