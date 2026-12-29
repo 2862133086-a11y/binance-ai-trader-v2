@@ -246,7 +246,7 @@ def test_v3_existing_host_bootstrap_preserves_research_state_and_pins_sources():
     pins = {
         "e6d689ddef62bc283074e5e018c1c56d0a038fbb": "scripts/binance_v3_research_receiver.py",
         "8e269ac889b29b6f2753ce138b68d1df7ae6b9c6": "scripts/binance_v3_research_install_worker.py",
-        "b41ec7665072e6dee24fc3223c6d1e98a75c48f4": "deploy/binance_v3_research_installer.py",
+        "2224555f80a2af8ac3c4a62398a7f7ec6c68cd8e": "deploy/binance_v3_research_installer.py",
         "89e49c51bfb2014e8c66a29618dcd1618f373116": "deploy/systemd/binance-v3-research.service",
         "36d9293483acc86fa6c3906c3d715f5ff8086b38": "deploy/systemd/binance-v3-research-install-worker.service",
         "9ea482be0958a314501b02e139a5eb82c5361b96": "deploy/systemd/binance-v3-research-install.path",
@@ -281,7 +281,8 @@ def test_v3_installer_upgrade_is_pinned_atomic_and_preserves_old_binary():
     assert "605afbe34c7ae5aaf1f2feaa7df677c14a36b54e" in text
     assert "34f7b93ce3f95be2a5976b4a33b3598367d4c27f" in text
     assert "31a48ff646be1533abfbecdd20e2f98f8481f744" in text
-    assert 'BACKUP="${TARGET}.before-stage-permission-fix"' in text
+    assert "b41ec7665072e6dee24fc3223c6d1e98a75c48f4" in text
+    assert 'BACKUP="${TARGET}.before-explicit-backend-package"' in text
     assert 'cp -a -- "$TARGET" "$BACKUP"' in text
     assert "os.replace(source,target)" in text
     assert "systemctl" not in text
