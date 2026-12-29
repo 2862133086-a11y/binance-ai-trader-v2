@@ -25,6 +25,7 @@ from backend.market_data.v3_public_snapshot import write_v3_public_snapshot
 
 DEFAULT_INTERVAL_SECONDS = 300
 DEFAULT_OUTPUT_PATH = "/var/lib/binance-v3-research/latest.json"
+DEFAULT_PUBLIC_SNAPSHOT_PATH = "/var/lib/binance-v3-publish-input/altcoin-research-v3.json"
 DEFAULT_HISTORY_PATH = "/var/lib/binance-v3-research/history.jsonl"
 DEFAULT_ORDER_BOOK_HISTORY_PATH = "/var/lib/binance-v3-research/order_book_history.sqlite3"
 DEFAULT_HISTORY_MAX_BYTES = 50 * 1024 * 1024
@@ -363,7 +364,7 @@ def main(argv=None):
     parser.add_argument("--min-quote-volume", type=float, default=DEFAULT_MIN_QUOTE_VOLUME_USDT)
     parser.add_argument("--output", default=DEFAULT_OUTPUT_PATH)
     parser.add_argument("--history-output", default=DEFAULT_HISTORY_PATH)
-    parser.add_argument("--public-snapshot-output", default=None)
+    parser.add_argument("--public-snapshot-output", default=DEFAULT_PUBLIC_SNAPSHOT_PATH)
     args = parser.parse_args(argv)
 
     stop_event = threading.Event()
