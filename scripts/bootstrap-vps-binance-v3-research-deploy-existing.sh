@@ -77,6 +77,34 @@ done
 id binance-v3-deploy >/dev/null 2>&1 && { echo "部署账户已存在；拒绝覆盖。" >&2; exit 1; } || true
 getent group binance-v3-deploy >/dev/null && { echo "部署组已存在；拒绝覆盖。" >&2; exit 1; } || true
 
+# Roll back only components proven absent above and created by this bootstrap.
+rollback_v3_deploy_bootstrap() {
+  local rc=$?
+  trap - ERR
+  if [[ $rc -ne 0 ]]; then
+    systemctl disable --now binance-v3-research-install.path >/dev/null 2>&1 || true
+    systemctl stop binance-v3-research-install-worker.service >/dev/null 2>&1 || true
+    rm -f /etc/systemd/system/binance-v3-research.service
+    rm -f /etc/systemd/system/binance-v3-research-install-worker.service
+    rm -f /etc/systemd/system/binance-v3-research-install.path
+    systemctl daemon-reload >/dev/null 2>&1 || true
+    rm -f /usr/local/libexec/binance_v3_research_receiver.py
+    rm -f /usr/local/libexec/binance_v3_research_install_worker.py
+    rm -f /usr/local/sbin/binance-v3-research-install
+    rm -f /etc/binance-v3-research-deploy/release-ed25519.pub
+    rmdir /etc/binance-v3-research-deploy 2>/dev/null || true
+    if id binance-v3-deploy >/dev/null 2>&1; then
+      userdel --remove binance-v3-deploy >/dev/null 2>&1 || true
+    fi
+    if getent group binance-v3-deploy >/dev/null 2>&1; then
+      groupdel binance-v3-deploy >/dev/null 2>&1 || true
+    fi
+    echo "V3部署通道初始化失败；本次新建组件已尝试回滚，原研究账户、数据、venv和env未触碰。" >&2
+  fi
+  exit "$rc"
+}
+trap rollback_v3_deploy_bootstrap ERR
+
 # Stage all destination directories and verify no production/global SSH files are changed.
 groupadd --system binance-v3-deploy
 useradd --system --gid binance-v3-deploy --home-dir /var/lib/binance-v3-deploy --create-home --shell /bin/bash binance-v3-deploy
@@ -112,3 +140,4 @@ systemctl daemon-reload
 systemctl enable --now binance-v3-research-install.path
 echo "BINANCE_V3_DEPLOY_CHANNEL_BOOTSTRAP_OK"
 echo "Existing research account/data/venv/env preserved; V3 collector remains disabled and stopped."
+trap - ERR
