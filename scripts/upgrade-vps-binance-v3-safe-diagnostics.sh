@@ -28,7 +28,7 @@ for path in "$INSTALLER_BACKUP" "$WORKER_BACKUP"; do
 done
 
 git_blob_sha() {
-  python3 -c 'import hashlib,sys;d=sys.stdin.buffer.read();print(hashlib.sha1(b"blob "+str(len(d)).encode()+b"\\0"+d).hexdigest())'
+  python3 -c 'import hashlib,sys;d=sys.stdin.buffer.read();print(hashlib.sha1(b"blob "+str(len(d)).encode()+b"\0"+d).hexdigest())'
 }
 [[ "$(git_blob_sha < "$INSTALLER_SOURCE")" == "$EXPECTED_INSTALLER_SOURCE" ]] || { echo "新版V3安装器Git blob校验失败。" >&2; exit 1; }
 [[ "$(git_blob_sha < "$WORKER_SOURCE")" == "$EXPECTED_WORKER_SOURCE" ]] || { echo "新版V3 Worker Git blob校验失败。" >&2; exit 1; }
