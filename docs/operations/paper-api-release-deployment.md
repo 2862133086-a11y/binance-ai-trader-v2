@@ -136,6 +136,13 @@ The route must be added without changing the PaperHarbor root, homepage fallback
 /console/, research/status static routes, or any :80 site. The API handlers must
 win before the generic static fallback and must preserve the /api prefix.
 
+Deployment order is security-critical: first deploy the authenticated Owner Auth API
+while Caddy continues returning 404 for /api; verify the service directly on loopback,
+including the expected unauthenticated 401/403/415 behavior and Paper-only health
+response. Only after those checks pass may the API-only Caddy route be enabled. Never
+expose the old unauthenticated production API through Caddy by installing the proxy
+route first.
+
 A future Caddy updater must be a separate fixed-operation helper. It must first
 recognize the exact live API 404 handlers, reject ambiguous/duplicate handlers,
 replace only those handlers, validate a same-directory candidate with caddy validate,
