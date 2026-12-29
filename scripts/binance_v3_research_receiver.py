@@ -31,21 +31,22 @@ def receive(stream):
     if (not stat.S_ISDIR(info.st_mode) or (info.st_uid, info.st_gid,
             stat.S_IMODE(info.st_mode)) != (account.pw_uid, account.pw_gid, 0o700)):
         raise RuntimeError("incoming directory metadata rejected")
-    with tempfile.NamedTemporaryFile(dir=INCOMING, prefix=".transfer-", suffix=".tar", delete=False) as handle:
-        outer = Path(handle.name)
-        os.fchmod(handle.fileno(), 0o600)
-        total = 0
-        while True:
-            chunk = stream.read(65536)
-            if not chunk:
-                break
-            total += len(chunk)
-            if total > OUTER_MAX:
-                raise RuntimeError("transfer exceeds size limit")
-            handle.write(chunk)
-        handle.flush()
-        os.fsync(handle.fileno())
+    outer = None
     try:
+        with tempfile.NamedTemporaryFile(dir=INCOMING, prefix=".transfer-", suffix=".tar", delete=False) as handle:
+            outer = Path(handle.name)
+            os.fchmod(handle.fileno(), 0o600)
+            total = 0
+            while True:
+                chunk = stream.read(65536)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > OUTER_MAX:
+                    raise RuntimeError("transfer exceeds size limit")
+                handle.write(chunk)
+            handle.flush()
+            os.fsync(handle.fileno())
         with tarfile.open(outer, mode="r:") as archive:
             members = archive.getmembers()
             if len(members) != len(EXPECTED_FILES):
@@ -82,7 +83,8 @@ def receive(stream):
         sys.stdout.write("BINANCE_V3_RESEARCH_DEPLOY_OK\n")
         return 0
     finally:
-        outer.unlink(missing_ok=True)
+        if outer is not None:
+            outer.unlink(missing_ok=True)
         for name in EXPECTED_FILES:
             (INCOMING / name).unlink(missing_ok=True)
 
