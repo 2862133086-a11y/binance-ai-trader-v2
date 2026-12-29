@@ -155,6 +155,7 @@ class CoinGeckoMarketCapTests(unittest.TestCase):
             {"symbol": "SKYAIUSDT", "base_asset": "SKYAI"},
             {"symbol": "TRUSTUSDT", "base_asset": "TRUST"},
             {"symbol": "1000PEPEUSDT", "base_asset": "1000PEPE"},
+            {"symbol": "RIVERUSDT", "base_asset": "RIVER"},
         ]
         result = filter_v3_candidates_by_market_cap(candidates, snapshot(), now_ms=NOW)
         self.assertEqual(result["status"], "success")
@@ -165,6 +166,7 @@ class CoinGeckoMarketCapTests(unittest.TestCase):
             "SKYAIUSDT": ("skyai", 1),
             "TRUSTUSDT": ("intuition", 1),
             "1000PEPEUSDT": ("pepe", 1000),
+            "RIVERUSDT": ("river", 1),
         }
         for symbol, (coin_id, multiplier) in expected.items():
             self.assertEqual(mapped[symbol]["market_cap_id"], coin_id)
