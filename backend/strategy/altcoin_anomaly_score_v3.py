@@ -102,7 +102,7 @@ def _grade(score: float) -> str:
 def score_altcoin_anomaly_v3(
     metrics: dict, *, data_quality_passed: bool = False,
     market_cap_rank: int | None = None, market_cap_as_of_ms: int | None = None,
-    now_ms: int | None = None,
+    now_ms: int | None = None, market_cap_top10_exclusion_verified: bool = False,
 ) -> dict:
     """Score normalized metrics using the agreed V3.0 100+20 point model.
 
@@ -117,10 +117,16 @@ def score_altcoin_anomaly_v3(
         raise ValueError("data_quality_passed must be bool")
     # CoinGecko global market-cap rank is a hard universe gate. Missing, stale,
     # malformed, or future-dated rank data fails closed before any score is run.
+    rank_known = (
+        isinstance(market_cap_rank, int)
+        and not isinstance(market_cap_rank, bool)
+        and market_cap_rank >= 1
+    )
+    rank_unknown_but_top10_excluded = (
+        market_cap_rank is None and market_cap_top10_exclusion_verified is True
+    )
     if (
-        isinstance(market_cap_rank, bool)
-        or not isinstance(market_cap_rank, int)
-        or market_cap_rank < 1
+        (not rank_known and not rank_unknown_but_top10_excluded)
         or isinstance(market_cap_as_of_ms, bool)
         or not isinstance(market_cap_as_of_ms, int)
         or market_cap_as_of_ms <= 0
@@ -146,7 +152,7 @@ def score_altcoin_anomaly_v3(
             "ranking_eligible": False, "research_only": True,
             "trading_enabled": False,
         }
-    if market_cap_rank <= 10:
+    if rank_known and market_cap_rank <= 10:
         return {
             "version": "3.0", "status": "excluded_top_10_market_cap",
             "universe_filter": "coingecko_global_market_cap_top_10_exclusion",
@@ -279,7 +285,9 @@ def score_altcoin_anomaly_v3(
         "universe_filter": "coingecko_global_market_cap_top_10_exclusion",
         "market_cap_source": "coingecko",
         "market_cap_rank": market_cap_rank,
-        "market_cap_rank_as_of_ms": market_cap_as_of_ms,
+        "market_cap_rank_as_of_ms": market_cap_as_of_ms if rank_known else None,
+        "market_cap_snapshot_as_of_ms": market_cap_as_of_ms,
+        "market_cap_top10_exclusion_verified": True,
         "core_score": core_score,
         "core_max_score": 100.0,
         "auxiliary_score": auxiliary_score,

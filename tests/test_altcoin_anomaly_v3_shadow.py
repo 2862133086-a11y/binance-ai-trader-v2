@@ -78,6 +78,27 @@ class V3ShadowScoringTests(unittest.TestCase):
         self.assertEqual(item["direction_context"]["target_direction"], "up")
         self.assertEqual(item["direction_context"]["btc_trend"], "down")
 
+    def test_verified_alias_without_rank_can_be_scored_using_complete_top10_proof(self):
+        item = candidate(
+            market_cap_rank=None,
+            market_cap_data_as_of_ms=None,
+            market_cap_snapshot_as_of_ms=NOW,
+            market_cap_top10_exclusion_verified=True,
+        )
+        result = build_v3_shadow_scores([item], collection(), now_ms=NOW)
+        scored = result["results"]["ABCUSDT"]
+        self.assertEqual(result["scored_count"], 1)
+        self.assertIsNone(scored["score"]["market_cap_rank"])
+        self.assertTrue(scored["score"]["market_cap_top10_exclusion_verified"])
+
+    def test_unknown_rank_without_top10_proof_is_counted_as_blocked(self):
+        item = candidate(market_cap_rank=None, market_cap_data_as_of_ms=None)
+        result = build_v3_shadow_scores([item], collection(), now_ms=NOW)
+        self.assertEqual(result["scored_count"], 0)
+        self.assertEqual(result["blocked_count"], 1)
+        self.assertEqual(result["status"], "partial")
+        self.assertEqual(result["results"]["ABCUSDT"]["reason"], "universe_unverified")
+
     def test_quality_failure_blocks_scoring_and_never_zero_fills(self):
         result = build_v3_shadow_scores([candidate()], collection(quality_passed=False), now_ms=NOW)
         item = result["results"]["ABCUSDT"]
