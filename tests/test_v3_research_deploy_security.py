@@ -217,7 +217,7 @@ def test_v3_existing_host_bootstrap_preserves_research_state_and_pins_sources():
         data = (ROOT / relative).read_bytes()
         actual = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
         assert digest == actual
-        assert digest in match.group(1)
+        assert digest in match.group(0)
     assert "id binance-v3-research" in text
     assert "/opt/binance-v3-research/venv/bin/python" in text
     assert "systemctl enable --now binance-v3-research-install.path" in text
