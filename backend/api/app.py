@@ -150,6 +150,27 @@ def create_app(
                     return JSONResponse(status_code=400, content={"detail": "请求长度无效"}, headers={"Cache-Control": "no-store"})
                 if content_length < 0 or content_length > 8192:
                     return JSONResponse(status_code=413, content={"detail": "登录请求过大"}, headers={"Cache-Control": "no-store"})
+            received = 0
+            too_large = False
+            original_receive = request._receive
+
+            async def limited_receive():
+                nonlocal received, too_large
+                message = await original_receive()
+                if message["type"] == "http.request":
+                    body = message.get("body", b"")
+                    received += len(body)
+                    if received > 8192:
+                        too_large = True
+                        message = dict(message)
+                        message["body"] = b""
+                return message
+
+            request._receive = limited_receive
+            response = await call_next(request)
+            if too_large:
+                return JSONResponse(status_code=413, content={"detail": "登录请求过大"}, headers={"Cache-Control": "no-store"})
+            return response
         return await call_next(request)
 
     @app.middleware("http")
