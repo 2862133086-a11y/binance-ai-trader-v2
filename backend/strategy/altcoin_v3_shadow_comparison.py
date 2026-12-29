@@ -7,7 +7,6 @@ symbol shares the exact close timestamp of its latest closed 5m candle.
 from __future__ import annotations
 
 import argparse
-from datetime import datetime
 import json
 import math
 from pathlib import Path
