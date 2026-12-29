@@ -30,7 +30,13 @@ def _safe_source_path(root: Path, relative: str) -> Path:
         raise ImportClosureError(f"unsafe source path: {relative}")
     if pure.suffix.lower() in _FORBIDDEN_SUFFIXES or pure.suffix != ".py":
         raise ImportClosureError(f"non-Python or sensitive source path: {relative}")
-    candidate = (root / Path(*pure.parts)).resolve()
+    unresolved = root / Path(*pure.parts)
+    current = root
+    for part in pure.parts:
+        current = current / part
+        if current.is_symlink():
+            raise ImportClosureError(f"symbolic links are not allowed: {relative}")
+    candidate = unresolved.resolve()
     try:
         candidate.relative_to(root.resolve())
     except ValueError:
