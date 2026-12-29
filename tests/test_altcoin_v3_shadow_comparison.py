@@ -111,7 +111,7 @@ class V2V3ShadowComparisonTests(unittest.TestCase):
         pair = report["pairs"][0]
         self.assertIsNone(pair["v2_2"]["score"])
         self.assertFalse(pair["v2_2"]["ranking_eligible"])
-        self.assertIsNone(pair["v3_shadow"]["core_score"] if not pair["v3_shadow"]["shadow_eligible"] else None)
+        self.assertEqual(pair["v3_shadow"]["core_score"], 72.0)
         self.assertFalse(pair["v3_shadow"]["shadow_eligible"])
 
     def test_duplicate_symbol_timestamp_is_counted_and_first_record_kept(self):
