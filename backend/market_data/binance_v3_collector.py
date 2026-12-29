@@ -163,15 +163,17 @@ class V3BinancePublicCollector:
                 klines[key] = None
                 fetch_errors[key] = str(error)
 
-        if klines["target_15m"] is not None:
-            for name in ("volume_slot", "taker_flow", "price", "volatility", "multi_timeframe"):
-                source_attestations[name] = True
-        if klines["target_1h"] is not None:
-            source_attestations["ma_trend"] = True
-        if klines["btc_15m"] is not None and klines["eth_15m"] is not None:
-            source_attestations["price"] = source_attestations["price"] and True
-        if klines["btc_1h"] is not None:
-            source_attestations["btc_environment"] = True
+        source_attestations["volume_slot"] = klines["target_15m"] is not None
+        source_attestations["taker_flow"] = klines["target_15m"] is not None
+        source_attestations["volatility"] = klines["target_15m"] is not None
+        source_attestations["price"] = all(
+            klines[key] is not None for key in ("target_15m", "btc_15m", "eth_15m")
+        )
+        source_attestations["multi_timeframe"] = all(
+            klines[key] is not None for key in ("target_5m", "target_15m", "target_1h")
+        )
+        source_attestations["ma_trend"] = klines["target_1h"] is not None
+        source_attestations["btc_environment"] = klines["btc_1h"] is not None
 
         try:
             oi_response = self.oi_fetcher(symbol=symbol, period="15m", limit=5)
