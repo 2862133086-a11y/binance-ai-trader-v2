@@ -711,6 +711,8 @@ def test_get_futures_contract_metadata_filters_and_listing_age():
         ],
     }
     with patch(
+        "backend.market_data.binance_futures.time.time", return_value=server_time / 1000,
+    ), patch(
         "backend.market_data.binance_futures.urlopen",
         return_value=FakeResponse(payload),
     ):
@@ -724,6 +726,57 @@ def test_get_futures_contract_metadata_filters_and_listing_age():
     assert btc["listing_age_days"] == 10
     assert btc["filters"]["LOT_SIZE"]["stepSize"] == "0.001"
 
+
+
+def test_get_futures_contract_metadata_uses_dedicated_time_endpoint_when_exchange_info_clock_is_stale():
+    now = 1_800_000_000_000
+    stale_exchange_time = now - 78 * 60 * 1000
+    contract_record = {
+        "symbol": "BTCUSDT", "status": "TRADING",
+        "contractType": "PERPETUAL", "quoteAsset": "USDT",
+        "underlyingType": "COIN", "baseAsset": "BTC", "marginAsset": "USDT",
+        "onboardDate": now - 10 * 86_400_000, "deliveryDate": 0, "filters": [],
+    }
+    responses = [
+        FakeResponse({"serverTime": stale_exchange_time, "symbols": [contract_record]}),
+        FakeResponse({"serverTime": now}),
+    ]
+    with patch(
+        "backend.market_data.binance_futures.time.time", return_value=now / 1000,
+    ), patch(
+        "backend.market_data.binance_futures.urlopen", side_effect=responses,
+    ):
+        result = get_futures_contract_metadata()
+
+    assert result["status"] == "success"
+    assert result["timestamp_ms"] == now
+    assert result["exchange_info_server_time_ms"] == stale_exchange_time
+    assert result["timestamp_source"] == "binance_fapi_time"
+    assert result["data"][0]["listing_age_days"] == 10
+
+
+def test_get_futures_contract_metadata_fails_closed_when_dedicated_server_clock_is_skewed():
+    now = 1_800_000_000_000
+    payload = {
+        "serverTime": now,
+        "symbols": [{
+            "symbol": "BTCUSDT", "status": "TRADING",
+            "contractType": "PERPETUAL", "quoteAsset": "USDT",
+            "underlyingType": "COIN", "baseAsset": "BTC", "marginAsset": "USDT",
+            "onboardDate": now - 10 * 86_400_000, "deliveryDate": 0, "filters": [],
+        }],
+    }
+    responses = [FakeResponse(payload), FakeResponse({"serverTime": now - 120_000})]
+    with patch(
+        "backend.market_data.binance_futures.time.time", return_value=now / 1000,
+    ), patch(
+        "backend.market_data.binance_futures.urlopen", side_effect=responses,
+    ):
+        result = get_futures_contract_metadata()
+
+    assert result["status"] == "error"
+    assert "偏差超过60秒" in result["message"]
+    assert result["data"] == []
 
 def test_get_futures_contract_metadata_marks_nontrading_contract_not_tradable():
     server_time = 1_800_000_000_000
@@ -739,6 +792,8 @@ def test_get_futures_contract_metadata_marks_nontrading_contract_not_tradable():
         }],
     }
     with patch(
+        "backend.market_data.binance_futures.time.time", return_value=server_time / 1000,
+    ), patch(
         "backend.market_data.binance_futures.urlopen",
         return_value=FakeResponse(payload),
     ):
@@ -790,6 +845,8 @@ def test_get_futures_contract_metadata_quarantines_malformed_rows():
         "deliveryDate": 0, "filters": [],
     }
     with patch(
+        "backend.market_data.binance_futures.time.time", return_value=server_time / 1000,
+    ), patch(
         "backend.market_data.binance_futures.urlopen",
         return_value=FakeResponse({
             "serverTime": server_time,
@@ -815,6 +872,8 @@ def test_get_futures_contract_metadata_fails_closed_for_requested_malformed_symb
         "deliveryDate": 0, "filters": [],
     }
     with patch(
+        "backend.market_data.binance_futures.time.time", return_value=server_time / 1000,
+    ), patch(
         "backend.market_data.binance_futures.urlopen",
         return_value=FakeResponse({
             "serverTime": server_time,
