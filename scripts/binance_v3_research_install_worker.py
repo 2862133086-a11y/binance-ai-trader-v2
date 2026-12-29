@@ -116,13 +116,23 @@ def main():
             reason = "installer_rejected_release"
             diagnostic = result.stderr.decode("utf-8", errors="replace").splitlines()
             for line in reversed(diagnostic):
+                line = line.strip()
                 match = re.fullmatch(
                     r"BINANCE_V3_RESEARCH_DEPLOY_FAILED: DeploymentFailure: ([A-Za-z0-9 _./:-]{1,160})",
-                    line.strip(),
+                    line,
                 )
                 if match:
                     reason = "installer_rejected: " + match.group(1)
                     print("V3_INSTALLER_DIAGNOSTIC: " + match.group(1), file=sys.stderr)
+                    break
+                exception_match = re.fullmatch(
+                    r"BINANCE_V3_RESEARCH_DEPLOY_FAILED: ([A-Za-z][A-Za-z0-9_]*)",
+                    line,
+                )
+                if exception_match:
+                    exception_name = exception_match.group(1)
+                    reason = "installer_exception: " + exception_name
+                    print("V3_INSTALLER_EXCEPTION: " + exception_name, file=sys.stderr)
                     break
     except subprocess.TimeoutExpired:
         reason = "installer_timeout"
