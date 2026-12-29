@@ -21,6 +21,7 @@ from backend.market_data.binance_depth_websocket import BinanceFuturesDepthWebSo
 from backend.market_data.binance_v3_collector import V3BinancePublicCollector
 from backend.market_data.binance_v3_research_pipeline import run_v3_research_collection_cycle
 from backend.market_data.order_book_history import OrderBookHistoryStore
+from backend.market_data.v3_public_snapshot import write_v3_public_snapshot
 
 DEFAULT_INTERVAL_SECONDS = 300
 DEFAULT_OUTPUT_PATH = "/var/lib/binance-v3-research/latest.json"
@@ -217,6 +218,7 @@ class V3ResearchRuntime:
         history_output_path=None,
         history_max_bytes=DEFAULT_HISTORY_MAX_BYTES,
         history_backup_count=DEFAULT_HISTORY_BACKUP_COUNT,
+        public_snapshot_path=None,
         interval_seconds=DEFAULT_INTERVAL_SECONDS,
         limit=20,
         min_quote_volume_usdt=DEFAULT_MIN_QUOTE_VOLUME_USDT,
@@ -239,10 +241,16 @@ class V3ResearchRuntime:
             raise ValueError("min_quote_volume_usdt must be non-negative")
         self.output_path = output_path
         self.history_output_path = history_output_path
+        self.public_snapshot_path = public_snapshot_path
         self.history_max_bytes = history_max_bytes
         self.history_backup_count = history_backup_count
-        if history_output_path is not None and Path(history_output_path).resolve() == Path(output_path).resolve():
-            raise ValueError("latest snapshot and append-only history must use different paths")
+        configured_paths = [Path(output_path).resolve()]
+        if history_output_path is not None:
+            configured_paths.append(Path(history_output_path).resolve())
+        if public_snapshot_path is not None:
+            configured_paths.append(Path(public_snapshot_path).resolve())
+        if len(configured_paths) != len(set(configured_paths)):
+            raise ValueError("private snapshot, history, and public snapshot must use different paths")
         if isinstance(history_max_bytes, bool) or not isinstance(history_max_bytes, int) or history_max_bytes < 1024:
             raise ValueError("history_max_bytes must be at least 1024")
         if isinstance(history_backup_count, bool) or not isinstance(history_backup_count, int) or not 1 <= history_backup_count <= 10:
@@ -312,6 +320,8 @@ class V3ResearchRuntime:
             "trading_enabled": False,
         })
         self.snapshot_writer(self.output_path, result)
+        if self.public_snapshot_path is not None:
+            write_v3_public_snapshot(result, self.public_snapshot_path, now_ms=self.clock_ms())
         if self.history_output_path is not None:
             append_research_history(
                 self.history_output_path,
@@ -353,6 +363,7 @@ def main(argv=None):
     parser.add_argument("--min-quote-volume", type=float, default=DEFAULT_MIN_QUOTE_VOLUME_USDT)
     parser.add_argument("--output", default=DEFAULT_OUTPUT_PATH)
     parser.add_argument("--history-output", default=DEFAULT_HISTORY_PATH)
+    parser.add_argument("--public-snapshot-output", default=None)
     args = parser.parse_args(argv)
 
     stop_event = threading.Event()
@@ -368,6 +379,7 @@ def main(argv=None):
         interval_seconds=args.interval_seconds,
         limit=args.limit,
         min_quote_volume_usdt=args.min_quote_volume,
+        public_snapshot_path=args.public_snapshot_output,
     )
     runtime.run_forever(stop_event)
     return 0
