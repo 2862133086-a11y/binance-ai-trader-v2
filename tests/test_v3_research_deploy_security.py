@@ -68,6 +68,26 @@ def test_v3_installer_is_root_only_and_pins_one_service_and_one_target():
     assert "DeploymentFailure messages are fixed, non-secret validation labels" in text
 
 
+def test_v3_installer_preflights_staged_runtime_as_service_user_before_switch():
+    text = source("deploy/binance_v3_research_installer.py")
+    assert "def validate_staged_runtime(stage_backend, service_user, service_group):" in text
+    assert "PYTHONPATH" in text
+    assert "preexec_fn=drop_privileges" in text
+    assert "--public-snapshot-output" in text
+    call = "validate_staged_runtime(stage_backend, service_user, service_group)"
+    assert call in text
+    assert text.index(call) < text.index("if was_active:")
+
+
+def test_v3_installer_upgrade_pin_tracks_current_installer_source():
+    text = source("scripts/upgrade-vps-binance-v3-research-installer.sh")
+    match = re.search(r'EXPECTED_NEW_INSTALLER_GIT_BLOB="([0-9a-f]{40})"', text)
+    assert match
+    data = (ROOT / "deploy/binance_v3_research_installer.py").read_bytes()
+    actual = hashlib.sha1(b"blob " + str(len(data)).encode() + bytes([0]) + data).hexdigest()
+    assert match.group(1) == actual
+
+
 def test_v3_receiver_accepts_one_forced_command_and_one_fixed_installer():
     text = source("scripts/binance_v3_research_receiver.py")
     assert 'EXPECTED_COMMAND = "deploy-binance-v3-research"' in text
