@@ -327,13 +327,22 @@ function Dashboard({ onLogout }) {
     const controller = new AbortController();
     const refreshAltcoinSnapshot = async () => {
       try {
-        const response = await fetch("/research/altcoin-research.json", {
+        const requestOptions = {
           cache: "no-store",
           redirect: "error",
           signal: controller.signal,
-        });
-        if (!response.ok) throw new Error(`研究快照暂不可用（HTTP ${response.status}）`);
-        const payload = await response.json();
+        };
+        const v3Response = await fetch("/research/altcoin-research-v3.json", requestOptions);
+        let payload;
+        if (v3Response.status === 404) {
+          // Keep the established V2.2 feed active until a dedicated V3 snapshot is published.
+          const v2Response = await fetch("/research/altcoin-research.json", requestOptions);
+          if (!v2Response.ok) throw new Error(`研究快照暂不可用（HTTP ${v2Response.status}）`);
+          payload = await v2Response.json();
+        } else {
+          if (!v3Response.ok) throw new Error(`V3研究快照暂不可用（HTTP ${v3Response.status}）`);
+          payload = await v3Response.json();
+        }
         const validRows = Array.isArray(payload?.results)
           && payload.results.length <= 20
           && payload.results.every((item) => (
@@ -353,10 +362,16 @@ function Dashboard({ onLogout }) {
           || payload.trading_enabled !== false
           || payload.research_only !== true
           || (payload.schema_version === 3 && (
-            payload.ranking_enabled !== false || payload.alerts_enabled !== false
+            payload.status !== "success"
+            || !Number.isFinite(payload.snapshot_age_ms)
+            || payload.snapshot_age_ms < 0
+            || payload.snapshot_age_ms > 600_000
+            || payload.ranking_enabled !== false
+            || payload.production_ranking_enabled !== false
+            || payload.alerts_enabled !== false
           ))
         ) {
-          throw new Error("研究快照格式或安全标记无效");
+          throw new Error("研究快照格式、时效或安全标记无效");
         }
         setAltcoinSnapshot(payload);
         setAltcoinSnapshotError("");
