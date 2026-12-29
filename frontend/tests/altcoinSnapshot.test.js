@@ -30,7 +30,7 @@ test("uses V2.2 only when the dedicated V3 file is absent", async () => {
   }, undefined);
   assert.equal(loaded.schema_version, 2);
   assert.deepEqual(calls, [
-    "/research/altcoin-research-v3.json",
+    "/research/v3/altcoin-research-v3.json",
     "/research/altcoin-research.json",
   ]);
 });
@@ -44,7 +44,7 @@ test("prefers a valid dedicated V3 snapshot and preserves zero eligible candidat
   assert.equal(loaded.schema_version, 3);
   assert.equal(loaded.ranking_eligible_count, 0);
   assert.equal(loaded.results[0].admission, "watchlist");
-  assert.deepEqual(calls, ["/research/altcoin-research-v3.json"]);
+  assert.deepEqual(calls, ["/research/v3/altcoin-research-v3.json"]);
 });
 
 test("rejects stale V3 snapshots instead of silently falling back to V2.2", async () => {
@@ -57,7 +57,7 @@ test("rejects stale V3 snapshots instead of silently falling back to V2.2", asyn
     }, undefined),
     /格式、时效或安全标记无效/,
   );
-  assert.deepEqual(calls, ["/research/altcoin-research-v3.json"]);
+  assert.deepEqual(calls, ["/research/v3/altcoin-research-v3.json"]);
 });
 
 test("does not fall back to V2.2 when V3 endpoint has a server error", async () => {
@@ -69,7 +69,7 @@ test("does not fall back to V2.2 when V3 endpoint has a server error", async () 
     }, undefined),
     /V3研究快照暂不可用/,
   );
-  assert.deepEqual(calls, ["/research/altcoin-research-v3.json"]);
+  assert.deepEqual(calls, ["/research/v3/altcoin-research-v3.json"]);
 });
 
 test("rejects V3 snapshots with unsafe flags", () => {

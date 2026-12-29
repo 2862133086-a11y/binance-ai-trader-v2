@@ -55,6 +55,8 @@ class V3PublicPublisherTests(unittest.TestCase):
         self.source = self.root / "latest.json"
         self.public_dir = self.root / "research"
         self.public_dir.mkdir()
+        self.public_dir = self.public_dir / "v3"
+        self.public_dir.mkdir()
         self.target = self.public_dir / "altcoin-research-v3.json"
         self.write_source(source_fixture())
 

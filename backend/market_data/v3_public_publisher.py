@@ -21,7 +21,7 @@ from .v3_public_snapshot import (
 )
 
 SOURCE = Path("/var/lib/binance-v3-research/latest.json")
-PUBLIC_TARGET = Path("/var/www/paperharbor/research/altcoin-research-v3.json")
+PUBLIC_TARGET = Path("/var/www/paperharbor/research/v3/altcoin-research-v3.json")
 MAX_PRIVATE_SOURCE_BYTES = 2 * 1024 * 1024
 
 

@@ -32,7 +32,7 @@ export function isValidAltcoinSnapshot(payload) {
 
 export async function loadAltcoinSnapshot(fetchImpl, signal) {
   const options = { cache: "no-store", redirect: "error", signal };
-  const v3Response = await fetchImpl("/research/altcoin-research-v3.json", options);
+  const v3Response = await fetchImpl("/research/v3/altcoin-research-v3.json", options);
   let payload;
   if (v3Response.status === 404) {
     // Keep V2.2 active until a dedicated V3 snapshot has been published.
