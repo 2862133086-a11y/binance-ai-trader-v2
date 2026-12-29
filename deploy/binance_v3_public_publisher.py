@@ -29,7 +29,7 @@ class PublishBlocked(RuntimeError):
     """Raised when source or destination cannot be proven safe."""
 
 
-def _read_private_source(path: Path) -> dict:
+def _read_private_source(path: Path, *, expected_uid: int) -> dict:
     try:
         before = os.lstat(path)
     except OSError as exc:
@@ -37,7 +37,7 @@ def _read_private_source(path: Path) -> dict:
     if (not stat.S_ISREG(before.st_mode) or before.st_nlink != 1
             or before.st_size <= 0 or before.st_size > MAX_PRIVATE_SOURCE_BYTES
             or before.st_mode & 0o022
-            or before.st_uid != pwd.getpwnam("binance-v3-research").pw_uid):
+            or before.st_uid != expected_uid):
         raise PublishBlocked("private V3 snapshot metadata is unsafe")
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
     try:
@@ -144,8 +144,10 @@ def publish_v3_snapshot(
     target_path: Path = PUBLIC_TARGET,
     *,
     now_ms: int | None = None,
+    expected_source_uid: int | None = None,
 ) -> dict:
-    source = _read_private_source(Path(source_path))
+    expected_uid = pwd.getpwnam("binance-v3-research").pw_uid if expected_source_uid is None else expected_source_uid
+    source = _read_private_source(Path(source_path), expected_uid=expected_uid)
     now = int(time.time() * 1000) if now_ms is None else now_ms
     # Require every top-level safety gate before creating any public bytes.
     if (source.get("research_only") is not True
