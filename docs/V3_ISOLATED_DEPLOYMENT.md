@@ -22,10 +22,10 @@ installing them. It also checks that the system Python already has
 
 ## One-time prerequisites
 
-1. Provision `/etc/binance-v3-research.env` out of band. It must be root-owned,
-   group-owned by `binance-v3-research`, mode `0640`, and contain exactly one
-   `COINGECKO_DEMO_API_KEY=...` entry. Never put this key in Git, GitHub
-   workflow logs, or chat.
+1. Provision `/etc/binance-v3-research.env` out of band. It must be a root-owned regular file, mode `0640`, and contain exactly one
+   `COINGECKO_DEMO_API_KEY=...` entry. The bootstrap assigns it to the new
+   `binance-v3-research` group. Never put this key in Git, GitHub workflow
+   logs, or chat.
 2. Generate a dedicated Ed25519 signing keypair. Keep the private key outside
    the VPS; add its base64-encoded PEM as the protected GitHub environment
    secret `BINANCE_V3_SIGNING_PRIVATE_KEY_B64`. The public PEM is used only by
