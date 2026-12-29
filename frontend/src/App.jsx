@@ -416,7 +416,7 @@ function Dashboard({ onLogout }) {
     : null;
   const homeHotspots = sortedAltcoinResults
     .filter((item) => altcoinSnapshot?.schema_version === 3
-      ? item?.score?.ranking_eligible === true && item?.data_quality?.passed === true
+      ? altcoinSnapshot?.status === "success" && altcoinSnapshot?.snapshot_age_ms <= 600_000 && item?.score?.ranking_eligible === true && item?.data_quality?.passed === true
       : item?.anomaly_v2?.ranking_eligible === true)
     .slice(0, 3);
 
