@@ -88,8 +88,12 @@ def receive(stream):
         os.close(lock_fd)
         raise RuntimeError("another V3 deployment request is active")
     outer = None
+    marker_temp = None
+    created_files = set()
     request_id = secrets.token_hex(16)
     try:
+        if os.path.lexists(REQUEST) or any(os.path.lexists(INCOMING / name) for name in EXPECTED_FILES):
+            raise RuntimeError("stale or active deployment bundle already exists")
         with tempfile.NamedTemporaryFile(dir=INCOMING, prefix=".transfer-", suffix=".tar", delete=False) as handle:
             outer = Path(handle.name)
             os.fchmod(handle.fileno(), 0o600)
@@ -127,6 +131,7 @@ def receive(stream):
                     output.write(data)
                     output.flush()
                     os.fsync(output.fileno())
+                created_files.add(destination)
             if seen != EXPECTED_FILES:
                 raise RuntimeError("transfer file set mismatch")
 
@@ -156,13 +161,11 @@ def receive(stream):
     finally:
         if outer is not None:
             outer.unlink(missing_ok=True)
-        for name in EXPECTED_FILES:
-            (INCOMING / name).unlink(missing_ok=True)
+        for path in created_files:
+            path.unlink(missing_ok=True)
         REQUEST.unlink(missing_ok=True)
-        try:
+        if marker_temp is not None:
             marker_temp.unlink(missing_ok=True)
-        except UnboundLocalError:
-            pass
         os.close(lock_fd)
 
 
