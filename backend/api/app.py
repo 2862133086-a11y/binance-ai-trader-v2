@@ -199,7 +199,11 @@ def create_app(
             return JSONResponse(
                 status_code=429,
                 content={"detail": "请求过于频繁，请稍后重试"},
-                headers={"Retry-After": str(max(1, int(retry_after + 0.999)))},
+                headers={
+                    "Retry-After": str(max(1, int(retry_after + 0.999))),
+                    "Cache-Control": "no-store",
+                    "Pragma": "no-cache",
+                },
             )
         return await call_next(request)
 
