@@ -185,10 +185,24 @@ def _validate_stage_snapshot(source: dict, *, now_ms: int) -> None:
             value = row.get(key)
             if not isinstance(value, dict) or set(value) != allowed:
                 raise PublishBlocked("staged V3 nested fields are not allowlisted")
-        if row["market_cap"].get("mapping_status") != "verified":
-            raise PublishBlocked("staged V3 row has an unverified market-cap mapping")
         if not isinstance(row.get("metrics"), dict) or not isinstance(row.get("score"), dict) or not isinstance(row.get("direction"), dict):
             raise PublishBlocked("staged V3 row payload types are invalid")
+        mapping_status = row["market_cap"].get("mapping_status")
+        if mapping_status == "verified":
+            if row["market_cap"].get("verified_top10_exclusion") is not True:
+                raise PublishBlocked("verified V3 row lacks Top-10 exclusion proof")
+        else:
+            # Preserve an explicitly blocked row for transparency, but never
+            # publish an unverified identity as a usable/scored candidate.
+            # The runtime must have failed closed before scoring this symbol.
+            if (mapping_status not in {"unverified", "missing", "unmapped", "ambiguous", "unknown"}
+                    or row.get("status") != "blocked"
+                    or row["market_cap"].get("verified_top10_exclusion") is not False
+                    or row["score"].get("status") != "blocked"
+                    or row["score"].get("ranking_eligible") is not False
+                    or row.get("shadow_eligible") is not False
+                    or row.get("admission") != "incomplete"):
+                raise PublishBlocked("unverified V3 row is not explicitly fail-closed")
     expected_ranked = sum(row["score"].get("ranking_eligible") is True for row in rows)
     expected_watchlist = sum(row.get("admission") == "watchlist" for row in rows)
     expected_excluded = sum(row.get("admission") == "excluded" for row in rows)
