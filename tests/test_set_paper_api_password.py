@@ -38,6 +38,7 @@ def test_password_update_hashes_secret_and_preserves_other_auth_settings(tmp_pat
     assert "AUTH_SESSION_SECRET=" + "S" * 48 in updated
     assert "API_WRITE_ALLOWED_ORIGIN=https://paperharbor.duckdns.org" in updated
     assert backup.read_bytes() == original
+    assert backup.name.startswith("auth.env.before-password-change-")
     assert stat.S_IMODE(path.stat().st_mode) == 0o640
     assert stat.S_IMODE(backup.stat().st_mode) == 0o600
     assert path.stat().st_uid == os.getuid()
@@ -48,7 +49,7 @@ def test_password_update_requires_matching_confirmation(tmp_path: Path):
     with pytest.raises(PasswordUpdateError, match="confirmation"):
         update_auth_env(path, "a-strong-owner-password-2026", "different-password", expected_uid=os.getuid())
     assert path.read_bytes() == original
-    assert not path.with_name(path.name + ".before-password-change").exists()
+    assert not list(tmp_path.glob("auth.env.before-password-change-*"))
 
 
 def test_password_update_rejects_short_or_whitespace_password(tmp_path: Path):
