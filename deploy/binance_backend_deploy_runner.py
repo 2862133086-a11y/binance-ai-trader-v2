@@ -326,6 +326,17 @@ def deploy_pending_bundle() -> int:
         )
         commit, run_text = release.name.rsplit("-", 1)
         run_id = int(run_text)
+        required = (
+            release / "backend" / "api" / "auth.py",
+            release / "backend" / "api" / "app.py",
+            release / "backend" / "api" / "server.py",
+            release / "backend" / "trading" / "paper_runtime.py",
+            release / "deploy" / "set_paper_api_password.py",
+        )
+        for item in required:
+            item_info = os.lstat(item)
+            if not stat.S_ISREG(item_info.st_mode) or item_info.st_uid != 0:
+                raise DeploymentError("required signed backend release file is missing or unsafe")
         _backup_databases(run_id)
         result = activate_release(
             RELEASE_ROOT,
