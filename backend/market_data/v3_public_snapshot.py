@@ -116,7 +116,10 @@ def build_v3_public_snapshot(source: dict, *, now_ms: int) -> dict:
         and source.get("ranking_enabled") is False
         and source.get("production_ranking_enabled") is False
         and source.get("alerts_enabled") is False
-        and source.get("status") == "success"
+        # A partial collection is publishable as a valid envelope: each row
+        # still passes its own quality and score gates below. This does not
+        # promote incomplete symbols or relax any per-symbol admission rule.
+        and source.get("status") in {"success", "partial"}
         and isinstance(age_ms, (int, float))
         and -300_000 <= age_ms <= MAX_SNAPSHOT_AGE_MS
     )
@@ -138,8 +141,23 @@ def build_v3_public_snapshot(source: dict, *, now_ms: int) -> dict:
     shadow_results = shadow.get("results")
     shadow_results = shadow_results if isinstance(shadow_results, dict) else {}
 
+    collection_status = collection.get("status")
+    collection_ok = collection_status in {"success", "partial"}
+    if collection_status == "partial":
+        collection_ready = collection.get("ready_count")
+        actual_ready = sum(
+            isinstance(item, dict) and item.get("status") == "success"
+            for item in collection_results.values()
+        )
+        collection_ok = (
+            isinstance(collection_ready, int)
+            and not isinstance(collection_ready, bool)
+            and collection_ready == actual_ready
+            and actual_ready < len(candidates)
+        )
+
     rows = []
-    if top_level_ok and universe_ok and collection.get("status") == "success":
+    if top_level_ok and universe_ok and collection_ok:
         for candidate in candidates[:20]:
             if not isinstance(candidate, dict):
                 continue
@@ -252,7 +270,10 @@ def build_v3_public_snapshot(source: dict, *, now_ms: int) -> dict:
     snapshot = {
         "schema_version": SCHEMA_VERSION,
         "model_version": MODEL_VERSION,
-        "status": "success" if top_level_ok and universe_ok else "blocked",
+        # Top-level success means the public envelope and safety gates are
+        # valid. Per-symbol failures remain explicit in each row's status,
+        # data_quality, and ranking_eligible fields.
+        "status": "success" if top_level_ok and universe_ok and collection_ok else "blocked",
         "scanned_at": scanned_at,
         "generated_at_ms": generated_at_ms if _finite_number(generated_at_ms) else None,
         "snapshot_age_ms": age_ms if isinstance(age_ms, (int, float)) else None,
