@@ -50,6 +50,10 @@ def test_v3_installer_is_root_only_and_pins_one_service_and_one_target():
     assert "workflow_run_id" in text
     assert "manifest replay or rollback rejected" in text or "release replay or rollback rejected" in text
     assert '"/usr/bin/systemctl", "enable", "--now", SERVICE' in text
+    assert '"service_reset_failed_before_activation"' in text
+    reset_call = text.index('"service_reset_failed_before_activation"')
+    activation_call = text.index('["/usr/bin/systemctl", "enable", "--now", SERVICE]')
+    assert reset_call < activation_call
     assert "--public-snapshot-output /var/lib/binance-v3-publish-input/altcoin-research-v3.json" in text
     assert "UNIT_TARGET = Path(\"/etc/systemd/system/binance-v3-research.service\")" in text
     assert "DropInPaths" in text
@@ -140,6 +144,8 @@ def test_v3_installer_upgrade_pin_tracks_current_installer_source():
     text = source("scripts/upgrade-vps-binance-v3-research-installer.sh")
     match = re.search(r'EXPECTED_NEW_INSTALLER_GIT_BLOB="([0-9a-f]{40})"', text)
     assert match
+    assert '"4d0e570f86a41ed4cea377330359c5c296db2323"' in text
+    assert 'before-pr414-upgrade-20261230' in text
     data = (ROOT / "deploy/binance_v3_research_installer.py").read_bytes()
     actual = hashlib.sha1(b"blob " + str(len(data)).encode() + bytes([0]) + data).hexdigest()
     assert match.group(1) == actual
@@ -301,7 +307,7 @@ def test_v3_existing_host_bootstrap_preserves_research_state_and_pins_sources():
     pins = {
         "e6d689ddef62bc283074e5e018c1c56d0a038fbb": "scripts/binance_v3_research_receiver.py",
         "0facda0d5fa56d55d2e291fb4c885848c1aa9f4b": "scripts/binance_v3_research_install_worker.py",
-        "4d0e570f86a41ed4cea377330359c5c296db2323": "deploy/binance_v3_research_installer.py",
+        "f8d7d320b254021728adc9cee8d273ce34271001": "deploy/binance_v3_research_installer.py",
         "89e49c51bfb2014e8c66a29618dcd1618f373116": "deploy/systemd/binance-v3-research.service",
         "36d9293483acc86fa6c3906c3d715f5ff8086b38": "deploy/systemd/binance-v3-research-install-worker.service",
         "9ea482be0958a314501b02e139a5eb82c5361b96": "deploy/systemd/binance-v3-research-install.path",
