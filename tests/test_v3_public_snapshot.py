@@ -23,6 +23,8 @@ def fixture():
         "research_only": True, "trading_enabled": False,
         "ranking_enabled": False, "production_ranking_enabled": False,
         "alerts_enabled": False, "all_market_cap_mappings_verified": True,
+        "market_cap_filter_status": "passed",
+        "market_cap_exclusion_required_before_scoring": False,
         "market_cap_filter": {
             "status": "success", "all_market_cap_mappings_verified": True,
             "candidates": [{
@@ -78,6 +80,28 @@ class V3PublicSnapshotTests(unittest.TestCase):
         result = build_v3_public_snapshot(source, now_ms=NOW)
         self.assertFalse(result["results"][0]["score"]["ranking_eligible"])
 
+
+    def test_unmapped_candidate_does_not_block_other_rows_or_envelope(self):
+        source = fixture()
+        candidate = source["market_cap_filter"]["candidates"][0]
+        candidate.update({
+            "market_cap_mapping_status": "unmapped",
+            "market_cap_rank": None,
+            "market_cap_top10_exclusion_verified": False,
+            "market_cap_scoring_eligible": False,
+        })
+        source["all_market_cap_mappings_verified"] = False
+        source["market_cap_filter"]["all_market_cap_mappings_verified"] = False
+        result = build_v3_public_snapshot(source, now_ms=NOW)
+        self.assertEqual(result["status"], "success")
+        self.assertEqual(result["result_count"], 1)
+        row = result["results"][0]
+        self.assertEqual(row["status"], "blocked")
+        self.assertEqual(row["market_cap"]["mapping_status"], "unmapped")
+        self.assertFalse(row["score"]["ranking_eligible"])
+        self.assertEqual(result["ranking_eligible_count"], 0)
+        self.assertFalse(result["ranking_enabled"])
+        self.assertFalse(result["trading_enabled"])
 
     def test_partial_collection_publishes_only_individually_valid_candidates(self):
         source = fixture()

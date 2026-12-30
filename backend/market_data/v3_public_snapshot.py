@@ -129,10 +129,15 @@ def build_v3_public_snapshot(source: dict, *, now_ms: int) -> dict:
     market_cap = market_cap if isinstance(market_cap, dict) else {}
     collection = collection if isinstance(collection, dict) else {}
     shadow = shadow if isinstance(shadow, dict) else {}
+    # CoinGecko Top-10 exclusion is a universe-level gate; identity mapping
+    # is enforced per candidate below. One unmapped ticker must not suppress
+    # otherwise verified rows, but it remains blocked from scoring/public ranking.
     universe_ok = (
         market_cap.get("status") == "success"
-        and market_cap.get("all_market_cap_mappings_verified") is True
-        and source.get("all_market_cap_mappings_verified") is True
+        and source.get("market_cap_filter_status") == "passed"
+        and source.get("market_cap_exclusion_required_before_scoring") is False
+        and isinstance(market_cap.get("candidates"), list)
+        and bool(market_cap.get("candidates"))
     )
     candidates = market_cap.get("candidates")
     candidates = candidates if isinstance(candidates, list) else []
@@ -234,7 +239,7 @@ def build_v3_public_snapshot(source: dict, *, now_ms: int) -> dict:
                 "symbol": symbol,
                 "status": "success" if score_ok and quality_ok and mapping_ok else "blocked",
                 "market_cap": {
-                    "mapping_status": candidate.get("market_cap_mapping_status") if candidate.get("market_cap_mapping_status") in {"verified", "unverified", "missing"} else "unknown",
+                    "mapping_status": candidate.get("market_cap_mapping_status") if candidate.get("market_cap_mapping_status") in {"verified", "unverified", "missing", "unmapped", "ambiguous"} else "unknown",
                     "rank": candidate.get("market_cap_rank") if isinstance(candidate.get("market_cap_rank"), int) and not isinstance(candidate.get("market_cap_rank"), bool) and 1 <= candidate.get("market_cap_rank") <= 1_000_000 else None,
                     "snapshot_as_of_ms": candidate.get("market_cap_snapshot_as_of_ms") if _finite_number(candidate.get("market_cap_snapshot_as_of_ms")) else None,
                     "verified_top10_exclusion": candidate.get("market_cap_top10_exclusion_verified") is True,
