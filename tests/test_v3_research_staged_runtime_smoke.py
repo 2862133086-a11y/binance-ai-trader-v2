@@ -57,6 +57,12 @@ def test_exact_v3_release_files_import_runtime_from_staged_root(tmp_path):
     environment["PYTHONPATH"] = str(stage_root)
     environment["PYTHONDONTWRITEBYTECODE"] = "1"
     environment["PYTHONUNBUFFERED"] = "1"
+    # pytest-cov exports these to child processes. Remove them so this
+    # isolated import probe does not add every imported V3 module as
+    # zero-coverage files to the parent test run's coverage threshold.
+    for name in tuple(environment):
+        if name.startswith(("COV_CORE_", "COVERAGE_")):
+            environment.pop(name)
 
     result = subprocess.run(
         [
