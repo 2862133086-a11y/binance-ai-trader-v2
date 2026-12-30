@@ -78,6 +78,50 @@ class V3PublicSnapshotTests(unittest.TestCase):
         result = build_v3_public_snapshot(source, now_ms=NOW)
         self.assertFalse(result["results"][0]["score"]["ranking_eligible"])
 
+
+    def test_partial_collection_publishes_only_individually_valid_candidates(self):
+        source = fixture()
+        source["status"] = "partial"
+        source["collection"]["status"] = "partial"
+        source["collection"]["ready_count"] = 1
+        source["market_cap_filter"]["candidates"].append({
+            "symbol": "XYZUSDT", "last_price": 2.4,
+            "price_change_24h_percent": -3.0, "quote_volume_24h_usdt": 2000000,
+            "market_cap_mapping_status": "verified", "market_cap_rank": 180,
+            "market_cap_snapshot_as_of_ms": NOW - 2000,
+            "market_cap_top10_exclusion_verified": True, "market_cap_scoring_eligible": True,
+        })
+        source["collection"]["results"]["XYZUSDT"] = {
+            "status": "incomplete",
+            "assembled": {"status": "incomplete", "metrics": None},
+            "data_quality": {
+                "status": "failed", "data_quality_passed": False,
+                "missing_data_filled": False, "automatic_repair": False,
+                "failures": [{"adapter": "multi_timeframe", "code": "stale_5m_candle"}],
+                "warnings": [],
+            },
+        }
+        result = build_v3_public_snapshot(source, now_ms=NOW)
+        self.assertEqual(result["status"], "success")
+        self.assertEqual(result["result_count"], 2)
+        rows = {row["symbol"]: row for row in result["results"]}
+        self.assertTrue(rows["ABCUSDT"]["score"]["ranking_eligible"])
+        self.assertEqual(rows["XYZUSDT"]["status"], "blocked")
+        self.assertFalse(rows["XYZUSDT"]["data_quality"]["passed"])
+        self.assertFalse(rows["XYZUSDT"]["score"]["ranking_eligible"])
+        self.assertEqual(result["ranking_eligible_count"], 1)
+        self.assertFalse(result["ranking_enabled"])
+        self.assertFalse(result["trading_enabled"])
+
+    def test_partial_collection_with_inconsistent_ready_count_fails_closed(self):
+        source = fixture()
+        source["status"] = "partial"
+        source["collection"]["status"] = "partial"
+        source["collection"]["ready_count"] = 0
+        result = build_v3_public_snapshot(source, now_ms=NOW)
+        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(result["results"], [])
+
     def test_stale_snapshot_fails_closed_without_rows(self):
         source = fixture()
         source["generated_at_ms"] = NOW - 700_000
