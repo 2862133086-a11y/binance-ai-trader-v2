@@ -134,6 +134,9 @@ def _check_auth_environment() -> None:
 
 def _backup_databases(run_id: int) -> Path:
     trader = pwd.getpwnam("binance-trader")
+    directory_info = os.lstat(DATABASE_ROOT)
+    if not stat.S_ISDIR(directory_info.st_mode) or stat.S_ISLNK(directory_info.st_mode) or (directory_info.st_uid, directory_info.st_gid) != (trader.pw_uid, trader.pw_gid):
+        raise DeploymentError("Paper database directory identity is unsafe")
     existing = []
     for name in DATABASES:
         source = DATABASE_ROOT / name
