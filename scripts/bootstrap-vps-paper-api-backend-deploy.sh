@@ -72,7 +72,7 @@ if id "$ACCOUNT" >/dev/null 2>&1; then
   echo "Dedicated backend deploy account already exists; refusing to overwrite its identity." >&2
   exit 1
 fi
-for path in "$HOME_DIR" "$LIBEXEC" "$RELEASE_ROOT" "$TRUST_DIR" "$STATE_DIR" "$INCOMING_DIR" "$STATUS_DIR"; do
+for path in "$HOME_DIR" "$LIBEXEC" "$RELEASE_ROOT" "$TRUST_DIR" "$STATE_DIR" "$INCOMING_DIR" "$STATUS_DIR" "/var/backups/binance-paper-api"; do
   [[ ! -e "$path" && ! -L "$path" ]] || { echo "Refusing to overwrite existing path: $path" >&2; exit 1; }
 done
 for path in \
@@ -93,6 +93,7 @@ install -d -o "$ACCOUNT" -g "$ACCOUNT" -m 0700 "$INCOMING_DIR"
 install -d -o root -g "$ACCOUNT" -m 0750 "$STATUS_DIR"
 install -d -o root -g root -m 0700 "$STATE_DIR" "$TRUST_DIR"
 install -d -o root -g root -m 0755 "$RELEASE_ROOT" "$LIBEXEC" "$LIBEXEC/deploy"
+install -d -o root -g root -m 0700 /var/backups/binance-paper-api
 
 printf 'command="/usr/bin/python3 -I -S /usr/local/libexec/binance-backend-receiver.py",no-agent-forwarding,no-port-forwarding,no-pty,no-user-rc,no-X11-forwarding ssh-ed25519 %s paper-api-backend-deploy\n' "$KEY_DATA" > "$HOME_DIR/.ssh/authorized_keys"
 chown root:root "$HOME_DIR/.ssh/authorized_keys"
