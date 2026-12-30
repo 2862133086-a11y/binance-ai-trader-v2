@@ -7,8 +7,10 @@ pointer back if the authenticated API contract does not become healthy.
 """
 from __future__ import annotations
 
+import base64
 import grp
 import json
+import re
 import os
 from pathlib import Path
 import pwd
@@ -110,7 +112,25 @@ def _check_auth_environment() -> None:
     trader_gid = grp.getgrnam("binance-trader").gr_gid
     if not stat.S_ISREG(info.st_mode) or (info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)) != (0, trader_gid, 0o640):
         raise DeploymentError("authentication environment ownership or mode is unsafe")
-    raw = AUTH_ENV.read_text(encoding="utf-8")
+    flags = os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW
+    fd = os.open(AUTH_ENV, flags)
+    try:
+        opened = os.fstat(fd)
+        if (opened.st_dev, opened.st_ino, opened.st_uid, opened.st_gid, stat.S_IMODE(opened.st_mode)) != (info.st_dev, info.st_ino, info.st_uid, info.st_gid, 0o640) or opened.st_nlink != 1:
+            raise DeploymentError("authentication environment changed while opening")
+        chunks = []
+        total = 0
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > 1024 * 1024:
+                raise DeploymentError("authentication environment exceeds size limit")
+            chunks.append(chunk)
+        raw = b"".join(chunks).decode("utf-8")
+    finally:
+        os.close(fd)
     values = {}
     for line in raw.splitlines():
         if "=" in line and not line.lstrip().startswith("#"):
@@ -128,14 +148,21 @@ def _check_auth_environment() -> None:
         n, r, p = int(parts[1]), int(parts[2]), int(parts[3])
     except ValueError:
         raise DeploymentError("authentication password hash parameters are invalid") from None
-    if n not in {2**14, 2**15} or r != 8 or p != 1:
+    try:
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", parts[4]) or not re.fullmatch(r"[A-Za-z0-9_-]+", parts[5]):
+            raise ValueError
+        salt = base64.b64decode(parts[4] + "=" * (-len(parts[4]) % 4), altchars=b"-_", validate=True)
+        digest = base64.b64decode(parts[5] + "=" * (-len(parts[5]) % 4), altchars=b"-_", validate=True)
+    except (ValueError, TypeError):
+        raise DeploymentError("authentication password hash encoding is invalid") from None
+    if (n not in {2**14, 2**15} or r != 8 or p != 1 or not 16 <= len(salt) <= 64 or not 32 <= len(digest) <= 64):
         raise DeploymentError("authentication password hash parameters are unsafe")
 
 
 def _backup_databases(run_id: int) -> Path:
     trader = pwd.getpwnam("binance-trader")
     directory_info = os.lstat(DATABASE_ROOT)
-    if not stat.S_ISDIR(directory_info.st_mode) or stat.S_ISLNK(directory_info.st_mode) or (directory_info.st_uid, directory_info.st_gid) != (trader.pw_uid, trader.pw_gid):
+    if not stat.S_ISDIR(directory_info.st_mode) or stat.S_ISLNK(directory_info.st_mode) or (directory_info.st_uid, directory_info.st_gid, stat.S_IMODE(directory_info.st_mode)) != (trader.pw_uid, trader.pw_gid, 0o700):
         raise DeploymentError("Paper database directory identity is unsafe")
     existing = []
     for name in DATABASES:
@@ -216,7 +243,12 @@ def _set_dropin(release_name: str | None) -> None:
     try:
         os.fchmod(fd, 0o644)
         payload = _dropin_content().encode("utf-8")
-        os.write(fd, payload)
+        view = memoryview(payload)
+        while view:
+            written = os.write(fd, view)
+            if written <= 0:
+                raise DeploymentError("short write while creating systemd drop-in")
+            view = view[written:]
         os.fsync(fd)
         os.close(fd)
         fd = -1
