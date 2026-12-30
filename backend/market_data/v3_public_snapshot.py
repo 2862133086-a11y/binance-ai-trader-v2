@@ -134,8 +134,8 @@ def build_v3_public_snapshot(source: dict, *, now_ms: int) -> dict:
     # otherwise verified rows, but it remains blocked from scoring/public ranking.
     universe_ok = (
         market_cap.get("status") == "success"
-        and market_cap.get("market_cap_filter_status") == "passed"
-        and market_cap.get("market_cap_exclusion_required_before_scoring") is False
+        and source.get("market_cap_filter_status") == "passed"
+        and source.get("market_cap_exclusion_required_before_scoring") is False
         and isinstance(market_cap.get("candidates"), list)
         and bool(market_cap.get("candidates"))
     )
