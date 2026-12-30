@@ -23,6 +23,8 @@ def fixture():
         "research_only": True, "trading_enabled": False,
         "ranking_enabled": False, "production_ranking_enabled": False,
         "alerts_enabled": False, "all_market_cap_mappings_verified": True,
+        "market_cap_filter_status": "passed",
+        "market_cap_exclusion_required_before_scoring": False,
         "market_cap_filter": {
             "status": "success", "all_market_cap_mappings_verified": True,
             "candidates": [{
