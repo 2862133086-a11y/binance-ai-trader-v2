@@ -116,7 +116,6 @@ data = {"schema": "binance-backend-trust-v1", "keys": {key_id: public_hex}}
 fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
 with os.fdopen(fd, "w", encoding="utf-8") as stream:
     json.dump(data, stream, sort_keys=True, separators=(",", ":"))
-    stream.write("\n")
 PY
 chown root:root "$TRUST_DIR/trusted-keys.json"
 chmod 0600 "$TRUST_DIR/trusted-keys.json"
