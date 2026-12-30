@@ -571,6 +571,13 @@ def main():
             validate_installed_runtime(service_user, service_group)
             run_checked("systemd_daemon_reload", ["/usr/bin/systemctl", "daemon-reload"],
                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+            # Repeated approved deployments can exhaust StartLimitBurst even when
+            # each prior activation succeeded. Clear only this dedicated unit's
+            # rate-limit/failure state immediately before the controlled start.
+            run_checked("service_reset_failed_before_activation",
+                    ["/usr/bin/systemctl", "reset-failed", SERVICE],
+                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL, timeout=10)
             run_checked("enable_and_start_research_service", ["/usr/bin/systemctl", "enable", "--now", SERVICE],
                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45)
             deadline = time.monotonic() + 1200
