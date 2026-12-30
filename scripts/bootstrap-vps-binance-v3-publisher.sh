@@ -23,6 +23,7 @@ getent group caddy >/dev/null
 python3 - <<'PY'
 import os, stat
 for path, owner, group, mode in [
+    ("/var/www/paperharbor", "root", "caddy", 0o750),
     ("/var/www/paperharbor/research", "root", "caddy", 0o770),
     ("/opt/binance-v3-research", "root", "binance-v3-research", 0o750),
     ("/opt/binance-v3-research/backend", "root", "binance-v3-research", 0o750),
@@ -48,7 +49,8 @@ install -d -o binance-v3-research -g binance-v3-research -m 0750 /var/lib/binanc
 setfacl -m u:binance-v3-publisher:r-x /var/lib/binance-v3-publish-input
 setfacl -d -m u:binance-v3-publisher:r-- /var/lib/binance-v3-publish-input
 
-# Publisher can traverse the V2.2 parent but cannot create, replace, or delete V2.2 files.
+# Publisher receives execute-only traversal on both webroot ancestors; it cannot list or modify V2.2 paths.
+setfacl -m u:binance-v3-publisher:--x /var/www/paperharbor
 setfacl -m u:binance-v3-publisher:--x /var/www/paperharbor/research
 install -d -o binance-v3-publisher -g caddy -m 2750 /var/www/paperharbor/research/v3
 
