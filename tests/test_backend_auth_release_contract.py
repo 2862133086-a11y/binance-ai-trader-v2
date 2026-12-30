@@ -54,6 +54,7 @@ def test_signed_backend_release_contains_auth_runtime_and_no_server_state(tmp_pa
         "backend/api/server.py",
         "backend/trading/paper_runtime.py",
         "deploy/systemd/binance-paper-api.service",
+        "deploy/set_paper_api_password.py",
     } <= names
     assert "auth.env" not in names
     assert "paper.sqlite3" not in names
