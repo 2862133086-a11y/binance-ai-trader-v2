@@ -58,3 +58,16 @@ def test_password_utility_is_standalone_and_never_restarts_services():
     assert "os.replace" in source
     assert "systemctl" not in source
     assert "print(password" not in source
+
+
+def test_caddy_route_script_is_narrow_reversible_and_syntax_valid():
+    path = ROOT / "scripts/enable-paper-api-caddy-route.sh"
+    source = path.read_text(encoding="utf-8")
+    assert "@paperApi path /api/v1/*" in source
+    assert "reverse_proxy 127.0.0.1:8000" in source
+    assert '@blocked path /api /api/* /healthz' in source
+    assert "caddy validate" in source
+    assert "systemctl reload caddy" in source
+    assert "before-paper-api-auth" in source
+    assert "systemctl restart" not in source
+    subprocess.run(["bash", "-n", str(path)], check=True)
