@@ -109,6 +109,7 @@ def test_altcoin_research_runtime_import_closure_is_explicitly_allowlisted():
         if current in visited:
             continue
         visited.add(current)
+        print(f"[import-closure] visiting={current} pending={len(pending)} visited={len(visited)}", flush=True)
         pending.extend(_local_imports(current) - visited)
 
     unexpected = visited - ALLOWED_SOURCE_FILES
