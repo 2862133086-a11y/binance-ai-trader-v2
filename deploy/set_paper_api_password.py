@@ -13,6 +13,8 @@ import os
 from pathlib import Path
 import secrets
 import stat
+import time
+import re
 import sys
 import tempfile
 
@@ -57,8 +59,12 @@ def _validate_password_hash(encoded: str, session_secret: str | None = None) -> 
         raise PasswordUpdateError("unsupported password hash format")
     try:
         n, r, p = int(parts[1]), int(parts[2]), int(parts[3])
-        salt = base64.urlsafe_b64decode(parts[4] + "=" * (-len(parts[4]) % 4))
-        digest = base64.urlsafe_b64decode(parts[5] + "=" * (-len(parts[5]) % 4))
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", parts[4]) or not re.fullmatch(r"[A-Za-z0-9_-]+", parts[5]):
+            raise ValueError
+        salt = base64.b64decode(parts[4] + "=" * (-len(parts[4]) % 4), altchars=b"-_", validate=True)
+        digest = base64.b64decode(parts[5] + "=" * (-len(parts[5]) % 4), altchars=b"-_", validate=True)
+        if _b64url(salt) != parts[4] or _b64url(digest) != parts[5]:
+            raise ValueError
     except (ValueError, TypeError):
         raise PasswordUpdateError("invalid password hash format") from None
     if n not in {2**14, 2**15} or r != 8 or p != 1 or not 16 <= len(salt) <= 64 or not 32 <= len(digest) <= 64:
@@ -135,7 +141,7 @@ def update_auth_env(
     updated = "".join(lines).encode("utf-8")
 
     source = Path(path)
-    backup = source.with_name(source.name + ".before-password-change")
+    backup = source.with_name(source.name + ".before-password-change-" + time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()) + "-" + secrets.token_hex(4))
     if backup.exists() or backup.is_symlink():
         raise PasswordUpdateError("password backup already exists; manual review required")
     backup_fd = -1
