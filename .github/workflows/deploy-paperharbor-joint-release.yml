@@ -1,0 +1,273 @@
+name: Deploy Paper API and console as one release window
+
+on:
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: paperharbor-joint-release
+  cancel-in-progress: false
+
+jobs:
+  prepare-backend:
+    if: github.ref == 'refs/heads/main' && github.repository == '2862133086-a11y/binance-ai-trader-v2'
+    runs-on: ubuntu-latest
+    environment: vps-backend-release-signing
+    timeout-minutes: 20
+    steps:
+      - name: Checkout exact protected main commit
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Require successful main CI for this exact commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          gh api "/repos/$GITHUB_REPOSITORY/actions/workflows/trader.yml/runs?head_sha=$GITHUB_SHA&event=push&per_page=20" \
+            | jq -e '.workflow_runs | any(.status == "completed" and .conclusion == "success")' >/dev/null
+
+      - name: Test backend deployment and authentication contracts
+        run: |
+          set -Eeuo pipefail
+          python -m pip install --disable-pip-version-check pytest cryptography
+          python -m pytest -q \
+            tests/test_backend_release_bundle.py \
+            tests/test_package_backend_release.py \
+            tests/test_backend_auth_release_contract.py \
+            tests/test_binance_backend_installer.py \
+            tests/test_backend_release_activation.py \
+            tests/test_binance_backend_receiver.py \
+            tests/test_backend_deploy_channel_contract.py \
+            tests/test_set_paper_api_password.py
+
+      - name: Build signed backend release
+        env:
+          BACKEND_SIGNING_PRIVATE_KEY: ${{ secrets.BINANCE_BACKEND_SIGNING_PRIVATE_KEY }}
+        run: |
+          set -Eeuo pipefail
+          test -n "$BACKEND_SIGNING_PRIVATE_KEY"
+          key_file="$RUNNER_TEMP/backend-signing.pem"
+          bundle_file="$RUNNER_TEMP/paper-api-backend-release.tar"
+          trap 'rm -f "$key_file"' EXIT
+          umask 077
+          printf '%s\n' "$BACKEND_SIGNING_PRIVATE_KEY" > "$key_file"
+          chmod 600 "$key_file"
+          unset BACKEND_SIGNING_PRIVATE_KEY
+          python deploy/package_backend_release.py \
+            --root . --output "$bundle_file" --commit "$GITHUB_SHA" \
+            --run-id "$GITHUB_RUN_ID" --signing-key "$key_file" \
+            --include backend \
+            --include deploy/systemd/binance-paper-api.service \
+            --include deploy/set_paper_api_password.py
+          python - "$bundle_file" "$key_file" "$GITHUB_SHA" "$GITHUB_RUN_ID" <<'PY'
+          import sys
+          from pathlib import Path
+          from cryptography.hazmat.primitives import serialization
+          from deploy.backend_release_bundle import verify_bundle
+          key = serialization.load_pem_private_key(Path(sys.argv[2]).read_bytes(), password=None)
+          public = key.public_key().public_bytes(
+              encoding=serialization.Encoding.Raw,
+              format=serialization.PublicFormat.Raw,
+          )
+          verified = verify_bundle(Path(sys.argv[1]).read_bytes(), public)
+          assert verified.manifest["commit"] == sys.argv[3]
+          assert verified.manifest["workflow_run_id"] == int(sys.argv[4])
+          names = {item.path for item in verified.files}
+          assert {"backend/api/auth.py", "backend/api/app.py", "backend/api/server.py",
+                  "backend/trading/paper_runtime.py", "deploy/set_paper_api_password.py"} <= names
+          assert not any("auth.env" in name or name.endswith((".sqlite", ".sqlite3", ".db")) for name in names)
+          PY
+          rm -f "$key_file"
+
+      - name: Retain signed backend bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: paper-api-backend-joint-${{ github.run_id }}
+          path: ${{ runner.temp }}/paper-api-backend-release.tar
+          if-no-files-found: error
+          retention-days: 3
+
+  prepare-console:
+    needs: prepare-backend
+    runs-on: ubuntu-latest
+    environment: vps-console-deploy
+    timeout-minutes: 20
+    steps:
+      - name: Checkout exact protected main commit
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Install locked frontend dependencies
+        working-directory: frontend
+        run: npm ci --no-audit --no-fund
+
+      - name: Audit frontend dependencies
+        working-directory: frontend
+        run: npm audit --audit-level=high
+
+      - name: Build frontend
+        working-directory: frontend
+        run: npm run build
+
+      - name: Create signed console release
+        env:
+          CONSOLE_RELEASE_SIGNING_PRIVATE_KEY: ${{ secrets.CONSOLE_RELEASE_SIGNING_PRIVATE_KEY }}
+        run: |
+          set -Eeuo pipefail
+          test -n "$CONSOLE_RELEASE_SIGNING_PRIVATE_KEY"
+          key_file="$RUNNER_TEMP/console-release-signing.pem"
+          bundle_file="$RUNNER_TEMP/console-release-bundle.tar"
+          trap 'rm -f "$key_file"' EXIT
+          umask 077
+          printf '%s\n' "$CONSOLE_RELEASE_SIGNING_PRIVATE_KEY" > "$key_file"
+          chmod 600 "$key_file"
+          unset CONSOLE_RELEASE_SIGNING_PRIVATE_KEY
+          python deploy/package_console_release.py \
+            --dist frontend/dist --output "$bundle_file" \
+            --commit "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" \
+            --signing-key "$key_file"
+          test -s "$bundle_file"
+          rm -f "$key_file"
+
+      - name: Retain signed console bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: paper-api-console-joint-${{ github.run_id }}
+          path: ${{ runner.temp }}/console-release-bundle.tar
+          if-no-files-found: error
+          retention-days: 3
+
+  deploy-backend:
+    needs: prepare-backend
+    runs-on: ubuntu-latest
+    environment: vps-backend-deploy
+    timeout-minutes: 8
+    steps:
+      - name: Download signed backend bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: paper-api-backend-joint-${{ github.run_id }}
+          path: ${{ runner.temp }}/backend-release
+
+      - name: Transfer and await health-gated backend activation
+        env:
+          VPS_BACKEND_HOST: ${{ secrets.VPS_BACKEND_HOST }}
+          VPS_BACKEND_SSH_KEY: ${{ secrets.VPS_BACKEND_SSH_KEY }}
+          VPS_BACKEND_KNOWN_HOSTS: ${{ secrets.VPS_BACKEND_KNOWN_HOSTS }}
+        run: |
+          set -Eeuo pipefail
+          test -n "$VPS_BACKEND_HOST"
+          test -n "$VPS_BACKEND_SSH_KEY"
+          test -n "$VPS_BACKEND_KNOWN_HOSTS"
+          [[ "$VPS_BACKEND_HOST" =~ ^[A-Za-z0-9.-]+$ ]]
+          ssh_dir="$RUNNER_TEMP/backend-ssh"
+          bundle_file="$RUNNER_TEMP/backend-release/paper-api-backend-release.tar"
+          trap 'rm -rf "$ssh_dir" "$RUNNER_TEMP/backend-release"' EXIT
+          install -m 700 -d "$ssh_dir"
+          printf '%s\n' "$VPS_BACKEND_SSH_KEY" > "$ssh_dir/id_ed25519"
+          printf '%s\n' "$VPS_BACKEND_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          chmod 600 "$ssh_dir/id_ed25519" "$ssh_dir/known_hosts"
+          unset VPS_BACKEND_SSH_KEY
+          ssh_args=(
+            -T -i "$ssh_dir/id_ed25519"
+            -o BatchMode=yes -o IdentitiesOnly=yes -o ForwardAgent=no
+            -o ClearAllForwardings=yes -o StrictHostKeyChecking=yes
+            -o UserKnownHostsFile="$ssh_dir/known_hosts"
+            -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=10
+            -o ServerAliveInterval=5 -o ServerAliveCountMax=2
+          )
+          probe="$RUNNER_TEMP/backend-command-probe.log"
+          if ssh "${ssh_args[@]}" "binance-backend-deploy@$VPS_BACKEND_HOST" id > "$probe" 2>&1; then
+            echo "Backend SSH forced-command restriction is not active." >&2
+            exit 1
+          fi
+          grep -Fxq "BACKEND_DEPLOY_REJECTED" "$probe"
+          before="$(ssh "${ssh_args[@]}" "binance-backend-deploy@$VPS_BACKEND_HOST" status 2>/dev/null || true)"
+          before_stamp="$(printf '%s' "$before" | jq -r '.updated_at // "none"' 2>/dev/null || echo none)"
+          ssh "${ssh_args[@]}" "binance-backend-deploy@$VPS_BACKEND_HOST" deploy-backend < "$bundle_file"
+          for attempt in $(seq 1 120); do
+            receipt="$(ssh "${ssh_args[@]}" "binance-backend-deploy@$VPS_BACKEND_HOST" status 2>/dev/null || true)"
+            stamp="$(printf '%s' "$receipt" | jq -r '.updated_at // "none"' 2>/dev/null || echo none)"
+            state="$(printf '%s' "$receipt" | jq -r '.status // "unknown"' 2>/dev/null || echo unknown)"
+            if [[ "$stamp" != "$before_stamp" ]]; then
+              if [[ "$state" == "failed" ]]; then
+                echo "Backend activation failed; see VPS system journal." >&2
+                exit 1
+              fi
+              if [[ "$state" == "success" ]]; then
+                printf '%s' "$receipt" | jq -e --arg sha "$GITHUB_SHA" --argjson run "$GITHUB_RUN_ID" \
+                  '.status == "success" and .commit == $sha and .run_id == $run and .code == "BACKEND_RELEASE_ACTIVE"' >/dev/null
+                echo "PAPER_API_BACKEND_ACTIVE"
+                exit 0
+              fi
+            fi
+            sleep 2
+          done
+          echo "Timed out waiting for backend activation receipt." >&2
+          exit 1
+
+  deploy-console:
+    needs: [deploy-backend, prepare-console]
+    runs-on: ubuntu-latest
+    environment: vps-console-deploy
+    timeout-minutes: 8
+    steps:
+      - name: Download signed console bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: paper-api-console-joint-${{ github.run_id }}
+          path: ${{ runner.temp }}/console-release
+
+      - name: Verify public API auth route before switching frontend
+        run: |
+          set -Eeuo pipefail
+          session="$(curl --fail --silent --show-error --max-time 10 https://paperharbor.duckdns.org/api/v1/auth/session)"
+          printf '%s' "$session" | jq -e '.authenticated == false' >/dev/null
+          code="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --max-time 10 https://paperharbor.duckdns.org/api/v1/paper/account)"
+          test "$code" = "401"
+
+      - name: Transfer signed console bundle through restricted receiver
+        env:
+          VPS_CONSOLE_HOST: ${{ secrets.VPS_CONSOLE_HOST }}
+          VPS_CONSOLE_USER: ${{ secrets.VPS_CONSOLE_USER }}
+          VPS_CONSOLE_SSH_KEY: ${{ secrets.VPS_CONSOLE_SSH_KEY }}
+          VPS_CONSOLE_KNOWN_HOSTS: ${{ secrets.VPS_CONSOLE_KNOWN_HOSTS }}
+        run: |
+          set -Eeuo pipefail
+          test -n "$VPS_CONSOLE_HOST"
+          test "$VPS_CONSOLE_USER" = "vps-deploy"
+          test -n "$VPS_CONSOLE_SSH_KEY"
+          test -n "$VPS_CONSOLE_KNOWN_HOSTS"
+          [[ "$VPS_CONSOLE_HOST" =~ ^[A-Za-z0-9.-]+$ ]]
+          ssh_dir="$RUNNER_TEMP/console-ssh"
+          bundle_file="$RUNNER_TEMP/console-release/console-release-bundle.tar"
+          trap 'rm -rf "$ssh_dir" "$RUNNER_TEMP/console-release"' EXIT
+          install -m 700 -d "$ssh_dir"
+          printf '%s\n' "$VPS_CONSOLE_SSH_KEY" > "$ssh_dir/id_ed25519"
+          printf '%s\n' "$VPS_CONSOLE_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          chmod 600 "$ssh_dir/id_ed25519" "$ssh_dir/known_hosts"
+          unset VPS_CONSOLE_SSH_KEY
+          ssh_args=(
+            -T -i "$ssh_dir/id_ed25519"
+            -o BatchMode=yes -o IdentitiesOnly=yes -o ForwardAgent=no
+            -o ClearAllForwardings=yes -o StrictHostKeyChecking=yes
+            -o UserKnownHostsFile="$ssh_dir/known_hosts"
+            -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=10
+            -o ServerAliveInterval=5 -o ServerAliveCountMax=2
+          )
+          probe="$RUNNER_TEMP/console-command-probe.log"
+          if ssh "${ssh_args[@]}" "$VPS_CONSOLE_USER@$VPS_CONSOLE_HOST" id > "$probe" 2>&1; then
+            echo "Console SSH forced-command restriction is not active." >&2
+            exit 1
+          fi
+          grep -Fxq "CONSOLE_DEPLOY_REJECTED" "$probe"
+          ssh "${ssh_args[@]}" "$VPS_CONSOLE_USER@$VPS_CONSOLE_HOST" deploy-console < "$bundle_file"
+          echo "PAPERHARBOR_FRONTEND_ACTIVE"

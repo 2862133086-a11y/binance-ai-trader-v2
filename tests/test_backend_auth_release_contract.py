@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 from pathlib import Path
 
 from cryptography.hazmat.primitives import serialization
@@ -19,6 +18,7 @@ def test_signed_backend_release_contains_auth_runtime_and_no_server_state(tmp_pa
     (root / "backend" / "trading").mkdir()
     (root / "backend" / "trading" / "paper_runtime.py").write_text("PAPER = True\n", encoding="utf-8")
     (root / "deploy" / "systemd").mkdir(parents=True)
+    (root / "deploy" / "set_paper_api_password.py").write_text("PASSWORD_TOOL = True\\n", encoding="utf-8")
     (root / "deploy" / "systemd" / "binance-paper-api.service").write_text(
         "[Service]\nUser=binance-trader\n", encoding="utf-8"
     )
@@ -37,7 +37,8 @@ def test_signed_backend_release_contains_auth_runtime_and_no_server_state(tmp_pa
 
     build_bundle(
         root, output, "a" * 40, 991, key_path,
-        ["backend", "deploy/systemd/binance-paper-api.service"],
+        ["backend", "deploy/systemd/binance-paper-api.service",
+        "deploy/set_paper_api_password.py", "deploy/set_paper_api_password.py"],
     )
     public = private.public_key().public_bytes(
         encoding=serialization.Encoding.Raw,
@@ -52,6 +53,7 @@ def test_signed_backend_release_contains_auth_runtime_and_no_server_state(tmp_pa
         "backend/api/server.py",
         "backend/trading/paper_runtime.py",
         "deploy/systemd/binance-paper-api.service",
+        "deploy/set_paper_api_password.py",
     } <= names
     assert "auth.env" not in names
     assert "paper.sqlite3" not in names

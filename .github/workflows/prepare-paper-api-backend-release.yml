@@ -4,6 +4,7 @@ on:
   workflow_dispatch:
 
 permissions:
+  actions: read
   contents: read
 
 concurrency:
@@ -39,7 +40,10 @@ jobs:
             tests/test_backend_release_bundle.py \
             tests/test_package_backend_release.py \
             tests/test_backend_auth_release_contract.py \
-            tests/test_binance_backend_installer.py
+            tests/test_binance_backend_installer.py \
+            tests/test_set_paper_api_password.py \\
+            tests/test_binance_backend_receiver.py \\
+            tests/test_backend_deploy_channel_contract.py
 
       - name: Build and verify signed backend release artifact
         env:
@@ -62,7 +66,8 @@ jobs:
             --run-id "$GITHUB_RUN_ID" \
             --signing-key "$key_file" \
             --include backend \
-            --include deploy/systemd/binance-paper-api.service
+            --include deploy/systemd/binance-paper-api.service \
+            --include deploy/set_paper_api_password.py
           python - "$bundle_file" "$key_file" "$GITHUB_SHA" "$GITHUB_RUN_ID" <<'PY'
           import sys
           from pathlib import Path
@@ -77,7 +82,7 @@ jobs:
           assert verified.manifest["commit"] == sys.argv[3]
           assert verified.manifest["workflow_run_id"] == int(sys.argv[4])
           names = {item.path for item in verified.files}
-          assert {"backend/api/auth.py", "backend/api/app.py", "backend/api/server.py"} <= names
+          assert {"backend/api/auth.py", "backend/api/app.py", "backend/api/server.py", "deploy/set_paper_api_password.py"} <= names
           assert not any("auth.env" in name or name.endswith((".sqlite", ".sqlite3", ".db")) for name in names)
           PY
           rm -f "$key_file"

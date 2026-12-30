@@ -1,0 +1,22 @@
+[Unit]
+Description=Verify and activate one signed Paper API backend release
+After=network-online.target binance-paper-api.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+UMask=0077
+ExecStart=/usr/local/sbin/binance-backend-deploy
+TimeoutStartSec=240
+ProtectSystem=strict
+PrivateTmp=true
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=/opt/binance-backend /var/lib/binance-backend-deploy /var/backups/binance-paper-api /etc/systemd/system/binance-paper-api.service.d /etc/systemd/system
+ReadOnlyPaths=/var/lib/binance-ai-trader /etc/binance-ai-trader /opt/binance-ai-trader-v2/.venv
