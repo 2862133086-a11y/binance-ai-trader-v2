@@ -12,7 +12,7 @@ def _assigned_collection(path, name):
             isinstance(target, ast.Name) and target.id == name
             for target in node.targets
         ):
-            return set(ast.literal_eval(node.value))
+            value = node.value\n            if isinstance(value, ast.Call) and isinstance(value.func, ast.Name) and value.func.id == "set":\n                value = value.args[0]\n            return set(ast.literal_eval(value))
     raise AssertionError(f"{name} assignment not found in {path}")
 
 
