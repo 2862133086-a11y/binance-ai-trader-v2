@@ -38,6 +38,8 @@ MAX_FILE = 512 * 1024
 MAX_TOTAL = 4 * 1024 * 1024
 MAX_TAR_BYTES = 5 * 1024 * 1024
 EXPECTED = set([
+    "backend/__init__.py",
+    "backend/strategy/__init__.py",
     "backend/market_data/binance_v3_research_runtime.py",
     "backend/market_data/binance_v3_research_pipeline.py",
     "backend/market_data/binance_v3_universe.py",
