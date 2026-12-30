@@ -85,6 +85,9 @@ def test_v3_installer_preflights_staged_runtime_as_service_user_before_switch():
     assert "preexec_fn=drop_privileges" not in text
     assert "os.setgroups([])" not in text
     assert "os.chmod(stage_backend, 0o750)" in text
+    assert "os.chown(stage_import_root, 0, service_group.gr_gid)" in text
+    assert "os.chmod(stage_import_root, 0o750)" in text
+    assert "os.chmod(stage_import_root, 0o711)" not in text
     assert "os.chmod(parent, 0o750)" in text
     assert "--public-snapshot-output" in text
     call = "validate_staged_runtime(stage_backend, service_user, service_group)"
@@ -298,7 +301,7 @@ def test_v3_existing_host_bootstrap_preserves_research_state_and_pins_sources():
     pins = {
         "e6d689ddef62bc283074e5e018c1c56d0a038fbb": "scripts/binance_v3_research_receiver.py",
         "0facda0d5fa56d55d2e291fb4c885848c1aa9f4b": "scripts/binance_v3_research_install_worker.py",
-        "050b928e05a4667996e382e7b4abccbc7fd92b18": "deploy/binance_v3_research_installer.py",
+        "4d0e570f86a41ed4cea377330359c5c296db2323": "deploy/binance_v3_research_installer.py",
         "89e49c51bfb2014e8c66a29618dcd1618f373116": "deploy/systemd/binance-v3-research.service",
         "36d9293483acc86fa6c3906c3d715f5ff8086b38": "deploy/systemd/binance-v3-research-install-worker.service",
         "9ea482be0958a314501b02e139a5eb82c5361b96": "deploy/systemd/binance-v3-research-install.path",
@@ -338,7 +341,7 @@ def test_v3_installer_upgrade_is_pinned_atomic_and_preserves_old_binary():
     assert "1d40797759704ac8ae6b1e2681ff319ec1ee0430" in text  # Previous VPS installer blob.
     assert "f6610e281d72746bb962f2c6d02808bc37762dec" in text  # Current VPS installer blob; fail closed for other versions.
     assert "af713f66b738fa4487e22b0cbec08a491e9835e5" in text  # PR #404 VPS installer blob.
-    assert 'BACKUP="${TARGET}.before-pr409-upgrade-20261230"' in text
+    assert 'BACKUP="${TARGET}.before-pr410-upgrade-20261230"' in text
     assert 'cp -a -- "$TARGET" "$BACKUP"' in text
     assert "os.replace(source,target)" in text
     assert "systemctl" not in text
