@@ -115,7 +115,17 @@ def read_status(status_dir: Path | None = None, *, expected_uid: int = 0) -> dic
                 or file_info.st_size > 4096
             ):
                 raise RuntimeError("status file ownership or mode is unsafe")
-            raw = os.read(fd, 4097)
+            chunks = []
+            total = 0
+            while True:
+                chunk = os.read(fd, 4097 - total)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > 4096:
+                    raise RuntimeError("status file exceeds size limit")
+                chunks.append(chunk)
+            raw = b"".join(chunks)
             if len(raw) != file_info.st_size:
                 raise RuntimeError("status file changed while reading")
         finally:
