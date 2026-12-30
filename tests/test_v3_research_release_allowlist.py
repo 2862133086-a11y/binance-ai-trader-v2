@@ -8,6 +8,8 @@ ENTRYPOINTS = (
     "backend/market_data/v3_public_publisher.py",
 )
 ALLOWED_SOURCE_FILES = frozenset([
+    "backend/__init__.py",
+    "backend/strategy/__init__.py",
     "backend/market_data/binance_v3_research_runtime.py",
     "backend/market_data/binance_v3_research_pipeline.py",
     "backend/market_data/binance_v3_universe.py",

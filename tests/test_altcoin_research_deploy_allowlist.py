@@ -34,9 +34,9 @@ ALLOWED_SOURCE_FILES = frozenset(
 def _module_file(module_parts):
     if not module_parts:
         return None
-    stem = Path(*module_parts)
-    module_path = stem.with_suffix(".py").as_posix()
-    package_path = (stem / "__init__.py").as_posix()
+    stem = "/".join(module_parts)
+    module_path = f"{stem}.py"
+    package_path = f"{stem}/__init__.py"
     if (ROOT / module_path).is_file():
         return module_path
     if (ROOT / package_path).is_file():
@@ -46,22 +46,25 @@ def _module_file(module_parts):
 
 def _add_with_package_initializers(found, candidate):
     found.add(candidate)
-    parent = Path(candidate).parent
-    while parent != Path("."):
-        initializer = (parent / "__init__.py").as_posix()
-        if (ROOT / initializer).is_file():
-            found.add(initializer)
-        parent = parent.parent
+    parent = candidate.rpartition("/")[0]
+    while parent:
+        initializer = f"{parent}/__init__.py"
+        # The V3 signed release deliberately adds explicit top-level package
+        # markers to avoid collisions with third-party "backend" packages.
+        # The isolated V2.2 altcoin release does not ship these two files:
+        # it installs into the existing application package tree.
+        if initializer not in {"backend/__init__.py", "backend/strategy/__init__.py"}:
+            if (ROOT / initializer).is_file():
+                found.add(initializer)
+        parent = parent.rpartition("/")[0]
 
 
 def _local_imports(source_path):
     source = (ROOT / source_path).read_text(encoding="utf-8")
     tree = ast.parse(source, filename=source_path)
-    module_parts = list(Path(source_path).with_suffix("").parts)
-    if module_parts[-1] == "__init__":
-        package_parts = module_parts[:-1]
-    else:
-        package_parts = module_parts[:-1]
+    module_path = source_path[:-3] if source_path.endswith(".py") else source_path
+    module_parts = module_path.split("/")
+    package_parts = module_parts[:-1]
 
     found = set()
     for node in ast.walk(tree):
@@ -94,7 +97,6 @@ def _local_imports(source_path):
                         _add_with_package_initializers(found, child)
     return found
 
-
 def test_altcoin_research_runtime_import_closure_is_explicitly_allowlisted():
     pending = [ENTRYPOINT]
     visited = set()
@@ -103,6 +105,7 @@ def test_altcoin_research_runtime_import_closure_is_explicitly_allowlisted():
         if current in visited:
             continue
         visited.add(current)
+        print(f"[import-closure] visiting={current} pending={len(pending)} visited={len(visited)}", flush=True)
         pending.extend(_local_imports(current) - visited)
 
     unexpected = visited - ALLOWED_SOURCE_FILES

@@ -136,7 +136,7 @@ jobs:
 
       - name: 运行自动化测试
         run: |
-          python -m pytest -v --cov=backend --cov-report=term-missing --cov-report=xml:coverage.xml --cov-report=json:coverage.json --cov-fail-under=80
+          python -m pytest -s -v -o faulthandler_timeout=90 --durations=25 --cov=backend --cov-report=term-missing --cov-report=xml:coverage.xml --cov-report=json:coverage.json --cov-fail-under=80
 
       - name: 检查核心风控与执行模块覆盖率门槛
         run: |
