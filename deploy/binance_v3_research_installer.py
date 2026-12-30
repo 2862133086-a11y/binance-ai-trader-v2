@@ -357,7 +357,10 @@ def _staged_preflight_failure_category(result):
 def validate_staged_runtime(stage_backend, service_user, service_group):
     """Preflight the exact staged entrypoint as the service identity via systemd."""
     stage_import_root = stage_backend.parent
-    os.chmod(stage_import_root, 0o711)
+    # Python must enumerate the import root to discover the top-level backend package.
+    # Keep it private to the research group while granting that group read/traverse access.
+    os.chown(stage_import_root, 0, service_group.gr_gid)
+    os.chmod(stage_import_root, 0o750)
     command = [
         "/usr/bin/systemd-run", "--wait", "--pipe", "--collect", "--quiet",
         f"--property=User={service_user.pw_name}",
