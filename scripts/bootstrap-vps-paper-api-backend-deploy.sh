@@ -66,7 +66,7 @@ openssl pkey -pubin -in "$SIGNING_PUBLIC_KEY" -pubout -outform DER -out "$DER_TM
 tail -c 32 "$DER_TMP" > "$RAW_TMP"
 [[ "$(wc -c < "$RAW_TMP")" -eq 32 ]] || { echo "Signing public key encoding is invalid." >&2; exit 1; }
 PUBLIC_HEX="$(od -An -v -tx1 "$RAW_TMP" | tr -d ' \n')"
-KEY_ID="$(printf '%s' "$RAW_TMP" | sha256sum | awk '{print substr($1,1,16)}')"
+KEY_ID="$(sha256sum "$RAW_TMP" | awk '{print substr($1,1,16)}')"
 
 if id "$ACCOUNT" >/dev/null 2>&1; then
   echo "Dedicated backend deploy account already exists; refusing to overwrite its identity." >&2
