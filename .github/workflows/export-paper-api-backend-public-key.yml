@@ -1,0 +1,51 @@
+name: Export Paper API backend deployment public key
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  export:
+    if: github.ref == 'refs/heads/main' && github.repository == '2862133086-a11y/binance-ai-trader-v2'
+    runs-on: ubuntu-latest
+    environment: vps-backend-release-signing
+    timeout-minutes: 5
+    steps:
+      - name: Require successful main CI for this exact commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          gh api "/repos/$GITHUB_REPOSITORY/actions/workflows/trader.yml/runs?head_sha=$GITHUB_SHA&event=push&per_page=20" \
+            | jq -e '.workflow_runs | any(.status == "completed" and .conclusion == "success")' >/dev/null
+
+      - name: Export public key only
+        env:
+          BACKEND_SIGNING_PRIVATE_KEY: ${{ secrets.BINANCE_BACKEND_SIGNING_PRIVATE_KEY }}
+        run: |
+          set -Eeuo pipefail
+          test -n "$BACKEND_SIGNING_PRIVATE_KEY"
+          mkdir -m 700 "$RUNNER_TEMP/backend-public"
+          key_file="$RUNNER_TEMP/backend-signing.pem"
+          printf '%s\n' "$BACKEND_SIGNING_PRIVATE_KEY" > "$key_file"
+          chmod 600 "$key_file"
+          unset BACKEND_SIGNING_PRIVATE_KEY
+          openssl pkey -in "$key_file" -pubout -out "$RUNNER_TEMP/backend-public/backend-signing-public.pem"
+          openssl pkey -pubin -in "$RUNNER_TEMP/backend-public/backend-signing-public.pem" -text -noout 2>/dev/null | grep -q ED25519
+          openssl pkey -pubin -in "$RUNNER_TEMP/backend-public/backend-signing-public.pem" -pubout -outform DER -out "$RUNNER_TEMP/backend-public/public.der"
+          tail -c 32 "$RUNNER_TEMP/backend-public/public.der" > "$RUNNER_TEMP/backend-public/public.raw"
+          key_hex="$(od -An -v -tx1 "$RUNNER_TEMP/backend-public/public.raw" | tr -d ' \n')"
+          key_id="$(sha256sum "$RUNNER_TEMP/backend-public/public.raw" | awk '{print substr($1,1,16)}')"
+          printf '%s\n' "$key_id" > "$RUNNER_TEMP/backend-public/key-id.txt"
+          printf '%s\n' "$key_hex" > "$RUNNER_TEMP/backend-public/public-key-hex.txt"
+          rm -f "$key_file" "$RUNNER_TEMP/backend-public/public.der" "$RUNNER_TEMP/backend-public/public.raw"
+
+      - name: Upload public key artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: paper-api-backend-public-key-${{ github.run_id }}
+          path: ${{ runner.temp }}/backend-public/
+          if-no-files-found: error
+          retention-days: 3
