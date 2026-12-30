@@ -49,6 +49,12 @@ def _add_with_package_initializers(found, candidate):
     parent = Path(candidate).parent
     while parent != Path("."):
         initializer = (parent / "__init__.py").as_posix()
+        # The V3 signed release deliberately adds explicit top-level package
+        # markers to avoid collisions with third-party "backend" packages.
+        # The isolated V2.2 altcoin release does not ship these two files:
+        # it installs into the existing application package tree.
+        if initializer in {"backend/__init__.py", "backend/strategy/__init__.py"}:
+            continue
         if (ROOT / initializer).is_file():
             found.add(initializer)
         parent = parent.parent
