@@ -85,6 +85,14 @@ class V3PublicPublisherTests(unittest.TestCase):
         self.assertEqual(row["admission"], "incomplete")
         self.assertEqual(published["ranking_eligible_count"], 0)
 
+    def test_accepts_unmapped_row_when_score_object_is_absent(self):
+        source = blocked_unmapped_fixture()
+        source["results"][0]["score"] = {"ranking_eligible": False, "data_quality_passed": True}
+        result, published = self._publish(source)
+        self.assertEqual(result["status"], "published")
+        self.assertEqual(published["results"][0]["market_cap"]["mapping_status"], "unmapped")
+        self.assertFalse(published["results"][0]["score"]["ranking_eligible"])
+
     def test_rejects_unmapped_candidate_marked_successful(self):
         source = blocked_unmapped_fixture()
         row = source["results"][0]
