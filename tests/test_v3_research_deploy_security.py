@@ -34,9 +34,9 @@ def test_v3_installer_and_packager_have_identical_exact_allowlists():
     packaged = set(assigned("deploy/package_binance_v3_research_release.py", "FILES"))
     installed = assigned("deploy/binance_v3_research_installer.py", "EXPECTED")
     assert packaged == installed
-    assert len(packaged) == 31
+    assert len(packaged) == 33
     assert "deploy/systemd/binance-v3-research.service" in packaged
-    assert sum(path.startswith("backend/") and path.endswith(".py") for path in packaged) == 30
+    assert sum(path.startswith("backend/") and path.endswith(".py") for path in packaged) == 32
 
 
 def test_v3_installer_is_root_only_and_pins_one_service_and_one_target():
@@ -251,7 +251,7 @@ def test_v3_release_packager_builds_a_verifiable_ed25519_bundle():
         assert manifest["schema"] == "binance-v3-research-release-v2"
         assert manifest["commit"] == "a" * 40
         assert manifest["workflow_run_id"] == 123
-        assert manifest["file_count"] == 31
+        assert manifest["file_count"] == 33
         with tarfile.open(output / "research.tar.gz", "r:gz") as archive:
             assert set(archive.getnames()) == set(assigned(
                 "deploy/package_binance_v3_research_release.py", "FILES"
@@ -298,7 +298,7 @@ def test_v3_existing_host_bootstrap_preserves_research_state_and_pins_sources():
     pins = {
         "e6d689ddef62bc283074e5e018c1c56d0a038fbb": "scripts/binance_v3_research_receiver.py",
         "0facda0d5fa56d55d2e291fb4c885848c1aa9f4b": "scripts/binance_v3_research_install_worker.py",
-        "556cbc6faa25857e486a06f066f54afdb4c34fcd": "deploy/binance_v3_research_installer.py",
+        "050b928e05a4667996e382e7b4abccbc7fd92b18": "deploy/binance_v3_research_installer.py",
         "89e49c51bfb2014e8c66a29618dcd1618f373116": "deploy/systemd/binance-v3-research.service",
         "36d9293483acc86fa6c3906c3d715f5ff8086b38": "deploy/systemd/binance-v3-research-install-worker.service",
         "9ea482be0958a314501b02e139a5eb82c5361b96": "deploy/systemd/binance-v3-research-install.path",
@@ -338,7 +338,7 @@ def test_v3_installer_upgrade_is_pinned_atomic_and_preserves_old_binary():
     assert "1d40797759704ac8ae6b1e2681ff319ec1ee0430" in text  # Previous VPS installer blob.
     assert "f6610e281d72746bb962f2c6d02808bc37762dec" in text  # Current VPS installer blob; fail closed for other versions.
     assert "af713f66b738fa4487e22b0cbec08a491e9835e5" in text  # PR #404 VPS installer blob.
-    assert 'BACKUP="${TARGET}.before-pr406-upgrade-20261230"' in text
+    assert 'BACKUP="${TARGET}.before-pr409-upgrade-20261230"' in text
     assert 'cp -a -- "$TARGET" "$BACKUP"' in text
     assert "os.replace(source,target)" in text
     assert "systemctl" not in text
