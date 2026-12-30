@@ -263,7 +263,7 @@ def main() -> int:
     try:
         if os.geteuid() != 0:
             raise InstallError("installer must run as root")
-        account = pwd.getpwnam("vps-deploy")
+        account = pwd.getpwnam("binance-backend-deploy")
         bundle = _read_incoming_bundle(INCOMING_DIR, expected_uid=account.pw_uid, expected_gid=account.pw_gid)
         release = prepare_release(
             bundle,
