@@ -84,7 +84,12 @@ def _write_status(status: str, commit: str, run_id: int, code: str) -> None:
     try:
         os.fchown(fd, 0, account.pw_gid)
         os.fchmod(fd, 0o640)
-        os.write(fd, payload)
+        view = memoryview(payload)
+        while view:
+            written = os.write(fd, view)
+            if written <= 0:
+                raise DeploymentError("short write while updating deployment receipt")
+            view = view[written:]
         os.fsync(fd)
         os.close(fd)
         fd = -1
@@ -128,6 +133,7 @@ def _check_auth_environment() -> None:
 
 
 def _backup_databases(run_id: int) -> Path:
+    trader = pwd.getpwnam("binance-trader")
     existing = []
     for name in DATABASES:
         source = DATABASE_ROOT / name
@@ -135,7 +141,7 @@ def _backup_databases(run_id: int) -> Path:
             info = os.lstat(source)
         except FileNotFoundError:
             continue
-        if not stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode) or info.st_uid != 0:
+        if not stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode) or (info.st_uid, info.st_gid) != (trader.pw_uid, trader.pw_gid) or stat.S_IMODE(info.st_mode) & 0o007:
             raise DeploymentError("paper database identity is unsafe")
         existing.append((source, info.st_size))
     if not existing:
@@ -285,7 +291,7 @@ def deploy_pending_bundle() -> int:
         )
         commit, run_text = release.name.rsplit("-", 1)
         run_id = int(run_text)
-        backup = _backup_databases(run_id)
+        _backup_databases(run_id)
         result = activate_release(
             RELEASE_ROOT,
             release.name,
