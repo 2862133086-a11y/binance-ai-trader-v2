@@ -16,7 +16,6 @@ import stat
 import sys
 import tempfile
 
-from backend.api.auth import AuthManager
 
 AUTH_ENV = Path("/etc/binance-ai-trader/auth.env")
 SCRYPT_N = 2**14
@@ -47,9 +46,25 @@ def _hash_password(password: str) -> str:
         p=SCRYPT_P, dklen=SCRYPT_DKLEN, maxmem=64 * 1024 * 1024,
     )
     encoded = f"scrypt${SCRYPT_N}${SCRYPT_R}${SCRYPT_P}${_b64url(salt)}${_b64url(digest)}"
-    # Keep the producer and verifier contract locked together.
-    AuthManager(encoded, "validation-only-session-secret-" + ("x" * 32))
+    _validate_password_hash(encoded)
     return encoded
+
+
+def _validate_password_hash(encoded: str, session_secret: str | None = None) -> None:
+    import base64
+    parts = encoded.split("$")
+    if len(parts) != 6 or parts[0] != "scrypt":
+        raise PasswordUpdateError("unsupported password hash format")
+    try:
+        n, r, p = int(parts[1]), int(parts[2]), int(parts[3])
+        salt = base64.urlsafe_b64decode(parts[4] + "=" * (-len(parts[4]) % 4))
+        digest = base64.urlsafe_b64decode(parts[5] + "=" * (-len(parts[5]) % 4))
+    except (ValueError, TypeError):
+        raise PasswordUpdateError("invalid password hash format") from None
+    if n not in {2**14, 2**15} or r != 8 or p != 1 or not 16 <= len(salt) <= 64 or not 32 <= len(digest) <= 64:
+        raise PasswordUpdateError("password hash parameters are outside safe limits")
+    if session_secret is not None and len(session_secret.encode("utf-8")) < 32:
+        raise PasswordUpdateError("session secret is too short")
 
 
 def _read_regular_auth_file(path: Path, *, expected_uid: int) -> tuple[bytes, os.stat_result]:
@@ -113,7 +128,7 @@ def update_auth_env(
     ]
     if len(hash_indexes) != 1 or len(secret_values) != 1 or len(secret_values[0]) < 32:
         raise PasswordUpdateError("authentication file must contain one valid hash and session secret")
-    AuthManager("scrypt$16384$8$1$" + _b64url(b"0123456789abcdef") + "$" + _b64url(b"x" * 32), secret_values[0])
+    _validate_password_hash("scrypt$16384$8$1$" + _b64url(b"0123456789abcdef") + "$" + _b64url(b"x" * 32), secret_values[0])
     old_line = lines[hash_indexes[0]]
     newline = "\r\n" if old_line.endswith("\r\n") else "\n" if old_line.endswith("\n") else ""
     lines[hash_indexes[0]] = "AUTH_PASSWORD_HASH=" + encoded + newline
