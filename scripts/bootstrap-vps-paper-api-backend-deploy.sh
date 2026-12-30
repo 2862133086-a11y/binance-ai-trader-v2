@@ -40,6 +40,7 @@ ORIGIN="$(git -C "$ROOT" config --get remote.origin.url)"
 
 for source in \
   scripts/binance_backend_receiver.py \
+  scripts/enable-paper-api-caddy-route.sh \
   deploy/backend_release_bundle.py \
   deploy/backend_release_trust.py \
   deploy/binance_backend_installer.py \
@@ -78,6 +79,7 @@ done
 for path in \
   /usr/local/sbin/binance-backend-deploy \
   /usr/local/sbin/binance-paper-api-set-password \
+  /usr/local/sbin/enable-paper-api-caddy-route \
   /usr/local/libexec/binance-backend-receiver.py \
   /etc/systemd/system/binance-backend-deploy.service \
   /etc/systemd/system/binance-backend-deploy.path; do
@@ -100,6 +102,7 @@ chown root:root "$HOME_DIR/.ssh/authorized_keys"
 chmod 0600 "$HOME_DIR/.ssh/authorized_keys"
 
 install -o root -g root -m 0644 "$ROOT/scripts/binance_backend_receiver.py" /usr/local/libexec/binance-backend-receiver.py
+install -o root -g root -m 0755 "$ROOT/scripts/enable-paper-api-caddy-route.sh" /usr/local/sbin/enable-paper-api-caddy-route
 for source in \
   backend_release_bundle.py \
   backend_release_trust.py \
