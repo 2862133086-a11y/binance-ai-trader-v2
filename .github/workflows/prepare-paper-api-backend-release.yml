@@ -40,7 +40,9 @@ jobs:
             tests/test_package_backend_release.py \
             tests/test_backend_auth_release_contract.py \
             tests/test_binance_backend_installer.py \
-            tests/test_set_paper_api_password.py
+            tests/test_set_paper_api_password.py \\
+            tests/test_binance_backend_receiver.py \\
+            tests/test_backend_deploy_channel_contract.py
 
       - name: Build and verify signed backend release artifact
         env:
