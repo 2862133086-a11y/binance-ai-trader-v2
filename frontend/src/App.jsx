@@ -355,10 +355,10 @@ function Dashboard({ onLogout }) {
     };
     return [...altcoinSnapshot.results].sort((left, right) => {
       const leftEligible = altcoinSnapshot?.schema_version === 3
-        ? altcoinSnapshot?.status === "success" && altcoinSnapshot?.snapshot_age_ms <= 600_000 && left?.score?.ranking_eligible === true && left?.data_quality?.passed === true
+        ? altcoinSnapshot?.status === "success" && altcoinSnapshot?.snapshot_age_ms <= 600_000 && left?.score?.ranking_eligible === true && left?.data_quality?.passed === true && left?.market_cap?.mapping_status === "verified"
         : left?.anomaly_v2?.ranking_eligible === true;
       const rightEligible = altcoinSnapshot?.schema_version === 3
-        ? altcoinSnapshot?.status === "success" && altcoinSnapshot?.snapshot_age_ms <= 600_000 && right?.score?.ranking_eligible === true && right?.data_quality?.passed === true
+        ? altcoinSnapshot?.status === "success" && altcoinSnapshot?.snapshot_age_ms <= 600_000 && right?.score?.ranking_eligible === true && right?.data_quality?.passed === true && right?.market_cap?.mapping_status === "verified"
         : right?.anomaly_v2?.ranking_eligible === true;
       if (leftEligible !== rightEligible) return leftEligible ? -1 : 1;
       const leftValue = valueFor(left);
@@ -377,7 +377,7 @@ function Dashboard({ onLogout }) {
   const selectedAltcoin = sortedAltcoinResults.find((item) => item.symbol === selectedAltcoinSymbol) || sortedAltcoinResults[0] || null;
   const completeAltcoinCount = sortedAltcoinResults.filter((item) => (
     altcoinSnapshot?.schema_version === 3
-      ? altcoinSnapshot?.status === "success" && altcoinSnapshot?.snapshot_age_ms <= 600_000 && item?.score?.ranking_eligible === true && item?.data_quality?.passed === true
+      ? altcoinSnapshot?.status === "success" && altcoinSnapshot?.snapshot_age_ms <= 600_000 && item?.score?.ranking_eligible === true && item?.data_quality?.passed === true && item?.market_cap?.mapping_status === "verified"
       : item?.anomaly_v2?.ranking_eligible === true
   )).length;
   const accountNetPnl = account
@@ -387,7 +387,7 @@ function Dashboard({ onLogout }) {
     : null;
   const homeHotspots = sortedAltcoinResults
     .filter((item) => altcoinSnapshot?.schema_version === 3
-      ? altcoinSnapshot?.status === "success" && altcoinSnapshot?.snapshot_age_ms <= 600_000 && item?.score?.ranking_eligible === true && item?.data_quality?.passed === true
+      ? altcoinSnapshot?.status === "success" && altcoinSnapshot?.snapshot_age_ms <= 600_000 && item?.score?.ranking_eligible === true && item?.data_quality?.passed === true && item?.market_cap?.mapping_status === "verified"
       : item?.anomaly_v2?.ranking_eligible === true)
     .slice(0, 3);
 
@@ -602,7 +602,7 @@ function Dashboard({ onLogout }) {
             {[
               ["overview", "▦", "运行总览", "账户、持仓与运行状态"],
               ["market", "◫", "市场行情", "行情观察与跨市场联动"],
-              ["altcoin", "⌁", "山寨币异动研究", "V2.2 异动评分与排行"],
+              ["altcoin", "⌁", "山寨币异动研究", "V3.0 异动强度研究（只读）"],
               ["ai", "✳", "AI 决策研究", "研究作业与人工审批"],
               ["paper", "▣", "模拟交易", "模拟账户、持仓与订单"],
               ["risk", "⬡", "风险控制", "模拟运行风险控制"],
