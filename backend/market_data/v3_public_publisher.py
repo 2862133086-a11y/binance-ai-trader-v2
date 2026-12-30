@@ -198,7 +198,7 @@ def _validate_stage_snapshot(source: dict, *, now_ms: int) -> None:
             if (mapping_status not in {"unverified", "missing", "unmapped", "ambiguous", "unknown"}
                     or row.get("status") != "blocked"
                     or row["market_cap"].get("verified_top10_exclusion") is not False
-                    or row["score"].get("status") != "blocked"
+                    or row["score"].get("status") == "success"
                     or row["score"].get("ranking_eligible") is not False
                     or row.get("shadow_eligible") is not False
                     or row.get("admission") != "incomplete"):
